@@ -28,7 +28,7 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
     const resp = await fetch("/api/v1/sessions/" + activeSessionId + "/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: text, images: images || [], fileIds: fileIds || [] }),
+      body: JSON.stringify({ content: text, images: images || [], fileIds: fileIds || [], model: pickedChatModel() }),
       signal: me.abort.signal,
     });
     if (resp.status === 409) {
@@ -211,6 +211,7 @@ function autoGrow() {
 const QUICK_CREATE = /要创建吗[？?]/;
 const QUICK_CONFIRM = /确认创建吗[？?]/; // an agent proposing a new agent
 const QUICK_CONFIRM_EDIT = /确认修改吗[？?]/; // an agent proposing to edit an agent
+const QUICK_HANDOFF = /确认交给它吗[？?]/; // an agent proposing to hand work to another agent
 const QUICK_NEXT = /下一步[：:]\s*回复\s*([^\n]+)/;
 
 /** The answers a "下一步：回复「A」或「B」" line offers, at most three. */
@@ -239,6 +240,7 @@ function attachQuickReplies() {
   const text = (bubble && (bubble.dataset.md || bubble.textContent)) || "";
   const next = nextReplies(text);
   const replies = next.length ? next : QUICK_CONFIRM_EDIT.test(text) ? [L("chat.quickConfirmEdit")]
+    : QUICK_HANDOFF.test(text) ? [L("chat.quickHandoff")]
     : QUICK_CONFIRM.test(text) ? [L("chat.quickConfirm")]
     : QUICK_CREATE.test(text) ? [L("chat.quickCreate")] : [];
   if (!replies.length) return;

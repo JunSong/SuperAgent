@@ -53,7 +53,24 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                 /** Document standard in every system prompt and file check (null on a save keeps it; default on). */
                                 Boolean docStyleOn,
                                 /** The skill (id or name) the standard is made from; blank = 去 AI 味写作规范 (null on a save keeps it). */
-                                String docStyleSkill) {
+                                String docStyleSkill,
+                                /**
+                                 * One chat reply stops after this many tool calls and suggests a task instead: every call
+                                 * re-reads the whole conversation (0 = no limit; null on a save keeps it).
+                                 */
+                                Integer chatTurnMaxToolCalls) {
+
+    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
+                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
+                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots,
+                             Integer codingReviewMaxRounds, Double codingReviewMaxSpend, Integer subtitleMaxCalibrators,
+                             String codebuddyInternetEnvironment, Integer chatSessionMaxTokens, Integer chatSessionMaxTurns,
+                             Boolean docStyleOn, String docStyleSkill) {
+        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
+                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, codingReviewMaxRounds,
+                codingReviewMaxSpend, subtitleMaxCalibrators, codebuddyInternetEnvironment, chatSessionMaxTokens,
+                chatSessionMaxTurns, docStyleOn, docStyleSkill, null);
+    }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,

@@ -31,8 +31,9 @@ Layered; depend only downward (full table and conventions in [CLAUDE.md](CLAUDE.
 
 - **L0** superagent-core (domain records, store interfaces, error bases), superagent-api (DTOs)
 - **L1** superagent-storage (JDBC), superagent-runtime (agent CLIs, MCP grants, attachments)
-- **L2** superagent-platform (users, settings, providers, connectors), superagent-skills (skills), superagent-project
-  (projects), superagent-files (work files and their storage)
+- **L2** superagent-platform (users, settings, providers, connectors), superagent-skills (skills), superagent-worktypes
+  (work types: steps + standards, run by the task module's WorkTypeHarness), superagent-project (projects),
+  superagent-files (work files and their storage)
 - **L3** superagent-agent (chat, memory, collaboration), superagent-task (tasks, automations) — siblings, never depend on
   each other; superagent-docs (Feishu / DingTalk docs), superagent-media (speech to text), superagent-cost (model tiers)
 - **L4** superagent-orchestrator (SuperAgent), superagent-event (inbox)

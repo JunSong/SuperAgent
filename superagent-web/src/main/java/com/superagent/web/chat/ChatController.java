@@ -77,7 +77,7 @@ public class ChatController {
                                   Authentication auth) {
         chatService.requireAccess(id, auth.getName());
         return chatService.sendMessage(id, request.content(), request.images(), request.fileIds(),
-                auth == null ? null : auth.getName());
+                auth == null ? null : auth.getName(), request.model());
     }
 
     @GetMapping(ApiPaths.SESSIONS + "/{id}/messages/{messageId}/images/{index}")

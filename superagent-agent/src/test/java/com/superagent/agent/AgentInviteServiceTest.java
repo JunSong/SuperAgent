@@ -51,7 +51,7 @@ class AgentInviteServiceTest {
     private final AgentInviteService invites;
 
     AgentInviteServiceTest() {
-        Agent a1 = new Agent("a1", "助手", null, null, null, null, AgentStatus.ACTIVE, "ada", AgentKind.STANDARD, null,
+        Agent a1 = new Agent("a1", "助手", null, null, null, null, AgentStatus.ACTIVE, "ada", AgentKind.STANDARD,
                 Instant.now(), Instant.now());
         when(agents.requireViewer("a1", "ada")).thenReturn(a1);
         when(agents.requireViewer("a1", "bob")).thenReturn(a1);

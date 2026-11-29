@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Optional;
 
-/** The two things automations need from the task system: start a task, and read a task's status. */
+/** What automations need from the task system: start a task, read its status, stop it. */
 @Component
 class AutomationTasks {
 
@@ -24,6 +24,10 @@ class AutomationTasks {
     /** Starts a task owned by {@code owner}; returns its id. */
     String start(CreateTaskRequest request, String owner) {
         return taskService.create(request, owner).id();
+    }
+
+    void stop(String taskId, String owner) {
+        taskService.stop(taskId, owner);
     }
 
     Optional<TaskStatus> status(String taskId) {

@@ -5,9 +5,16 @@ package com.superagent.core.usage;
  * (the task's creator, whoever sent the chat message, the SuperAgent's owner). The rest say what it was for; any may
  * be null.
  *
- * @param source one of the {@code SOURCE_*} constants
+ * @param source    one of the {@code SOURCE_*} constants
+ * @param messageId the chat reply (or the task turn) the run produced, so a record leads back to it; null when none
+ * @param step      a task's step the run was for (a coding phase: develop, review…), or null
  */
-public record UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli) {
+public record UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
+                           String messageId, String step) {
+
+    public UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli) {
+        this(user, source, agentId, taskId, sessionId, cli, null, null);
+    }
 
     public static final String SOURCE_TASK = "task";
     public static final String SOURCE_CHAT = "chat";

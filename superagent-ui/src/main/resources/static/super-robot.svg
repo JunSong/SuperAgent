@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="shell" x1=".18" y1=".03" x2=".82" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#c4dcff"/><stop offset=".35" stop-color="#82adf9"/><stop offset=".72" stop-color="#527fdf"/><stop offset="1" stop-color="#345ab5"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2=".9" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#a6caff"/><stop offset=".5" stop-color="#6d9af0"/><stop offset="1" stop-color="#3b62bf"/></linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#172d67"/><stop offset="1" stop-color="#0f1d4d"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fff" stop-opacity=".65"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5"/></filter>
+  </defs>
+  <style>
+    .eyes { transform-origin: 60px 48px; animation: blink 6s ease-in-out infinite; }
+    .hand { transform-origin: 29px 84px; animation: wave 4.5s ease-in-out infinite; }
+    @keyframes blink { 0%, 45%, 49%, 100% { transform: scaleY(1); } 47% { transform: scaleY(.12); } }
+    @keyframes wave { 0%, 72%, 100% { transform: rotate(0); } 80% { transform: rotate(10deg); } 88% { transform: rotate(-5deg); } }
+    @media (prefers-reduced-motion: reduce) { .eyes, .hand { animation: none; } }
+  </style>
+  <ellipse cx="60" cy="111" rx="28" ry="4" fill="#214995" opacity=".16" filter="url(#soft)"/>
+  <g stroke="#3c60ad" stroke-width="1.5" stroke-linejoin="round">
+    <path d="M46 94v10c0 4 2 5 6 5s5-2 5-5v-7h6v7c0 4 2 5 5 5 4 0 6-2 6-5V94" fill="url(#body)"/>
+    <path d="M35 78c-4 1-8 5-9 11-1 4 1 7 4 7 4 1 6-2 7-6l3-8" fill="url(#body)" class="hand"/>
+    <path d="M85 78c4 1 8 5 9 11 1 4-1 7-4 7-4 1-6-2-7-6l-3-8" fill="url(#body)"/>
+    <path d="M40 76q20-7 40 0v12q0 12-20 12T40 88z" fill="url(#body)"/>
+    <path d="M20 45c0-11 6-20 16-23 4-10 13-15 24-12 8-4 20 1 24 11 10 2 16 11 16 23v14c0 14-9 24-23 25H43C29 82 20 72 20 58z" fill="url(#shell)"/>
+  </g>
+  <path d="M27 41c1-12 9-19 16-21 8-6 17-6 24-5 8-1 15 4 18 11-12-6-42-7-58 15z" fill="url(#shine)" opacity=".65"/>
+  <rect x="32" y="34" width="56" height="37" rx="11" fill="#4569b5" opacity=".65"/>
+  <rect x="34" y="35" width="52" height="34" rx="10" fill="url(#screen)" stroke="#213e85" stroke-width="2"/>
+  <path d="M39 41q18-8 39-2" fill="none" stroke="#9ec5ff" stroke-width="2" stroke-linecap="round" opacity=".16"/>
+  <g class="eyes" fill="none" stroke="#9ef3fa" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M46 44l5 5-5 5"/><path d="M65 54h9"/></g>
+  <path d="M52 86l3 3-3 3m8 0h5" fill="none" stroke="#e2f2ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 79q14 5 28 0" fill="none" stroke="#d6e8ff" stroke-width="1.5" stroke-linecap="round" opacity=".55"/>
+</svg>

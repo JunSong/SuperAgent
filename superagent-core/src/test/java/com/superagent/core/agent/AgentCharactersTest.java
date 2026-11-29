@@ -11,7 +11,7 @@ class AgentCharactersTest {
 
     private static Agent agent(String character, String persona) {
         Instant now = Instant.now();
-        return new Agent("a1", "Ada", null, character, persona, null, AgentStatus.ACTIVE, "alice", AgentKind.STANDARD, null, now, now);
+        return new Agent("a1", "Ada", null, character, persona, null, AgentStatus.ACTIVE, "alice", AgentKind.STANDARD, now, now);
     }
 
     @Test

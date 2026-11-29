@@ -7,12 +7,16 @@ import java.util.List;
 /**
  * The writing flow's built-in genre packs and the standards they share, seeded into each company's skills (once,
  * under their own marker, so a company that already had the examples gets them too). A genre pack is a skill whose
- * text starts with a configuration block the platform reads; the rest is for the models. Edit or delete freely.
+ * text starts with a configuration block the platform reads; the rest is for the models. Built in: they can be edited
+ * and switched off, not deleted or renamed.
  */
 public final class GenreSeeds {
 
     public static final String RESEARCH = "技术调研", DESIGN = "技术方案", WECHAT = "公众号文章", GENERAL = "通用长文",
-            DIAGRAMS = "技术画图规范", PLAIN = "去 AI 味写作规范", EVIDENCE = "证据与引用规范";
+            DIAGRAMS = "技术画图规范（统一分层卡片风格）", PLAIN = "去 AI 味写作规范", EVIDENCE = "证据与引用规范";
+
+    /** The ones the platform looks up by name: built in, so they can't be deleted or renamed (see SkillService). */
+    public static final java.util.Set<String> BUILT_IN = java.util.Set.of(RESEARCH, DESIGN, WECHAT, GENERAL, DIAGRAMS, PLAIN, EVIDENCE);
 
     /** The machine-readable word list the platform's checks read (entries from the polish note, section 3). */
     public static final String LEXICON = """
@@ -151,7 +155,7 @@ public final class GenreSeeds {
                     reviewers: [architect, verifier, implementer]
                     weights: 技术文章
                     max_open_questions: 5
-                    standards: [技术画图规范, 去 AI 味写作规范, 证据与引用规范]
+                    standards: [技术画图规范（统一分层卡片风格）, 去 AI 味写作规范, 证据与引用规范]
                     ---
                     ## 这份文档是干什么的
                     读的人要在几个方案里做选择，或判断一件事值不值得做。他读完要能回答：选哪个、为什么、什么情况下不该选。
@@ -206,87 +210,108 @@ public final class GenreSeeds {
                     坏：「方案 B 性能更好，可扩展性强，社区活跃，是更优选择。」
                     好：「方案 B 在 `superagent-task` 的 1 万条任务记录上，列表查询从 420 ms 降到 85 ms（`EXPLAIN` 走了索引，E7，MySQL 8.0.36 本机）；社区活跃度没有量，不作为依据。」
                     """),
-            pack(DESIGN, "写技术方案、设计文档、RFC 时使用：背景、目标和非目标、现状、方案、备选、迁移、风险、验收、待定问题。", """
+            pack(DESIGN, "写技术方案、设计文档、RFC 时使用：概述、背景现状、目标、方案调研和选型、整体架构、核心设计、验收方案、风险。", """
                     ---
                     genre: tech-design
                     research: investigate
                     needs_repo: true
                     word_range: [3000, 20000]
                     required_sections:
-                      - [背景]
-                      - [目标和非目标, 非目标]
-                      - [现状]
-                      - [方案]
-                      - [备选方案, 备选]
-                      - [迁移, 兼容]
+                      - [概述]
+                      - [背景, 现状]
+                      - [目标]
+                      - [调研, 选型, 备选]
+                      - [架构]
+                      - [设计]
+                      - [验收]
                       - [风险]
-                      - [测试, 验收]
-                      - [待定问题, 待定]
-                    checks: [code_refs, evidence_ids, numbers, mermaid, concreteness, banned_phrases, links]
+                    checks: [numbers, mermaid, concreteness, banned_phrases, links]
                     reviewers: [architect, verifier, implementer]
                     weights: 技术文章
                     max_open_questions: 5
-                    standards: [技术画图规范, 去 AI 味写作规范, 证据与引用规范]
+                    standards: [技术画图规范（统一分层卡片风格）, 去 AI 味写作规范, 证据与引用规范]
                     ---
                     ## 这份文档是干什么的
-                    让同事读完就能开工，让评审的人能判断「这样做对不对」。
-                    写完要通过一个检验：一个没参与讨论的工程师读完，列不出超过 5 个必须先问你的问题。
+                    你是负责这件事的人，写的是「我们打算怎么做」。读者是团队里的工程师和要拍板的人：工程师读完能开工，拍板的人读完能判断这条路对不对、什么时候能做完。
 
                     ## 研究这一步怎么做
-                    方案不是凭空设计，先把现状读清楚：
-                    1. 在仓库里找到要改的代码，把入口、数据流、涉及的表、对外接口都读一遍，每处记成证据（`path:行号`）。
-                    2. 方案里要用到的现有类、接口、表字段，逐个确认存在，名字照代码抄。
-                    3. 数字（数据量、调用次数、耗时）用只读命令量，写下命令和环境。
-                    4. 现状里的问题要有依据：哪段代码、哪个现象、为什么是个问题。
+                    先把情况摸清楚再动笔。这一步的产出是证据日志，是写作用的笔记，不放进文档：
+                    1. 读要改的代码和相关的表、接口，弄清楚现在是怎么工作的，每处记一条证据。
+                    2. 收集真实的问题和需求：出过的故障、用户和业务方提的要求、具体场景和数字。说明和资料里没有的，在提纲阶段问用户，不要自己编。
+                    3. 找出至少两条别的路：业内常见做法、现成的组件、更简单的改法。
+                    4. 设计里要用到的现有类、接口、表字段，逐个确认存在。
 
-                    ## 模板骨架
+                    ## 文档结构
+                    按下面的顺序写，标题用 1、2、2.1、2.1.1 这样编号。顺序本身就是思路：先让读者看到问题，再看到有哪几条路、为什么选这一条，最后才是这条路的细节。
+
                     ```markdown
-                    # 〈标题：要做什么〉方案
+                    # 〈要做的事〉技术方案
 
-                    ## 背景
-                    为什么现在做：触发它的具体事件或数字。两三句。
+                    ## 1. 概述
+                    两三段话：现在遇到了什么问题、影响了谁，所以要做什么、打算怎么做。读者只读这一节，也知道这件事的来龙去脉和结论。
 
-                    ## 目标和非目标
-                    - 目标：可度量，写成「做到 X，用 Y 衡量」。
-                    - 非目标：这次明确不做的事，至少一条。
+                    ## 2. 背景现状
+                    ### 2.1 当前问题
+                    现在是怎么做的，哪里出了问题。真实出过的问题可以列成表（问题、现象、影响、是否解决），每类问题后面用几句话总结原因。
+                    ### 2.2 需求和场景
+                    谁要用、在什么场景下用、量有多大。每个场景写清楚业务在做什么、现在怎么凑合、为什么凑合不下去。
+                    评审时一定会被问到的问题，用问答的形式提前答掉，例如「为什么不直接用 X？」。
 
-                    ## 现状
-                    现在是怎么工作的。每个判断带代码引用，如：任务入口在 `TaskService.java:827`（E2）。
-                    配一张图（模块或调用关系），见《技术画图规范》。
+                    ## 3. 目标
+                    一两句话，写到能验收：做到什么程度，用什么衡量。
 
-                    ## 方案
-                    ### 数据模型
-                    表和字段（表格）；新表带 company_id；迁移怎么写。
-                    ### 接口
-                    路径、方法、请求、响应、错误码。
-                    ### 流程
-                    关键流程用时序图；状态流转用状态图。
+                    ## 4. 方案调研
+                    ### 4.1 方案一：〈名字〉
+                    做法是什么，用一段话说清楚，需要时配一张小图。推荐的方案在标题后标【推荐】。
+                    ### 4.2 方案二……（至少三个，其中可以包括「保持现状或小改」）
+                    ### 4.x 方案对比和选型结论
+                    先用一张表把各方案放在一起比：
 
-                    ## 备选方案
-                    至少 2 个备选，每个写：做法、优点、为什么放弃（依据）。
+                    | 方案 | 优点 | 缺点 |
+                    |---|---|---|
+                    | 方案一：〈名字〉 | 一两句完整的话 | 一两句完整的话 |
+                    | 方案四：〈名字〉【推荐】 | …… | …… |
 
-                    ## 迁移和兼容
-                    旧数据怎么办、灰度和回滚怎么做、对旧客户端的影响。
+                    表格放不下、需要展开解释的优缺点，在表格后面用段落补。最后一段写选型结论：从哪几个角度比较、为什么选这个。
 
-                    ## 风险和应对
-                    | 风险 | 触发条件 | 影响 | 应对 |
+                    ## 5. 整体架构
+                    推荐方案由哪些部分组成、各管什么，配一张总览图（画法见《技术画图规范（统一分层卡片风格）》），图后用几句话按图的顺序讲一遍。
 
-                    ## 测试和验收
-                    每条验收都能被检查：命令、预期输出、数字阈值。
+                    ## 6. 核心设计
+                    按功能分小节，每节先用一段话说清思路，再给能动手的东西：流程步骤、接口定义、数据结构、存储设计、关键伪代码。复杂的流程配时序图或状态图。
 
-                    ## 待定问题
-                    还没定的事，每条写：问题、选项、谁来定、什么时候要定。
+                    ## 7. 验收方案
+                    做完了怎么判断做对了。用表格：验收项、怎么验、通过标准。功能、性能、异常恢复各有至少一项；性能要写清楚看哪几个指标、在什么环境下测、达到多少算通过。
+
+                    ## 8. 风险
+                    可能影响结果的事，以及打算怎么应对。
+
+                    ## 9. 后续规划
+                    这次之后还打算做什么。没有就不写这一节。
                     ```
 
-                    ## 写作规则
-                    - 方案里出现的类名、接口、表、字段必须在代码里存在；不存在的要明确写成「新增」。
-                    - 「提升性能」「增强可扩展性」这类话必须带数字或带比较对象，否则删掉。
-                    - 备选方案不能是稻草人：要写出它真正的优点。
+                    ## 怎么写
+                    - 站在自己的位置写：「我们需要」「建议」「会先做」。不写评价这份文档本身的话，比如「本方案补上了四样东西」「这份文档将介绍」。
+                    - 用跟同事说话的口气。「加节点就得再申请一个消费组，扩容流程很麻烦」比「扩容链路存在较高的流程成本」好。不用比喻和修辞，比如「只有一道闸」「钱全部白花」。
+                    - 问题和需求用真实的事撑住：哪个业务、什么现象、多大的量。没有真实数据的，写清楚「待补：需要 XX 的数据」，不编。
+                    - 能并排比较的内容用表格：方案的优缺点、问题清单、字段、接口、验收项。步骤用编号列表，每一条是完整的一句话。前因后果、取舍理由写成段落。
+                    - 正文不写文件路径、行号和证据编号。设计部分给接口、数据结构、伪代码这类新东西；提到现有代码时，说模块和类名就够了，一节里一般不超过两三个。
+                    - 方案调研要公平：每个方案写出真实的优点，包括技术上更好但因为其他原因没选的。
+                    - 「提升性能」「增强可扩展性」这类话要带数字或比较对象，否则删掉。
                     - 画图、去 AI 味、证据与引用，分别遵循同名规范。
 
                     ## 好和坏
-                    坏：「引入缓存层以提升系统性能，增强可扩展性。」
-                    好：「`SkillService.list` 每次请求读全表（`SkillService.java:76`，E3），公司 skill 约 200 条时一次 18 ms（E4）。方案：按 company_id 缓存 60 秒，预期把重复请求降到 1 ms 以内；验收：同一接口连续 100 次的 P95 < 5 ms。」
+                    坏（评价文档本身）：「这个方案给成本控制补上四样东西：预算、便宜的判断……」
+                    好（站在自己的位置）：「我们打算在成本模块里加上按美元计的预算，并把判断任务难度的开销降下来。」
+
+                    坏（修辞）：「现在对花费只有一道闸。」
+                    好（日常说法）：「现在只能按公司限制每个月的 token 总量。」
+
+                    坏（像审计记录）：「`TaskModelRouter.choose` 让判断模型从最贵的开始试（`TaskModelRouter.java:70-96`，[E4]）。」
+                    好（像同事写的）：「每个任务开工前，系统先让一个模型判断难度。做判断的模型是从最贵的开始试的，所以一个十秒钟能做完的小任务，也要先付一次最贵模型的钱。」
+
+                    坏（空洞的要点）：「- 扩展性差 - 运维复杂 - 成本高」
+                    好（表格里每格一句完整的话）：「| 多消费组订阅 | 用 Kafka 现有能力，不用开发 | 加节点就得再申请一个消费组，扩容要走一遍审批 |」
                     """),
             pack(WECHAT, "写公众号文章、对外稿件时使用：读者视角、开头抓人、结尾落点、短句短段。", """
                     ---
@@ -347,69 +372,8 @@ public final class GenreSeeds {
                     - 每节至少有一个可以核对的具体内容：数字、名字、出处。
                     - 不确定的写「不确定」，不要用语气词掩饰。
                     """),
-            pack(DIAGRAMS, "文档里画架构图、流程图、时序图、数据模型图、状态图时使用，规定用什么图、怎么编号、怎么命名。", """
-                    ## 总则
-                    - 只用 Mermaid，写在 ```mermaid 代码块里，不贴截图。图和文字是同一份 Markdown，改文字时图跟着改。
-                    - 一张图只讲一件事，节点不超过 15 个。超过就拆成两张：总览一张、细节一张。
-                    - 图里的名字和正文、代码一致：类叫 `SkillService` 就写 `SkillService`，不要在图里写「技能服务」又在正文写「Skill 模块」。
-
-                    ## 什么图画什么
-                    | 要表达 | 用什么 | Mermaid 写法 |
-                    |---|---|---|
-                    | 模块或系统的分层、组成 | 分层块图 | `flowchart TB` + `subgraph` 一层一个 |
-                    | 一次调用的先后、谁调谁 | 时序图 | `sequenceDiagram` |
-                    | 表和表的关系 | ER 图 | `erDiagram` |
-                    | 对象从创建到结束的状态 | 状态图 | `stateDiagram-v2` |
-                    | 决策分支、处理流程 | 流程图 | `flowchart LR` |
-
-                    ## 编号和标题
-                    - 每张图紧挨着代码块下面一行写标题：`图 1　任务模块分层`。编号从 1 起依次递增。
-                    - 正文里至少有一处引用它：「见图 1」。没人引用的图删掉。
-                    - 标题写这张图的结论或范围，不写「架构图」。
-
-                    ## 示例
-                    分层块图：
-
-                    ```mermaid
-                    flowchart TB
-                      subgraph L5[web]
-                        TaskController
-                      end
-                      subgraph L3[task]
-                        TaskService
-                        ArticleHarness
-                      end
-                      subgraph L2[skills]
-                        SkillService
-                      end
-                      TaskController --> TaskService
-                      TaskService --> ArticleHarness
-                      ArticleHarness --> SkillService
-                    ```
-                    图 1　写作任务经过的三层
-
-                    时序图：
-
-                    ```mermaid
-                    sequenceDiagram
-                      participant U as 用户
-                      participant H as ArticleHarness
-                      participant S as SkillService
-                      U->>H: 确认提纲
-                      H->>S: 读取文体包
-                      S-->>H: 配置和正文
-                    ```
-                    图 2　确认提纲后读取文体包
-
-                    ## 好和坏
-                    坏：一张图里 28 个节点，没有编号，正文没提到它，节点叫「服务 A」「模块 B」。
-                    好：图 1 只画 6 个模块，节点名就是类名，正文第二段写「见图 1，调用从 `TaskController` 进入」。
-
-                    ## 语法提醒
-                    - 节点文字里有括号、冒号、引号，用 `A["任务(含子任务)"]` 加引号。
-                    - 时序图的 `alt`、`loop`、`opt` 要有对应的 `end`。
-                    - 写完在脑子里过一遍：箭头两端的节点都定义过吗？
-                    """),
+            // Its text and sample picture live in resources/skills/builtin: Markdown with shell and HTML in it reads badly in a text block.
+            pack(DIAGRAMS, "文档里画任何技术图时使用：架构总览、模块分层、流程、时序、数据模型、状态图，全部用同一套 HTML/SVG 分层卡片风格画，再用无头 Chrome 渲染成 PNG 图片交付，不用 Mermaid。附样例图、真实色值、源码骨架、渲染命令、各类图的画法和自查项。", resource("diagrams.md")),
             pack(PLAIN, "写任何要给人认真读的文档时使用：禁用词和句式、结论先行、一段一事、每节有可核对的具体内容。", """
                     ## 总则
                     读者能看出一段话是「写出来凑篇幅的」还是「有东西要说的」。去 AI 味就是两件事：删掉凑篇幅的话，补上可核对的东西。
@@ -419,8 +383,23 @@ public final class GenreSeeds {
                     - 一段只讲一件事。一段里出现「另外」「此外」引出新话题，就拆段。
                     - 结尾不写总结段重复前文。没话说就在最后一个有内容的段落结束。
 
+                    ## 站在自己的位置，用日常的话
+                    - 作者就是做这件事的人：写「我们需要」「建议」「会先做」，不写评价文档自己的话（「本方案补上了……」「本文将介绍……」）。
+                    - 用跟同事说话的口气，不用比喻和修辞（「只有一道闸」「钱全部白花」「打出组合拳」）。一个说法要是开会时不会这么讲，就换掉。
+
+                    ## 段落和列表各有用处
+                    前因后果、取舍理由写成段落，句子之间用「因为」「所以」「但」连起来。
+                    问题清单、步骤、优缺点可以分条，但每一条是一句完整的话，不是几个词的堆砌（「扩展性差」不算一条，「加节点就得再申请一个消费组」才算）。
+
+                    ## 不写「不做什么」
+                    不写「非目标」「本文不讨论」「这次不处理」这类声明。要做的事写清楚了，范围就清楚了。
+                    确实有人会误以为包含在内的事，在相关段落里顺带说一句为什么不在这次。
+
+                    ## 代码名少而准
+                    给人读的文档里，类名、函数名、路径越多越难读。能用一句话说清的就用话说；读者要据此动手的才写名字，一节里一般不超过两三个。
+
                     ## 每节有可核对的具体内容
-                    每一节至少有一项读者能自己去核对的东西：数字、标识符、文件路径、版本号、命令。
+                    每一节至少有一项读者能自己去核对的东西：数字、配置值、版本号、具体的名字（模块、功能、表）。
                     没有的那一节，要么补，要么删。
 
                     ## 禁用词和句式
@@ -449,7 +428,8 @@ public final class GenreSeeds {
                     """ + LEXICON),
             pack(EVIDENCE, "写调研、方案、评审等要让人信服的文档时使用：证据日志的格式、代码引用写法、数字怎么写、链接怎么写。", """
                     ## 总则
-                    正文里每个关键判断都能追到一条证据。证据写在证据日志里，编号 E1、E2……，正文用 [E3] 引用。
+                    文档里每个关键判断都能追到一条证据。证据写在证据日志里，编号 E1、E2……；证据日志是研究时的笔记，平台用它核对数字和命令。
+                    正文里写不写证据编号，由文体包定：技术方案不写，像文章一样直接写事实；技术调研的对比结论要让人逐条追溯，写成 [E3]。
                     没有证据的判断，写成「未验证」或者删掉。
 
                     ## 证据日志格式
@@ -475,9 +455,8 @@ public final class GenreSeeds {
                     ````
 
                     ## 代码引用
-                    - 写法：`path:行号` 或 `path:起-止`，路径从仓库根算起，用反引号包住。
-                    - 要指到具体符号时，写 `path:行号#符号`，符号必须出现在那几行里。
-                    - 引用的行号要核对过，改了代码后重新核对。
+                    - 证据日志里：写 `path:行号` 或 `path:起-止`，路径从仓库根算起；要指到具体符号时写 `path:行号#符号`，符号必须出现在那几行里。行号要核对过。
+                    - 正文里：不写路径和行号。要让读者找到代码时，说模块和类名就够了（「任务选模型的逻辑在 superagent-cost 的 TaskModelRouter 里」）。
 
                     ## 数字
                     - 每个数字写：数值、单位、口径、环境（版本、机器、数据量）、取了第几次。
@@ -493,8 +472,40 @@ public final class GenreSeeds {
 
                     ## 好和坏
                     坏：「根据调研，该方案性能较好。」
-                    好：「该方案在 1 万条记录上列表查询 85 ms（E3，MySQL 8.0.36，本机，第 3 次中位数）。」
+                    好（技术调研）：「该方案在 1 万条记录上列表查询 85 ms（E3，MySQL 8.0.36，本机，第 3 次中位数）。」
+                    好（技术方案）：「在本机 1 万条任务记录上，加索引后列表查询从 420 毫秒降到 85 毫秒。」
                     """));
+
+    /** Pictures a built-in skill's text refers to as {@code images/<name>}, by skill name: copied in when it's seeded. */
+    public static final java.util.Map<String, java.util.List<String>> IMAGES = java.util.Map.of(
+            DIAGRAMS, java.util.List.of("layered-architecture-example.png"));
+
+    static byte[] image(String name) {
+        try (java.io.InputStream in = GenreSeeds.class.getResourceAsStream("/skills/builtin/" + name)) {
+            if (in == null) {
+                throw new IllegalStateException("missing built-in skill resource " + name);
+            }
+            return in.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private static String resource(String name) {
+        return new String(image(name), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** A text resource on the classpath, by absolute path. */
+    static String text(String path) {
+        try (java.io.InputStream in = GenreSeeds.class.getResourceAsStream(path)) {
+            if (in == null) {
+                throw new IllegalStateException("missing built-in resource " + path);
+            }
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
 
     private static SkillRequest pack(String name, String description, String content) {
         return new SkillRequest(name, description, "写作", content, true, "company");

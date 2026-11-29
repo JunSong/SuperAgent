@@ -88,6 +88,6 @@ class AgentUpdateTest {
 
     private static Agent agent(String id, AgentKind kind, String character, String persona, String model, String tier) {
         Instant now = Instant.now();
-        return new Agent(id, "写手", null, character, persona, model, AgentStatus.ACTIVE, "alice", kind, null, now, now, tier);
+        return new Agent(id, "写手", null, character, persona, model, AgentStatus.ACTIVE, "alice", kind, now, now, tier);
     }
 }

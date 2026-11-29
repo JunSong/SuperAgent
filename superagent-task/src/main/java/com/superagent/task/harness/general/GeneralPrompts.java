@@ -79,7 +79,7 @@ public final class GeneralPrompts {
     }
 
     /** For an independent checker that sees only the checklist and what was handed over, never how it came about. */
-    static String check(String title, HarnessState s, List<Produced> produced, String reply) {
+    public static String check(String title, HarnessState s, List<Produced> produced, String reply) {
         StringBuilder sb = new StringBuilder("""
                 你是独立检查员。下面是一个任务的验收清单和它实际交付的东西（你看不到它是怎么做出来的）。\
                 只根据下面给出的内容判断，不要调用工具，不要修改任何文件。逐条判断是否满足，给出依据（引用产出里的内容或指出缺了什么）。
@@ -143,7 +143,7 @@ public final class GeneralPrompts {
     }
 
     /** The checker's answer: each criterion judged (one it skipped counts as not met), its verdict, and what failed. */
-    static Review parseReview(String text, List<Criterion> criteria) {
+    public static Review parseReview(String text, List<Criterion> criteria) {
         List<Criterion> judged = new ArrayList<>(criteria.stream().map(c -> c.judged(false, "检查没有给出结论")).toList());
         boolean[] seen = new boolean[criteria.size()];
         String verdict = null;
@@ -175,7 +175,7 @@ public final class GeneralPrompts {
         return new Review(judged, verdict == null ? "FAIL" : verdict, passed, issues);
     }
 
-    record Review(List<Criterion> criteria, String verdict, boolean passed, List<String> issues) {
+    public record Review(List<Criterion> criteria, String verdict, boolean passed, List<String> issues) {
     }
 
     /** Whether the agent stopped to ask the user (a line starting with the marker). */
@@ -211,14 +211,14 @@ public final class GeneralPrompts {
     }
 
     /** What the user is asked when the rounds ran out. */
-    static String stuck(HarnessState s, List<String> issues) {
+    public static String stuck(HarnessState s, List<String> issues) {
         StringBuilder sb = new StringBuilder("检查了 ").append(s.round).append(" 轮还有问题没解决：\n");
         issues.forEach(i -> sb.append("- ").append(i).append("\n"));
         return sb.append("\n可以回复修改意见再改一轮，或者照现在的样子交付。\n\n👉 下一步：回复「确认交付」或「停止任务」").toString();
     }
 
     /** The delivered result: the agent's summary, the files, and how it was checked. */
-    static String output(Task task, HarnessState s, List<Produced> produced) {
+    public static String output(Task task, HarnessState s, List<Produced> produced) {
         StringBuilder sb = new StringBuilder("## ").append(task.title()).append("\n\n")
                 .append(s.reply == null || s.reply.isBlank() ? "已完成" : s.reply.strip()).append("\n");
         if (!produced.isEmpty()) {
@@ -254,7 +254,7 @@ public final class GeneralPrompts {
         return sb.toString();
     }
 
-    static String firstLine(String text) {
+    public static String firstLine(String text) {
         if (text == null || text.isBlank()) {
             return "";
         }

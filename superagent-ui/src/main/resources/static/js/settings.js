@@ -2,6 +2,135 @@
 // Classic script sharing one global scope with the others; index.html loads them in order.
 "use strict";
 
+let environmentRequest = 0;
+let environmentFilter = "all";
+let environmentCards = [];
+
+function renderEnvironmentFilters() {
+  const counts = { all: environmentCards.length, missing: 0, updates: 0, installed: 0 };
+  let visible = 0;
+  for (const c of environmentCards) {
+    if (c.item) {
+      if (c.item.installed) counts.installed++;
+      else counts.missing++;
+      if (c.item.installed && c.item.updateAvailable === true) counts.updates++;
+    }
+    const show = environmentFilter === "all" || (c.item && (
+      environmentFilter === "installed" ? c.item.installed :
+      environmentFilter === "missing" ? !c.item.installed : c.item.installed && c.item.updateAvailable === true));
+    c.card.hidden = !show;
+    if (show) visible++;
+  }
+  document.querySelectorAll("#environmentFilters [data-filter]").forEach(button => {
+    const active = button.dataset.filter === environmentFilter;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+    button.querySelector(".environment-filter__count").textContent = counts[button.dataset.filter];
+  });
+  const empty = document.getElementById("environmentEmpty");
+  empty.hidden = visible > 0 || environmentCards.length === 0;
+  empty.textContent = L(environmentCards.some(c => c.pending) ? "environment.filterChecking" : "environment.filterEmpty");
+}
+
+document.getElementById("environmentFilters").addEventListener("click", event => {
+  const button = event.target.closest("button[data-filter]");
+  if (!button) return;
+  environmentFilter = button.dataset.filter;
+  renderEnvironmentFilters();
+});
+
+function environmentCard(id) {
+  const card = document.createElement("article");
+  card.className = "environment-card";
+  const top = document.createElement("div"); top.className = "environment-card__top";
+  const title = document.createElement("div");
+  const name = document.createElement("h3"); name.textContent = ({ node: "Node.js", npm: "npm", git: "Git", ffmpeg: "ffmpeg" })[id] || id;
+  const purpose = document.createElement("p"); purpose.textContent = L("environment.purpose." + id);
+  title.append(name, purpose);
+  const badge = document.createElement("span"); badge.className = "environment-badge is-checking";
+  badge.textContent = L("environment.checking");
+  top.append(title, badge);
+  const details = document.createElement("div"); details.className = "environment-card__details";
+  const fields = {};
+  for (const key of ["current", "latest", "update", "checked"]) {
+    const field = document.createElement("div"); const label = document.createElement("span");
+    const value = document.createElement("strong"); label.textContent = L("environment." + key);
+    value.textContent = "—"; field.append(label, value); details.appendChild(field); fields[key] = value;
+  }
+  const note = document.createElement("p"); note.className = "environment-card__note"; note.hidden = true;
+  card.append(top, details, note);
+  return { card, badge, fields, note };
+}
+
+async function loadEnvironmentSoftware() {
+  const rows = document.getElementById("environmentRows");
+  const message = document.getElementById("environmentMessage");
+  const identity = document.getElementById("environmentIdentity");
+  const button = document.getElementById("environmentRefresh");
+  const request = ++environmentRequest;
+  button.disabled = true;
+  message.textContent = L("environment.loading");
+  rows.replaceChildren();
+  environmentCards = [];
+  renderEnvironmentFilters();
+  try {
+    const response = await fetch("/api/v1/admin/environment/software/catalog");
+    if (!response.ok) throw new Error(response.status);
+    const result = await response.json();
+    if (!result.data) throw new Error(result.message || "");
+    if (request !== environmentRequest) return;
+    const data = result.data;
+    identity.textContent = L("environment.runtime", { name: data.environment });
+    message.textContent = data.supported ? "" : L("environment.unsupported");
+    const cards = (data.software || []).map(id => ({ id, item: null, pending: data.supported, ...environmentCard(id) }));
+    environmentCards = cards;
+    cards.forEach(c => rows.appendChild(c.card));
+    renderEnvironmentFilters();
+    await Promise.all(cards.map(async c => {
+      if (!data.supported) {
+        c.badge.className = "environment-badge is-unknown";
+        c.badge.textContent = L("environment.notSupported");
+        renderEnvironmentFilters();
+        return;
+      }
+      try {
+        const response = await fetch("/api/v1/admin/environment/software/" + encodeURIComponent(c.id));
+        if (!response.ok) throw new Error(response.status);
+        const result = await response.json();
+        const item = result.data && result.data.software && result.data.software[0];
+        if (!item) throw new Error("missing status");
+        if (request !== environmentRequest) return;
+        c.item = item;
+        c.pending = false;
+        const unknown = L("environment.unknown");
+        const state = !item.installed ? "missing" : item.version ? "ready" : "unknown";
+        c.badge.className = "environment-badge is-" + state;
+        c.badge.textContent = L("environment." + state);
+        c.fields.current.textContent = item.version || (item.installed ? unknown : "—");
+        c.fields.latest.textContent = item.latestVersion ? item.latestVersion + (item.latestSource ? " · " + item.latestSource : "") : unknown;
+        c.fields.update.textContent = !item.installed ? "—" : item.updateAvailable == null ? unknown : L(item.updateAvailable ? "environment.updateYes" : "environment.upToDate");
+        c.fields.update.className = item.updateAvailable ? "is-update" : "";
+        c.fields.checked.textContent = item.checkedAt ? new Date(item.checkedAt).toLocaleString() : unknown;
+        c.note.hidden = !item.error && !item.path;
+        c.note.textContent = [item.path, item.error].filter(Boolean).join(" · ");
+        renderEnvironmentFilters();
+      } catch (e) {
+        if (request !== environmentRequest) return;
+        c.pending = false;
+        c.badge.className = "environment-badge is-error";
+        c.badge.textContent = L("environment.checkFailed");
+        c.note.hidden = false; c.note.textContent = L("environment.failed");
+        renderEnvironmentFilters();
+      }
+    }));
+  } catch (e) {
+    if (request === environmentRequest) message.textContent = L("environment.failed");
+  } finally {
+    if (request === environmentRequest) button.disabled = false;
+  }
+}
+document.getElementById("environmentRefresh").addEventListener("click", loadEnvironmentSoftware);
+
 // ---------- system settings (admin) ----------
 Object.assign(api, {
   getSettings: () => fetch("/api/v1/settings").then(r => r.json()),
@@ -27,12 +156,33 @@ const sel = {
   subtitleMaxCalibrators: document.getElementById("sfSubtitleMaxCalibrators"),
   chatMaxTokens: document.getElementById("sfChatMaxTokens"),
   chatMaxTurns: document.getElementById("sfChatMaxTurns"),
+  chatMaxToolCalls: document.getElementById("sfChatMaxToolCalls"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   missing: document.getElementById("sfAgentModelMissing"),
   filtered: document.getElementById("sfAgentModelFiltered"),
   status: document.getElementById("sfStatus"),
 };
+
+// ---------- tabs: one form split by kind; the audit tab is read-only and loads when opened ----------
+const settingsTabs = document.getElementById("settingsTabs");
+let settingsTab = "company";
+
+function showSettingsTab(tab) {
+  settingsTab = tab;
+  settingsTabs.querySelectorAll("[data-settings-tab]").forEach(b => {
+    const on = b.dataset.settingsTab === tab;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
+  document.getElementById("settingsActions").hidden = tab === "audit";
+  if (tab === "audit") renderProxyAudit(document.getElementById("proxyAuditBody"));
+}
+settingsTabs.addEventListener("click", e => {
+  const b = e.target.closest("[data-settings-tab]");
+  if (b) showSettingsTab(b.dataset.settingsTab);
+});
 
 async function loadSystemSettings() {
   try { const res = await api.getSettings(); systemSettings = (res && res.data) || {}; } catch (e) { systemSettings = {}; }
@@ -55,6 +205,7 @@ async function loadSettingsForm() {
   sel.subtitleMaxCalibrators.value = systemSettings.subtitleMaxCalibrators || 3;
   sel.chatMaxTokens.value = systemSettings.chatSessionMaxTokens || 300000;
   sel.chatMaxTurns.value = systemSettings.chatSessionMaxTurns || 40;
+  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
 
@@ -209,7 +360,7 @@ async function loadFixedModels() {
 /** The models tasks may be held to; the ticks made so far stay. */
 async function refreshFixedOffered() {
   try { fixedOffered = ((await api.mpOverview()) || {}).models || []; } catch (e) { fixedOffered = []; }
-  fixedOffered = fixedOffered.filter(m => m.forTasks);
+  fixedOffered = fixedOffered.filter(m => m.forTasks && m.enabled && m.available);
   renderFixedModels();
 }
 const fixedOrder = () => fixedOffered.map(m => m.id).filter(id => fixedModels.includes(id))
@@ -305,6 +456,7 @@ sel.form.addEventListener("submit", async e => {
       subtitleMaxCalibrators: Number(sel.subtitleMaxCalibrators.value) || null,
       chatSessionMaxTokens: Number(sel.chatMaxTokens.value) || null,
       chatSessionMaxTurns: Number(sel.chatMaxTurns.value) || null,
+      chatTurnMaxToolCalls: sel.chatMaxToolCalls.value === "" ? null : Number(sel.chatMaxToolCalls.value),
       docStyleOn: sel.docStyleOn.checked,
       docStyleSkill: sel.docStyleSkill.value,
     });
@@ -315,6 +467,7 @@ sel.form.addEventListener("submit", async e => {
     sel.reviewMaxSpend.value = systemSettings.codingReviewMaxSpend || 30;
     sel.subtitleMaxCalibrators.value = systemSettings.subtitleMaxCalibrators || 3;
   sel.chatMaxTokens.value = systemSettings.chatSessionMaxTokens || 300000;
+  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
   sel.chatMaxTurns.value = systemSettings.chatSessionMaxTurns || 40;
     sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
     fillDocStyleSkills(systemSettings.docStyleSkill || "");

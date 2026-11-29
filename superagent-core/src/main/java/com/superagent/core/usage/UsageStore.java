@@ -9,6 +9,14 @@ public interface UsageStore {
     void save(UsageRecord record);
 
     /**
+     * Replaces the counts and costs of the record with {@code record.id()} (a one-off repair of rows an older version
+     * got wrong; usage is otherwise only appended).
+     */
+    default void correct(UsageRecord record) {
+        throw new UnsupportedOperationException("This usage store can't correct records");
+    }
+
+    /**
      * The newest chat or SuperAgent record of a session (this company's), or null: the largest context a single
      * request of its last turn read ({@link UsageRecord#contextTokens()}), not the turn's sum over requests.
      */
@@ -16,6 +24,11 @@ public interface UsageStore {
 
     /** A task's records, oldest first. */
     List<UsageRecord> forTask(String taskId);
+
+    /** The records of these chat replies or task turns, oldest first. */
+    default List<UsageRecord> forMessages(java.util.Collection<String> messageIds) {
+        return List.of();
+    }
 
     /** Records from {@code from} (inclusive) to {@code to} (exclusive), oldest first; {@code user} null = everyone's. */
     List<UsageRecord> between(String user, Instant from, Instant to);

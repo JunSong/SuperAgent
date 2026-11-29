@@ -65,6 +65,8 @@ public final class ApiPaths {
     public static final String FILE_STORAGE = V1 + "/admin/file-storage";
     /** What each model that can run costs (admins). */
     public static final String ADMIN_MODEL_PRICES = V1 + "/admin/model-prices";
+    /** The models a chat may be switched to, for every signed-in user. */
+    public static final String CHAT_MODELS = V1 + "/chat-models";
 
     /** Model-vendor CLIs (claude, codex, ...) the runtime can call. */
     public static final String PROVIDERS = V1 + "/providers";
@@ -82,6 +84,7 @@ public final class ApiPaths {
 
     /** Shared skills (working standards) that agents and tasks follow. */
     public static final String SKILLS = V1 + "/skills";
+    public static final String WORK_TYPES = V1 + "/worktypes";
 
     /** Messages received on the user's behalf (their Feishu bot, ...), triage, and extracted to-dos. */
     public static final String INBOX = V1 + "/inbox";

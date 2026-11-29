@@ -54,7 +54,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * Deletion is a soft delete; the owning session (and its history) is kept.
  */
 @Service
-public class AgentService {
+public class AgentService implements com.superagent.core.project.ProjectLeads {
 
     private static final Logger log = LoggerFactory.getLogger(AgentService.class);
 
@@ -98,20 +98,29 @@ public class AgentService {
                 ? "New agent" : request.name().trim();
         Agent agent = newAgent(owner, name, request == null ? null : request.avatar(),
                 request == null ? null : request.character(), request == null ? null : request.persona(),
-                request == null ? null : request.model(), AgentKind.STANDARD, null);
+                request == null ? null : request.model(), AgentKind.STANDARD);
         if (request != null && request.skillIds() != null) {
             skills.setAgentSkills(agent.id(), request.skillIds(), owner);
         }
         return toDto(agent, chatService.currentSessionId(agent.id()), owner);
     }
 
-    /** A team member the user's SuperAgent hires; it appears in the user's list like any other agent. */
-    public Agent createTeamMember(String owner, String superAgentId, String name, String avatar, String persona,
+    /** A project's lead agent: the project owner's, shared with its members through the project. */
+    @Override
+    public String createLead(String owner, String projectName) {
+        String persona = "你是项目「" + projectName + "」的主 Agent，项目的每个成员都会来找你。你负责协调这个项目的工作："
+                + "理解成员要做的事，结合项目说明、资料和项目记忆给出判断；适合别的 Agent 做的事，用 agent_list 看正在和你说话的成员"
+                + "自己有哪些 Agent，再用 agent_handoff 交给最合适的那个（先出确认表，成员确认后才交）；项目里形成的结论和约定写进项目记忆。";
+        return newAgent(owner, projectName, null, null, persona, null, AgentKind.STANDARD).id();
+    }
+
+    /** An agent the user's SuperAgent makes for them: an ordinary agent, like one they made themselves. */
+    public Agent createTeamMember(String owner, String name, String avatar, String persona,
                                   String model, List<String> skillIds) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("A team member needs a name");
         }
-        Agent agent = newAgent(owner, name.trim(), avatar, null, persona, model, AgentKind.STANDARD, superAgentId);
+        Agent agent = newAgent(owner, name.trim(), avatar, null, persona, model, AgentKind.STANDARD);
         if (skillIds != null) {
             skills.setAgentSkills(agent.id(), skillIds, owner);
         }
@@ -119,9 +128,9 @@ public class AgentService {
     }
 
     /**
-     * An agent another agent made for {@code owner} in a chat. It is theirs like one they made themselves; when they
-     * own the agent that made it, it goes under that agent and into its project, otherwise (a collaborator asked) it
-     * stands on its own. No two of the owner's agents share a name, so the user can tell them apart.
+     * An agent another agent made for {@code owner} in a chat. It is theirs like one they made themselves, and sits in
+     * the owner's sidebar group of the agent that made it (if that one is in a group). No two of the owner's agents
+     * share a name, so the user can tell them apart.
      */
     public Agent createChild(String owner, String fromAgentId, String name, String persona, String character, String model,
                              List<String> skillIds) {
@@ -136,31 +145,27 @@ public class AgentService {
         if (mine.stream().anyMatch(a -> a.name().equalsIgnoreCase(clean))) {
             throw new IllegalArgumentException("已经有一个叫「" + clean + "」的 Agent 了，换个名字，或者直接用它");
         }
-        Agent from = store.find(fromAgentId).filter(a -> a.status() != AgentStatus.DELETED && Objects.equals(a.owner(), owner))
-                .orElse(null);
-        Agent agent = newAgent(owner, clean, null, character, persona, model, AgentKind.STANDARD, null);
+        Agent agent = newAgent(owner, clean, null, character, persona, model, AgentKind.STANDARD);
         if (skillIds != null && !skillIds.isEmpty()) {
             skills.setAgentSkills(agent.id(), skillIds, owner);
         }
-        if (from != null && !from.isSuper()) {
-            if (parents != null) {
-                setParent(agent.id(), owner, from.id());
-            }
-            if (projects != null) {
-                projects.projectOfAgent(from.id()).ifPresent(p -> projects.placeAgent(agent.id(), owner, p));
+        if (groups != null && fromAgentId != null) {
+            String group = groups.placements(owner).get(fromAgentId);
+            if (group != null) {
+                groups.place(owner, agent.id(), group);
             }
         }
         return agent;
     }
 
     private Agent newAgent(String owner, String name, String avatar, String character, String persona, String model,
-                           AgentKind kind, String managedBy) {
+                           AgentKind kind) {
         String requested = trimToNull(avatar);
         Instant now = Instant.now();
         Agent agent = new Agent(UUID.randomUUID().toString(), name,
                 requested != null ? validAvatar(requested) : AVATARS.get(ThreadLocalRandom.current().nextInt(AVATARS.size())),
                 validCharacter(trimToNull(character)), trimToNull(persona), trimToNull(model), AgentStatus.ACTIVE,
-                owner, kind, managedBy, now, now);
+                owner, kind, now, now);
         store.create(agent);
         // Provision the owning session so the agent is chat-ready on first open.
         SessionDto session = chatService.createSession(new CreateSessionRequest(null, name, agent.model(), agent.id()));
@@ -217,7 +222,7 @@ public class AgentService {
     public Agent ensureSuperAgent(String owner) {
         synchronized (superLock) {
             return findSuperAgent(owner).orElseGet(() ->
-                    newAgent(owner, SUPER_AGENT_NAME, SUPER_AGENT_AVATAR, null, null, null, AgentKind.SUPER, null));
+                    newAgent(owner, SUPER_AGENT_NAME, SUPER_AGENT_AVATAR, null, null, null, AgentKind.SUPER));
         }
     }
 
@@ -251,12 +256,13 @@ public class AgentService {
         if (agent.isSuper()) {
             // The leader's name and character are the platform's; only its look, model and skills are the user's.
             updated = new Agent(agent.id(), agent.name(), avatar, null, null, model, agent.status(), agent.owner(),
-                    agent.kind(), agent.managedBy(), agent.createdAt(), Instant.now(), tier);
+                    agent.kind(), agent.createdAt(), Instant.now(), tier);
         } else {
             String name = request.name() == null || request.name().isBlank() ? agent.name() : request.name().trim();
+            // character is always sent by the edit form: null/blank switches the agent to a custom character.
             updated = new Agent(agent.id(), name, avatar, validCharacter(keepOrClear(request.character(), agent.character())),
                     keepOrClear(request.persona(), agent.persona()), model, agent.status(), agent.owner(),
-                    agent.kind(), agent.managedBy(), agent.createdAt(), Instant.now(), tier);
+                    agent.kind(), agent.createdAt(), Instant.now(), tier);
         }
         store.update(updated);
         if (request.skillIds() != null) {
@@ -316,6 +322,9 @@ public class AgentService {
         if (agent.isSuper()) {
             throw new IllegalArgumentException("SuperAgent can't be deleted");
         }
+        if (projects != null && projects.projectOfAgent(id).isPresent()) {
+            throw new IllegalArgumentException("这是项目的主 Agent，跟着项目走，不能单独删除");
+        }
         store.update(agent.deleted());
         memory.forget(agent); // the agent's memory goes with it; its chat history is kept like the agent row
     }
@@ -365,11 +374,11 @@ public class AgentService {
         people.add(new AgentMemberDto(a.owner(), displayName(a.owner()), "owner"));
         members.members(a.id()).forEach(m -> people.add(new AgentMemberDto(m.username(), displayName(m.username()),
                 "collaborator")));
-        String parent = parentOf(a.id());
+        String group = groups == null || viewer == null ? null : groups.placements(viewer).get(a.id());
         return new AgentDto(a.id(), a.name(), a.avatar(), a.character(), a.persona(), a.model(), skills.agentSkillIds(a.id()),
-                a.status().name().toLowerCase(), a.kind().name().toLowerCase(), a.managedBy(), sessionId,
+                a.status().name().toLowerCase(), a.kind().name().toLowerCase(), sessionId,
                 a.createdAt(), a.updatedAt(), a.owner(), Objects.equals(a.owner(), viewer) ? "owner" : "collaborator",
-                people, shareable(a), a.tier(), parent, parent == null ? null : findName(parent));
+                people, shareable(a), a.tier(), group);
     }
 
     // --- memory ---
@@ -408,7 +417,7 @@ public class AgentService {
     public String model(String id, String user) {
         return chatService.resolveModel(requireViewer(id, user));
     }
-    private com.superagent.core.agent.AgentParentStore parents; // null in tests: no parent agents
+    private com.superagent.core.agent.AgentGroupStore groups; // null in tests: no sidebar groups
 
     private com.superagent.core.agent.AgentOrderStore order; // null in tests: creation order
 
@@ -418,51 +427,13 @@ public class AgentService {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setParents(com.superagent.core.agent.AgentParentStore parents) {
-        this.parents = parents;
+    void setGroups(com.superagent.core.agent.AgentGroupStore groups) {
+        this.groups = groups;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRunLog(AgentLogService runLog) {
         this.runLog = runLog;
-    }
-
-    // --- parent agents ---
-
-    /**
-     * Puts the owner's agent under another of theirs ({@code parentId} null or blank: under no one). The SuperAgent
-     * leads everyone, so it neither has a parent nor is one; an agent can't end up under itself.
-     */
-    public void setParent(String agentId, String owner, String parentId) {
-        Agent agent = require(agentId, owner);
-        if (agent.isSuper()) {
-            throw new IllegalArgumentException("SuperAgent 不能有上级");
-        }
-        if (parents == null) {
-            throw new IllegalStateException("parent agents need a parent store");
-        }
-        String parent = trimToNull(parentId);
-        if (parent != null) {
-            Agent above = require(parent, owner);
-            if (above.isSuper()) {
-                throw new IllegalArgumentException("SuperAgent 本来就带领所有 Agent，不用设为上级；不设上级即可");
-            }
-            for (String at = parent; at != null; at = parentOf(at)) {
-                if (at.equals(agentId)) {
-                    throw new IllegalArgumentException("「" + above.name() + "」是「" + agent.name() + "」的下级，不能反过来做它的上级");
-                }
-            }
-        }
-        parents.set(agentId, parent);
-    }
-
-    /** The agent's parent, while that agent still exists. */
-    public String parentOf(String agentId) {
-        if (parents == null) {
-            return null;
-        }
-        return parents.parentOf(agentId).filter(p -> store.find(p).filter(a -> a.status() != AgentStatus.DELETED).isPresent())
-                .orElse(null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

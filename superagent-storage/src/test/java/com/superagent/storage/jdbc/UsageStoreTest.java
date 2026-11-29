@@ -20,9 +20,12 @@ class UsageStoreTest {
         JdbcUsageStore store = new JdbcUsageStore(new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:usage-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")), JdbcUsageStore.MYSQL_DDL);
         Instant t = Instant.parse("2026-11-07T00:00:00Z");
-        store.save(new UsageRecord("a", t, "ada", "task", "dev", "t1", "p1", "s1", "claude", "opus", 100, 2000, 300, 0, 50, 10, 2400, 0.12, 0.13));
-        store.save(new UsageRecord("b", t.plusSeconds(60), "ada", "chat", "dev", null, "p1", "s2", "codex", "gpt", 10, 0, 0, 0, 5, 0, 10, null, null));
-        store.save(new UsageRecord("c", t.plusSeconds(120), "bob", "task", null, "t2", null, null, "claude", "haiku", 1, 0, 0, 0, 1, 0, 1, 0.0, null));
+        store.save(new UsageRecord("a", t, "ada", "task", "dev", "t1", "s1", "claude", "opus", 100, 2000, 300, 0, 50, 10,
+                2400, 0.12, 0.13, null, "p1", null, 0, 0, 0, null));
+        store.save(new UsageRecord("b", t.plusSeconds(60), "ada", "chat", "dev", null, "s2", "codex", "gpt", 10, 0, 0, 0, 5, 0,
+                10, null, null, null, "p1", null, 0, 0, 0, null));
+        store.save(new UsageRecord("c", t.plusSeconds(120), "bob", "task", null, "t2", null, "claude", "haiku", 1, 0, 0, 0, 1, 0,
+                1, 0.0, null, null, null, null, 0, 0, 0, null));
 
         assertThat(store.forTask("t1")).singleElement().satisfies(r -> {
             assertThat(r.total()).isEqualTo(2450);
@@ -45,6 +48,33 @@ class UsageStoreTest {
     }
 
     @Test
+    void keepsWhereARunCameFromAndHowItWentAndCanCorrectARecord() {
+        JdbcUsageStore store = new JdbcUsageStore(new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:usage-run-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")), JdbcUsageStore.MYSQL_DDL);
+        Instant t = Instant.parse("2026-11-28T00:00:00Z");
+        store.save(new UsageRecord("a", t, "ada", "chat", "dev", null, "s1", "claude", "opus", 10, 900, 0, 0, 50, 0, 400, 0.5,
+                null, "m1", "p1", null, 12, 9, 65_000, "stopped"));
+        store.save(new UsageRecord("b", t, "ada", "task", "dev", "t1", null, "claude", "opus", 1, 0, 0, 0, 1, 0, 0, 0.1,
+                null, "turn-1", "p1", "develop", 3, 2, 1000, "ok"));
+
+        assertThat(store.forMessages(java.util.List.of("m1", "nope"))).singleElement().satisfies(r -> {
+            assertThat(r.projectId()).isEqualTo("p1");
+            assertThat(r.requests()).isEqualTo(12);
+            assertThat(r.toolCalls()).isEqualTo(9);
+            assertThat(r.durationMs()).isEqualTo(65_000);
+            assertThat(r.outcome()).isEqualTo("stopped");
+        });
+        assertThat(store.forTask("t1").get(0).step()).isEqualTo("develop");
+
+        UsageRecord a = store.forMessages(java.util.List.of("m1")).get(0);
+        store.correct(new UsageRecord(a.id(), a.at(), a.user(), a.source(), a.agentId(), a.taskId(), a.sessionId(), a.cli(),
+                a.model(), 1, 100, 0, 0, 5, 0, a.contextTokens(), 0.05, null, a.messageId(), a.projectId(), a.step(),
+                a.requests(), a.toolCalls(), a.durationMs(), a.outcome()));
+        assertThat(store.forMessages(java.util.List.of("m1")).get(0).cacheRead()).isEqualTo(100);
+        TenantContext.run(InCompany.OTHER, () -> assertThat(store.forMessages(java.util.List.of("m1"))).isEmpty());
+    }
+
+    @Test
     void upgradesExistingTableWithProjectIdAndIndex() {
         JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:usage-upgrade-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
@@ -54,9 +84,14 @@ class UsageStoreTest {
         // CREATE IF NOT EXISTS leaves the old table; ensure* must add the column (and index on MySQL).
         JdbcUsageStore store = new JdbcUsageStore(jdbc, JdbcUsageStore.MYSQL_DDL);
         assertThat(columnPresent(jdbc, "project_id")).isEqualTo(1);
+        assertThat(columnPresent(jdbc, "message_id")).isEqualTo(1);
+        assertThat(columnPresent(jdbc, "step")).isEqualTo(1);
+        assertThat(columnPresent(jdbc, "requests")).isEqualTo(1);
+        assertThat(columnPresent(jdbc, "outcome")).isEqualTo(1);
 
         Instant t = Instant.parse("2026-11-07T00:00:00Z");
-        store.save(new UsageRecord("u1", t, "ada", "task", null, "t1", "p9", null, "claude", "m", 1, 0, 0, 0, 0, 0, 0, 0.01, null));
+        store.save(new UsageRecord("u1", t, "ada", "task", null, "t1", null, "claude", "m", 1, 0, 0, 0, 0, 0, 0, 0.01, null,
+                null, "p9", null, 0, 0, 0, null));
         assertThat(store.forTask("t1")).singleElement().extracting(UsageRecord::projectId).isEqualTo("p9");
 
         // Second boot must not fail when the column/index are already there.
@@ -98,14 +133,14 @@ class UsageStoreTest {
                 .thenReturn(java.util.List.of());
         org.mockito.Mockito.when(jdbc.queryForList(org.mockito.ArgumentMatchers.contains("SELECT company_id FROM token_usage")))
                 .thenReturn(java.util.List.of());
-        org.mockito.Mockito.when(jdbc.queryForObject(
-                org.mockito.ArgumentMatchers.contains("system.columns"),
-                org.mockito.ArgumentMatchers.eq(Integer.class),
-                org.mockito.ArgumentMatchers.eq("project_id"))).thenReturn(1);
-        org.mockito.Mockito.when(jdbc.queryForObject(
-                org.mockito.ArgumentMatchers.contains("system.columns"),
-                org.mockito.ArgumentMatchers.eq(Integer.class),
-                org.mockito.ArgumentMatchers.eq("context_tokens"))).thenReturn(1);
+        // Every column the store ensures is already in the ClickHouse catalog.
+        for (String column : java.util.List.of("context_tokens", "message_id", "project_id", "step", "requests",
+                "tool_calls", "duration_ms", "outcome")) {
+            org.mockito.Mockito.when(jdbc.queryForObject(
+                    org.mockito.ArgumentMatchers.contains("system.columns"),
+                    org.mockito.ArgumentMatchers.eq(Integer.class),
+                    org.mockito.ArgumentMatchers.eq(column))).thenReturn(1);
+        }
 
         new JdbcUsageStore(jdbc, JdbcUsageStore.CLICKHOUSE_DDL);
 
@@ -150,7 +185,7 @@ class UsageStoreTest {
         JdbcUsageStore store = new JdbcUsageStore(jdbc, JdbcUsageStore.MYSQL_DDL);
         // The row made before the column existed has no single-request figure: 0, so only turns decide for it.
         assertThat(store.latestChatTurn("s8").contextTokens()).isZero();
-        store.save(new UsageRecord("a", Instant.parse("2026-11-21T00:00:00Z"), "ada", "chat", "dev", null, null, "s8",
+        store.save(new UsageRecord("a", Instant.parse("2026-11-21T00:00:00Z"), "ada", "chat", "dev", null, "s8",
                 "claude", "opus", 10, 30_000, 0, 0, 5, 0, 30_010, null, null));
         assertThat(store.latestChatTurn("s8").contextTokens()).isEqualTo(30_010);
     }

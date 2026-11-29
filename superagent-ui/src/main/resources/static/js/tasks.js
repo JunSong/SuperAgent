@@ -457,9 +457,15 @@ function filterByTag(tag) {
 }
 
 /** general | coding | complex | article | subtask (a complex task's part). */
+/** What a task's kind is called: a work type task, its work type's own name ("写技术方案"). */
+function taskKindLabel(t) {
+  const kind = taskKind(t);
+  return kind === "worktype" && t.workType ? t.workType : L("tasks.kind_" + kind);
+}
+
 function taskKind(t) {
   if (t.parentId) return "subtask";
-  return t.flow === "coding" || t.flow === "complex" || t.flow === "article" ? t.flow : "general";
+  return t.flow === "coding" || t.flow === "complex" || t.flow === "article" || t.flow === "worktype" ? t.flow : "general";
 }
 
 /** "Waiting: A, B to finish", or why it can't start on its own; "" for a task that waits for nothing. */
@@ -583,7 +589,8 @@ function taskRow(t, opts = {}) {
   const tdKind = document.createElement("td");
   const kindPill = document.createElement("span");
   kindPill.className = "t-kind is-" + kind;
-  kindPill.textContent = L("tasks.kind_" + kind);
+  // A work type task names its work type: that's what the person chose ("写技术方案"), not the engine behind it.
+  kindPill.textContent = taskKindLabel(t);
   kindPill.title = L("tasks.kindHint_" + kind);
   // A complex task: how many of its subtasks are over, in the same pill.
   if (kind === "complex" && t.subtasks) {
@@ -716,7 +723,7 @@ function renderDetail(d) {
   const t = d.task;
   task.general = !!(d.harness && d.harness.general); // before the run log is drawn: its tool calls start folded
   tel.dTitle.replaceChildren(t.title, taskNumberEl(t));
-  const meta = [L("tasks.kind_" + taskKind(t)), TASK_SOURCE_LABEL[t.source] || t.source, t.repo, t.branch].filter(Boolean).join(" · ");
+  const meta = [taskKindLabel(t), TASK_SOURCE_LABEL[t.source] || t.source, t.repo, t.branch].filter(Boolean).join(" · ");
   tel.dMeta.textContent = meta;
   if (t.source === "automation") linkScheduledTask(t.id);
 
@@ -1285,7 +1292,7 @@ function renderFacts(t) {
 
 function factsOf(t) {
   const facts = [
-    [L("tasks.kind"), L("tasks.kind_" + taskKind(t)), L("tasks.kindHint_" + taskKind(t))],
+    [L("tasks.kind"), taskKindLabel(t), L("tasks.kindHint_" + taskKind(t))],
     [L("tasks.agent"), agentLabel(t.agentType)],
     [L("tasks.model"), taskModelLabel(t)],
     // No effort setting exists yet: tasks run at the CLI's default.

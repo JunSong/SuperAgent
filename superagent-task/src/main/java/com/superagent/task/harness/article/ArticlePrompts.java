@@ -494,11 +494,23 @@ final class ArticlePrompts {
             - 小节标题和提纲一致，用 ## 二级标题；全文只有一个一级标题。
             - 照搬资料原文要加引号，并注明出处。""";
 
-    /** The writing rules; an investigation's draft cites evidence entries and code places too. */
+    /**
+     * The writing rules. An investigation's draft takes its facts from the evidence log; whether the text shows evidence
+     * ids and code places follows the pack's checks (a technical design reads as prose and shows neither), and diagrams
+     * follow the pack's diagram standard.
+     */
     static String rules(Article a) {
-        return a.pack != null && a.pack.investigates() ? WRITING_RULES.replace("只用「主张与证据」里的事实；新加的事实、数字、引语必须注明资料编号（写成 [S1]）或链接；拿不准的明确写「不确定」。",
-                "只用证据日志里的事实：关键判断和每个数字都要注明证据编号（写成 [E3]）；引用代码写成 `path:行号`（用反引号包住，行号要核对过）；"
-                        + "图用 Mermaid 并编号；拿不准的明确写「不确定」「未验证」。") : WRITING_RULES;
+        if (a.pack == null || !a.pack.investigates()) {
+            return WRITING_RULES;
+        }
+        String cite = a.pack.has(GenrePack.EVIDENCE_IDS)
+                ? "只用证据日志里的事实：关键判断和每个数字都要注明证据编号（写成 [E3]）；"
+                : "只用证据日志里的事实，但正文里不写证据编号，像文章一样直接写事实；";
+        String code = a.pack.has(GenrePack.CODE_REFS)
+                ? "引用代码写成 `path:行号`（用反引号包住，行号要核对过）；"
+                : "正文不写文件路径和行号，提到代码时说模块和类名；";
+        return WRITING_RULES.replace("只用「主张与证据」里的事实；新加的事实、数字、引语必须注明资料编号（写成 [S1]）或链接；拿不准的明确写「不确定」。",
+                cite + code + "图按规范里的画图要求画并编号；拿不准的明确写「不确定」「未验证」。");
     }
 
     private static String deliverRule(Article a, String title) {

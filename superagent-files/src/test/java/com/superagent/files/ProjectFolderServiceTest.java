@@ -56,7 +56,7 @@ class ProjectFolderServiceTest {
     }
 
     private static Agent agent(String id, String owner) {
-        return new Agent(id, id, "🙂", null, null, null, AgentStatus.ACTIVE, owner, AgentKind.STANDARD, null,
+        return new Agent(id, id, "🙂", null, null, null, AgentStatus.ACTIVE, owner, AgentKind.STANDARD,
                 Instant.now(), Instant.now());
     }
 

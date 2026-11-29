@@ -16,10 +16,10 @@ const ael = {
   character: document.getElementById("afCharacter"),
   characterHint: document.getElementById("afCharacterHint"),
   personaLabel: document.getElementById("afPersonaLabel"),
-  projectField: document.getElementById("afProjectField"),
-  project: document.getElementById("afProject"),
+  groupField: document.getElementById("afGroupField"),
+  group: document.getElementById("afGroup"),
 };
-let editingAgentProject = "";  // the project the edited agent is in now ("" = none)
+let editingAgentGroup = "";  // the editor's group the edited agent is in now ("" = none)
 let avatarChoices = [];   // built-in emoji avatars, loaded once from the server
 let chosenAvatar = null;
 
@@ -116,23 +116,16 @@ function openAgentModal(agent) {
   // A new agent starts on the first preset; an edit keeps its character (or custom).
   renderCharacterPicker(agent ? agent.character || null : "rigorous-engineer");
   renderSkillPicker(agent ? agent.skillIds : []);
-  renderProjectPicker(agent);
+  renderGroupPicker(agent);
 }
 
-/**
- * Which project the agent is in: only its owner can choose, and only among the active projects they are in. The
- * SuperAgent is never in one. An agent already in an archived project keeps it listed, so saving doesn't move it.
- */
-async function renderProjectPicker(agent) {
-  const own = !agent || (isOwner(agent) && agent.kind !== "super");
-  ael.projectField.hidden = !own;
-  if (!own) return;
-  const list = await refreshProjects();
-  editingAgentProject = agent && agent.id ? ((projectOfAgentId(agent.id) || {}).id || "") : "";
-  const shown = list.filter(p => p.status !== "archived" || p.id === editingAgentProject);
-  ael.project.replaceChildren(new Option(L("proj.fNone"), ""),
-    ...shown.map(p => new Option(p.name + (p.status === "archived" ? " · " + L("proj.archived") : ""), p.id)));
-  ael.project.value = editingAgentProject;
+/** Which of the editor's own groups the agent sits in. A project's lead stays under its project, the SuperAgent on top. */
+function renderGroupPicker(agent) {
+  const shown = !agent || (agent.kind !== "super" && !projectOfAgentId(agent.id));
+  ael.groupField.hidden = !shown || !agentGroups.length;
+  editingAgentGroup = (agent && agent.groupId) || "";
+  ael.group.replaceChildren(new Option(L("grp.none"), ""), ...agentGroups.map(g => new Option(g.name, g.id)));
+  ael.group.value = agentGroups.some(g => g.id === editingAgentGroup) ? editingAgentGroup : "";
 }
 function closeAgentModal() { ael.modal.hidden = true; }
 
@@ -148,9 +141,9 @@ ael.form.addEventListener("submit", async e => {
   const res = editingAgentId
     ? await api.updateAgent(editingAgentId, body)
     : await api.createAgent(body);
-  const projectId = ael.projectField.hidden ? editingAgentProject : ael.project.value;
-  if (res && res.data && projectId !== editingAgentProject) {
-    try { await api.setAgentProject(res.data.id, projectId || null); } catch (err) { showToast(err.message, true); }
+  const groupId = ael.groupField.hidden ? editingAgentGroup : ael.group.value;
+  if (res && res.data && groupId !== editingAgentGroup) {
+    try { await api.placeAgentInGroup(res.data.id, groupId || null); } catch (err) { showToast(err.message, true); }
   }
   closeAgentModal();
   await loadAgents();
@@ -205,10 +198,8 @@ el.input.addEventListener("keydown", e => {
   e.preventDefault();
   if (!streaming && !liveWatch) el.composer.requestSubmit(); // while a reply streams the button means Stop: don't stop by accident
 });
-// Off a Mac the key is Ctrl: say so.
+// Off a Mac the key is Ctrl: say so in the send button's tooltip.
 if (!/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
-  document.querySelectorAll(".composer__hint").forEach(h => {
-    h.textContent = h.textContent.replace("⌘", "Ctrl");
-    h.removeAttribute("data-i18n"); // so a language switch keeps Ctrl
-  });
+  el.sendBtn.title = L("chat.sendHint").replace("⌘", "Ctrl");
+  el.sendBtn.removeAttribute("data-i18n-title"); // so a language switch keeps Ctrl
 }

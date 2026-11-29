@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * (with 输出), {@code | 数字 | figure} (with 环境) and {@code | 文档 | title | version | link}. Parsed and checked by the
  * platform: a log with nothing in it, or an entry that points at nothing, never reaches the outline.
  */
-final class EvidenceLog {
+public final class EvidenceLog {
 
     static final List<String> TYPES = List.of("代码", "命令", "数字", "文档");
     private static final Pattern HEAD = Pattern.compile("^#{2,4}\\s+(E\\d+)\\s*[|｜]\\s*(代码|命令|数字|文档)\\s*[|｜]\\s*(.+?)\\s*$");
@@ -25,7 +25,7 @@ final class EvidenceLog {
     private EvidenceLog() {
     }
 
-    static List<Evidence> parse(String text) {
+    public static List<Evidence> parse(String text) {
         List<Evidence> out = new ArrayList<>();
         String id = null, type = null, key = null;
         StringBuilder body = new StringBuilder();
@@ -95,7 +95,7 @@ final class EvidenceLog {
     }
 
     /** All the log's text, for tracing numbers and for the verifier. */
-    static String pool(List<Evidence> log) {
+    public static String pool(List<Evidence> log) {
         StringBuilder sb = new StringBuilder();
         for (Evidence e : log) {
             sb.append(e.id()).append(' ').append(e.key()).append('\n').append(e.body()).append('\n');
@@ -104,7 +104,7 @@ final class EvidenceLog {
     }
 
     /** The log as the reviewers and the author read it. */
-    static String render(List<Evidence> log) {
+    public static String render(List<Evidence> log) {
         StringBuilder sb = new StringBuilder();
         for (Evidence e : log) {
             sb.append("### ").append(e.id()).append(" | ").append(e.type()).append(" | ").append(e.key()).append('\n')

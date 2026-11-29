@@ -26,8 +26,8 @@ import static com.superagent.runtime.mcp.McpTools.strOrNull;
 import static com.superagent.runtime.mcp.McpTools.tool;
 
 /**
- * Any agent can make an agent in a chat, as the SuperAgent hires members: for the person it is talking to, under
- * itself (see {@link AgentService#createChild}). Chats only, never a task or a background round: an agent is a
+ * Any agent can make an agent in a chat, as the SuperAgent hires members: for the person it is talking to, in the
+ * same sidebar group as itself (see {@link AgentService#createChild}). Chats only, never a task or a background round: an agent is a
  * lasting change the user agrees to first.
  */
 @Component
@@ -54,7 +54,7 @@ public class AgentCreateMcpTools implements McpToolProvider {
         ObjectNode skills = opt("skill_ids", "array", "可选，要绑定的技能 id（用 skill_list 查）");
         skills.putObject("items").put("type", "string");
         // "确认创建吗？" is what the chat page turns into a "✓ 确认创建" button (chat-stream.js QUICK_CONFIRM): keep it word for word.
-        return List.of(tool("agent_create", "为用户新建一个 Agent，作为你的下级（放在你下面，和你在同一个项目里）。"
+        return List.of(tool("agent_create", "为用户新建一个 Agent，它属于用户自己，放在左侧和你同一个分组里。"
                         + "只在用户明确要一个新 Agent，或你判断某类工作值得交给一个专门的 Agent 长期负责、并且用户同意时使用。"
                         + "调用之前先在回复里列出名称、人设和性格，问用户「确认创建吗？」，用户确认后才调用；不要一上来就建。"
                         + "已有合适的 Agent 就用它，不要重复建。",
@@ -79,9 +79,7 @@ public class AgentCreateMcpTools implements McpToolProvider {
         try {
             Agent made = agents.createChild(user, grant.agentId(), require(args, "name"), require(args, "persona"),
                     strOrNull(args, "character"), strOrNull(args, "model"), skillIds);
-            String parent = agents.parentOf(made.id());
             return McpToolResult.ok("已新建 Agent「" + made.name() + "」（id " + made.id() + "）"
-                    + (parent != null ? "，放在你下面" : "，它是用户自己的 Agent（你不是它的所有者，所以没放在你下面）")
                     + "。用户在左侧 Agent 列表里就能看到它、直接和它对话。用一两句话告诉用户它负责什么、怎么找到它。");
         } catch (IllegalArgumentException | NotFoundException | ForbiddenException e) {
             throw new McpToolException(e.getMessage());

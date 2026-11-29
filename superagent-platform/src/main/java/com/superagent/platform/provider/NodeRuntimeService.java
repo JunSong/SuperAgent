@@ -195,7 +195,7 @@ public class NodeRuntimeService {
     }
 
     /** The newest LTS release in nodejs.org's own index (it lists newest first). */
-    private String latestLts() throws IOException, InterruptedException {
+    public String latestLts() throws IOException, InterruptedException {
         JsonNode index = mapper.readTree(get(DIST + "index.json"));
         for (JsonNode release : index) {
             if (release.path("lts").isTextual()) {

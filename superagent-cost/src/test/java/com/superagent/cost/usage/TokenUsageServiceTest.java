@@ -183,10 +183,10 @@ class TokenUsageServiceTest {
     void personalUsageHidesNamesForProjectsViewerLeft() {
         when(prices.price("m")).thenReturn(Optional.of(new ModelPriceService.Price(1, 1, null, null, "x")));
         Instant now = Instant.now();
-        rows.add(new UsageRecord("r1", now, "ada", "task", null, "t1", "p-left", null, "claude", "m",
-                100, 0, 0, 0, 0, 0, 0, 0.1, null));
-        rows.add(new UsageRecord("r2", now, "ada", "chat", "dev", null, "p-still", null, "claude", "m",
-                200, 0, 0, 0, 0, 0, 0, 0.2, null));
+        rows.add(new UsageRecord("r1", now, "ada", "task", null, "t1", null, "claude", "m",
+                100, 0, 0, 0, 0, 0, 0, 0.1, null, null, "p-left", null, 0, 0, 0, null));
+        rows.add(new UsageRecord("r2", now, "ada", "chat", "dev", null, null, "claude", "m",
+                200, 0, 0, 0, 0, 0, 0, 0.2, null, null, "p-still", null, 0, 0, 0, null));
 
         com.superagent.core.project.ProjectAccess access = mock(com.superagent.core.project.ProjectAccess.class);
         when(access.projectsOf("ada")).thenReturn(List.of(
@@ -215,8 +215,8 @@ class TokenUsageServiceTest {
     @Test
     void personalUsageDoesNotFallBackToCompanyProjectStoreWithoutAccess() {
         Instant now = Instant.now();
-        rows.add(new UsageRecord("r1", now, "ada", "task", null, "t1", "p1", null, "claude", "m",
-                100, 0, 0, 0, 0, 0, 0, 0.1, null));
+        rows.add(new UsageRecord("r1", now, "ada", "task", null, "t1", null, "claude", "m",
+                100, 0, 0, 0, 0, 0, 0, 0.1, null, null, "p1", null, 0, 0, 0, null));
         // No ProjectAccess: personal view must not read ProjectStore.list() for live names.
         com.superagent.core.project.ProjectStore projectStore = mock(com.superagent.core.project.ProjectStore.class);
         when(projectStore.list()).thenReturn(List.of(

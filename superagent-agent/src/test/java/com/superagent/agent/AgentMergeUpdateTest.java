@@ -126,6 +126,6 @@ class AgentMergeUpdateTest {
 
     private static Agent agent(String id, String name, String owner, AgentKind kind, String character, String persona, String model) {
         Instant now = Instant.now();
-        return new Agent(id, name, null, character, persona, model, AgentStatus.ACTIVE, owner, kind, null, now, now);
+        return new Agent(id, name, null, character, persona, model, AgentStatus.ACTIVE, owner, kind, now, now);
     }
 }

@@ -35,10 +35,11 @@ class TaskModelRouterTest {
     private final ModelCall call = mock(ModelCall.class);
     private final TaskModelRouter router = new TaskModelRouter(prices, settings, call);
 
-    /** Cheapest first, as the price service lists them; "gpt-big" is the dearest but kept out of tasks. */
+    /** Cheapest first, as the price service lists them, with their tiers; "gpt-big" is the dearest but kept out of tasks. */
     private final List<Candidate> models = List.of(
-            model("haiku", 0.8, 4.0, true), model("glm", 1.0, 4.0, true), model("sonnet", 3.0, 15.0, true),
-            model("opus", 5.0, 25.0, true), model("gpt-big", 15.0, 75.0, false));
+            tiered("haiku", 0.8, 4.0, true, ModelPriceService.BASIC), tiered("glm", 1.0, 4.0, true, ModelPriceService.BASIC),
+            tiered("sonnet", 3.0, 15.0, true, ModelPriceService.STANDARD), tiered("opus", 5.0, 25.0, true, ModelPriceService.ADVANCED),
+            tiered("gpt-big", 15.0, 75.0, false, ModelPriceService.ADVANCED));
 
     TaskModelRouterTest() {
         when(prices.candidates()).thenReturn(models);
@@ -50,16 +51,21 @@ class TaskModelRouterTest {
     void theDefaultModelJudgesAndOthersStepInWhenItCant() {
         when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenThrow(new IllegalStateException("quota"));
         when(call.ask(eq("gpt-big"), anyString(), anyLong(), any())).thenReturn(
-                "好的：{\"difficulty\":\"medium\",\"model\":\"glm\",\"reason\":\"常规文档，glm 够用且便宜\"}");
+                "好的：{\"difficulty\":\"easy\",\"model\":\"glm\",\"reason\":\"照着整理，glm 够用\"}");
 
         TaskModelChoice c = router.choose(task("写周报", "sonnet")).orElseThrow();
 
         // The default model couldn't; the dearest other could judge (it just can't run tasks itself).
-        assertThat(c).extracting(TaskModelChoice::by, TaskModelChoice::judge, TaskModelChoice::difficulty, TaskModelChoice::model)
-                .containsExactly(TaskModelChoice.BY_JUDGE, "gpt-big", "medium", "glm");
-        assertThat(c.candidates()).contains("haiku | $0.8 / $4", "opus | $5 / $25").doesNotContain("gpt-big");
+        assertThat(c).extracting(TaskModelChoice::by, TaskModelChoice::judge, TaskModelChoice::difficulty, TaskModelChoice::tier,
+                TaskModelChoice::model).containsExactly(TaskModelChoice.BY_JUDGE, "gpt-big", "easy", ModelPriceService.BASIC, "glm");
+        assertThat(c.candidates()).contains("普通档：\n- haiku | $0.8 / $4", "高级档：\n- opus | $5 / $25").doesNotContain("gpt-big");
 
-        // A model tasks can't use: by difficulty instead (hard: the default model).
+        // A model outside the tier the difficulty calls for: that tier's cheapest instead.
+        when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn("{\"difficulty\":\"medium\",\"model\":\"haiku\",\"reason\":\"常规\"}");
+        TaskModelChoice medium = router.choose(task("写文档", "sonnet")).orElseThrow();
+        assertThat(medium.model()).isEqualTo("sonnet");
+        assertThat(medium.reasoning()).contains("不在标准档", "sonnet");
+        // A model tasks can't use: the cheapest of its difficulty's tier (hard: advanced).
         when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn("{\"difficulty\":\"hard\",\"model\":\"gpt-big\",\"reason\":\"难\"}");
         assertThat(router.choose(task("重构", "sonnet")).orElseThrow().model()).isEqualTo("opus");
 
@@ -95,13 +101,34 @@ class TaskModelRouterTest {
     }
 
     @Test
-    void aFailedTaskMovesUpOneModelAtATimeUpToTheDefault() {
-        assertThat(router.escalate(task("x", "haiku"), "boom").orElseThrow().model()).isEqualTo("glm");
+    void aFailedTaskMovesUpATierToItsCheapestModel() {
+        TaskModelChoice up = router.escalate(task("x", "haiku"), "boom").orElseThrow();
+        assertThat(up).extracting(TaskModelChoice::model, TaskModelChoice::tier).containsExactly("sonnet", ModelPriceService.STANDARD);
+        assertThat(up.reasoning()).contains("升到标准档");
         assertThat(router.escalate(task("x", "glm"), "boom").orElseThrow().model()).isEqualTo("sonnet");
         TaskModelChoice last = router.escalate(task("x", "sonnet"), "boom").orElseThrow();
         assertThat(last.model()).isEqualTo("opus");
-        assertThat(last.reasoning()).contains("默认模型");
-        assertThat(router.escalate(task("x", "opus"), "boom")).isEmpty(); // past the default model: no further
+        assertThat(last.reasoning()).contains("高级档", "再失败就不再换");
+        assertThat(router.escalate(task("x", "opus"), "boom")).isEmpty(); // the default, in the top tier: no further
+
+        // Never down a tier: the default model in a lower tier than the one that failed is no step up.
+        when(settings.agentDefaultModel()).thenReturn("haiku");
+        assertThat(router.escalate(task("x", "opus"), "boom")).isEmpty();
+    }
+
+    @Test
+    void tiersFollowPriceAcrossEveryListedModel() {
+        var auto = ModelPriceService.autoTiers(List.of(model("a", 0.1, 0.4, true), model("b", 1, 4, true),
+                model("c", 3, 15, true), model("d", 5, 25, true), model("e", 15, 75, true),
+                new Candidate("f", "claude", null, null, null, null, null, null, false, true)));
+        assertThat(auto).containsExactly(java.util.Map.entry("a", ModelPriceService.BASIC), java.util.Map.entry("b", ModelPriceService.BASIC),
+                java.util.Map.entry("c", ModelPriceService.STANDARD), java.util.Map.entry("d", ModelPriceService.ADVANCED),
+                java.util.Map.entry("e", ModelPriceService.ADVANCED), java.util.Map.entry("f", ModelPriceService.STANDARD));
+        // A tier with nothing in it: the next one up, then down.
+        List<Candidate> noBasic = List.of(tiered("s", 3, 15, true, ModelPriceService.STANDARD), tiered("o", 5, 25, true, ModelPriceService.ADVANCED));
+        assertThat(TaskModelRouter.tierFor(noBasic, 0)).extracting(Candidate::id).containsExactly("s");
+        assertThat(TaskModelRouter.tierFor(List.of(tiered("h", 1, 4, true, ModelPriceService.BASIC)), 2))
+                .extracting(Candidate::id).containsExactly("h");
     }
 
     @Test
@@ -152,6 +179,10 @@ class TaskModelRouterTest {
 
     private static Candidate model(String id, double in, double out, boolean forTasks) {
         return new Candidate(id, "claude", in, out, null, null, "2026-05-01", "anthropic", false, forTasks);
+    }
+
+    private static Candidate tiered(String id, double in, double out, boolean forTasks, String tier) {
+        return new Candidate(id, "claude", in, out, null, null, "2026-05-01", "anthropic", false, forTasks, tier);
     }
 
     private static Candidate on(String id, String cli, double in, double out) {

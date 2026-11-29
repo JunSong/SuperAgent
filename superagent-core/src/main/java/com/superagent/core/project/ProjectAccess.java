@@ -17,10 +17,8 @@ public interface ProjectAccess {
     /** Whether the user is a member of the project this agent is in. */
     boolean sharesProject(String agentId, String user);
 
-    /** The project the agent is in, if any. */
+    /** The project this agent is the lead of, if any (a project has one agent: its lead). */
     Optional<String> projectOfAgent(String agentId);
-    /** Puts the user's own agent into a project they are in (as the project page does); refused for an archived one. */
-    void placeAgent(String agentId, String user, String projectId);
 
     /** Whether the agent is in an archived project (then it is read-only). */
     boolean archived(String agentId);

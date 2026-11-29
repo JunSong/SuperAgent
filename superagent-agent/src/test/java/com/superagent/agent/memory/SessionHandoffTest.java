@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 class SessionHandoffTest {
 
     private final Agent agent = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
-            AgentKind.STANDARD, null, Instant.now(), Instant.now());
+            AgentKind.STANDARD, Instant.now(), Instant.now());
     private final List<ChatMessage> session = List.of(
             new ChatMessage("m1", "old", MessageRole.USER, "把对账脚本改成按周跑", Instant.now()));
 
@@ -71,7 +71,7 @@ class SessionHandoffTest {
                 .handoff(agent, session, Duration.ofSeconds(5), why::add));
         assertThat(out).contains("对账脚本");
         ArgumentCaptor<UsageContext> ctx = ArgumentCaptor.forClass(UsageContext.class);
-        verify(usage).record(ctx.capture(), anyString());
+        verify(usage).record(ctx.capture(), anyString(), org.mockito.ArgumentMatchers.any());
         assertThat(ctx.getValue().source()).isEqualTo("session_handoff");
         assertThat(ctx.getValue().user()).isEqualTo("alice");
         assertThat(ctx.getValue().agentId()).isEqualTo("a1");

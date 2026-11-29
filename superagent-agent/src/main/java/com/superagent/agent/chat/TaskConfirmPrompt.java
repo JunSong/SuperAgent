@@ -25,24 +25,32 @@ public final class TaskConfirmPrompt {
             直接调用 create_task，收尾时写明是按用户的「代我确认」规则代确认的；返回别的，或调用失败，照常等用户确认。
             """;
 
-    // The writing task's table. The genre row and the article_genres tool exist only for an agent's own chat (create_task).
-    private static String article(boolean genre) {
-        return """
-                写作任务（一篇长文）的表格换成这样：
-                | 任务标题 | … | … |
-                | 任务类型 | ✅ 已确定 | 写作 |
-                %s| 要做什么 | … | 目标读者、写作目的、目标字数 |
-                | 代码位置 | … | 技术调研、技术方案这类要读代码的文体填这台服务器上的仓库路径；其他文体写「无」 |
-                | 资料 | … | 文件 id 和链接；没有就写「无」 |
-                | 交付物 | ✅ 已确定 | Markdown 终稿（存进「文件」） |
-                | 依赖 | … | 要等哪个任务完成才开始；不用等就写「无」 |
-                """.formatted(genre ? "| 文体 | … | 你按内容选一个并写一句理由，用户可以改：技术调研 / 技术方案 / 公众号文章 / 通用长文 / 公司自建的文体（列表格前先调用 article_genres 看有哪些）；拿不准选「通用长文」。创建时填进 genre |\n" : "");
-    }
+    // A work type task's table: what the work type needs, and its steps so the user sees how it will be done.
+    private static final String WORK_TYPE_TABLE = """
+            任务类型是工作类型时，表格换成这样（不列「交付物」「验收标准」：工作类型自己规定了交付物和验收标准）：
+            | 任务标题 | … | … |
+            | 任务类型 | ✅ 已确定 | 工作类型：〈名字〉 |
+            | 步骤 | ✅ 已确定 | 照它的步骤写，如「确定目标 → 理清现状 → 业界调研 → 写技术方案 → Review → 交付」 |
+            | 要做什么 | … | 目标、读者、范围、篇幅等这项工作需要的说明 |
+            | 代码位置 | … | 工作类型要读代码时（worktype_list 里标着「要读代码」）填这台服务器上的本地仓库路径；不读就写「无」 |
+            | 资料 | … | 文件 id 和链接；没有就写「无」 |
+            | 依赖 | … | 要等哪个任务完成才开始；不用等就写「无」 |
+            """;
 
     private static final String DEPENDENCIES = "列表格之前先调用 list_tasks，看有没有正在跑或在排队（pending、running、needs_confirmation）、"
             + "而且要改同一个代码仓库或同一个模块的任务。有的话，新任务要等它做完再开始，免得两边同时改同一处到合并时冲突："
             + "「依赖」一行写明等哪个任务（名称和 id）、为什么等，创建时把它的 id 填进 after。接续之前任务做的（continues_from）本来就会等它完成，"
             + "在「依赖」里写上即可。没有要等的就写「无」，不要为了保险把不相干的任务填进去。";
+
+    // Both an agent's chat and the SuperAgent's have the work type tools (create_task and start_task take work_type).
+    private static final String WORK_TYPES = """
+            选任务类型按这个顺序，选中就停：
+            1. 特殊类型：写或改代码 → 编码；把音频做成字幕 → 字幕；大到要拆成多块同时做 → 复杂。
+            2. 工作类型：先用 worktype_list 看有哪些（写技术方案、写技术调研、写公众号文章、写长文，以及公司和用户自己整理的），\
+            要做的事对得上哪一个就用哪一个：「任务类型」写「工作类型：〈名字〉」，创建时 kind=worktype、work_type 填它的名字。\
+            写文档、写报告、写文章都在这一步，不要选普通。
+            3. 以上都对不上，才用普通。
+            """;
 
     /**
      * The rule and the reply format. {@code tool}: the tool that creates the task; {@code extraRows}: table rows of
@@ -69,14 +77,14 @@ public final class TaskConfirmPrompt {
                 | 参数 | 状态 | 内容 |
                 | --- | --- | --- |
                 | 任务标题 | ✅ 已确定 或 ❓ 待确认 | … |
-                | 任务类型 | … | 普通（一次做完）/ 编码（PRD → 开发 → 验收）/ 复杂（拆成子任务并行，最后汇总）/ 字幕（音频做成字幕）/ 写作（一篇长文：提纲要你确认，平台核对加独立评审） |
+                | 任务类型 | … | 编码 / 字幕 / 复杂 / 工作类型：〈名字〉（按它的步骤和规范做）/ 普通（都对不上时才用） |
                 %2$s| 要做什么 | … | 目标、范围、要求 |
                 | 资料 | … | 用户给的文件路径和链接原样写上；Files 里的文件写名称和 id；没有就写「无」 |
                 | 交付物 | … | 产出什么、什么格式 |
                 | 验收标准 | … | 怎样算做完 |
                 | 依赖 | … | 要等哪个任务完成才开始（任务名和 id）、为什么等；不用等就写「无」 |
 
-                交付物是技术调研或技术方案（一篇要读代码、查资料的文档）时，任务类型推荐「写作」，不要选普通：写作任务有提纲确认、证据核对和独立评审。
+                %6$s
 
                 任务类型是编码时，表格换成下面这样（不列「交付物」「验收标准」：任务建好后会先写一份规格，验收标准和验证命令在那里请用户确认）：
                 | 任务标题 | … | … |
@@ -99,7 +107,7 @@ public final class TaskConfirmPrompt {
                 | 交付物 | ✅ 已确定 | srt 字幕 + 疑点清单（存进「文件」） |
                 | 依赖 | … | 要等哪个任务完成才开始；不用等就写「无」 |
                 字幕任务的说明里要写上音频和参考资料的文件 id。
-                %5$s写作任务的「要做什么」里写清目标读者、写作目的和目标字数，资料写文件 id 和链接。技术调研、技术方案要读仓库，所以「代码位置」必填；文体不合适时平台会在需求这一步停下来问用户。
+                %5$s
 %3$s                编码任务的「下一步」可以给多个可选回复，例如：👉 下一步：回复「确认」或「确认，交付方式改为开 PR」或「确认，代码位置用 /path/other」（每个都会变成按钮，最多 3 个）。
                 建任务时平台会先检查代码位置、分支和授权；检查不过不会创建，把原因告诉用户并更新表格。
 
@@ -126,7 +134,8 @@ public final class TaskConfirmPrompt {
                 再用一两句话概括这个任务会做什么。最后写：「当前已成功提交，**不代表已经完成**。结果出来后会发到这个对话里。」
                 如果创建失败，照实说明原因和用户可以怎么做，不要说已创建。
                 """.formatted(tool, extraRows == null || extraRows.isBlank() ? "" : extraRows.strip() + "\n",
-                        "create_task".equals(tool) ? CODING_TARGETS + PROXY : "", DEPENDENCIES, article("create_task".equals(tool)));
+                        "create_task".equals(tool) ? CODING_TARGETS + PROXY : "", DEPENDENCIES, WORK_TYPE_TABLE,
+                        WORK_TYPES);
     }
 
     /** The per-turn reminder, next to the user's words. */

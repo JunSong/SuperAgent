@@ -146,7 +146,7 @@ class HandoverServiceTest {
     @Test
     void previewCountsSuperAgentAndWarns() {
         Agent sa = new Agent("sa1", "SuperAgent", "🦸", null, null, null, AgentStatus.ACTIVE, "a1",
-                AgentKind.SUPER, null, Instant.now(), Instant.now());
+                AgentKind.SUPER, Instant.now(), Instant.now());
         when(agents.owned("a1")).thenReturn(List.of(sa));
 
         HandoverPreviewDto preview = service.preview("alice", "bob");

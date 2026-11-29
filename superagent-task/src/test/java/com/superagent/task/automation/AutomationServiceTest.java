@@ -72,6 +72,7 @@ class AutomationServiceTest {
             return id;
         }
         @Override Optional<TaskStatus> status(String taskId) { return Optional.ofNullable(statuses.get(taskId)); }
+        @Override void stop(String taskId, String owner) { statuses.put(taskId, TaskStatus.STOPPED); }
     }
 
     /** Only "claude-good" passed the inference check. */
@@ -158,6 +159,22 @@ class AutomationServiceTest {
         assertThat(service.runNow(id, "alice", false).taskId()).isEqualTo("t2");
         assertThat(service.detail(id, "alice", false).runs()).extracting(AutomationRunDto::status)
                 .containsExactlyInAnyOrder("running", "skipped", "needs_confirmation");
+    }
+
+    @Test
+    void pausingStopsTheRunsStillQueuedOrRunning() {
+        AutomationDto a = service.create(new SaveAutomationRequest("Digest", "Summarize", "recurring", "0 9 * * *",
+                null, null, null, "parallel", null), "alice", "manual");
+        service.runNow(a.id(), "alice", false);
+        service.runNow(a.id(), "alice", false);
+        service.runNow(a.id(), "alice", false);
+        tasks.statuses.put("t1", TaskStatus.DONE);
+        tasks.statuses.put("t2", TaskStatus.PENDING);
+
+        service.setEnabled(a.id(), false, "alice", false);
+
+        assertThat(tasks.statuses).containsEntry("t1", TaskStatus.DONE)
+                .containsEntry("t2", TaskStatus.STOPPED).containsEntry("t3", TaskStatus.STOPPED);
     }
 
     @Test

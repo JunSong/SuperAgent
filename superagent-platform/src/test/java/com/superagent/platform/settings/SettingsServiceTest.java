@@ -140,6 +140,13 @@ class SettingsServiceTest {
         assertThat(service.get().chatSessionMaxTurns()).isEqualTo(25);
         assertThatThrownBy(() -> service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,
                 null, null, null, null, null, 10, null))).hasMessageContaining("token 阈值");
+
+        assertThat(service.chatTurnMaxToolCalls()).isEqualTo(60);
+        service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, 0));
+        assertThat(service.get().chatTurnMaxToolCalls()).isZero(); // no limit
+        assertThatThrownBy(() -> service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, 3))).hasMessageContaining("工具调用上限");
     }
 
     private static SystemSettingsDto limits(String company, int rounds, double spend) {

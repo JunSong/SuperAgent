@@ -19,7 +19,7 @@ import java.util.function.Function;
  * internal address is never connected to), at most {@value #REDIRECTS}; a timeout or a dropped connection is tried
  * once more.
  */
-final class LinkProbe implements Function<String, LinkStatus> {
+public final class LinkProbe implements Function<String, LinkStatus> {
 
     static final int REDIRECTS = 5;
     private static final Duration TIMEOUT = Duration.ofSeconds(10);

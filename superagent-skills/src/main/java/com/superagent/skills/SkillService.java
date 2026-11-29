@@ -97,6 +97,13 @@ public class SkillService {
     /** Only those who may write the skill's layer may change it — or move it to another layer they may write. */
     public SkillDto update(String id, SkillRequest req, String user) {
         Skill cur = writable(id, user);
+        boolean builtIn = isBuiltIn(cur);
+        if (builtIn && req.name() != null && !name(req.name()).equals(cur.name())) {
+            throw new SkillForbiddenException("内置 skill 不能改名（平台按名字使用它）：可以改内容，或者禁用");
+        }
+        if (builtIn && req.space() != null && !COMPANY.equals(target(req.space(), user))) {
+            throw new SkillForbiddenException("内置 skill 只能是公司级的");
+        }
         Skill s = new Skill(cur.id(),
                 req.name() == null ? cur.name() : name(req.name()),
                 req.description() == null ? cur.description() : text(req.description(), 500, "description"),
@@ -110,12 +117,34 @@ public class SkillService {
     }
 
     public void delete(String id, String user) {
-        store.save(writable(id, user).withDeleted(user));
+        store.save(deletable(id, user).withDeleted(user));
     }
 
     /** The skill {@code user} may delete, by name: fails the same way {@link #delete} would. */
     public String requireDeletable(String id, String user) {
-        return writable(id, user).name();
+        return deletable(id, user).name();
+    }
+
+    private Skill deletable(String id, String user) {
+        Skill s = writable(id, user);
+        if (isBuiltIn(s)) {
+            throw new SkillForbiddenException("「" + s.name() + "」是内置 skill，不能删除：不想用可以禁用");
+        }
+        return s;
+    }
+
+    /**
+     * One the platform looks up by name: a company skill with a built-in name, whoever made it — a company that wrote
+     * its own copy before it was built in keeps that copy, now built in.
+     */
+    static boolean isBuiltIn(Skill s) {
+        String name = s.name().strip();
+        return ownerOf(s) == null && (GenreSeeds.BUILT_IN.contains(name) || WorkTypeSeeds.NAMES.contains(name));
+    }
+
+    /** Every built-in: the writing standards and genre packs, then the work types. */
+    static List<SkillRequest> builtIns() {
+        return java.util.stream.Stream.concat(GenreSeeds.ALL.stream(), WorkTypeSeeds.ALL.stream()).toList();
     }
 
     // --- images ---
@@ -450,7 +479,7 @@ public class SkillService {
     private SkillDto toDto(Skill s, Predicate<Skill> writable) {
         return new SkillDto(s.id(), s.name(), s.description(), s.category(), s.content(), s.enabled(),
                 ownerOf(s) == null ? COMPANY : PERSONAL,
-                writable.test(s), images(s.id()), s.createdBy(), s.updatedBy(), s.createdAt(), s.updatedAt());
+                writable.test(s), images(s.id()), s.createdBy(), s.updatedBy(), s.createdAt(), s.updatedAt(), isBuiltIn(s));
     }
 
     /** Examples on first start only; deleting them later doesn't bring them back. */
@@ -476,6 +505,58 @@ public class SkillService {
         Set<String> have = live().filter(s -> ownerOf(s) == null).map(Skill::name).collect(Collectors.toSet());
         GenreSeeds.ALL.stream().filter(seed -> !have.contains(seed.name())).forEach(seed -> insert(seed, COMPANY, "system"));
         settings.put(GENRES_SEEDED, "true");
+    }
+
+    /**
+     * Every start: each built-in skill is there. One deleted before they were built in comes back, switched on; one
+     * missing altogether is created. One a company switched off stays off.
+     */
+    @EventListener(CompanyStarted.class)
+    void ensureBuiltIns() {
+        List<Skill> all = store.list();
+        for (SkillRequest seed : builtIns()) {
+            List<Skill> same = all.stream().filter(s -> ownerOf(s) == null && s.name().strip().equals(seed.name())).toList();
+            Skill live = same.stream().filter(s -> !s.deleted()).findFirst().orElse(null);
+            if (live == null) {
+                Skill gone = same.stream().filter(s -> "system".equals(s.createdBy())).findFirst()
+                        .orElse(same.isEmpty() ? null : same.get(0));
+                if (gone != null) {
+                    live = new Skill(gone.id(), gone.name(), gone.description(), gone.category(), gone.content(), COMPANY,
+                            true, false, gone.createdBy(), "system", gone.createdAt(), Instant.now());
+                    store.save(live);
+                    log.info("built-in skill {} restored", gone.name());
+                } else {
+                    live = insert(seed, COMPANY, "system");
+                    log.info("built-in skill {} created", seed.name());
+                }
+            }
+            // Nobody has edited it since the platform wrote it: it follows the platform's newer text. Once a person
+            // changes it, it is theirs and stays as they left it.
+            if ("system".equals(live.updatedBy()) && (!live.content().equals(content(seed.content()))
+                    || !java.util.Objects.equals(live.description(), seed.description()))) {
+                live = new Skill(live.id(), live.name(), seed.description(), live.category(), content(seed.content()),
+                        live.space(), live.enabled(), false, live.createdBy(), "system", live.createdAt(), Instant.now());
+                store.save(live);
+                log.info("built-in skill {} updated to the platform's current text", live.name());
+            }
+            ensureImages(live);
+        }
+    }
+
+    /** The pictures a built-in skill's text refers to, put back when missing (a company's own copy may lack them). */
+    private void ensureImages(Skill s) {
+        for (String name : GenreSeeds.IMAGES.getOrDefault(s.name().strip(), List.of())) {
+            Path file = imageDir(s.id()).resolve(name);
+            if (Files.exists(file)) {
+                continue;
+            }
+            try {
+                Files.createDirectories(file.getParent());
+                Files.write(file, GenreSeeds.image(name));
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
     }
 
     /**

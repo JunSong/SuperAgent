@@ -16,5 +16,7 @@ class ChatReplyErrorTest {
         assertThat(ChatService.storedReply("写到一半", "cancelled", true)).isEqualTo("写到一半\n\n" + ChatService.STOPPED_MARK);
         assertThat(ChatService.storedReply("", null, true)).isEqualTo(ChatService.STOPPED_MARK);
         assertThat(ChatService.storedReply("好的", null, false)).isEqualTo("好的");
+        // Stopped at the tool-call cap: the reply says why and how to go on.
+        assertThat(ChatService.toolCapNote(60)).contains("60 次工具", "建成任务", "继续");
     }
 }

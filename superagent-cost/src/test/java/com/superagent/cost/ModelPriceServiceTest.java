@@ -81,6 +81,35 @@ class ModelPriceServiceTest {
     }
 
     @Test
+    void peopleUseOnlyTheModelsOnTheCompanysListAndSwitchedOn() {
+        for (String id : List.of("a", "b", "c")) {
+            running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
+        }
+        // Never set up: everything that can run is offered, as before; opening the list writes that down.
+        assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactlyInAnyOrder("a", "b", "c");
+        assertThat(prices.overview().models()).extracting(m -> m.id()).containsExactlyInAnyOrder("a", "b", "c");
+
+        prices.removeModel("c");
+        prices.setEnabled("b", false);
+        assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("a");
+        var view = prices.overview();
+        assertThat(view.addable()).extracting(m -> m.id()).containsExactly("c");
+        assertThat(view.models()).filteredOn(m -> m.id().equals("b")).singleElement().satisfies(m -> assertThat(m.enabled()).isFalse());
+
+        prices.addModel("c", "advanced");
+        assertThat(prices.candidates()).filteredOn(c -> c.id().equals("c")).singleElement()
+                .satisfies(c -> assertThat(c.tier()).isEqualTo("advanced"));
+
+        // A listed model that can't run any more stays on the list, marked so, and isn't used.
+        running.removeIf(m -> m.id().equals("a"));
+        assertThat(prices.overview().models()).filteredOn(m -> m.id().equals("a")).singleElement()
+                .satisfies(m -> assertThat(m.available()).isFalse());
+        assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("c");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> prices.addModel("gone", null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void conversationsLeaveABrokenDefaultForTheBackupThenTheStrongestAndComeBack() throws Exception {
         for (String id : List.of("strong", "mid", "fast")) {
             running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
@@ -118,8 +147,8 @@ class ModelPriceServiceTest {
         assertThat(told).hasSize(2);
         assertThat(((com.superagent.core.notice.NoticeEvents.DefaultModelChanged) told.get(1)).down()).isFalse();
 
-        // None set: the most expensive that can run.
+        // None set: the standard tier first, then up, then down; the dearest model isn't the first pick.
         when(settings.agentDefaultModel()).thenReturn(null);
-        assertThat(prices.chatModels()).containsExactly("strong", "mid", "fast");
+        assertThat(prices.chatModels()).containsExactly("mid", "strong", "fast");
     }
 }

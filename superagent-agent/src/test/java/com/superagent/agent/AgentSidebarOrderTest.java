@@ -69,7 +69,7 @@ class AgentSidebarOrderTest {
         put("a3", AgentKind.STANDARD, "alice", 3);
         agents.reorder("alice", List.of("a3", "a2", "a1"));
         Agent g = rows.get("a2");
-        rows.put("a2", new Agent("a2", "a2", null, null, null, null, AgentStatus.DELETED, "alice", AgentKind.STANDARD, null, g.createdAt(), g.updatedAt()));
+        rows.put("a2", new Agent("a2", "a2", null, null, null, null, AgentStatus.DELETED, "alice", AgentKind.STANDARD, g.createdAt(), g.updatedAt()));
         assertThat(ids("alice")).containsExactly("sa", "a3", "a1");
     }
 
@@ -79,7 +79,7 @@ class AgentSidebarOrderTest {
 
     private void put(String id, AgentKind kind, String owner, int age) {
         Instant t = Instant.parse("2026-01-01T00:00:00Z").plusSeconds(age);
-        rows.put(id, new Agent(id, id, null, null, null, null, AgentStatus.ACTIVE, owner, kind, null, t, t));
+        rows.put(id, new Agent(id, id, null, null, null, null, AgentStatus.ACTIVE, owner, kind, t, t));
     }
 
     private AgentService service() {

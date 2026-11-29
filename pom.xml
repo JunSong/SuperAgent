@@ -34,6 +34,7 @@
     <module>superagent-runtime</module>
     <module>superagent-platform</module>
     <module>superagent-skills</module>
+    <module>superagent-worktypes</module>
     <module>superagent-files</module>
     <module>superagent-project</module>
     <module>superagent-glossary</module>
@@ -92,6 +93,11 @@
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-skills</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-worktypes</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

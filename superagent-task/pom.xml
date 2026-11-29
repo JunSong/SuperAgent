@@ -24,6 +24,11 @@
 
     <dependency>
       <groupId>com.superagent</groupId>
+      <artifactId>superagent-worktypes</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>com.superagent</groupId>
       <artifactId>superagent-files</artifactId>
     </dependency>
 

@@ -1114,6 +1114,73 @@ class TaskServiceTest {
     }
 
     @Test
+    void aWorkTypeTaskRunsItsStepsWaitsForTheConfirmationAndIsReviewedBeforeItIsDelivered() {
+        String text = """
+                ---
+                worktype: demo
+                acceptance:
+                  - 给出了三个方案
+                steps:
+                  - key: goal
+                    name: 确定目标
+                    do: confirm
+                  - key: survey
+                    name: 业界调研
+                    do: work
+                  - key: review
+                    name: Review
+                    do: review
+                ---
+                ## 确定目标
+                问清楚目标。
+                ## 业界调研
+                找三个方案。
+                """;
+        // The work type comes from its text here (in the app, from the skills the creator can see).
+        com.superagent.task.harness.worktype.WorkTypeHarness harness = new com.superagent.task.harness.worktype.WorkTypeHarness() {
+            @Override
+            public com.superagent.task.harness.HarnessState start(com.superagent.core.task.Task task, String delivery, String genre) {
+                assertThat(genre).isEqualTo("演示");
+                return com.superagent.task.harness.worktype.WorkTypeTestStates.of(text, genre);
+            }
+        };
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        List<String> prompts = Collections.synchronizedList(new ArrayList<>());
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                prompts.add(req.prompt());
+                String p = req.prompt();
+                reply(req, sink, p.startsWith("你是独立检查员") ? "1. ✅ 甲、乙、丙三个方案都在\nVERDICT: PASS"
+                        : p.contains("第 1 步：确定目标") ? "目标：选一个缓存方案。" : "调研好了：甲、乙、丙。");
+            }
+        };
+        TaskService service = service(runner, tasks, new InMemoryTaskPhaseStore(), 50);
+        service.setHarnesses(List.of(harness));
+        Thread loop = schedulerLoop(service);
+        try {
+            String id = service.create(new CreateTaskRequest("选缓存方案", "比较几种缓存方案", null, null, null, null, null, null,
+                    "worktype", null, null, null, List.of(), "演示")).id();
+            await().atMost(Duration.ofSeconds(15)).until(() -> tasks.findTask(id).orElseThrow().status().name().equals("NEEDS_CONFIRMATION"));
+            assertThat(tasks.findTask(id).orElseThrow().flow()).isEqualTo("worktype");
+            var waiting = service.detail(id, "tester").harness();
+            assertThat(waiting.steps()).extracting(com.superagent.api.task.HarnessDto.Step::name)
+                    .containsExactly("确定目标", "业界调研", "Review", "交付");
+            assertThat(waiting.steps().get(0).status()).isEqualTo("waiting");
+
+            service.sendMessage(id, "tester", "确认");
+            await().atMost(Duration.ofSeconds(15)).until(() -> tasks.findTask(id).orElseThrow().status().name().equals("DONE"));
+            var done = service.detail(id, "tester").harness();
+            assertThat(done.general().checks()).singleElement().satisfies(c -> assertThat(c.verdict()).isEqualTo("PASS"));
+            assertThat(done.criteria()).allSatisfy(c -> assertThat(c.met()).isTrue());
+            assertThat(prompts).anyMatch(p -> p.contains("工作类型「演示」") && p.contains("问清楚目标"))
+                    .anyMatch(p -> p.contains("第 2 步：业界调研") && p.contains("找三个方案"));
+        } finally {
+            loop.interrupt();
+        }
+    }
+
+    @Test
     void anArticleTaskIsCreatedWithTheEightWritingSteps() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         AgentRunner runner = new AgentRunner() {
@@ -1140,6 +1207,49 @@ class TaskServiceTest {
         String withGenre = service.create(new CreateTaskRequest("缓存方案", "写一份技术方案", null, null, null, null, null, null, "article",
                 null, null, null, null, "技术方案")).id();
         assertThat(service.detail(withGenre, "tester").harness().article().genre()).isEqualTo("技术方案");
+    }
+
+    @Test
+    void aWritingTaskWithABuiltInGenreRunsAsThatWorkTypeAndTheListNamesIt() throws Exception {
+        String techDesign;
+        try (java.io.InputStream in = getClass().getResourceAsStream("/worktypes/tech-design.md")) {
+            techDesign = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        List<String> asked = new ArrayList<>();
+        com.superagent.task.harness.worktype.WorkTypeHarness workTypes = new com.superagent.task.harness.worktype.WorkTypeHarness() {
+            @Override
+            public com.superagent.task.harness.HarnessState start(com.superagent.core.task.Task task, String delivery, String genre) {
+                asked.add(genre);
+                return com.superagent.task.harness.worktype.WorkTypeTestStates.of(techDesign, genre);
+            }
+        };
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                reply(req, sink, "不会跑到这里");
+            }
+        };
+        TaskService service = service(runner, tasks);
+        service.setHarnesses(List.of(new com.superagent.task.harness.article.ArticleHarness(), workTypes));
+        service.useScheduler(() -> { }); // recorded, not run
+
+        // An older caller (prompt, automation, the SuperAgent) still says article + a genre.
+        String id = service.create(new CreateTaskRequest("缓存方案", "写一份技术方案", null, null, null, null, null, null, "article",
+                null, null, null, null, "技术方案")).id();
+        assertThat(asked).containsExactly("写技术方案");
+        assertThat(tasks.findTask(id).orElseThrow().flow()).isEqualTo("worktype");
+        assertThat(service.detail(id, "tester").harness().steps()).extracting(com.superagent.api.task.HarnessDto.Step::name)
+                .containsExactly("确定目标", "理清现状", "业界调研", "写技术方案", "Review", "交付");
+        assertThat(service.list("tester")).filteredOn(t -> t.id().equals(id)).singleElement()
+                .satisfies(t -> assertThat(t.workType()).isEqualTo("写技术方案"));
+
+        // No genre: the long-form work type; a genre the company made itself keeps the writing flow.
+        service.create(new CreateTaskRequest("周报", "写本周周报", null, null, null, null, null, null, "article"));
+        assertThat(asked).containsExactly("写技术方案", "写长文");
+        String own = service.create(new CreateTaskRequest("招聘文案", "写招聘文案", null, null, null, null, null, null, "article",
+                null, null, null, null, "公司招聘文案")).id();
+        assertThat(tasks.findTask(own).orElseThrow().flow()).isEqualTo("article");
     }
 
     @Test
@@ -1338,12 +1448,31 @@ class TaskServiceTest {
 
         assertThat(prompts.stream().filter(p -> p.contains("项目里的活"))).isNotEmpty().allMatch(p -> p.contains("金额两位小数"));
         assertThat(prompts.stream().filter(p -> p.contains("项目外的活"))).isNotEmpty().noneMatch(p -> p.contains("项目共同上下文"));
-        assertThat(TaskService.withToolRules("做事", true)).contains("【交付规则】", "【沉淀规则】", "agent_memory_write");
+        assertThat(TaskService.withToolRules("做事", true)).contains("【交付规则】", "【沉淀规则】", "【省调用规则】", "agent_memory_write");
         assertThat(TaskService.withToolRules("做事", false)).isEqualTo("做事");
 
         String targets = service.codingTargets("tester", "a1");
         assertThat(targets).startsWith("本项目的仓库").contains("api：/code/api", "交付方式 pr", "后端服务", "每个仓库建一个子任务");
         assertThat(service.codingTargets("tester", "a2")).doesNotContain("本项目的仓库").contains("最近用过的代码位置");
+    }
+
+    @Test
+    void workListLeavesOutAutomationTasks() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done."), tasks);
+        Instant now = Instant.now();
+        tasks.save(new Task("t-mine", "mine", "brief", com.superagent.core.task.TaskSource.TASK_FORM,
+                null, null, null, com.superagent.core.task.TaskStatus.DONE, 100, BigDecimal.ZERO,
+                "m", AgentType.CLAUDE, "/ws", "alice", null, now, now, now, now));
+        tasks.save(new Task("t-auto", "nightly", "brief", com.superagent.core.task.TaskSource.AUTOMATION,
+                null, null, null, com.superagent.core.task.TaskStatus.DONE, 100, BigDecimal.ZERO,
+                "m", AgentType.CLAUDE, "/ws", "alice", null, now, now, now, now));
+
+        assertThat(service.page("alice", null, null, null, TaskService.NOT_AUTOMATION, 1, 20).items())
+                .extracting(TaskDto::id).containsExactly("t-mine");
+        assertThat(service.page("alice", null, null, null, "automation", 1, 20).items())
+                .extracting(TaskDto::id).containsExactly("t-auto");
+        assertThat(service.facets("alice").sources()).extracting(f -> f.key() + "×" + f.count()).containsExactly("task_form×1");
     }
 
     @Test

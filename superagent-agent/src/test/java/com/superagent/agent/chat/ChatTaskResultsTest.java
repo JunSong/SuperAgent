@@ -61,6 +61,23 @@ class ChatTaskResultsTest {
     }
 
     @Test
+    void aTaskHandedToAnotherAgentReportsToTheChatItWasHandedOffFrom() {
+        // "writer" does it, but it was handed off in the lead's chat (session "lead-s"): that chat hears the result.
+        when(taskAgents.origin("t2")).thenReturn(Optional.of(new TaskOrigin("t2", "writer", "lead-s", "m1")));
+        when(chats.findSession("lead-s")).thenReturn(Optional.of(new ChatSession("lead-s", "lead-s", AgentType.CLAUDE, null, null,
+                "lead", SessionStatus.ACTIVE, Instant.ofEpochSecond(1), Instant.ofEpochSecond(1))));
+        when(agents.find("lead")).thenReturn(Optional.of(agent("lead", AgentKind.STANDARD)));
+        when(chats.listSessionsByAgent("lead")).thenReturn(List.of(session("lead-s", 1)));
+
+        results.onTaskStatus(new NoticeEvents.TaskStatusChanged("t2", "ada", "周报", "web_chat", "done", null, null, "写好了"));
+
+        ArgumentCaptor<ChatMessage> posted = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chats).appendMessage(posted.capture());
+        assertThat(posted.getValue().sessionId()).isEqualTo("lead-s");
+        verify(chats, never()).listSessionsByAgent("writer");
+    }
+
+    @Test
     void aTaskWaitingOnTheUserBringsItsQuestionAndAMilestoneIsToldToo() {
         when(taskAgents.origin("t3")).thenReturn(Optional.of(new TaskOrigin("t3", "dev", "s", "m")));
         when(agents.find("dev")).thenReturn(Optional.of(agent("dev", AgentKind.STANDARD)));
@@ -101,7 +118,7 @@ class ChatTaskResultsTest {
     }
 
     private static Agent agent(String id, AgentKind kind) {
-        return new Agent(id, id, null, null, null, null, AgentStatus.ACTIVE, "ada", kind, null, Instant.now(), Instant.now(), null);
+        return new Agent(id, id, null, null, null, null, AgentStatus.ACTIVE, "ada", kind, Instant.now(), Instant.now(), null);
     }
 
     private static ChatSession session(String id, long at) {

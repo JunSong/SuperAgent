@@ -147,20 +147,48 @@ class SkillServiceTest {
 
         svc.seedGenresOnce();
         List<String> names = svc.list("ada").stream().map(SkillDto::name).toList();
-        assertThat(names).contains("技术调研", "技术方案", "公众号文章", "通用长文", "技术画图规范", "去 AI 味写作规范", "证据与引用规范");
+        assertThat(names).contains("技术调研", "技术方案", "公众号文章", "通用长文", "技术画图规范（统一分层卡片风格）", "去 AI 味写作规范", "证据与引用规范");
         assertThat(svc.list("ada")).hasSize(SkillSeeds.ALL.size() + GenreSeeds.ALL.size())
                 .allSatisfy(s -> assertThat(s.space()).isEqualTo("company"));
         assertThat(svc.companySkills()).extracting(Skill::name).contains("技术方案");
         GenreSeeds.ALL.forEach(seed -> assertThat(seed.content()).contains("##").matches("(?s).*[\\u4e00-\\u9fa5].*"));
 
-        // Editable by an administrator; deleting one doesn't bring it back, and a second start adds nothing.
-        String design = svc.list("root").stream().filter(s -> s.name().equals("技术方案")).findFirst().orElseThrow().id();
-        svc.update(design, new SkillRequest(null, null, null, "改过的内容", null, null), "root");
+        // Built in: an administrator edits and switches it off, but can't delete, rename or make it personal.
+        SkillDto designDto = svc.list("root").stream().filter(s -> s.name().equals("技术方案")).findFirst().orElseThrow();
+        String design = designDto.id();
+        assertThat(designDto.builtIn()).isTrue();
+        assertThat(svc.list("root").stream().filter(s -> s.name().equals("运营文案")).findFirst().orElseThrow().builtIn()).isFalse();
+        svc.update(design, new SkillRequest(null, null, null, "改过的内容", false, null), "root");
         assertThat(svc.get(design, "ada").content()).isEqualTo("改过的内容");
-        svc.delete(design, "root");
-        svc.seedGenresOnce();
-        assertThat(svc.list("ada")).extracting(SkillDto::name).doesNotContain("技术方案");
-        assertThat(svc.list("ada")).hasSize(SkillSeeds.ALL.size() + GenreSeeds.ALL.size() - 1);
+        assertThat(svc.companySkills()).extracting(Skill::name).doesNotContain("技术方案");
+        assertThatThrownBy(() -> svc.delete(design, "root")).isInstanceOf(SkillForbiddenException.class).hasMessageContaining("禁用");
+        assertThatThrownBy(() -> svc.update(design, new SkillRequest("我的方案", null, null, null, null, null), "root"))
+                .isInstanceOf(SkillForbiddenException.class);
+        assertThatThrownBy(() -> svc.update(design, new SkillRequest(null, null, null, null, null, "personal"), "root"))
+                .isInstanceOf(SkillForbiddenException.class);
+
+        // One deleted before skills were built in comes back on the next start, switched on; one switched off stays off.
+        Skill plain = store.list().stream().filter(x -> x.name().equals("去 AI 味写作规范")).findFirst().orElseThrow();
+        store.save(plain.withDeleted("root"));
+        svc.ensureBuiltIns();
+        assertThat(svc.companySkills()).extracting(Skill::name).contains("去 AI 味写作规范").doesNotContain("技术方案");
+        assertThat(svc.list("ada")).hasSize(SkillSeeds.ALL.size() + GenreSeeds.ALL.size() + WorkTypeSeeds.ALL.size()); // nothing doubled
+        SkillDto techDesign = svc.list("ada").stream().filter(x -> x.name().equals(WorkTypeSeeds.TECH_DESIGN)).findFirst().orElseThrow();
+        assertThat(techDesign.builtIn()).isTrue();
+        assertThat(techDesign.content()).startsWith("---\nworktype: tech-design");
+
+        // A built-in nobody edited follows the platform's newer text; one a person edited (技术方案 above) keeps theirs.
+        Skill old = store.list().stream().filter(x -> x.name().equals(WorkTypeSeeds.TECH_DESIGN)).findFirst().orElseThrow();
+        store.save(new Skill(old.id(), old.name(), old.description(), old.category(), "---\nworktype: tech-design\n旧版", old.space(),
+                old.enabled(), false, old.createdBy(), "system", old.createdAt(), old.updatedAt()));
+        svc.ensureBuiltIns();
+        assertThat(svc.get(old.id(), "ada").content()).isEqualTo(WorkTypeSeeds.ALL.get(0).content());
+        assertThat(svc.get(design, "ada").content()).isEqualTo("改过的内容");
+        // The diagram standard comes with the sample picture its text refers to.
+        SkillDto diagrams = svc.list("ada").stream().filter(x -> x.name().equals(GenreSeeds.DIAGRAMS)).findFirst().orElseThrow();
+        assertThat(diagrams.builtIn()).isTrue();
+        assertThat(diagrams.images()).contains("layered-architecture-example.png");
+        assertThat(diagrams.content()).contains("统一分层卡片风格").doesNotContain("architecture-diagram-zh.html");
     }
 
     @Test

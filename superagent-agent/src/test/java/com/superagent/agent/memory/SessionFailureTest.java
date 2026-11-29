@@ -32,7 +32,7 @@ class SessionFailureTest {
     private final AgentMemoryService memory = new AgentMemoryService(null, null, states, null, null, List.of(),
             10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
     private final Agent agent = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
-            AgentKind.STANDARD, null, Instant.now(), Instant.now());
+            AgentKind.STANDARD, Instant.now(), Instant.now());
 
     @Test
     void networkTroubleIsNotTheSessionsFault() {
