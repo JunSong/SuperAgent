@@ -4,7 +4,7 @@
 | --- | --- |
 | Date | 2026-11-30 |
 | Branch | `feat/model-gateway` |
-| HEAD | R14 remediation atop `e08562c` (uncommitted — update this cell after commit) |
+| HEAD | `fdad506` (R14 atop `e08562c`) |
 | Server | `scripts/run-local.sh` on `:18080` against MySQL `127.0.0.1:3306/superagent` |
 | Org | `demo` / `demo` (password `SuperAgent2026!`) |
 | Scope | Round-10 residuals + R14 fixes (I-1/I-2/I-3/C-1) |
