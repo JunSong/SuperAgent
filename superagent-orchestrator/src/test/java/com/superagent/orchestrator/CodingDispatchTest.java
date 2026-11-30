@@ -76,6 +76,21 @@ class CodingDispatchTest {
     }
 
     @Test
+    void anAgentInTheProjectThatIsNotItsLeadIsHeldToItsRepositoriesToo() {
+        when(projects.projectOfAgent("other")).thenReturn(Optional.of("p1"));
+        when(projects.isLead("other")).thenReturn(false);
+        when(projects.member("p1", "ada")).thenReturn(true);
+        when(projects.reposOfAgent("other")).thenReturn(List.of(repo("mono", MONO, "develop", "pr")));
+        CodeSpec outside = new CodeSpec("/code/other", null, null);
+        for (String kind : List.of("coding", "worktype")) {
+            assertThatThrownBy(() -> CodeSpec.forMember(projects, "ada", "other", kind, outside))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("没有登记");
+        }
+        assertThat(CodeSpec.forMember(projects, "ada", "other", "coding", new CodeSpec("mono", null, null)))
+                .isEqualTo(new CodeSpec(MONO, "develop", "pr"));
+    }
+
+    @Test
     void otherMembersAndOtherKindsOfWorkAreAsBefore() {
         when(projects.projectOfAgent("own")).thenReturn(Optional.empty());
         CodeSpec asked = new CodeSpec("/code/any", "main", "merge");

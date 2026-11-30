@@ -110,6 +110,29 @@ class ProjectServiceTest {
     }
 
     @Test
+    void onlyOneOfAProjectsAgentsIsItsLead() {
+        String pid = service.create("ada", "老项目", null).id();
+        agent("a3", "ada", AgentKind.STANDARD);
+        items.assign(ProjectItemKind.AGENT, "a3", pid);
+        assertThat(service.projectOfAgent("a1")).contains(pid);
+        assertThat(service.projectOfAgent("a3")).contains(pid);
+
+        String lead = service.leadOf(pid); // either one: both may have been put in within the same millisecond
+        String other = lead.equals("a1") ? "a3" : "a1";
+        assertThat(service.isLead(lead)).isTrue();
+        assertThat(service.isLead(other)).isFalse();
+
+        Agent deleted = agents.find(lead).orElseThrow().deleted();
+        when(agents.find(lead)).thenReturn(Optional.of(deleted));
+        assertThat(service.leadOf(pid)).isEqualTo(other);
+        assertThat(service.isLead(other)).isTrue();
+        assertThat(service.isLead(lead)).isFalse();
+
+        assertThat(service.isLead("a2")).isFalse(); // in no project
+        assertThat(service.isLead(null)).isFalse();
+    }
+
+    @Test
     void archivingFreezesTheProjectAndItsLead() {
         String pid = service.create("ada", "看板", null).id();
         assertThat(service.projectOfAgent("a1")).contains(pid);
