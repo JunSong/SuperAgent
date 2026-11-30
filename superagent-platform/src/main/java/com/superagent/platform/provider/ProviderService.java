@@ -668,6 +668,13 @@ public class ProviderService {
         if (!entry.supported()) {
             return true;
         }
+        // A no-op round (nothing due, no speech) must not take the per-CLI lock: refreshModelsNow queues a
+        // MANUAL recheck that often finds every model still fresh, and holding the lock for that would make a
+        // concurrent force recheck return "already running" (true) without probing.
+        boolean needSpeech = speechProbes != null && speechOk != null;
+        if (!needSpeech && parseModels(p.modelsJson()).stream().noneMatch(due)) {
+            return true;
+        }
         Instant started = Instant.now();
         if (checking.putIfAbsent(p.id(), started) != null) {
             log.info("provider {}: a model check is already running, not starting another", entry.key());

@@ -140,12 +140,31 @@ class ProviderServiceTest {
 
     /** Waits until no round of model checks is running for the provider (they run in the background). */
     private static void idle(ProviderService service, String id) {
+        // Wait until a check is not running and every model has a verdict, then a few quiet polls so a
+        // refreshModelsNow task queued on the lookup executor isn't still about to start.
+        int quiet = 0;
         for (int i = 0; i < 200; i++) {
-            if (service.detail(id).checkingSince() == null && service.detail(id).models().stream().allMatch(m -> m.inferStatus() != null)) {
-                return;
+            var detail = service.detail(id);
+            if (detail.checkingSince() == null && detail.models().stream().allMatch(m -> m.inferStatus() != null)) {
+                if (++quiet >= 3) {
+                    return;
+                }
+            } else {
+                quiet = 0;
             }
             try { Thread.sleep(25); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
         }
+    }
+
+    /** Force-rechecks until the sweep actually runs (not skipped as busy) and reports unreachable. */
+    private static boolean awaitUnreachable(ProviderService service, ModelProvider p) {
+        for (int i = 0; i < 50; i++) {
+            if (!service.refreshInference(p, true)) {
+                return true;
+            }
+            try { Thread.sleep(25); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return false;
     }
 
     private static ProviderService service(ModelProviderStore store, ProviderProbe probe, FakeFetcher fetcher) {
@@ -284,10 +303,10 @@ class ProviderServiceTest {
         assertThat(service.canInfer("claude", "claude-good")).isTrue();
 
         // A sweep that can't reach the gateway is no verdict on the models: they keep their status, and the
-        // caller is told to retry soon.
-        idle(service, id); // the list refresh above started a round of its own
+        // caller is told to retry soon. Retry: a list-refresh background round may still hold the per-CLI lock.
+        idle(service, id);
         inference.offline = true;
-        assertThat(service.refreshInference(store.findById(id).orElseThrow(), true)).isFalse();
+        assertThat(awaitUnreachable(service, store.findById(id).orElseThrow())).isTrue();
         assertThat(service.canInfer("claude", "claude-good")).isTrue();
         assertThat(service.canInfer("claude", "claude-listed-only")).isFalse();
         inference.offline = false;
