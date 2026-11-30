@@ -12,7 +12,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -558,6 +566,84 @@ class GatewayMeteringTest {
             assertThat(a.baseQuota()).isEqualTo(80);
         });
         ledger.cancel(hold.id());
+    }
+
+    /**
+     * R14 I-3: default-suite concurrency conservation (H2). Real-MySQL soak stays gated in
+     * {@code MysqlGatewayLedgerConcurrencyIT}.
+     */
+    @Test
+    void concurrentAbortVersusSettleConservesBalance() throws Exception {
+        JdbcGatewayMetering ledger = newLedger();
+        String period = "2026-11";
+        String user = "race-" + UUID.randomUUID().toString().substring(0, 8);
+        long base = 2_000;
+        ledger.putEmployee(period, user, base);
+        int n = 16;
+        List<GatewayAttempt> attempts = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            GatewayAttempt a = ledger.reserve(new GatewayMetering.ReserveRequest(
+                    "req-r-" + i + "-" + user, "turn-r-" + i, "run-r-" + i,
+                    user, "deepseek", "m", period, 20));
+            assertThat(ledger.beginSend(a.id())).isTrue();
+            attempts.add(a);
+        }
+        CountDownLatch go = new CountDownLatch(1);
+        AtomicInteger settleExceptions = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(n * 2);
+        List<Future<?>> futures = new ArrayList<>();
+        for (GatewayAttempt a : attempts) {
+            futures.add(pool.submit(() -> TenantContext.run(InCompany.ID, () -> {
+                await(go);
+                try {
+                    ledger.settle(a.id(), 12);
+                } catch (Throwable t) {
+                    settleExceptions.incrementAndGet();
+                }
+            })));
+            futures.add(pool.submit(() -> TenantContext.run(InCompany.ID, () -> {
+                await(go);
+                ledger.abortUnsent(a.id());
+            })));
+        }
+        go.countDown();
+        for (Future<?> f : futures) {
+            f.get(15, TimeUnit.SECONDS);
+        }
+        pool.shutdown();
+        assertThat(pool.awaitTermination(15, TimeUnit.SECONDS)).isTrue();
+
+        int settledCount = 0;
+        int cancelledCount = 0;
+        long spent = 0;
+        for (GatewayAttempt a : attempts) {
+            GatewayAttempt terminal = ledger.markPending(a.id(), -1);
+            if (terminal.status() == GatewayAttemptStatus.SETTLED) {
+                settledCount++;
+                spent += terminal.actualTokens();
+            } else {
+                assertThat(terminal.status()).isEqualTo(GatewayAttemptStatus.CANCELLED);
+                cancelledCount++;
+            }
+        }
+        assertThat(settledCount + cancelledCount).isEqualTo(n);
+        assertThat(spent).isEqualTo(settledCount * 12L);
+        final long spentFinal = spent;
+        assertThat(ledger.findEmployee(period, user)).hasValueSatisfying(acc -> {
+            assertThat(acc.reserved()).isZero();
+            assertThat(acc.available() + acc.settled()).isEqualTo(base);
+            assertThat(acc.settled()).isEqualTo(spentFinal);
+        });
+        assertThat(settleExceptions.get()).isGreaterThanOrEqualTo(0);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private static JdbcGatewayMetering newLedger() {

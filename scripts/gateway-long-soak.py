@@ -119,6 +119,32 @@ def pick_deepseek_agent(jar: CookieJar, base: str) -> tuple[str, str]:
     return aid, "deepseek"
 
 
+def sse_terminal_ok(sse: str, expected_token: str) -> tuple[bool, str]:
+    """R14 I-2: status already checked; require no error event and an exact reply token."""
+    events: list[tuple[str, str]] = []
+    cur_event = "message"
+    data_lines: list[str] = []
+    for line in sse.splitlines():
+        if line.startswith("event:"):
+            cur_event = line[6:].strip() or "message"
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+        elif line == "":
+            if data_lines:
+                events.append((cur_event, "\n".join(data_lines)))
+            cur_event = "message"
+            data_lines = []
+    if data_lines:
+        events.append((cur_event, "\n".join(data_lines)))
+    for ev, payload in events:
+        if ev == "error" or '"type":"error"' in payload or '"type": "error"' in payload:
+            return False, f"sse error event: {payload[:160]}"
+    text_blobs = "\n".join(p for _, p in events)
+    if expected_token not in text_blobs:
+        return False, f"missing exact token {expected_token!r} in sse"
+    return True, "ok"
+
+
 def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -> dict:
     jar = login(base, org, user, password)
     api(jar, "PUT", f"{base}/api/v1/settings", {"agentDefaultModel": "deepseek-flash"})
@@ -127,6 +153,7 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
     ok = 0
     errors = []
     for i in range(turns):
+        expected = f"OK{i}"
         raw, _ = api(
             jar,
             "POST",
@@ -139,15 +166,19 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
                 jar,
                 "POST",
                 f"{base}/api/v1/sessions/{sid}/messages",
-                {"content": f"Reply with exactly OK{i}."},
+                {"content": f"Reply with exactly {expected}."},
                 stream=True,
                 timeout=300,
             )
-            if status != 200 or "error" in sse.lower() and "OK" not in sse:
-                # Soft: count as error only if no OK-ish assistant text.
-                if f"OK{i}" not in sse and "OK" not in sse:
-                    errors.append(f"turn {i}: status={status} snippet={sse[:200]!r}")
-                    continue
+            if status != 200:
+                errors.append(f"turn {i}: http status={status} snippet={sse[:200]!r}")
+                print(f"live turn {i + 1}/{turns} FAIL status={status}", flush=True)
+                continue
+            passed, reason = sse_terminal_ok(sse, expected)
+            if not passed:
+                errors.append(f"turn {i}: {reason} snippet={sse[:200]!r}")
+                print(f"live turn {i + 1}/{turns} FAIL {reason}", flush=True)
+                continue
             ok += 1
             print(f"live turn {i + 1}/{turns} ok", flush=True)
         except Exception as e:
@@ -183,7 +214,14 @@ def main() -> None:
     args = p.parse_args()
 
     started = time.time()
-    report: dict = {"started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    started_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    report: dict = {
+        "produced_by": "scripts/gateway-long-soak.py",
+        "started": started_iso,
+        "threads": args.threads,
+        "minutes": args.minutes,
+        "live_turns_requested": args.live_turns,
+    }
 
     if not args.skip_unit:
         # Full-repo gateway-related regression once at the start.
@@ -201,7 +239,7 @@ def main() -> None:
             [
                 "mvn", "-pl", "superagent-gateway", "-am", "test",
                 "-Dsurefire.failIfNoSpecifiedTests=false",
-                "-Dtest=ReviewEighthPassTest,ReviewNinthPassTest,UpstreamProxyCountGateTest,UpstreamProxySettleTest",
+                "-Dtest=ReviewEighthPassTest,ReviewNinthPassTest,ReviewTenthPassTest,UpstreamProxyCountGateTest,UpstreamProxySettleTest",
             ],
             timeout=600,
         )
@@ -215,18 +253,28 @@ def main() -> None:
             raise SystemExit("unit regression failed")
 
     # Keep running concurrency waves until minutes budget (minus live turns reserve).
+    # Always attempt at least one pack when MySQL acceptance is intended — a large
+    # live-turn reserve must not starve concurrency to zero waves (R14 C-1).
     reserve = max(0, args.live_turns) * 45  # rough seconds per live turn
     deadline = started + args.minutes * 60 - reserve
     waves_done = 0
-    while time.time() < deadline:
-        # One wave pack ≈ a few seconds; scale waves by remaining time.
-        remaining = max(30, deadline - time.time())
+    ran_once = False
+    while time.time() < deadline or not ran_once:
+        remaining = max(30, deadline - time.time()) if time.time() < deadline else 30
         pack = max(2, min(12, int(remaining / 20)))
         mvn_mysql_concurrency(waves=pack, threads=args.threads)
         waves_done += pack
+        ran_once = True
         print(f"concurrency pack done waves={waves_done} elapsed={time.time() - started:.0f}s", flush=True)
+        if time.time() >= deadline:
+            break
 
     report["concurrency_waves"] = waves_done
+    report["concurrency"] = {
+        "waves": waves_done,
+        "threads": args.threads,
+        "elapsed_sec": round(time.time() - started, 1),
+    }
 
     if args.live_turns > 0:
         base = os.environ.get("SUPERAGENT_BASE_URL", "http://127.0.0.1:18080")
@@ -239,6 +287,7 @@ def main() -> None:
         if not report["live"]["conserved"]:
             raise SystemExit(f"balance conservation broken: {report['live']}")
 
+    report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     report["elapsed_sec"] = round(time.time() - started, 1)
     report["ok"] = True
     out = ROOT / "docs/prd/g0-evidence/gateway-long-soak-report.json"

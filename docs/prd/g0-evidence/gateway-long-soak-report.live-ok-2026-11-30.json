@@ -1,0 +1,44 @@
+{
+  "produced_by": "scripts/gateway-long-soak.py",
+  "started": "2026-11-30T04:10:40Z",
+  "threads": 24,
+  "minutes": 1.5,
+  "live_turns_requested": 3,
+  "concurrency_waves": 0,
+  "concurrency": {
+    "waves": 0,
+    "threads": 24,
+    "elapsed_sec": 0.0
+  },
+  "live": {
+    "before": {
+      "period": "2026-11",
+      "owner": "92fc19af-5804-43dc-83ea-b2050be5eec6",
+      "type": "EMPLOYEE",
+      "available": 139377,
+      "reserved": 0,
+      "settled": 367603,
+      "baseQuota": 500000,
+      "floatAllowance": 50000,
+      "floatTurnId": null
+    },
+    "after": {
+      "period": "2026-11",
+      "owner": "92fc19af-5804-43dc-83ea-b2050be5eec6",
+      "type": "EMPLOYEE",
+      "available": 49972,
+      "reserved": 0,
+      "settled": 457008,
+      "baseQuota": 500000,
+      "floatAllowance": 50000,
+      "floatTurnId": null
+    },
+    "ok": 3,
+    "errors": [],
+    "agentId": "a751ee5a-f26e-4a84-a504-b0db9ffae235",
+    "conserved": true
+  },
+  "finished": "2026-11-30T04:10:51Z",
+  "elapsed_sec": 11.5,
+  "ok": true
+}

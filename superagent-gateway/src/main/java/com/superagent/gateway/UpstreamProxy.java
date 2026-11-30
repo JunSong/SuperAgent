@@ -257,18 +257,14 @@ public class UpstreamProxy {
                     settleOrPending(attempt, usageProbe);
                     return resp.statusCode();
                 } catch (IOException e) {
-                    releaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
+                    safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
                     throw new java.io.UncheckedIOException(e);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    releaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
+                    safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
                     throw new IllegalStateException("upstream interrupted", e);
                 } catch (RuntimeException e) {
-                    try {
-                        releaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
-                    } catch (RuntimeException ignored) {
-                        // keep freeze if release itself fails
-                    }
+                    safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
                     throw e;
                 }
             });
@@ -299,6 +295,15 @@ public class UpstreamProxy {
         }
     }
 
+    /** Same as {@link #releaseAttemptOnFailure}; swallows release failures so the original error surfaces. */
+    private void safeReleaseAttemptOnFailure(GatewayAttempt attempt, boolean sendClaimed, boolean outboundStarted) {
+        try {
+            releaseAttemptOnFailure(attempt, sendClaimed, outboundStarted);
+        } catch (RuntimeException ignored) {
+            // keep freeze if release itself fails; caller still throws the original cause
+        }
+    }
+
     private HttpResponse<InputStream> sendWithFirstByteTimeout(
             HttpRequest request, long deadlineNanos, Runnable onOutboundStarted)
             throws IOException, InterruptedException {
@@ -312,10 +317,17 @@ public class UpstreamProxy {
             throw new IOException("upstream request timeout after " + timeouts.request());
         }
         long waitMs = Math.min(timeouts.firstByte().toMillis(), remainingMs);
+        // Mark outbound only after sendAsync returns a future: a sync reject (executor saturated,
+        // illegal request) never left the JVM and must abortUnsent, not markPending (R14 I-1).
+        java.util.concurrent.CompletableFuture<HttpResponse<InputStream>> future;
+        try {
+            future = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (RuntimeException e) {
+            throw new IOException("upstream send rejected before outbound: " + e.getMessage(), e);
+        }
         if (onOutboundStarted != null) {
             onOutboundStarted.run();
         }
-        var future = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
         try {
             return future.get(waitMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
