@@ -4,10 +4,10 @@
 | --- | --- |
 | Date | 2026-11-30 |
 | Branch | `feat/model-gateway` |
-| HEAD | `a9100cf` (round-12 N01/N02 atop `f4cc024`) |
+| HEAD | local round-13 O01 ledger GET batching atop `2699306` (update after commit) |
 | Server | `scripts/run-local.sh` on `:18080` against MySQL `127.0.0.1:3306/superagent` |
 | Org | `demo` / `demo` (password `SuperAgent2026!`) |
-| Scope | Round-11 gates + round-12 per-turn attempt attribution and attempt-scoped ledger |
+| Scope | Round-12 attribution + round-13 O01 batched ledger GET (URL header budget) |
 | Report | [`g0-evidence/gateway-long-soak-report.json`](g0-evidence/gateway-long-soak-report.json) · live companion [`gateway-long-soak-report.live-ok-2026-11-30.json`](g0-evidence/gateway-long-soak-report.live-ok-2026-11-30.json) |
 | Notes | [`g0-evidence/gateway-long-soak-notes.md`](g0-evidence/gateway-long-soak-notes.md) · [`g0-evidence/gateway-acceptance-it-evidence.md`](g0-evidence/gateway-acceptance-it-evidence.md) |
 
@@ -38,7 +38,7 @@
 | A15 | Analytics schema upgrade | `MysqlAnalyticsSchemaUpgradeAcceptanceIT` | ✅ | legacy table → ALTER; 2nd boot no-op |
 | A16 | ClickHouse DDL contract | `ClickHouseUsageDdlContractTest` | ✅ | MergeTree + columns |
 | A17 | ClickHouse live upgrade + store dedup | `ClickHouseUsageUpgradeAcceptanceIT` | ✅ | 2026-11-30 re-run; asserts `between`/`forTask` not ad-hoc GROUP BY |
-| A18 | Long soak gates | `scripts/gateway-long-soak.py` + `test_gateway_long_soak_gates.py` | ✅ | done-payload; per-turn SETTLED attempt; attempt-scoped ledger (N01/N02); offline 15 negatives |
+| A18 | Long soak gates | `scripts/gateway-long-soak.py` + `test_gateway_long_soak_gates.py` | ✅ | N01/N02 + O01 batched ledger GET; offline gates include 100-id URL budget + HTTP 400 probe |
 
 ## Environment notes
 

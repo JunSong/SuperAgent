@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Offline negative tests for gateway-long-soak gates (round-11 M01 / M02)."""
+"""Offline negative tests for gateway-long-soak gates (round-11 M01/M02, round-13 O01)."""
 from __future__ import annotations
 
 import importlib.util
 import json
 import sys
+import threading
 import unittest
+import uuid
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -221,6 +226,91 @@ class LiveBalanceConservedTest(unittest.TestCase):
         turns = [self._turn(0, "t", "a")]
         ok, detail = mod.live_balance_conserved(before, after, ledger, turns)
         self.assertTrue(ok, detail)
+
+
+class LedgerBatchingTest(unittest.TestCase):
+    """Round-13 O01: never emit a GET query that blows Tomcat's header budget."""
+
+    def _ids(self, n: int) -> tuple[list[str], list[str]]:
+        attempts = [uuid.uuid4().hex for _ in range(n)]
+        operations = [f"float-claim:{uuid.uuid4()}" for _ in range(n)]
+        return attempts, operations
+
+    def test_unbatched_hundred_exceeds_tomcat_default_budget(self):
+        attempts, operations = self._ids(100)
+        q = mod.ledger_query_string(attempt_ids=attempts, operation_ids=operations)
+        self.assertGreater(len(q.encode()), 8_000)
+
+    def test_batched_hundred_stays_under_budget(self):
+        attempts, operations = self._ids(100)
+        batches = mod.iter_ledger_batches(attempts, operations)
+        self.assertGreater(len(batches), 1)
+        for batch_a, batch_o in batches:
+            q = mod.ledger_query_string(attempt_ids=batch_a, operation_ids=batch_o)
+            self.assertLessEqual(len(q.encode()), mod.LEDGER_GET_MAX_QUERY_BYTES)
+
+    def test_multi_attempt_turn_ids_all_covered(self):
+        # One turn with 3 attempts + float op must not drop ids across batches.
+        attempts = [f"a{i:032d}" for i in range(3)]
+        operations = [f"float-claim:{uuid.uuid4()}"]
+        covered_a: set[str] = set()
+        covered_o: set[str] = set()
+        for batch_a, batch_o in mod.iter_ledger_batches(attempts, operations, max_query_bytes=180):
+            covered_a.update(batch_a)
+            covered_o.update(batch_o)
+            q = mod.ledger_query_string(attempt_ids=batch_a, operation_ids=batch_o)
+            self.assertLessEqual(len(q.encode()), 180)
+        self.assertEqual(covered_a, set(attempts))
+        self.assertEqual(covered_o, set(operations))
+
+    def test_merge_dedupes_attempt_and_operation_hits(self):
+        line = {
+            "operationId": "settle:a",
+            "entryNo": 1,
+            "ownerId": "u1",
+            "reason": "SETTLE",
+            "deltaAvailable": 0,
+            "deltaReserved": 0,
+            "deltaSettled": 10,
+        }
+        merged = mod.merge_ledger_lines([line, dict(line)])
+        self.assertEqual(len(merged), 1)
+
+    def test_http_server_rejects_oversized_unbatched_path(self):
+        attempts, operations = self._ids(100)
+        huge = mod.ledger_request_path(attempt_ids=attempts, operation_ids=operations)
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                # Approximate Tomcat maxHttpHeaderSize on the request line + Host.
+                header_bytes = len(self.raw_requestline) + sum(len(k) + len(v) + 4 for k, v in self.headers.items())
+                if header_bytes > 8_192 or len(self.path.encode()) > 8_000:
+                    self.send_error(400, "Request header is too large")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"data":{"lines":[]}}')
+
+            def log_message(self, fmt, *args):  # silence
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(f"http://127.0.0.1:{port}{huge}", timeout=5)
+            self.assertEqual(ctx.exception.code, 400)
+
+            # Batched paths must succeed against the same limit.
+            for batch_a, batch_o in mod.iter_ledger_batches(attempts, operations):
+                path = mod.ledger_request_path(attempt_ids=batch_a, operation_ids=batch_o)
+                with urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+        finally:
+            server.shutdown()
 
 
 if __name__ == "__main__":

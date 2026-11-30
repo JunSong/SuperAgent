@@ -12,6 +12,7 @@ These notes are **not** produced by `scripts/gateway-long-soak.py`. Machine JSON
 | 2026-11-30 | `scripts/gateway-clickhouse-docker-drill.sh` | Live ClickHouse upgrade IT passed. Container: `sa-clickhouse-drill`. Host Terminal required (Cursor sandbox cannot open `docker.sock`). |
 | 2026-11-30 | R14 / Round-11 | I-1/I-2/I-3 + M01/M02/M03 soak gates and CH read dedup. |
 | 2026-11-30 16:11+8 | Round-12 N01/N02 + live refresh | `run-local.sh` with new jar; `gateway-long-soak.py --skip-unit --minutes 1 --live-turns 3`: 2 waves + 3/3 live, each `turnId`→SETTLED attempt, conserved via attempt-scoped ledger. Refreshed `gateway-long-soak-report.json` and `gateway-long-soak-report.live-ok-2026-11-30.json`. Offline gates 15. |
+| 2026-11-30 | Round-13 O01 | `my_ledger` batches attempt/operation query params under 6KB; merge dedupes `(operationId,entryNo)`; failed batches / live failures still write diagnostic report JSON. |
 
 ## IT gating (I-3)
 

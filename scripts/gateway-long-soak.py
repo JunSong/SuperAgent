@@ -91,13 +91,101 @@ def api(jar: CookieJar, method: str, url: str, payload: dict | None = None, stre
     if stream:
         headers["Accept"] = "text/event-stream"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with opener.open(req, timeout=timeout) as resp:
-        return resp.read().decode(errors="replace"), resp.status
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read().decode(errors="replace"), resp.status
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace")
+        raise RuntimeError(f"HTTP {e.code} {method} {url[:180]}: {body[:240]}") from e
 
 
 def balance(jar: CookieJar, base: str) -> dict:
     raw, _ = api(jar, "GET", f"{base}/api/v1/gateway/me/balance")
     return json.loads(raw)["data"]
+
+
+# Tomcat default maxHttpHeaderSize is 8KiB; stay well under for Cookie + Host + query.
+LEDGER_GET_MAX_QUERY_BYTES = 6_000
+
+
+def ledger_query_string(
+    *,
+    limit: int = 200,
+    attempt_ids: list[str] | None = None,
+    operation_ids: list[str] | None = None,
+) -> str:
+    q = [f"limit={int(limit)}"]
+    for a in attempt_ids or []:
+        q.append(f"attemptId={urllib.parse.quote(str(a), safe='')}")
+    for o in operation_ids or []:
+        q.append(f"operationId={urllib.parse.quote(str(o), safe='')}")
+    return "&".join(q)
+
+
+def ledger_request_path(
+    *,
+    limit: int = 200,
+    attempt_ids: list[str] | None = None,
+    operation_ids: list[str] | None = None,
+) -> str:
+    return "/api/v1/gateway/me/ledger?" + ledger_query_string(
+        limit=limit, attempt_ids=attempt_ids, operation_ids=operation_ids
+    )
+
+
+def iter_ledger_batches(
+    attempt_ids: list[str] | None,
+    operation_ids: list[str] | None,
+    *,
+    max_query_bytes: int = LEDGER_GET_MAX_QUERY_BYTES,
+    limit: int = 200,
+) -> list[tuple[list[str], list[str]]]:
+    """Split ids so each GET query stays under max_query_bytes (round-13 O01)."""
+    attempts = [a for a in (attempt_ids or []) if a]
+    operations = [o for o in (operation_ids or []) if o]
+    if not attempts and not operations:
+        return []
+
+    batches: list[tuple[list[str], list[str]]] = []
+    cur_a: list[str] = []
+    cur_o: list[str] = []
+
+    def fits(next_a: list[str], next_o: list[str]) -> bool:
+        return len(ledger_query_string(limit=limit, attempt_ids=next_a, operation_ids=next_o).encode()) <= max_query_bytes
+
+    def flush() -> None:
+        nonlocal cur_a, cur_o
+        if cur_a or cur_o:
+            batches.append((cur_a, cur_o))
+            cur_a, cur_o = [], []
+
+    for a in attempts:
+        if fits(cur_a + [a], cur_o):
+            cur_a.append(a)
+            continue
+        flush()
+        if not fits([a], []):
+            raise RuntimeError(f"single attemptId exceeds ledger GET budget: {a!r}")
+        cur_a = [a]
+    for o in operations:
+        if fits(cur_a, cur_o + [o]):
+            cur_o.append(o)
+            continue
+        flush()
+        if not fits([], [o]):
+            raise RuntimeError(f"single operationId exceeds ledger GET budget: {o!r}")
+        cur_o = [o]
+    flush()
+    return batches
+
+
+def merge_ledger_lines(lines: list[dict]) -> list[dict]:
+    """Dedupe by (operationId, entryNo); last write wins."""
+    by_key: dict[tuple, dict] = {}
+    for line in lines:
+        key = (line.get("operationId"), line.get("entryNo"))
+        by_key[key] = line
+    return list(by_key.values())
 
 
 def my_ledger(
@@ -107,15 +195,36 @@ def my_ledger(
     limit: int = 200,
     attempt_ids: list[str] | None = None,
     operation_ids: list[str] | None = None,
+    max_query_bytes: int = LEDGER_GET_MAX_QUERY_BYTES,
 ) -> list[dict]:
-    q = [f"limit={limit}"]
-    if attempt_ids:
-        q.extend(f"attemptId={urllib.parse.quote(a)}" for a in attempt_ids)
-    if operation_ids:
-        q.extend(f"operationId={urllib.parse.quote(o)}" for o in operation_ids)
-    raw, _ = api(jar, "GET", f"{base}/api/v1/gateway/me/ledger?" + "&".join(q))
-    page = json.loads(raw)["data"]
-    return list(page.get("lines") or page.get("entries") or [])
+    """Fetch complete attempt/operation-scoped ledger lines in URL-safe batches (O01)."""
+    batches = iter_ledger_batches(
+        attempt_ids, operation_ids, max_query_bytes=max_query_bytes, limit=limit
+    )
+    if not batches:
+        path = ledger_request_path(limit=limit)
+        raw, _ = api(jar, "GET", f"{base}{path}")
+        page = json.loads(raw)["data"]
+        return list(page.get("lines") or page.get("entries") or [])
+
+    merged: list[dict] = []
+    for i, (batch_a, batch_o) in enumerate(batches):
+        path = ledger_request_path(limit=limit, attempt_ids=batch_a, operation_ids=batch_o)
+        q_bytes = len(path.split("?", 1)[-1].encode())
+        if q_bytes > max_query_bytes:
+            raise RuntimeError(
+                f"ledger batch {i} query still too large: {q_bytes} > {max_query_bytes}"
+            )
+        try:
+            raw, _ = api(jar, "GET", f"{base}{path}")
+        except Exception as e:
+            raise RuntimeError(
+                f"ledger batch {i + 1}/{len(batches)} failed "
+                f"(attempts={len(batch_a)} ops={len(batch_o)} query_bytes={q_bytes}): {e}"
+            ) from e
+        page = json.loads(raw)["data"]
+        merged.extend(page.get("lines") or page.get("entries") or [])
+    return merge_ledger_lines(merged)
 
 
 def my_attempts_for_turn(jar: CookieJar, base: str, turn_id: str) -> list[dict]:
@@ -390,31 +499,44 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
         if a.get("id")
     })
     operation_ids = [f"float-claim:{t['turnId']}" for t in turn_results if t.get("turnId")]
-    attributed = my_ledger(
-        jar, base, attempt_ids=attempt_ids or None, operation_ids=operation_ids or None
-    ) if (attempt_ids or operation_ids) else []
-    conserved, conservation = live_balance_conserved(before, after, attributed, turn_results)
+    turns_summary = [
+        {
+            "index": t["index"],
+            "ok": t["ok"],
+            "sessionId": t.get("sessionId"),
+            "turnId": t.get("turnId"),
+            "attemptIds": [a.get("id") for a in (t.get("attempts") or []) if a.get("id")],
+            "settledAttemptIds": [
+                a.get("id")
+                for a in (t.get("attempts") or [])
+                if (a.get("status") or "") == "SETTLED" and a.get("id")
+            ],
+        }
+        for t in turn_results
+    ]
+    attributed: list[dict] = []
+    conserved = False
+    conservation: dict = {}
+    try:
+        if attempt_ids or operation_ids:
+            attributed = my_ledger(
+                jar, base, attempt_ids=attempt_ids or None, operation_ids=operation_ids or None
+            )
+        conserved, conservation = live_balance_conserved(before, after, attributed, turn_results)
+        conservation["ledger_batches"] = len(
+            iter_ledger_batches(attempt_ids, operation_ids)
+        )
+    except Exception as e:
+        errors.append(f"ledger attribution failed: {e}")
+        conservation = {"reason": str(e), "attributed_lines": len(attributed)}
+        conserved = False
     return {
         "before": before,
         "after": after,
         "ok": ok,
         "errors": errors,
         "agentId": agent_id,
-        "turns": [
-            {
-                "index": t["index"],
-                "ok": t["ok"],
-                "sessionId": t.get("sessionId"),
-                "turnId": t.get("turnId"),
-                "attemptIds": [a.get("id") for a in (t.get("attempts") or []) if a.get("id")],
-                "settledAttemptIds": [
-                    a.get("id")
-                    for a in (t.get("attempts") or [])
-                    if (a.get("status") or "") == "SETTLED" and a.get("id")
-                ],
-            }
-            for t in turn_results
-        ],
+        "turns": turns_summary,
         "conserved": conserved,
         "conservation": conservation,
     }
@@ -497,25 +619,35 @@ def main() -> None:
         "elapsed_sec": round(time.time() - started, 1),
     }
 
+    out = ROOT / "docs/prd/g0-evidence/gateway-long-soak-report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    def finish(ok: bool, exit_message: str | None = None) -> None:
+        report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        report["elapsed_sec"] = round(time.time() - started, 1)
+        report["ok"] = ok
+        out.write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report, indent=2))
+        print(f"wrote {out}")
+        if exit_message:
+            raise SystemExit(exit_message)
+
     if args.live_turns > 0:
         base = os.environ.get("SUPERAGENT_BASE_URL", "http://127.0.0.1:18080")
         org = os.environ.get("SUPERAGENT_ORG", "demo")
         user = os.environ.get("SUPERAGENT_USER", "demo")
         password = os.environ.get("SUPERAGENT_PASSWORD", "SuperAgent2026!")
-        report["live"] = live_soft_turns(base, org, user, password, args.live_turns)
+        try:
+            report["live"] = live_soft_turns(base, org, user, password, args.live_turns)
+        except Exception as e:
+            report["live_error"] = str(e)
+            finish(False, f"live soak aborted: {e}")
         if report["live"]["ok"] < args.live_turns:
-            raise SystemExit(f"live soak incomplete: {report['live']}")
+            finish(False, f"live soak incomplete: {report['live']}")
         if not report["live"]["conserved"]:
-            raise SystemExit(f"balance conservation broken: {report['live']}")
+            finish(False, f"balance conservation broken: {report['live']}")
 
-    report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    report["elapsed_sec"] = round(time.time() - started, 1)
-    report["ok"] = True
-    out = ROOT / "docs/prd/g0-evidence/gateway-long-soak-report.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
-    print(f"wrote {out}")
+    finish(True)
 
 
 if __name__ == "__main__":
