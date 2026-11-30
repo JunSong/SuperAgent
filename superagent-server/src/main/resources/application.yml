@@ -54,11 +54,11 @@ superagent:
       max-users: ${SUPERAGENT_QUOTA_MAX_USERS:0}
       max-running-tasks: ${SUPERAGENT_QUOTA_MAX_RUNNING_TASKS:0}
       monthly-tokens: ${SUPERAGENT_QUOTA_MONTHLY_TOKENS:0}
-  # Model gateway (#34): company setting gateway.managed-clis overrides this when saved. Empty default until each
-  # CLI has passed a managed round-trip; set SUPERAGENT_GATEWAY_MANAGED_CLIS (or save the company setting) to enable.
-  # Eligible keys: deepseek,claude,glm,codex,kimi,qwen,grok. Clear the list to roll back (CLI gets the Key again).
+  # Model gateway (#34): company setting gateway.managed-clis overrides this when saved.
+  # Default = CLIs that passed a real-binary managed round-trip (see docs/prd/model-gateway-integration-acceptance.md).
+  # Eligible keys: deepseek,claude,glm,codex,kimi,qwen,grok. Clear the list (env or PUT /settings/gateway) to roll back.
   gateway:
-    managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}
+    managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:deepseek,claude,kimi}
     # self-url: ${SUPERAGENT_GATEWAY_SELF_URL:}   # address CLIs reach the gateway at; defaults to http://127.0.0.1:<server.port> (same host only)
     connect-timeout-seconds: ${SUPERAGENT_GATEWAY_CONNECT_TIMEOUT:5}
     first-byte-timeout-seconds: ${SUPERAGENT_GATEWAY_FIRST_BYTE_TIMEOUT:30}

@@ -34,10 +34,18 @@ target/
 *.ipr
 *.iws
 .vscode/
+.cursor/
 .settings/
 .project
 .classpath
 .factorypath
+
+# Local scratch / notes (not for upstream)
+.tmp/
+HANDOVER-*.md
+scripts/__pycache__/
+**/__pycache__/
+*.pyc
 
 # OS
 .DS_Store
