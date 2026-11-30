@@ -133,16 +133,29 @@ public class JdbcUsageStore implements UsageStore {
                 r.reasoning(), r.contextTokens(), r.costUsd(), r.cliCostUsd());
     }
 
+    /**
+     * Read path keeps one row per {@code (company_id, id)} (latest {@code at}).
+     * MySQL PK already enforces uniqueness; ClickHouse MergeTree may append duplicates on replay.
+     */
+    private static String dedupedSelect(String whereAndOrder) {
+        return "SELECT " + COLUMNS + " FROM ("
+                + "SELECT " + COLUMNS + ", ROW_NUMBER() OVER (PARTITION BY company_id, id ORDER BY at DESC) AS _rn "
+                + "FROM token_usage WHERE company_id = ? " + whereAndOrder
+                + ") _u WHERE _rn = 1";
+    }
+
     @Override
     public UsageRecord latestChatTurn(String sessionId) {
-        List<UsageRecord> found = jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND session_id = ? "
-                + "AND source IN ('chat', 'superagent') ORDER BY at DESC LIMIT 1", MAPPER, TenantSchema.company(), sessionId);
+        List<UsageRecord> found = jdbc.query(
+                dedupedSelect("AND session_id = ? AND source IN ('chat', 'superagent')")
+                        + " ORDER BY at DESC LIMIT 1",
+                MAPPER, TenantSchema.company(), sessionId);
         return found.isEmpty() ? null : found.get(0);
     }
 
     @Override
     public List<UsageRecord> forTask(String taskId) {
-        return jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND task_id = ? ORDER BY at", MAPPER,
+        return jdbc.query(dedupedSelect("AND task_id = ?") + " ORDER BY at", MAPPER,
                 TenantSchema.company(), taskId);
     }
 
@@ -154,7 +167,8 @@ public class JdbcUsageStore implements UsageStore {
             byUser = " AND user_name = ?";
             args.add(user);
         }
-        return jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND at >= ? AND at < ?" + byUser + " ORDER BY at",
+        return jdbc.query(
+                dedupedSelect("AND at >= ? AND at < ?" + byUser) + " ORDER BY at",
                 MAPPER, args.toArray());
     }
 

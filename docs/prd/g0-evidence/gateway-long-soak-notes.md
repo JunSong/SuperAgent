@@ -11,6 +11,7 @@ These notes are **not** produced by `scripts/gateway-long-soak.py`. Machine JSON
 | 2026-11-30 12:13Z+8 | `scripts/gateway-long-soak.py --skip-unit --minutes 2 --live-turns 0` | Authentic concurrency: 81 waves × 24 threads; BUILD SUCCESS packs. File: `gateway-long-soak-report.json` (canonical). |
 | 2026-11-30 | `scripts/gateway-clickhouse-docker-drill.sh` | Live ClickHouse upgrade IT passed. Container: `sa-clickhouse-drill`. Host Terminal required (Cursor sandbox cannot open `docker.sock`). |
 | 2026-11-30 | R14 remediation | I-1 `sendAsync` sync reject → `abortUnsent`; I-2 exact-token SSE gate; I-3 H2 `concurrentAbortVersusSettleConservesBalance` + `gateway-acceptance-it-evidence.md`. Later live retries hit in-JVM model hop to grok (no key) — clear by server restart; I-2 correctly failed those runs. |
+| 2026-11-30 | Round-11 M01/M02/M03 | Soak gates: `done` payload exact match (not substring); live conservation requires ledger-attributed deltas + SETTLE; `JdbcUsageStore` read-path ROW_NUMBER dedup; offline `scripts/test_gateway_long_soak_gates.py` (12); CH IT re-run on `sa-clickhouse-drill`. |
 
 ## IT gating (I-3)
 

@@ -1,5 +1,6 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.usage.UsageRecord;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -23,15 +24,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClickHouseUsageUpgradeAcceptanceIT {
 
     @Test
-    void upgradesLegacyMergeTreeAndReplaysProjectionWithoutDoublingReads() {
+    void upgradesLegacyMergeTreeAndStoreReadsDedupReplays() {
         Assumptions.assumeTrue("1".equals(System.getenv("SUPERAGENT_CLICKHOUSE_ACCEPTANCE")),
                 "set SUPERAGENT_CLICKHOUSE_ACCEPTANCE=1 with a reachable ClickHouse to run");
 
         JdbcTemplate jdbc = clickHouseJdbc();
         String tableDb = System.getenv().getOrDefault("SUPERAGENT_CLICKHOUSE_DB", "default");
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        // Use a private table name via CREATE then rename pattern is awkward; instead drop/recreate token_usage
-        // inside a scratch database when permitted. Fallback: operate on token_usage_upgrade_<suffix> by swapping DDL.
         String scratch = "sa_ch_upg_" + suffix;
         try {
             jdbc.execute("CREATE DATABASE IF NOT EXISTS " + scratch);
@@ -66,34 +65,45 @@ class ClickHouseUsageUpgradeAcceptanceIT {
                 .contains("run_id", "context_tokens");
 
         Instant t = Instant.parse("2026-11-29T08:00:00Z");
-        UsageRecord row = new UsageRecord("proj-" + suffix, t, "ada", "chat", "dev", null, "s-ch",
+        UsageRecord row = new UsageRecord("proj-" + suffix, t, "ada", "chat", "dev", "task-ch", "s-ch",
                 "deepseek", "m", 3, 0, 0, 0, 1, 0, 9, null, null, "run-ch-1");
         store.save(row);
-        // Replay 10 times — MergeTree appends duplicates; read path must still be usable.
+        // Replay — MergeTree appends duplicates; store reads must still count once.
         for (int i = 0; i < 10; i++) {
-            try {
-                store.save(row);
-            } catch (Exception ignored) {
-                // MySQL-style PK not present; duplicates are expected on CH.
-            }
+            store.save(row);
         }
 
         Long raw = db.queryForObject(
                 "SELECT count() FROM token_usage WHERE company_id = ? AND id = ?",
                 Long.class, InCompany.ID, row.id());
-        assertThat(raw).isGreaterThanOrEqualTo(1);
+        assertThat(raw).isGreaterThan(1);
 
-        // Read-time dedup contract from design: group by (company_id, id).
-        Long deduped = db.queryForObject("""
-                SELECT count() FROM (
-                  SELECT company_id, id FROM token_usage WHERE company_id = ? AND id = ?
-                  GROUP BY company_id, id
-                )
-                """, Long.class, InCompany.ID, row.id());
-        assertThat(deduped).isEqualTo(1);
+        // Production read path (not ad-hoc GROUP BY): between / forTask / latestChatTurn.
+        List<UsageRecord> between = store.between("ada", t.minusSeconds(1), t.plusSeconds(3600));
+        assertThat(between).extracting(UsageRecord::id).containsExactly(row.id());
+        assertThat(between.get(0).total()).isEqualTo(row.total());
+
+        assertThat(store.forTask("task-ch")).singleElement().satisfies(r -> {
+            assertThat(r.id()).isEqualTo(row.id());
+            assertThat(r.total()).isEqualTo(row.total());
+        });
+
+        UsageRecord other = new UsageRecord("other-" + suffix, t.plusSeconds(10), "ada", "chat", "dev",
+                "task-ch", "s-ch-2", "deepseek", "m", 1, 0, 0, 0, 1, 0, 2, null, null, "run-ch-2");
+        store.save(other);
+        assertThat(store.forTask("task-ch")).extracting(UsageRecord::id)
+                .containsExactlyInAnyOrder(row.id(), other.id());
+        assertThat(store.forTask("task-ch").stream().mapToLong(UsageRecord::total).sum())
+                .isEqualTo(row.total() + other.total());
 
         assertThat(store.latestChatTurn("s-ch")).isNotNull();
         assertThat(store.latestChatTurn("s-ch").runId()).isEqualTo("run-ch-1");
+
+        TenantContext.run(InCompany.OTHER, () -> {
+            assertThat(store.between("ada", t.minusSeconds(1), t.plusSeconds(3600))).isEmpty();
+            assertThat(store.forTask("task-ch")).isEmpty();
+            assertThat(store.latestChatTurn("s-ch")).isNull();
+        });
 
         // Idempotent second boot.
         new JdbcUsageStore(db, JdbcUsageStore.CLICKHOUSE_DDL);

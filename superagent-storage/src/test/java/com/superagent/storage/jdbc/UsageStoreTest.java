@@ -43,6 +43,60 @@ class UsageStoreTest {
     }
 
     @Test
+    void readPathDedupsDuplicateIdsKeepingLatestTokens() {
+        // No PRIMARY KEY so H2 can mimic ClickHouse MergeTree append duplicates.
+        String ddl = """
+                CREATE TABLE IF NOT EXISTS token_usage (
+                  company_id     VARCHAR(64)  NOT NULL,
+                  id             VARCHAR(64)  NOT NULL,
+                  at             DATETIME(3)  NOT NULL,
+                  user_name      VARCHAR(128),
+                  source         VARCHAR(32)  NOT NULL,
+                  agent_id       VARCHAR(64),
+                  task_id        VARCHAR(64),
+                  session_id     VARCHAR(64),
+                  run_id         VARCHAR(64),
+                  cli            VARCHAR(32),
+                  model          VARCHAR(128),
+                  input_tokens   BIGINT NOT NULL,
+                  cache_read     BIGINT NOT NULL,
+                  cache_write    BIGINT NOT NULL,
+                  cache_write_1h BIGINT NOT NULL,
+                  output_tokens  BIGINT NOT NULL,
+                  reasoning      BIGINT NOT NULL,
+                  context_tokens BIGINT,
+                  cost_usd       DOUBLE,
+                  cli_cost_usd   DOUBLE
+                )
+                """;
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:usage-dedup-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        JdbcUsageStore store = new JdbcUsageStore(jdbc, ddl);
+        Instant t = Instant.parse("2026-11-29T08:00:00Z");
+        UsageRecord first = new UsageRecord("same", t, "ada", "task", "dev", "t-dedup", "s1",
+                "deepseek", "m", 10, 0, 0, 0, 1, 0, 10, null, null, "run-a");
+        UsageRecord later = new UsageRecord("same", t.plusSeconds(5), "ada", "task", "dev", "t-dedup", "s1",
+                "deepseek", "m", 10, 0, 0, 0, 5, 0, 15, null, null, "run-a");
+        store.save(first);
+        store.save(first);
+        store.save(later);
+        UsageRecord other = new UsageRecord("other", t.plusSeconds(1), "ada", "task", "dev", "t-dedup", "s2",
+                "deepseek", "m", 2, 0, 0, 0, 1, 0, 3, null, null, "run-b");
+        store.save(other);
+
+        assertThat(store.forTask("t-dedup")).extracting(UsageRecord::id).containsExactlyInAnyOrder("same", "other");
+        assertThat(store.forTask("t-dedup").stream().mapToLong(UsageRecord::total).sum()).isEqualTo(15 + 3);
+        assertThat(store.between("ada", t.minusSeconds(1), t.plusSeconds(3600)))
+                .extracting(UsageRecord::id).containsExactlyInAnyOrder("same", "other");
+        assertThat(store.between("ada", t.minusSeconds(1), t.plusSeconds(3600)).stream()
+                .filter(r -> "same".equals(r.id())).findFirst()).hasValueSatisfying(r -> {
+            assertThat(r.output()).isEqualTo(5);
+            assertThat(r.total()).isEqualTo(15);
+        });
+        TenantContext.run(InCompany.OTHER, () -> assertThat(store.forTask("t-dedup")).isEmpty());
+    }
+
+    @Test
     void runIdRoundTripsOnSaveAndLoad() {
         JdbcUsageStore store = new JdbcUsageStore(new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:usage-runid-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")),

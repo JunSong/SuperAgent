@@ -100,6 +100,12 @@ def balance(jar: CookieJar, base: str) -> dict:
     return json.loads(raw)["data"]
 
 
+def my_ledger(jar: CookieJar, base: str, limit: int = 200) -> list[dict]:
+    raw, _ = api(jar, "GET", f"{base}/api/v1/gateway/me/ledger?limit={limit}")
+    page = json.loads(raw)["data"]
+    return list(page.get("lines") or page.get("entries") or [])
+
+
 def pick_deepseek_agent(jar: CookieJar, base: str) -> tuple[str, str]:
     raw, _ = api(jar, "GET", f"{base}/api/v1/agents")
     body = json.loads(raw)
@@ -119,8 +125,7 @@ def pick_deepseek_agent(jar: CookieJar, base: str) -> tuple[str, str]:
     return aid, "deepseek"
 
 
-def sse_terminal_ok(sse: str, expected_token: str) -> tuple[bool, str]:
-    """R14 I-2: status already checked; require no error event and an exact reply token."""
+def _parse_sse_events(sse: str) -> list[tuple[str, str]]:
     events: list[tuple[str, str]] = []
     cur_event = "message"
     data_lines: list[str] = []
@@ -136,13 +141,109 @@ def sse_terminal_ok(sse: str, expected_token: str) -> tuple[bool, str]:
             data_lines = []
     if data_lines:
         events.append((cur_event, "\n".join(data_lines)))
-    for ev, payload in events:
-        if ev == "error" or '"type":"error"' in payload or '"type": "error"' in payload:
-            return False, f"sse error event: {payload[:160]}"
-    text_blobs = "\n".join(p for _, p in events)
-    if expected_token not in text_blobs:
-        return False, f"missing exact token {expected_token!r} in sse"
+    return events
+
+
+def _event_payload_text(raw: str) -> str | None:
+    """Decode StreamEventDto JSON payload; fall back to raw only when not JSON."""
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+    if isinstance(obj, dict):
+        if "payload" in obj:
+            p = obj.get("payload")
+            return "" if p is None else str(p)
+        return None
+    return str(obj)
+
+
+def sse_terminal_ok(sse: str, expected_token: str) -> tuple[bool, str]:
+    """HTTP 200 already checked. Require a terminal done whose payload equals the token.
+
+    Round-11 M01: do not scan thinking/text/tool blobs for a substring. ChatService emits
+    StreamEventDto("done", -1, attempt.text()) as the authoritative final reply.
+    """
+    events = _parse_sse_events(sse)
+    for ev, raw in events:
+        typ = ev
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and obj.get("type"):
+                typ = str(obj["type"])
+        except json.JSONDecodeError:
+            pass
+        if typ == "error" or ev == "error":
+            return False, f"sse error event: {raw[:160]}"
+    done_payloads: list[str] = []
+    for ev, raw in events:
+        typ = ev
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and obj.get("type"):
+                typ = str(obj["type"])
+        except json.JSONDecodeError:
+            obj = None
+        if typ != "done" and ev != "done":
+            continue
+        text = _event_payload_text(raw)
+        if text is None:
+            return False, f"done event missing payload: {raw[:160]}"
+        done_payloads.append(text)
+    if not done_payloads:
+        return False, "missing done event"
+    final = done_payloads[-1]
+    if final != expected_token:
+        return False, f"done payload {final!r} != expected {expected_token!r}"
     return True, "ok"
+
+
+def _ledger_key(line: dict) -> tuple:
+    return (line.get("operationId"), line.get("entryNo"))
+
+
+def _employee_delta(lines: list[dict], owner: str) -> tuple[int, int, int]:
+    da = dr = ds = 0
+    for line in lines:
+        if line.get("ownerId") != owner:
+            continue
+        if (line.get("accountType") or "EMPLOYEE") != "EMPLOYEE":
+            continue
+        da += int(line.get("deltaAvailable") or 0)
+        dr += int(line.get("deltaReserved") or 0)
+        ds += int(line.get("deltaSettled") or 0)
+    return da, dr, ds
+
+
+def live_balance_conserved(before: dict, after: dict, new_ledger: list[dict], ok_turns: int) -> tuple[bool, dict]:
+    """Round-11 M02: attribute balance change to ledger; require settlement when turns succeed."""
+    owner = before.get("owner")
+    da, dr, ds = _employee_delta(new_ledger, owner)
+    bal_da = int(after["available"]) - int(before["available"])
+    bal_dr = int(after["reserved"]) - int(before["reserved"])
+    bal_ds = int(after["settled"]) - int(before["settled"])
+    detail = {
+        "balance_delta": {"available": bal_da, "reserved": bal_dr, "settled": bal_ds},
+        "ledger_delta": {"available": da, "reserved": dr, "settled": ds},
+        "settle_ops": sum(1 for L in new_ledger if L.get("reason") == "SETTLE" and L.get("ownerId") == owner),
+        "float_claim_ops": sum(
+            1 for L in new_ledger if L.get("reason") == "FLOAT_CLAIM" and L.get("ownerId") == owner
+        ),
+    }
+    if after["available"] < 0 or after["reserved"] < 0 or after["settled"] < 0:
+        return False, {**detail, "reason": "negative balance field"}
+    if after["reserved"] != 0:
+        return False, {**detail, "reason": "leftover reserved freeze"}
+    if (bal_da, bal_dr, bal_ds) != (da, dr, ds):
+        return False, {**detail, "reason": "balance delta != employee ledger delta"}
+    if ok_turns > 0:
+        if bal_ds <= 0:
+            return False, {**detail, "reason": "ok turns but settled did not increase"}
+        if detail["settle_ops"] <= 0:
+            return False, {**detail, "reason": "ok turns but no SETTLE ledger lines"}
+        if bal_da == 0 and bal_dr == 0 and bal_ds == 0:
+            return False, {**detail, "reason": "balance unchanged despite ok turns"}
+    return True, detail
 
 
 def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -> dict:
@@ -150,6 +251,7 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
     api(jar, "PUT", f"{base}/api/v1/settings", {"agentDefaultModel": "deepseek-flash"})
     agent_id, agent_type = pick_deepseek_agent(jar, base)
     before = balance(jar, base)
+    ledger_before = {_ledger_key(L) for L in my_ledger(jar, base)}
     ok = 0
     errors = []
     for i in range(turns):
@@ -179,6 +281,11 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
                 errors.append(f"turn {i}: {reason} snippet={sse[:200]!r}")
                 print(f"live turn {i + 1}/{turns} FAIL {reason}", flush=True)
                 continue
+            mid = balance(jar, base)
+            if mid["reserved"] != 0:
+                errors.append(f"turn {i}: leftover reserved={mid['reserved']} after success")
+                print(f"live turn {i + 1}/{turns} FAIL leftover reserved", flush=True)
+                continue
             ok += 1
             print(f"live turn {i + 1}/{turns} ok", flush=True)
         except Exception as e:
@@ -186,15 +293,8 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
             print(f"live turn {i + 1}/{turns} FAIL {e}", flush=True)
         time.sleep(1)
     after = balance(jar, base)
-    # Float claims can raise available+settled above baseQuota; require settled never shrinks
-    # without a reclaim, reserved is non-negative, and no silent negative available.
-    conserved = (
-        after["settled"] >= before["settled"]
-        and after["available"] >= 0
-        and after["reserved"] >= 0
-        and after["available"] + after["reserved"] + after["settled"]
-        >= before["available"] + before["reserved"] + before["settled"]
-    )
+    new_ledger = [L for L in my_ledger(jar, base) if _ledger_key(L) not in ledger_before]
+    conserved, conservation = live_balance_conserved(before, after, new_ledger, ok)
     return {
         "before": before,
         "after": after,
@@ -202,6 +302,7 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
         "errors": errors,
         "agentId": agent_id,
         "conserved": conserved,
+        "conservation": conservation,
     }
 
 
@@ -227,11 +328,17 @@ def main() -> None:
         # Full-repo gateway-related regression once at the start.
         # Split modules: storage has no Mockito inline agent; gateway needs a JVM that allows
         # dynamic ByteBuddy attach (fails under some sandboxes when batched with -T).
+        gates = run(["python3", str(ROOT / "scripts" / "test_gateway_long_soak_gates.py")], timeout=60)
+        report["unit_soak_gates_rc"] = gates.returncode
+        if gates.returncode != 0:
+            sys.stderr.write(gates.stdout or "")
+            sys.stderr.write(gates.stderr or "")
+            raise SystemExit("soak gate offline negatives failed")
         storage = run(
             [
                 "mvn", "-pl", "superagent-storage", "-am", "test",
                 "-Dsurefire.failIfNoSpecifiedTests=false",
-                "-Dtest=GatewayMeteringTest,GatewayFloatMeteringTest",
+                "-Dtest=GatewayMeteringTest,GatewayFloatMeteringTest,UsageStoreTest",
             ],
             timeout=600,
         )
@@ -282,8 +389,8 @@ def main() -> None:
         user = os.environ.get("SUPERAGENT_USER", "demo")
         password = os.environ.get("SUPERAGENT_PASSWORD", "SuperAgent2026!")
         report["live"] = live_soft_turns(base, org, user, password, args.live_turns)
-        if report["live"]["ok"] < max(1, args.live_turns // 2):
-            raise SystemExit(f"live soak too many failures: {report['live']}")
+        if report["live"]["ok"] < args.live_turns:
+            raise SystemExit(f"live soak incomplete: {report['live']}")
         if not report["live"]["conserved"]:
             raise SystemExit(f"balance conservation broken: {report['live']}")
 
