@@ -5,6 +5,7 @@ import com.superagent.core.error.BusyException;
 import com.superagent.core.error.ForbiddenException;
 import com.superagent.gateway.GatewayRoutePolicy;
 import com.superagent.gateway.ModelRunGrant;
+import com.superagent.gateway.ModelRunGrantAccess;
 import com.superagent.gateway.ModelRunGrants;
 import com.superagent.gateway.UpstreamProxy;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,10 +40,10 @@ public class GatewayController {
     private static final Set<String> PROTOCOLS = Set.of(
             ModelRunGrants.PROTOCOL_ANTHROPIC, ModelRunGrants.PROTOCOL_OPENAI);
 
-    private final ModelRunGrants grants;
+    private final ModelRunGrantAccess grants;
     private final UpstreamProxy proxy;
 
-    public GatewayController(ModelRunGrants grants, UpstreamProxy proxy) {
+    public GatewayController(ModelRunGrantAccess grants, UpstreamProxy proxy) {
         this.grants = grants;
         this.proxy = proxy;
     }

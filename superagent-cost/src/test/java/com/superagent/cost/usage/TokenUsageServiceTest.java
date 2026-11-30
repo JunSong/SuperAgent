@@ -116,71 +116,50 @@ class TokenUsageServiceTest {
     }
 
     @Test
-    void gatewayPrimarySummaryUsesSettlementsNotCli() {
-        // Same managed runId on CLI TOKENS + settlement → count once (42).
+    void shadowGatewayRowsDoNotInflateSummaryOrCsv() {
         Instant at = Instant.parse("2026-11-15T12:00:00Z");
         String runId = "run-shared-1";
         rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "chat-session-1",
-                "deepseek", "cli-model", 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
-        UsageRecord settled = new UsageRecord("p1", at, "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        gatewayPrimaryWith(settled);
+                "deepseek", "cli-model", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek",
+                "deepseek-chat", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+        // Saved GATEWAY_PRIMARY must not change product totals after the ledger split.
+        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
 
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
-        assertThat(s.reportMode()).isEqualTo("GATEWAY_PRIMARY");
-        assertThat(s.total().total()).isEqualTo(42);
-        assertThat(s.byModel()).singleElement().extracting(UsageDtos.Total::key).isEqualTo("deepseek-chat");
+        assertThat(s.reportMode()).isEqualTo("LEGACY");
+        assertThat(s.total().total()).isEqualTo(600);
+        assertThat(service.exportCsv("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC))
+                .contains("cli-model")
+                .doesNotContain("gateway");
+        // Raw store still holds both sources for reconciliation.
+        assertThat(store.between("ada", Instant.EPOCH, Instant.now())).hasSize(2);
     }
 
     @Test
-    void reviewIndependentEqualUsageMustNotDisappear() {
+    void shadowMismatchKeepsCliTotalAndBothRowsInStore() {
         Instant at = Instant.parse("2026-11-15T12:00:00Z");
-        rows.add(new UsageRecord("cli-indep", at, "ada", UsageContext.SOURCE_CHAT, "dev", null,
-                "independent-session", "deepseek", "cli-model", 42, 0, 0, 0, 0, 0, 0, null, null));
-        UsageRecord settled = new UsageRecord("p1", at, "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "another-turn-run");
-        gatewayPrimaryWith(settled);
+        String runId = "run-diff";
+        rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "s",
+                "deepseek", "cli-model", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek",
+                "deepseek-chat", 590, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
 
-        UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
-        assertThat(s.total().total()).isEqualTo(84);
+        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total()).isEqualTo(600);
+        long shadow = store.between("ada", Instant.EPOCH, Instant.now()).stream()
+                .filter(r -> UsageContext.SOURCE_GATEWAY.equals(r.source())).mapToLong(UsageRecord::total).sum();
+        assertThat(shadow).isEqualTo(590);
     }
 
     @Test
-    void reviewMultiAttemptRunMustNotDoubleCount() {
-        Instant at = Instant.parse("2026-11-15T12:00:00Z");
-        String runId = "run-multi-attempt";
-        rows.add(new UsageRecord("cli-agg", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "s-agg",
-                "deepseek", "cli-model", 100, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
-        UsageRecord a30 = new UsageRecord("g30", at, "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                30, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        UsageRecord a70 = new UsageRecord("g70", at.plusSeconds(1), "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                70, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        gatewayPrimaryWith(a30, a70);
-
-        UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
-        assertThat(s.total().total()).isEqualTo(100);
-    }
-
-    @Test
-    void gatewayPrimaryKeepsHistoricalSameCliAndUnmanaged() {
-        // Historical same-CLI 10 + new gateway 42 = 52 (must not drop by CLI alone).
+    void historicalCliWithoutRunIdStillCounts() {
         rows.add(new UsageRecord("hist", Instant.parse("2026-11-01T10:00:00Z"), "ada", UsageContext.SOURCE_CHAT,
                 "dev", null, "old-session", "deepseek", "deepseek-chat", 10, 0, 0, 0, 0, 0, 0, null, null));
-        service.record(new UsageContext("ada", UsageContext.SOURCE_CHAT, "dev", null, "legacy-session", "codex"),
-                "[{\"model\":\"codex-m\",\"input\":10,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,\"output\":0,\"reasoning\":0}]");
-        UsageRecord settled = new UsageRecord("p1", Instant.parse("2026-11-15T12:00:00Z"), "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "gw-turn");
-        gatewayPrimaryWith(settled);
+        rows.add(new UsageRecord("g1", Instant.parse("2026-11-15T12:00:00Z"), "ada", UsageContext.SOURCE_GATEWAY,
+                null, null, null, "deepseek", "deepseek-chat", 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null,
+                0, 0, 0, null, "gw-turn"));
 
-        UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
-        assertThat(s.total().total()).isEqualTo(62); // 10 hist + 42 gw + 10 codex
-        assertThat(s.byModel()).extracting(UsageDtos.Total::key)
-                .contains("deepseek-chat", "codex-m");
+        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total()).isEqualTo(10);
     }
 
     @Test
@@ -192,55 +171,6 @@ class TokenUsageServiceTest {
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
         assertThat(s.reportMode()).isEqualTo("LEGACY");
         assertThat(s.total().total()).isEqualTo(7);
-    }
-
-    @Test
-    void reviewWindowSplitMustNotResurrectCliShadow() {
-        Instant boundary = Instant.parse("2026-11-16T00:00:00Z");
-        String runId = "run-cross-midnight";
-        Instant settlementAt = boundary.minusSeconds(1);
-        Instant cliAt = boundary.plusSeconds(1);
-        rows.add(new UsageRecord("cli-late", cliAt, "ada", UsageContext.SOURCE_CHAT, "dev", null, "chat-s",
-                "deepseek", "cli-model", 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
-        UsageRecord settled = new UsageRecord("g-early", settlementAt, "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        gatewayPrimaryWith(settled);
-
-        UsageDtos.Summary both = service.summary("ada", settlementAt.minusSeconds(10), cliAt.plusSeconds(10), ZoneOffset.UTC);
-        assertThat(both.total().total()).isEqualTo(42);
-
-        UsageDtos.Summary afterOnly = service.summary("ada", boundary, cliAt.plusSeconds(10), ZoneOffset.UTC);
-        assertThat(afterOnly.total().total()).isZero();
-    }
-
-    @Test
-    void sessionIdFallbackStillRequiresMatchingCliAndUser() {
-        Instant at = Instant.parse("2026-11-15T12:00:00Z");
-        // Pre-run_id row: managed run id was stuffed into sessionId.
-        rows.add(new UsageRecord("cli-legacy", at, "ada", UsageContext.SOURCE_CHAT, "dev", null,
-                "shared-key", "codex", "cli-model", 42, 0, 0, 0, 0, 0, 0, null, null));
-        UsageRecord settled = new UsageRecord("g1", at, "ada",
-                UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
-                42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "shared-key");
-        gatewayPrimaryWith(settled);
-
-        // Same key, different CLI → must not shadow.
-        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total())
-                .isEqualTo(84);
-
-        rows.clear();
-        rows.add(settled);
-        rows.add(new UsageRecord("cli-match", at, "ada", UsageContext.SOURCE_CHAT, "dev", null,
-                "shared-key", "deepseek", "cli-model", 42, 0, 0, 0, 0, 0, 0, null, null));
-        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total())
-                .isEqualTo(42);
-    }
-
-    /** Gateway rows live in the usage store like any other (written by the proxy's shadow metering). */
-    private void gatewayPrimaryWith(UsageRecord... gatewayRows) {
-        rows.addAll(List.of(gatewayRows));
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
     }
 
     @Test

@@ -54,6 +54,8 @@ public class UpstreamProxy {
             "content-type", "accept", "anthropic-beta", "openai-beta");
     /** Extra room on JDK request timeout so {@link #pumpBody} / idle watchdogs fire first (r8 I-1). */
     static final Duration JDK_REQUEST_TIMEOUT_SLACK = Duration.ofMillis(250);
+    /** Auth / rate-limit retries with another pool key before any bytes reach the CLI. */
+    static final int MAX_KEY_ATTEMPTS = 3;
 
     private final CredentialService credentials;
     private final HttpClient http;
@@ -64,7 +66,7 @@ public class UpstreamProxy {
         t.setDaemon(true);
         return t;
     });
-    private ModelRunGrants grants; // null in some unit tests: skip live-token recheck
+    private ModelRunGrantAccess grants; // null in some unit tests: skip live-token recheck
     private GatewayShadowUsage shadowUsage; // null in tests: no shadow row
 
     @Autowired
@@ -106,7 +108,7 @@ public class UpstreamProxy {
     }
 
     @Autowired(required = false)
-    void setGrants(ModelRunGrants grants) {
+    void setGrants(ModelRunGrantAccess grants) {
         this.grants = grants;
     }
 
@@ -138,46 +140,54 @@ public class UpstreamProxy {
         try {
             return TenantContext.call(grant.companyId(), () -> {
                 try {
-                    requireGrantStillUsable(grant);
                     long deadlineNanos = System.nanoTime() + timeouts.request().toNanos();
-
                     CredentialService.Choice choice = credentials.current(grant.cli());
-                    RunCredential cred = choice.credential();
-                    if (cred == null || cred.apiKey() == null || cred.apiKey().isBlank()) {
-                        throw new ForbiddenException("本公司还没有配置 " + grant.cli() + " 的 API Key");
-                    }
-                    String upstreamBase = resolveUpstreamBase(grant.cli(), cred.baseUrl());
+                    for (int attempt = 1; attempt <= MAX_KEY_ATTEMPTS; attempt++) {
+                        requireGrantStillUsable(grant);
+                        RunCredential cred = choice.credential();
+                        if (cred == null || cred.apiKey() == null || cred.apiKey().isBlank()) {
+                            throw new ForbiddenException("本公司还没有配置 " + grant.cli() + " 的 API Key");
+                        }
+                        String upstreamBase = resolveUpstreamBase(grant.cli(), cred.baseUrl());
+                        String target = joinUrl(upstreamBase, normalizedSuffix);
+                        // JDK HttpRequest.timeout races our pumpBody watchdog on the same deadline and can
+                        // throw HttpTimeoutException("request timed out") first. Keep a short slack so the
+                        // custom absolute deadline / idle watcher owns the message and test coverage.
+                        HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(target))
+                                .timeout(timeouts.request().plus(JDK_REQUEST_TIMEOUT_SLACK));
+                        applyMethod(req, method, body);
+                        copyForwardHeaders(requestHeaders, req);
+                        applyCompanyAuth(req, protocol, cred);
+                        log.debug("gateway forward model={} bytes={} attempt={} → {}", grant.model(),
+                                body == null ? 0 : body.length, attempt, redact(target));
 
-                    String target = joinUrl(upstreamBase, normalizedSuffix);
-                    // JDK HttpRequest.timeout races our pumpBody watchdog on the same deadline and can
-                    // throw HttpTimeoutException("request timed out") first. Keep a short slack so the
-                    // custom absolute deadline / idle watcher owns the message and test coverage.
-                    HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(target))
-                            .timeout(timeouts.request().plus(JDK_REQUEST_TIMEOUT_SLACK));
-                    applyMethod(req, method, body);
-                    copyForwardHeaders(requestHeaders, req);
-                    applyCompanyAuth(req, protocol, cred);
-                    int bodyBytes = body == null ? 0 : body.length;
-                    log.debug("gateway forward model={} bytes={} → {}", grant.model(), bodyBytes, redact(target));
-
-                    requireGrantStillUsable(grant);
-                    HttpResponse<InputStream> resp = sendWithFirstByteTimeout(req.build(), deadlineNanos);
-                    int status = resp.statusCode();
-                    if (onResponseHeaders != null) {
-                        onResponseHeaders.accept(status,
-                                resp.headers().firstValue("content-type").orElse(null));
+                        requireGrantStillUsable(grant);
+                        HttpResponse<InputStream> resp = sendWithFirstByteTimeout(req.build(), deadlineNanos);
+                        int status = resp.statusCode();
+                        if (isFailoverStatus(status)) {
+                            // Mark / rotate before any bytes reach the CLI. Empty → deliver this failure once.
+                            var next = credentials.failover(grant.cli(), choice, "HTTP " + status);
+                            if (next.isPresent() && attempt < MAX_KEY_ATTEMPTS) {
+                                // Do not drain to EOF — a hung error body must not block the spare-key attempt.
+                                cancelUpstream(resp);
+                                choice = next.get();
+                                continue;
+                            }
+                        }
+                        // Deliver only after we know this response is final (no silent replay after success bytes).
+                        if (onResponseHeaders != null) {
+                            onResponseHeaders.accept(status,
+                                    resp.headers().firstValue("content-type").orElse(null));
+                        }
+                        StreamingUsageProbe usageProbe = new StreamingUsageProbe();
+                        try (InputStream in = resp.body()) {
+                            pumpBody(in, out, usageProbe, deadlineNanos);
+                        }
+                        usageProbe.finish();
+                        recordShadow(grant, usageProbe, body);
+                        return status;
                     }
-                    StreamingUsageProbe usageProbe = new StreamingUsageProbe();
-                    try (InputStream in = resp.body()) {
-                        pumpBody(in, out, usageProbe, deadlineNanos);
-                    }
-                    usageProbe.finish();
-                    // Auth / rate-limit failures: mark the key failing so the next call uses another.
-                    if (status == 401 || status == 403 || status == 429) {
-                        credentials.failover(grant.cli(), choice, "HTTP " + status);
-                    }
-                    recordShadow(grant, usageProbe, body);
-                    return status;
+                    throw new ForbiddenException("本公司没有可用的 " + grant.cli() + " API Key");
                 } catch (IOException e) {
                     throw new java.io.UncheckedIOException(e);
                 } catch (InterruptedException e) {
@@ -325,10 +335,28 @@ public class UpstreamProxy {
             }
             return;
         }
-        // Re-read the map entry: revoke() replaces the record; the caller's copy stays stale (C6).
-        var live = grants.find(grant.token()).filter(g -> g.usable(clock.instant()));
-        if (live.isEmpty()) {
-            throw new ModelRunGrants.UnauthorizedGatewayException("invalid or revoked run token");
+        grants.requireUsable(grant);
+    }
+
+    private static boolean isFailoverStatus(int status) {
+        return status == 401 || status == 403 || status == 429;
+    }
+
+    /**
+     * Drop a failed-key response without waiting for its body to finish. Closing the stream cancels the
+     * remaining download so a hung 401/429 body cannot stall failover past the shared request deadline.
+     */
+    static void cancelUpstream(HttpResponse<InputStream> resp) {
+        if (resp == null) {
+            return;
+        }
+        try {
+            InputStream in = resp.body();
+            if (in != null) {
+                in.close();
+            }
+        } catch (IOException ignored) {
+            // best-effort cancel before retrying with another key
         }
     }
 

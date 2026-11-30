@@ -10,6 +10,7 @@ import com.superagent.core.chat.AgentRunner;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ImageAttachment;
+import com.superagent.core.chat.RunCredential;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -111,13 +112,7 @@ public class CodexCliAgentRunner implements AgentRunner {
             if (cliPaths != null) {
                 cliPaths.apply(pb);
             }
-            if (request.credential() != null) {
-                // Codex's documented per-run key for exec mode; it never appears in argv.
-                pb.environment().put("CODEX_API_KEY", request.credential().apiKey());
-            } else {
-                pb.environment().remove("CODEX_API_KEY");
-                pb.environment().remove("OPENAI_API_KEY");
-            }
+            applyCredential(pb, request.credential());
             // MCP bearer tokens go through the environment, never argv (visible in ps / logs).
             for (McpServer server : mcpServers(request)) {
                 if (server.token() != null) {
@@ -178,6 +173,20 @@ public class CodexCliAgentRunner implements AgentRunner {
                 Tokens.emit(sink, request.sessionId(), seq + 1,
                         Tokens.withContext(parser.tokens(request.model(), before), context));
             }
+        }
+    }
+
+    /**
+     * Injects this run's key and clears any inherited OpenAI/Codex keys from the host process.
+     * Managed runs pass a gateway token here; leaving {@code OPENAI_API_KEY} would let Codex skip the gateway.
+     */
+    static void applyCredential(ProcessBuilder pb, RunCredential credential) {
+        var env = pb.environment();
+        env.remove("CODEX_API_KEY");
+        env.remove("OPENAI_API_KEY");
+        if (credential != null && credential.apiKey() != null && !credential.apiKey().isBlank()) {
+            // Codex's documented per-run key for exec mode; it never appears in argv.
+            env.put("CODEX_API_KEY", credential.apiKey());
         }
     }
 

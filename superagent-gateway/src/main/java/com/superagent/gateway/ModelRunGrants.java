@@ -33,11 +33,11 @@ import java.util.function.Predicate;
  * database-backed implementation of the interface can replace this map for sandboxed agents that cannot reach this JVM.
  * The base URL handed to the CLI is {@code superagent.gateway.self-url} when set; otherwise it falls back to
  * {@code http://127.0.0.1:<port>} (the bound server port), which only works for CLIs on the same host.
- * Managed-CLI membership comes from company {@link GatewayPolicyService} (admin UI), not process env alone.
+ * Managed-CLI membership comes from company {@link GatewayPolicyService} (or the process env default).
  * Expired / revoked entries are swept on a timer so the map cannot grow without bound.
  */
 @Component
-public class ModelRunGrants implements ModelRunLeaseService {
+public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess {
 
     private static final Logger log = LoggerFactory.getLogger(ModelRunGrants.class);
 
@@ -79,6 +79,11 @@ public class ModelRunGrants implements ModelRunLeaseService {
         this.selfBase = trimSlash(selfBase);
         this.sweepEnabled = false;
         this.sweepIntervalSeconds = 60;
+    }
+
+    /** Tests: policy-driven managed check with a fixed self URL (no scheduled sweep). */
+    ModelRunGrants(Predicate<String> managedCheck, String selfBase, Clock clock) {
+        this(managedCheck, selfBase, 18080, clock, true, false, 60);
     }
 
     private ModelRunGrants(Predicate<String> managedCheck, String selfUrl, int port, Clock clock,
@@ -178,7 +183,7 @@ public class ModelRunGrants implements ModelRunLeaseService {
         byToken.replaceAll((k, g) -> runId.equals(g.runId()) ? g.revoke() : g);
     }
 
-    /** Resolves a Bearer (or raw) token for an inbound gateway call. */
+    @Override
     public ModelRunGrant require(String authorizationHeader) {
         String token = extractToken(authorizationHeader);
         if (token == null) {
@@ -191,8 +196,21 @@ public class ModelRunGrants implements ModelRunLeaseService {
         return grant;
     }
 
+    @Override
     public Optional<ModelRunGrant> find(String token) {
         return Optional.ofNullable(byToken.get(token));
+    }
+
+    @Override
+    public void requireUsable(ModelRunGrant grant) {
+        if (grant == null) {
+            throw new UnauthorizedGatewayException("invalid or revoked run token");
+        }
+        // Re-read the map entry: revoke() replaces the record; the caller's copy stays stale.
+        var live = find(grant.token()).filter(g -> g.usable(clock.instant()));
+        if (live.isEmpty()) {
+            throw new UnauthorizedGatewayException("invalid or revoked run token");
+        }
     }
 
     /** How many upstream-facing grants are currently open (tests). */

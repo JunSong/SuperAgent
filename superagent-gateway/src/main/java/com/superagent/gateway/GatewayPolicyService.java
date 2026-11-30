@@ -61,16 +61,32 @@ public class GatewayPolicyService implements GatewayReportPolicy {
         return new GatewayPolicy(modeVal(all.get(REPORT_MODE)), managed);
     }
 
+    /** True when this company has never saved {@link #MANAGED_CLIS} (still using the deploy default). */
+    public boolean managedClisInherited() {
+        return !store.all().containsKey(MANAGED_CLIS);
+    }
+
+    public List<String> eligibleClis() {
+        return List.copyOf(MANAGED_ELIGIBLE_CLIS);
+    }
+
     /**
-     * Partial update: null fields keep the current value.
-     * {@code managedClis} null keeps; non-null (including empty) replaces.
+     * Partial update: only non-null fields are written. Both null → return current policy with no store
+     * writes (a never-saved company stays inherited). Empty {@code managedClis} persists and turns the
+     * gateway off for this company. Validate every provided field before any write so a bad list cannot
+     * leave a half-applied report mode.
      */
     public GatewayPolicy update(GatewayReportMode reportMode, List<String> managedClis) {
-        GatewayPolicy cur = get();
-        GatewayReportMode mode = reportMode == null ? cur.reportMode() : reportMode;
-        List<String> clis = managedClis == null ? cur.managedClis() : normalizeClis(managedClis);
-        store.put(REPORT_MODE, mode.name());
-        store.put(MANAGED_CLIS, String.join(",", clis));
+        List<String> normalizedClis = managedClis == null ? null : normalizeClis(managedClis);
+        if (reportMode == null && normalizedClis == null) {
+            return get();
+        }
+        if (reportMode != null) {
+            store.put(REPORT_MODE, reportMode.name());
+        }
+        if (normalizedClis != null) {
+            store.put(MANAGED_CLIS, String.join(",", normalizedClis));
+        }
         return get();
     }
 

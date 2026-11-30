@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -133,6 +134,7 @@ class UpstreamProxyShadowUsageTest {
     void vendorRateLimitFailsOverKeyAndRecordsNothing() throws Exception {
         CredentialService.Choice choice = new CredentialService.Choice(new RunCredential("k1", stubBase, "sk", false));
         when(credentials.current(eq("deepseek"))).thenReturn(choice);
+        when(credentials.failover(eq("deepseek"), eq(choice), eq("HTTP 429"))).thenReturn(Optional.empty());
         rateLimited.set(true);
 
         int status = forward("run-429", "openai", "/v1/chat/completions");

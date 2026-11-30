@@ -13,11 +13,12 @@
 
 - **令牌**：`ModelRunLeaseService`（接口）+ `ModelRunGrants`（进程内实现）；TTL、撤销、定时清理。沙箱/跨进程可换签名令牌或查库实现。
 - **自描述地址**：`superagent.gateway.self-url`（可配成容器访问宿主机）；默认 `http://127.0.0.1:<server.port>`。
-- **受管 CLI（默认开启）**：`deepseek,claude,glm,codex,kimi,qwen,grok`（Anthropic / OpenAI 线协议）。公司清空 `gateway.managed-clis` 即可回滚。
+- **受管 CLI**：eligible = `deepseek,claude,glm,codex,kimi,qwen,grok`；进程默认名单为空，通过 E2E 后再用 env 或管理员 `PUT /api/v1/settings/gateway` 开启。显式保存空名单 = 该公司关闭网关；从未保存的公司继承部署默认。
+- **令牌端口**：`ModelRunLeaseService`（签发/撤销）+ `ModelRunGrantAccess`（入站解析、出站前复核）；内存实现可替换。
 - **调用点**：对话、任务、SuperAgent、ModelCall、FileTagger、记忆均经 managed lease；CLI 零改动，只换 `RunCredential`。
-- **计量**：网关解析上游 usage → `SOURCE_GATEWAY` 影子行（带 `runId`），与 CLI `token_usage` 对账；报表默认仍以 CLI 为准（`LEGACY`）。
-- **故障切换**：上游 401/403/429 时网关内 `CredentialService.failover`。
-- **不做（本 PR）**：员工额度冻结/结算/浮动/对账池、预算 API/UI、厂商 count 预估器。
+- **计量**：网关解析上游 usage → `SOURCE_GATEWAY` 影子行（带 `runId`）；月额度 / 用量页 / 普通 CSV 排除影子行；报表固定 CLI 口径（`LEGACY`）。
+- **故障切换**：上游 401/403/429 在向 CLI 交付响应头之前切换备用 Key（最多 3 次）；失败响应流直接关闭，不 drain 到 EOF，避免挂起正文卡住重试。
+- **不做（本 PR）**：员工额度冻结/结算/浮动/对账池、预算 API/UI、厂商 count 预估器、切换主计量来源的产品开关。
 
 ## 背景
 
@@ -207,8 +208,8 @@ PRD `:697` 指定 `superagent-gateway` 在 **L3，依赖 platform、core（Model
 | 令牌缺失/过期/越公司 | 终止 | 401 + 审计 | 无 | 是 |
 | 限流命中 | 终止 | 429 + `Retry-After` | 无 | 否（限流内） |
 | 上游连接超时 / 拒绝（未发出） | 可重试 | 换 Key 重试 **1 次**，指数退避 + 抖动，初始 1 s、上限 10 s | 全池失败 → 透传错误给 CLI，走整轮 failover | 是 |
-| 上游 429 / 5xx（已发出） | 可重试但**不重试** | 状态原样透传；标 `error_type` | 由 `EndpointFailures` 分类触发换 Key / 换模型 | 是 |
-| 上游 401/403 | 需人工 | 透传 + 标记该 Key 失败（复用 `CredentialService.failover`） | 切下一 Key | 是 |
+| 上游 5xx（已发出） | 可重试但**不重试** | 状态原样透传给 CLI；标 `error_type` | 由整轮 failover / `EndpointFailures` 处理 | 是 |
+| 上游 401/403/429 | 换 Key | 向 CLI 交付响应头前调用 `CredentialService.failover`；有备用 Key 则 `cancelUpstream`（关流，不 drain 到 EOF）后重试，最多 3 次；无备用则交付本次失败一次 | 全池失败 → CLI 见最后一次错误 | 是 |
 | 流式 usage 抽不到 | 可降级 | 记 `usage_source=cli`，沿用 CLI 计量 | 覆盖率为 0 时告警 | 是 |
 | 写 `gateway_call` 失败 | 可重试 | 异步队列重试 2 次，不阻塞响应 | 丢弃并打 `lost_usage` 指标 | 是 |
 | 网关自身异常 / 超时 | 可降级 | 开关级回滚到直连 | 秒级切 `enabled=false` | 是 |

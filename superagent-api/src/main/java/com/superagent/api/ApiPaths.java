@@ -73,6 +73,9 @@ public final class ApiPaths {
 
     /** Platform-wide default configuration (e.g. the Agent chat model). */
     public static final String SETTINGS = V1 + "/settings";
+
+    /** Company model-gateway policy (managed CLI list); admin write, same auth as other settings writes. */
+    public static final String SETTINGS_GATEWAY = SETTINGS + "/gateway";
     /** Company-wide settings for outside systems (GitHub, Feishu); administrators only. */
     public static final String INTEGRATIONS = V1 + "/admin/integrations";
     /** The company logo; public, since the sign-in page shows it. */

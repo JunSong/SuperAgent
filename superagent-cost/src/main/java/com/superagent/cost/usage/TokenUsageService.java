@@ -43,8 +43,6 @@ public class TokenUsageService implements UsageRecorder {
     private static final double CACHE_READ = 0.1;
     /** The background's own checks are booked to this "user" (see ProviderInferenceProbe). */
     private static final String SYSTEM = com.superagent.platform.provider.ProviderInferenceProbe.SYSTEM_USER;
-    /** How far outside a report window a gateway row may sit from the CLI row of the same managed run. */
-    private static final java.time.Duration SHADOW_MARGIN = java.time.Duration.ofDays(2);
     private static final double CACHE_WRITE = 1.25;
     private static final double CACHE_WRITE_1H = 2.0;
 
@@ -231,6 +229,7 @@ public class TokenUsageService implements UsageRecorder {
         List<String> kids = links == null ? List.of() : links.children(taskId);
         List<UsageRecord> records = new java.util.ArrayList<>(store.forTask(taskId));
         kids.forEach(k -> records.addAll(store.forTask(k)));
+        records.removeIf(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()));
         records.sort(Comparator.comparing(UsageRecord::at));
         Map<String, String> agentNames = agentNames();
         List<UsageDtos.Total> byTask = kids.isEmpty() ? List.of() : group(records, UsageRecord::taskId,
@@ -255,6 +254,9 @@ public class TokenUsageService implements UsageRecorder {
                 + "cache_write,output,reasoning,total,cost_usd,cli_cost_usd,model_calls,tool_calls,peak_context,duration_s,"
                 + "outcome,message_id,task_id\n");
         for (UsageRecord r : store.between(user, from, to)) {
+            if (UsageContext.SOURCE_GATEWAY.equals(r.source())) {
+                continue; // shadow rows stay in the store for recon; ordinary CSV matches the usage page
+            }
             String title = r.taskId() == null ? "" : titles.computeIfAbsent(r.taskId(),
                     id -> tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(""));
             String project = r.projectId() == null ? "" : projectStore == null ? r.projectId()
@@ -330,114 +332,19 @@ public class TokenUsageService implements UsageRecorder {
                 byProject, system, group(forSystem, r -> r.source() + "|" + r.model(), k -> k), analysis, mode.name());
     }
 
+    /**
+     * Product reports always use the CLI (and other non-gateway) rows. Saved {@code GATEWAY_PRIMARY} /
+     * {@code SHADOW} settings are ignored so an upgrade after the quota-ledger split cannot change billed totals;
+     * shadow rows remain in the store for reconciliation.
+     */
     private GatewayReportMode activeReportMode() {
-        if (reportPolicy == null) {
-            return GatewayReportMode.LEGACY;
-        }
-        return reportPolicy.reportMode();
+        return GatewayReportMode.LEGACY;
     }
 
     private List<UsageRecord> loadForReport(GatewayReportMode mode, String user, Instant from, Instant to) {
-        if (mode == GatewayReportMode.GATEWAY_PRIMARY) {
-            // Gateway rows (shadow metering, written by the proxy into the usage store) in the display window are
-            // authoritative totals. Shadow CLI by managed runId even when the gateway row fell outside [from,to)
-            // (cross-midnight): look a margin further out for those.
-            List<UsageRecord> inWindow = store.between(user, from, to);
-            List<UsageRecord> settlements = inWindow.stream()
-                    .filter(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()))
-                    .toList();
-            List<UsageRecord> legacyCandidates = inWindow.stream()
-                    .filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source()))
-                    .toList();
-            java.util.Set<String> candidateRunIds = new java.util.LinkedHashSet<>();
-            for (UsageRecord r : legacyCandidates) {
-                String key = shadowKey(r);
-                if (key != null) {
-                    candidateRunIds.add(key);
-                }
-            }
-            List<UsageRecord> identity = candidateRunIds.isEmpty()
-                    ? List.of()
-                    : store.between(user, from.minus(SHADOW_MARGIN), to.plus(SHADOW_MARGIN)).stream()
-                            .filter(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()))
-                            .filter(r -> candidateRunIds.contains(r.runId()))
-                            .toList();
-            Map<String, List<UsageRecord>> identityByRun = indexSettlementsByRunId(identity);
-            List<UsageRecord> legacy = legacyCandidates.stream()
-                    .filter(r -> !shadowedBySettlement(r, identityByRun))
-                    .toList();
-            if (legacy.isEmpty()) {
-                return settlements;
-            }
-            List<UsageRecord> merged = new ArrayList<>(settlements.size() + legacy.size());
-            merged.addAll(settlements);
-            merged.addAll(legacy);
-            merged.sort(Comparator.comparing(UsageRecord::at, Comparator.nullsLast(Comparator.naturalOrder())));
-            return merged;
-        }
-        // LEGACY / SHADOW: CLI (and other non-gateway) rows only — avoid double-count if any gateway rows exist.
         return store.between(user, from, to).stream()
                 .filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source()))
                 .toList();
-    }
-
-    /**
-     * Prefer explicit {@link UsageRecord#runId()}; fall back to {@code sessionId} only for rows written before
-     * the run_id column (managed path used to stuff runId into sessionId).
-     */
-    static String shadowKey(UsageRecord r) {
-        if (r == null) {
-            return null;
-        }
-        if (r.runId() != null && !r.runId().isBlank()) {
-            return r.runId();
-        }
-        if (r.sessionId() != null && !r.sessionId().isBlank()) {
-            return r.sessionId();
-        }
-        return null;
-    }
-
-    static Map<String, List<UsageRecord>> indexSettlementsByRunId(List<UsageRecord> settlements) {
-        Map<String, List<UsageRecord>> byRun = new LinkedHashMap<>();
-        if (settlements == null) {
-            return byRun;
-        }
-        for (UsageRecord s : settlements) {
-            if (s == null || s.runId() == null || s.runId().isBlank()) {
-                continue;
-            }
-            byRun.computeIfAbsent(s.runId(), k -> new ArrayList<>()).add(s);
-        }
-        return byRun;
-    }
-
-    /**
-     * Drop a CLI row only when it shares a managed run key with a settlement and matches cli/user
-     * (same guards as the pre-runId shadow path). Indexed by runId so large windows stay O(n+m).
-     */
-    static boolean shadowedBySettlement(UsageRecord cli, Map<String, List<UsageRecord>> settlementsByRunId) {
-        if (cli == null || settlementsByRunId == null || settlementsByRunId.isEmpty()) {
-            return false;
-        }
-        String key = shadowKey(cli);
-        if (key == null) {
-            return false;
-        }
-        List<UsageRecord> hits = settlementsByRunId.get(key);
-        if (hits == null || hits.isEmpty()) {
-            return false;
-        }
-        for (UsageRecord s : hits) {
-            if (cli.cli() != null && s.cli() != null && !cli.cli().equals(s.cli())) {
-                continue;
-            }
-            if (cli.user() != null && s.user() != null && !cli.user().equals(s.user())) {
-                continue;
-            }
-            return true;
-        }
-        return false;
     }
 
     /**
