@@ -4,7 +4,7 @@
 | --- | --- |
 | Date | 2026-11-30 |
 | Branch | `feat/model-gateway` |
-| HEAD | local round-12 N01/N02 remediation atop `f4cc024` (update after commit) |
+| HEAD | `a9100cf` (round-12 N01/N02 atop `f4cc024`) |
 | Server | `scripts/run-local.sh` on `:18080` against MySQL `127.0.0.1:3306/superagent` |
 | Org | `demo` / `demo` (password `SuperAgent2026!`) |
 | Scope | Round-11 gates + round-12 per-turn attempt attribution and attempt-scoped ledger |
