@@ -4,7 +4,7 @@
 | --- | --- |
 | Date | 2026-11-30 |
 | Branch | `feat/model-gateway` |
-| HEAD | local round-11 M01/M02/M03 remediation atop `c804874` (update after commit) |
+| HEAD | `cf4edd6` (round-11 M01/M02/M03 atop `c804874`) |
 | Server | `scripts/run-local.sh` on `:18080` against MySQL `127.0.0.1:3306/superagent` |
 | Org | `demo` / `demo` (password `SuperAgent2026!`) |
 | Scope | Round-10/14 residuals + round-11 acceptance gates (SSE done payload, ledger conservation, CH read dedup) |
