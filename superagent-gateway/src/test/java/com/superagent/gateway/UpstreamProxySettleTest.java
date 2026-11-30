@@ -44,11 +44,21 @@ class UpstreamProxySettleTest {
 
     private HttpServer stub;
     private String stubBase;
+    private final java.util.concurrent.atomic.AtomicBoolean rateLimited = new java.util.concurrent.atomic.AtomicBoolean();
 
     @BeforeEach
     void startStub() throws IOException {
+        rateLimited.set(false);
         stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         stub.createContext("/openai/v1/chat/completions", exchange -> {
+            if (rateLimited.get()) {
+                byte[] body = "{\"error\":{\"message\":\"rate limit\"}}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(429, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+                return;
+            }
             byte[] body = """
                     data: {"choices":[{"delta":{"content":"hi"}}]}
 
@@ -110,6 +120,39 @@ class UpstreamProxySettleTest {
             assertThat(a.available()).isEqualTo(10_000 - 15);
         });
         assertThat(r).isGreaterThan(15);
+    }
+
+    @Test
+    void vendorRateLimitReleasesFreezeAndFailsOverKey() throws Exception {
+        Clock clock = Clock.fixed(Instant.parse("2026-11-15T12:00:00Z"), ZoneOffset.UTC);
+        SettleMetering ledger = new SettleMetering();
+        ledger.putEmployee("2026-11", "alice", 10_000);
+
+        CredentialService credentials = mock(CredentialService.class);
+        CredentialService.Choice choice = new CredentialService.Choice(new RunCredential("k1", stubBase, "sk", false));
+        when(credentials.current(eq("deepseek"))).thenReturn(choice);
+
+        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), "http://cp", clock);
+        UpstreamProxy proxy = new UpstreamProxy(credentials, HttpClient.newHttpClient(), clock);
+        proxy.setMetering(ledger);
+
+        rateLimited.set(true);
+        byte[] reqBody = "{\"model\":\"deepseek-chat\",\"max_tokens\":100}".getBytes(StandardCharsets.UTF_8);
+        ModelRunLease lease = TenantContext.call("co1",
+                () -> grants.issue("t429", "r429", "alice", "deepseek", "deepseek-chat", Duration.ofMinutes(5)));
+
+        int status = proxy.forward(grants.require("Bearer " + lease.token()), "openai", "/v1/chat/completions",
+                "POST", Map.of(), reqBody, new ByteArrayOutputStream(), (c, ct) -> {
+                });
+        assertThat(status).isEqualTo(429);
+        assertThat(UpstreamProxy.isKnownUnbilledStatus(429)).isTrue();
+        assertThat(ledger.lastSettledA).isZero();
+        assertThat(ledger.pending).isFalse();
+        assertThat(ledger.findEmployee("2026-11", "alice")).hasValueSatisfying(a -> {
+            assertThat(a.reserved()).isZero();
+            assertThat(a.available()).isEqualTo(10_000);
+        });
+        org.mockito.Mockito.verify(credentials).failover(eq("deepseek"), eq(choice), eq("HTTP 429"));
     }
 
     @Test

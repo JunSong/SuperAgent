@@ -35,6 +35,9 @@ public class GatewayPolicyService implements GatewayReportPolicy {
     static final String MANAGED_CLIS = "gateway.managed-clis";
     static final String HARD_QUOTA_CLIS = "gateway.hard-quota-clis";
 
+    /** CLIs whose runs may be managed by the gateway in this build; widen only once another CLI is proven end to end. */
+    static final Set<String> MANAGED_ELIGIBLE_CLIS = Set.of("deepseek");
+
     private final SystemSettingStore store;
     private final List<String> envManagedClis;
 
@@ -42,7 +45,7 @@ public class GatewayPolicyService implements GatewayReportPolicy {
     public GatewayPolicyService(SystemSettingStore store,
                                 @Value("${superagent.gateway.managed-clis:}") String envManagedClis) {
         this.store = store;
-        this.envManagedClis = parseClis(envManagedClis);
+        this.envManagedClis = normalizeClis(splitClis(envManagedClis));
     }
 
     /** Tests without an env default. */
@@ -57,8 +60,12 @@ public class GatewayPolicyService implements GatewayReportPolicy {
 
     public GatewayPolicy get() {
         Map<String, String> all = store.all();
-        List<String> managed = all.containsKey(MANAGED_CLIS) ? parseClis(all.get(MANAGED_CLIS)) : envManagedClis;
-        List<String> hard = all.containsKey(HARD_QUOTA_CLIS) ? parseClis(all.get(HARD_QUOTA_CLIS)) : List.of();
+        // A value saved before the allow-list existed may hold CLIs no longer eligible: drop them rather than fail every read.
+        List<String> managed = all.containsKey(MANAGED_CLIS)
+                ? splitClis(all.get(MANAGED_CLIS)).stream().map(c -> c.toLowerCase(Locale.ROOT))
+                        .filter(MANAGED_ELIGIBLE_CLIS::contains).distinct().toList()
+                : envManagedClis;
+        List<String> hard = all.containsKey(HARD_QUOTA_CLIS) ? normalizeKnownClis(splitClis(all.get(HARD_QUOTA_CLIS))) : List.of();
         // Defense in depth: ignore any residual DB hardQuotaClis until a proven input bound exists.
         if (!GatewayPolicy.HARD_INPUT_BOUND_AVAILABLE) {
             hard = List.of();
@@ -96,7 +103,7 @@ public class GatewayPolicyService implements GatewayReportPolicy {
                 : boundedLong(defaultFloatAllowance, 0, 1_000_000_000L, "default float allowance");
         GatewayReportMode mode = reportMode == null ? cur.reportMode() : reportMode;
         List<String> clis = managedClis == null ? cur.managedClis() : normalizeClis(managedClis);
-        List<String> hard = hardQuotaClis == null ? cur.hardQuotaClis() : normalizeClis(hardQuotaClis);
+        List<String> hard = hardQuotaClis == null ? cur.hardQuotaClis() : normalizeKnownClis(hardQuotaClis);
         if (!hard.isEmpty() && !GatewayPolicy.HARD_INPUT_BOUND_AVAILABLE) {
             throw new IllegalArgumentException(
                     "hardQuotaClis cannot be enabled yet: no G0-proven input bound (tokenizer/count) is available");
@@ -128,14 +135,32 @@ public class GatewayPolicyService implements GatewayReportPolicy {
         return get().managedClis().stream().anyMatch(c -> c.equalsIgnoreCase(key));
     }
 
-    static List<String> parseClis(String raw) {
+    private static List<String> splitClis(String raw) {
         if (raw == null || raw.isBlank()) {
             return List.of();
         }
-        return normalizeClis(Arrays.stream(raw.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList());
+        return Arrays.stream(raw.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
     }
 
+    /** Managed CLIs: only those in {@link #MANAGED_ELIGIBLE_CLIS}; anything else is rejected. */
     static List<String> normalizeClis(List<String> raw) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String c : raw) {
+            if (c == null || c.isBlank()) {
+                continue;
+            }
+            String key = c.strip().toLowerCase(Locale.ROOT);
+            if (!MANAGED_ELIGIBLE_CLIS.contains(key)) {
+                throw new IllegalArgumentException("managed CLI not eligible: " + c
+                        + " (only " + String.join(", ", MANAGED_ELIGIBLE_CLIS) + " is managed-eligible for now)");
+            }
+            out.add(key);
+        }
+        return new ArrayList<>(out);
+    }
+
+    /** Any installable CLI (the hard-quota list is checked further against what has a proven input bound). */
+    private static List<String> normalizeKnownClis(List<String> raw) {
         Set<String> known = ProviderCatalog.all().stream()
                 .filter(ProviderCatalog.Entry::installable)
                 .map(e -> e.key().toLowerCase(Locale.ROOT))
@@ -147,7 +172,7 @@ public class GatewayPolicyService implements GatewayReportPolicy {
             }
             String key = c.strip().toLowerCase(Locale.ROOT);
             if (!known.contains(key)) {
-                throw new IllegalArgumentException("unknown managed CLI: " + c);
+                throw new IllegalArgumentException("unknown CLI: " + c);
             }
             out.add(key);
         }

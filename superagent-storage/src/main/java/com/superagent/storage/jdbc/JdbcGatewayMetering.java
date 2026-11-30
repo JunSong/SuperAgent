@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -70,6 +71,7 @@ public class JdbcGatewayMetering implements GatewayMetering, GatewaySettlementUs
               reserved_tokens  BIGINT       NOT NULL,
               actual_tokens    BIGINT       NOT NULL,
               status           VARCHAR(32)  NOT NULL,
+              created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
               PRIMARY KEY (company_id, id),
               UNIQUE KEY uk_gateway_attempt_request (company_id, request_id, attempt_no)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -184,6 +186,7 @@ public class JdbcGatewayMetering implements GatewayMetering, GatewaySettlementUs
         ensureColumn("gateway_account", "float_allowance", "BIGINT NOT NULL DEFAULT 0");
         ensureColumn("gateway_account", "float_turn_id", "VARCHAR(128) NULL");
         ensureColumn("gateway_ledger", "param_digest", "VARCHAR(128) NULL");
+        ensureColumn("gateway_attempt", "created_at", "DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)");
     }
 
     @Override
@@ -1240,6 +1243,67 @@ public class JdbcGatewayMetering implements GatewayMetering, GatewaySettlementUs
                 company, operationId, entryNo, period, accountType.name(),
                 ownerId == null ? POOL_OWNER : ownerId,
                 dAvailable, dReserved, dSettled, reason, attemptId, paramDigest);
+    }
+
+    @Override
+    public int releaseStaleInFlight(String period, Duration maxAge) {
+        if (period == null || period.isBlank() || maxAge == null || maxAge.isNegative() || maxAge.isZero()) {
+            return 0;
+        }
+        String company = TenantSchema.company();
+        Instant cutoff = Instant.now().minus(maxAge);
+        List<String> ids = jdbc.query("""
+                        SELECT id FROM gateway_attempt
+                        WHERE company_id = ? AND period = ? AND status IN (?, ?)
+                          AND created_at < ?
+                        ORDER BY created_at ASC
+                        LIMIT 200
+                        """,
+                (rs, row) -> rs.getString(1),
+                company, period,
+                GatewayAttemptStatus.RESERVED.name(), GatewayAttemptStatus.SENDING.name(),
+                java.sql.Timestamp.from(cutoff));
+        int released = 0;
+        for (String id : ids) {
+            try {
+                abortUnsent(id);
+                released++;
+            } catch (RuntimeException e) {
+                // leave for the next tick
+            }
+        }
+        return released;
+    }
+
+    @Override
+    public int releaseStalePending(String period, Duration maxAge) {
+        if (period == null || period.isBlank() || maxAge == null || maxAge.isNegative() || maxAge.isZero()) {
+            return 0;
+        }
+        String company = TenantSchema.company();
+        Instant cutoff = Instant.now().minus(maxAge);
+        List<GatewayAttempt> rows = jdbc.query("""
+                        SELECT id, request_id, attempt_no, turn_id, run_id, payer_user_id, cli, model, period,
+                          reserved_tokens, actual_tokens, status
+                        FROM gateway_attempt
+                        WHERE company_id = ? AND period = ? AND status = ?
+                          AND created_at < ?
+                        ORDER BY created_at ASC
+                        LIMIT 200
+                        """,
+                ATTEMPT, company, period, GatewayAttemptStatus.PENDING_RECONCILIATION.name(),
+                java.sql.Timestamp.from(cutoff));
+        int released = 0;
+        for (GatewayAttempt a : rows) {
+            try {
+                // Take over at stored A when known, else A=0 — frees the employee freeze.
+                settle(a.id(), Math.max(0, a.actualTokens()));
+                released++;
+            } catch (RuntimeException e) {
+                // leave for the next tick / admin reconcile
+            }
+        }
+        return released;
     }
 
     private void ensureColumn(String table, String column, String type) {

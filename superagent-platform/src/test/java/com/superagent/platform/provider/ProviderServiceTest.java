@@ -256,6 +256,21 @@ class ProviderServiceTest {
     }
 
     @Test
+    void canAuthenticateReusesTheLoginProbeButStatusRefreshAsksAfresh() {
+        InMemoryStore store = new InMemoryStore();
+        FakeProbe probe = new FakeProbe(true, false);
+        probe.claudeAuthed = true;
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
+        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
+                new FakeNode(probe, "v24.11.0"), credentials);
+
+        assertThat(service.canAuthenticate("claude")).isTrue();
+        probe.claudeAuthed = false;
+        assertThat(service.canAuthenticate("claude")).isTrue(); // still the answer from moments ago
+    }
+
+    @Test
     void modelListIsStoredAndAFailedRefreshKeepsTheLastGoodList() {
         InMemoryStore store = new InMemoryStore();
         FakeFetcher fetcher = new FakeFetcher();

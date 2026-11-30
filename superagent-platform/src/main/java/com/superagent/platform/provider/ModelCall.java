@@ -101,10 +101,14 @@ public class ModelCall {
                 managed = managedRuns.open(cli, turnId, payer, model);
                 runCredential = managed.credential();
             }
+            String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
+            com.superagent.core.usage.UsageContext recorded = paying == null ? null
+                    : new com.superagent.core.usage.UsageContext(
+                            paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(),
+                            type.cliName(), paying.messageId(), paying.step(), managedRunId);
             runners.get(type).run(new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.toString(), prompt,
                     model, List.of(), false, null, null, List.of(), null, runCredential),
-                    com.superagent.core.usage.UsageRecorder.tap(usage, paying == null ? null : new com.superagent.core.usage.UsageContext(
-                            paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(), type.cliName()), sink),
+                    com.superagent.core.usage.UsageRecorder.tap(usage, recorded, sink),
                     cancellation);
         } finally {
             if (managed != null) {

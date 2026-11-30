@@ -94,6 +94,19 @@ public class FileTagger {
         this.credentials = credentials;
     }
 
+    private com.superagent.platform.provider.ManagedRunFactory managedRuns; // null in tests / gateway off
+    private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases;
+
+    @Autowired(required = false)
+    void setManagedRuns(com.superagent.platform.provider.ManagedRunFactory managedRuns) {
+        this.managedRuns = managedRuns;
+    }
+
+    @Autowired(required = false)
+    void setModelRunLeases(com.superagent.core.gateway.ModelRunLeaseService modelRunLeases) {
+        this.modelRunLeases = modelRunLeases;
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     void start() {
         if (enabled) {
@@ -254,15 +267,25 @@ public class FileTagger {
                 default -> { /* no tools here */ }
             }
         };
+        com.superagent.core.gateway.ManagedRun managed = null;
         try {
+            String cli = type.cliName();
+            if (managedRuns != null) {
+                managed = managedRuns.open(cli, "file-tags-" + UUID.randomUUID(), owner, model);
+            }
+            String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
             runner.run(new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.toString(), prompt, model,
                     List.of(), false, null, null, List.of(), null,
-                    credentials == null ? null : credentials.current(type.cliName()).credential()),
+                    managed != null ? managed.credential()
+                            : (credentials == null ? null : credentials.current(cli).credential())),
                     // Tagging and filing someone's files is on them.
                     com.superagent.core.usage.UsageRecorder.tap(usage, new com.superagent.core.usage.UsageContext(owner,
-                            com.superagent.core.usage.UsageContext.SOURCE_FILE_TAGS, null, null, null, type.cliName()), sink),
+                            com.superagent.core.usage.UsageContext.SOURCE_FILE_TAGS, null, null, null, cli, managedRunId), sink),
                     new Cancellation());
         } finally {
+            if (managed != null) {
+                managed.close(modelRunLeases);
+            }
             try (Stream<Path> walk = Files.walk(scratch)) {
                 walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
             } catch (IOException ignored) {

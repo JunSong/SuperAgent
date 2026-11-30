@@ -12,7 +12,7 @@ import java.util.Set;
  */
 public final class GatewayRoutePolicy {
 
-    private static final Set<String> ANTHROPIC_PATHS = Set.of("/v1/messages");
+    private static final Set<String> ANTHROPIC_PATHS = Set.of("/v1/messages", "/v1/messages/count_tokens");
     /**
      * OpenAI-compatible bases often already end in {@code /v1} ({@code api.openai.com/v1}).
      * Accept both {@code /v1/...} (CLI appended full path) and {@code /chat/completions} style suffixes.
@@ -75,9 +75,35 @@ public final class GatewayRoutePolicy {
         }
         if (grantModel != null && !grantModel.isBlank()) {
             String reqModel = ReservationEstimator.requestModel(body);
-            if (reqModel != null && !reqModel.isBlank() && !grantModel.equals(reqModel)) {
+            if (reqModel != null && !reqModel.isBlank() && !modelMatches(grantModel.strip(), reqModel.strip())) {
                 throw new ForbiddenException("请求模型与运行令牌不一致");
             }
         }
+    }
+
+    /**
+     * CLIs and relays rewrite model names (vendor prefix, alias to full id), so exact equality is too strict: accept the same
+     * name ignoring case, a vendor-prefixed one ({@code vendor/grant}), or a short alias ({@code opus}) that is a whole
+     * dash/dot/colon-separated part of the request's last path segment ({@code claude-opus-4}). Clearly different models stay refused.
+     */
+    static boolean modelMatches(String grant, String req) {
+        if (grant.equalsIgnoreCase(req)) {
+            return true;
+        }
+        String g = grant.toLowerCase(Locale.ROOT);
+        String r = req.toLowerCase(Locale.ROOT);
+        if (r.endsWith("/" + g)) {
+            return true;
+        }
+        if (g.indexOf('/') >= 0) {
+            return false;
+        }
+        String last = r.substring(r.lastIndexOf('/') + 1);
+        for (String part : last.split("[-_.:@\\s]+")) {
+            if (part.equals(g)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

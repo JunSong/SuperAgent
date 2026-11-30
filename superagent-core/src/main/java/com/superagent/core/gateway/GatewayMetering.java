@@ -166,6 +166,22 @@ public interface GatewayMetering {
         return false;
     }
 
+    /**
+     * Process-death leftovers: abort {@link GatewayAttemptStatus#RESERVED} / {@link GatewayAttemptStatus#SENDING}
+     * attempts in {@code period} older than {@code maxAge}. Returns how many were released.
+     */
+    default int releaseStaleInFlight(String period, java.time.Duration maxAge) {
+        return 0;
+    }
+
+    /**
+     * Company takeover of frozen pending attempts: settle {@link GatewayAttemptStatus#PENDING_RECONCILIATION}
+     * older than {@code maxAge} at A=0 (or the A already stored on the row). Returns how many were released.
+     */
+    default int releaseStalePending(String period, java.time.Duration maxAge) {
+        return 0;
+    }
+
     record ReserveRequest(
             String requestId,
             String turnId,

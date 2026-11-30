@@ -441,11 +441,13 @@ public class SuperAgentService {
                 managed = managedRuns.open(cli, session.id(), owner, model);
                 runCredential = managed.credential();
             }
+            String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
             runner.run(new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), roundPrompt(owner, batch),
                     model, external ? EXTERNAL_ROUND_TOOLS : BACKGROUND_TOOLS, false, grant == null ? null : grants.mcpConfig(grant),
                     SuperAgentPrompts.background(teamLimit), List.of(), context, runCredential),
                     com.superagent.core.usage.UsageRecorder.tap(usage, new com.superagent.core.usage.UsageContext(owner,
-                            com.superagent.core.usage.UsageContext.SOURCE_BACKGROUND, sa.id(), null, session.id(), type.cliName()),
+                            com.superagent.core.usage.UsageContext.SOURCE_BACKGROUND, sa.id(), null, session.id(), type.cliName(),
+                            null, null, managedRunId),
                             sink), new Cancellation());
         } catch (RuntimeException e) {
             log.warn("superagent round attempt failed for {}: {}", owner, e.getMessage());

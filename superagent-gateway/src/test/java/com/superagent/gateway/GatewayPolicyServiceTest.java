@@ -35,17 +35,37 @@ class GatewayPolicyServiceTest {
 
     @Test
     void envManagedClisUsedUntilCompanySaves() {
-        GatewayPolicyService svc = new GatewayPolicyService(new MemStore(), "deepseek,claude");
+        GatewayPolicyService svc = new GatewayPolicyService(new MemStore(), "deepseek");
         TenantContext.run("co1", () -> {
-            assertThat(svc.get().managedClis()).containsExactly("deepseek", "claude");
+            assertThat(svc.get().managedClis()).containsExactly("deepseek");
             assertThat(svc.managed("DeepSeek")).isTrue();
             assertThat(svc.managed("codex")).isFalse();
 
-            GatewayPolicy saved = svc.update(null, null, null, null, null, List.of("codex"), null);
-            assertThat(saved.managedClis()).containsExactly("codex");
-            assertThat(svc.managed("deepseek")).isFalse();
-            assertThat(svc.managed("codex")).isTrue();
+            GatewayPolicy saved = svc.update(null, null, null, null, null, List.of("DeepSeek", "deepseek"), null);
+            assertThat(saved.managedClis()).containsExactly("deepseek");
         });
+    }
+
+    @Test
+    void onlyDeepseekIsManagedEligible() {
+        assertThatThrownBy(() -> new GatewayPolicyService(new MemStore(), "deepseek,claude"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("deepseek");
+        GatewayPolicyService svc = new GatewayPolicyService(new MemStore());
+        TenantContext.run("co1", () -> {
+            assertThatThrownBy(() -> svc.update(null, null, null, null, null, List.of("codex"), null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("only deepseek");
+            assertThat(svc.get().managedClis()).isEmpty();
+        });
+    }
+
+    @Test
+    void storedManagedCliNoLongerEligibleIsDroppedOnRead() {
+        MemStore store = new MemStore();
+        store.put(GatewayPolicyService.MANAGED_CLIS, "codex,deepseek");
+        GatewayPolicyService svc = new GatewayPolicyService(store);
+        TenantContext.run("co1", () -> assertThat(svc.get().managedClis()).containsExactly("deepseek"));
     }
 
     @Test

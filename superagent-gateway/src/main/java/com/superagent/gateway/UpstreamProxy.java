@@ -245,8 +245,9 @@ public class UpstreamProxy {
                     requireGrantStillUsable(grant, attempt);
                     HttpResponse<InputStream> resp = sendWithFirstByteTimeout(
                             req.build(), deadlineNanos, () -> outboundStarted.set(true));
+                    int status = resp.statusCode();
                     if (onResponseHeaders != null) {
-                        onResponseHeaders.accept(resp.statusCode(),
+                        onResponseHeaders.accept(status,
                                 resp.headers().firstValue("content-type").orElse(null));
                     }
                     StreamingUsageProbe usageProbe = new StreamingUsageProbe();
@@ -254,8 +255,13 @@ public class UpstreamProxy {
                         pumpBody(in, out, usageProbe, deadlineNanos);
                     }
                     usageProbe.finish();
-                    settleOrPending(attempt, usageProbe);
-                    return resp.statusCode();
+                    // Auth / rate-limit / upstream errors: mark the key failing so the next call uses another,
+                    // then release the freeze when there is no usage to settle (not billed).
+                    if (status == 401 || status == 403 || status == 429) {
+                        credentials.failover(grant.cli(), choice, "HTTP " + status);
+                    }
+                    settleOrPending(attempt, usageProbe, status);
+                    return status;
                 } catch (IOException e) {
                     safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
                     throw new java.io.UncheckedIOException(e);
@@ -515,8 +521,11 @@ public class UpstreamProxy {
                 reservedTokens));
     }
 
-    /** Prefer settle(A) when usage is present and the stream completed; otherwise keep the freeze as pending. */
-    private void settleOrPending(GatewayAttempt attempt, StreamingUsageProbe usageProbe) {
+    /**
+     * Prefer settle(A) when usage is present. A completed vendor error with no usage (401/403/429/5xx) is not
+     * billed — release the freeze instead of freezing the employee's month as PENDING_RECONCILIATION.
+     */
+    private void settleOrPending(GatewayAttempt attempt, StreamingUsageProbe usageProbe, int status) {
         if (attempt == null || metering == null) {
             return;
         }
@@ -529,9 +538,25 @@ public class UpstreamProxy {
                 log.warn("gateway settle failed attempt={}: {}", attempt.id(), e.getMessage());
                 metering.markPending(attempt.id(), a);
             }
-        } else {
-            metering.markPending(attempt.id());
+            return;
         }
+        if (isKnownUnbilledStatus(status)) {
+            log.info("gateway settling unbilled attempt={} status={} as A=0", attempt.id(), status);
+            try {
+                metering.settle(attempt.id(), 0);
+            } catch (RuntimeException e) {
+                log.warn("gateway unbilled settle failed attempt={}: {}", attempt.id(), e.getMessage());
+                metering.abortUnsent(attempt.id());
+            }
+            return;
+        }
+        metering.markPending(attempt.id());
+    }
+
+    /** Vendor rejected or failed the call before (or without) reporting usage — not a billable completion. */
+    static boolean isKnownUnbilledStatus(int status) {
+        return status == 401 || status == 403 || status == 429
+                || status == 500 || status == 502 || status == 503 || status == 504 || status == 529;
     }
 
     static String resolveUpstreamBase(String cli, String credentialBaseUrl) {

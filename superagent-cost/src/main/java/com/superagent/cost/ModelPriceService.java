@@ -304,24 +304,34 @@ public class ModelPriceService implements ModelRouter {
     public List<String> chatModels() {
         String def = settings == null ? null : settings.agentDefaultModel();
         List<Candidate> runnable = candidates();
-        java.util.function.Predicate<String> usable = id -> runnable.stream().anyMatch(c -> c.id().equals(id)) && !coolingDown(id);
+        java.util.function.Predicate<String> authenticatable = id -> runnable.stream().anyMatch(c -> c.id().equals(id));
+        java.util.function.Predicate<String> usable = id -> authenticatable.test(id) && !coolingDown(id);
         if (def == null) { // none set: the best of the standard tier, not the dearest model there is
             List<String> order = fallbackOrder(runnable);
             List<String> live = order.stream().filter(usable).toList();
             return live.isEmpty() ? order : live;
         }
-        List<String> out = new java.util.ArrayList<>();
-        if (usable.test(def)) {
-            out.add(def);
+        List<String> out = preferred(def, usable, runnable);
+        if (out.isEmpty()) {
+            // Everything that can authenticate is cooling down: one failure must not empty chat, so try them anyway.
+            // Only when nothing authenticatable remains do callers fail closed.
+            out = preferred(def, authenticatable, runnable);
         }
-        settings.backupModels().stream().filter(usable).filter(m -> !out.contains(m)).forEach(out::add);
-        // Tiered fallback (standard → advanced → basic); do not force the admin default when nothing
-        // authenticatable remains — callers should fail closed.
-        fallbackOrder(runnable).stream().filter(usable).filter(m -> !out.contains(m)).forEach(out::add);
         if (out.isEmpty()) {
             return List.of();
         }
         noteStandIn(def, out.get(0));
+        return out;
+    }
+
+    /** The default, then the backups, then the tiered fallback (standard → advanced → basic), those passing {@code ok}. */
+    private List<String> preferred(String def, java.util.function.Predicate<String> ok, List<Candidate> runnable) {
+        List<String> out = new java.util.ArrayList<>();
+        if (ok.test(def)) {
+            out.add(def);
+        }
+        settings.backupModels().stream().filter(ok).filter(m -> !out.contains(m)).forEach(out::add);
+        fallbackOrder(runnable).stream().filter(ok).filter(m -> !out.contains(m)).forEach(out::add);
         return out;
     }
 

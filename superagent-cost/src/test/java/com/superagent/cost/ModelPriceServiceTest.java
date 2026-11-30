@@ -156,6 +156,29 @@ class ModelPriceServiceTest {
     }
 
     @Test
+    void oneFailureNeverEmptiesChatWhileSomethingCanAuthenticate() {
+        running.add(new ProviderModelDto("only", "only", List.of(), null, "none", null, true).withInference("ok", null, null));
+        com.superagent.platform.settings.SettingsService settings = mock(com.superagent.platform.settings.SettingsService.class);
+        when(settings.agentDefaultModel()).thenReturn("only");
+        when(settings.backupModels()).thenReturn(List.of());
+        prices.setSettings(settings);
+        prices.setEvents(e -> { });
+
+        // The only model fails: it is cooling down, yet still tried (not an empty chat for ten minutes).
+        prices.reportFailure("only", "API Error: 503");
+        assertThat(prices.chatModels()).containsExactly("only");
+
+        // A healthy backup exists: chat moves to it; the cooling default is left out while something is healthy.
+        running.add(new ProviderModelDto("spare", "spare", List.of(), null, "none", null, true).withInference("ok", null, null));
+        when(settings.backupModels()).thenReturn(List.of("spare"));
+        assertThat(prices.chatModels()).containsExactly("spare");
+
+        // Nothing authenticatable: fail closed.
+        when(providers.canAuthenticate(anyString())).thenReturn(false);
+        assertThat(prices.chatModels()).isEmpty();
+    }
+
+    @Test
     void skipsModelsWhoseCliHasNoCompanyAuth() throws Exception {
         for (String id : List.of("gpt-open", "ds-chat")) {
             running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));

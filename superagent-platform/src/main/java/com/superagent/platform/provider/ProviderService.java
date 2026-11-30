@@ -76,6 +76,12 @@ public class ProviderService {
     private final Map<String, InstallJob> jobs = new ConcurrentHashMap<>();
     /** Source label of the last model fetch per provider; in memory only, refilled by the next fetch. */
     private final Map<String, String> modelsSource = new ConcurrentHashMap<>();
+    /** CLI key → when its login was last asked of the machine, and the answer: the probe spawns the CLI. */
+    private final Map<String, LoginProbe> loginProbes = new ConcurrentHashMap<>();
+    private static final java.time.Duration LOGIN_PROBE_TTL = java.time.Duration.ofSeconds(30);
+
+    private record LoginProbe(Instant at, boolean loggedIn) {
+    }
     private final ExecutorService installer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "provider-install");
         t.setDaemon(true);
@@ -155,15 +161,29 @@ public class ProviderService {
         if (hasKey(providerKey)) {
             return true;
         }
-        return ProviderCatalog.find(providerKey).map(this::machineLogin).orElse(false);
+        return ProviderCatalog.find(providerKey).map(e -> machineLogin(e, true)).orElse(false);
     }
 
-    /** Without a key store (tests), the machine's own CLI login stands in. */
-    private boolean machineLogin(ProviderCatalog.Entry entry) {
+    /**
+     * Without a key store (tests), the machine's own CLI login stands in. The login probe runs the CLI, so routing
+     * ({@code cached}) reuses an answer up to {@link #LOGIN_PROBE_TTL} old; a status refresh asks afresh.
+     */
+    private boolean machineLogin(ProviderCatalog.Entry entry, boolean cached) {
         if (credentials != null && credentials.allowsCliLogin(entry.key())) {
-            return "claude".equals(entry.key()) ? probe.claudeLoggedIn() : probe.codexLoggedIn();
+            return loginProbe(entry.key(), cached);
         }
         return credentials == null && probe.looksAuthenticated(entry);
+    }
+
+    private boolean loginProbe(String key, boolean cached) {
+        Instant now = Instant.now();
+        LoginProbe known = loginProbes.get(key);
+        if (cached && known != null && known.at().plus(LOGIN_PROBE_TTL).isAfter(now)) {
+            return known.loggedIn();
+        }
+        boolean in = "claude".equals(key) ? probe.claudeLoggedIn() : probe.codexLoggedIn();
+        loginProbes.put(key, new LoginProbe(now, in));
+        return in;
     }
 
     /** The endpoint/key runs on this CLI use now (null = the server's environment / CLI login). */
@@ -473,7 +493,7 @@ public class ProviderService {
         Optional<Path> bin = probe.findBinary(entry.cli());
         boolean installed = bin.isPresent();
         String version = bin.flatMap(b -> probe.version(b, entry)).orElse(null);
-        boolean auth = installed && entry.supported() && (hasKey(entry.key()) || machineLogin(entry));
+        boolean auth = installed && entry.supported() && (hasKey(entry.key()) || machineLogin(entry, false));
         return update(p, cur -> {
             if (entry.supported() && version != null && cur.currentVersion() != null
                     && !version.equals(cur.currentVersion())) {

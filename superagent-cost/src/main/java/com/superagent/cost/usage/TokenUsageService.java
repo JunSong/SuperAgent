@@ -85,6 +85,7 @@ public class TokenUsageService implements UsageRecorder {
         this.gatewaySettlements = settlements;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjectStore(com.superagent.core.project.ProjectStore projectStore) {
         this.projectStore = projectStore;
     }
