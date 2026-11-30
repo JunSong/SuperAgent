@@ -31,7 +31,8 @@ class TokenUsageServiceTest {
         @Override public UsageRecord latestChatTurn(String sessionId) { return null; }
         @Override public List<UsageRecord> forTask(String taskId) { return rows.stream().filter(r -> taskId.equals(r.taskId())).toList(); }
         @Override public List<UsageRecord> between(String user, Instant from, Instant to) {
-            return rows.stream().filter(r -> user == null || user.equals(r.user())).toList();
+            return rows.stream().filter(r -> user == null || user.equals(r.user()))
+                    .filter(r -> !r.at().isBefore(from) && r.at().isBefore(to)).toList();
         }
     };
     private final ModelPriceService prices = mock(ModelPriceService.class);
@@ -124,7 +125,7 @@ class TokenUsageServiceTest {
         UsageRecord settled = new UsageRecord("p1", at, "ada",
                 UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
                 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY, settlementsOf(settled));
+        gatewayPrimaryWith(settled);
 
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
         assertThat(s.reportMode()).isEqualTo("GATEWAY_PRIMARY");
@@ -140,7 +141,7 @@ class TokenUsageServiceTest {
         UsageRecord settled = new UsageRecord("p1", at, "ada",
                 UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
                 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "another-turn-run");
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY, settlementsOf(settled));
+        gatewayPrimaryWith(settled);
 
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
         assertThat(s.total().total()).isEqualTo(84);
@@ -158,7 +159,7 @@ class TokenUsageServiceTest {
         UsageRecord a70 = new UsageRecord("g70", at.plusSeconds(1), "ada",
                 UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
                 70, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY, settlementsOf(a30, a70));
+        gatewayPrimaryWith(a30, a70);
 
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
         assertThat(s.total().total()).isEqualTo(100);
@@ -174,7 +175,7 @@ class TokenUsageServiceTest {
         UsageRecord settled = new UsageRecord("p1", Instant.parse("2026-11-15T12:00:00Z"), "ada",
                 UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
                 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "gw-turn");
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY, settlementsOf(settled));
+        gatewayPrimaryWith(settled);
 
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
         assertThat(s.total().total()).isEqualTo(62); // 10 hist + 42 gw + 10 codex
@@ -204,7 +205,7 @@ class TokenUsageServiceTest {
         UsageRecord settled = new UsageRecord("g-early", settlementAt, "ada",
                 UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
                 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId);
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY, settlementsOf(settled));
+        gatewayPrimaryWith(settled);
 
         UsageDtos.Summary both = service.summary("ada", settlementAt.minusSeconds(10), cliAt.plusSeconds(10), ZoneOffset.UTC);
         assertThat(both.total().total()).isEqualTo(42);
@@ -222,36 +223,24 @@ class TokenUsageServiceTest {
         UsageRecord settled = new UsageRecord("g1", at, "ada",
                 UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek", "deepseek-chat",
                 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "shared-key");
-        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY, settlementsOf(settled));
+        gatewayPrimaryWith(settled);
 
         // Same key, different CLI → must not shadow.
         assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total())
                 .isEqualTo(84);
 
         rows.clear();
+        rows.add(settled);
         rows.add(new UsageRecord("cli-match", at, "ada", UsageContext.SOURCE_CHAT, "dev", null,
                 "shared-key", "deepseek", "cli-model", 42, 0, 0, 0, 0, 0, 0, null, null));
         assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total())
                 .isEqualTo(42);
     }
 
-    private static com.superagent.core.gateway.GatewaySettlementUsage settlementsOf(UsageRecord... all) {
-        List<UsageRecord> list = List.of(all);
-        return new com.superagent.core.gateway.GatewaySettlementUsage() {
-            @Override
-            public List<UsageRecord> between(String user, Instant from, Instant to) {
-                return list.stream()
-                        .filter(r -> !r.at().isBefore(from) && r.at().isBefore(to))
-                        .toList();
-            }
-
-            @Override
-            public List<UsageRecord> settlementsForRunIds(String user, java.util.Collection<String> runIds) {
-                return list.stream()
-                        .filter(r -> r.runId() != null && runIds.contains(r.runId()))
-                        .toList();
-            }
-        };
+    /** Gateway rows live in the usage store like any other (written by the proxy's shadow metering). */
+    private void gatewayPrimaryWith(UsageRecord... gatewayRows) {
+        rows.addAll(List.of(gatewayRows));
+        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
     }
 
     @Test

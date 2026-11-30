@@ -4,7 +4,9 @@ import java.time.Duration;
 
 /**
  * Issues and revokes per-run tokens that authorize a CLI to call the model gateway.
- * Implementations live in {@code superagent-gateway}; chat/task call this port from core.
+ * Implementations live in {@code superagent-gateway}; chat/task call this port from core. The default one keeps tokens in
+ * memory; a signed-token or database-backed implementation can stand in for it where the agent runs in a sandbox that
+ * cannot share the control plane's JVM.
  */
 public interface ModelRunLeaseService {
 
@@ -13,15 +15,6 @@ public interface ModelRunLeaseService {
      * When false, callers keep the legacy credential injection path.
      */
     boolean managed(String cli);
-
-    /**
-     * Whether {@code payerUserId} may be assigned {@code cli} under gateway policy.
-     * Unmanaged CLIs: always true here (company-key checks stay with the credential layer).
-     * Managed CLIs: the payer needs a monthly employee quota account (admin allocate).
-     */
-    default boolean payerMayUse(String cli, String payerUserId) {
-        return !managed(cli);
-    }
 
     /**
      * Opens a lease for one CLI process. Uses {@link com.superagent.core.tenant.TenantContext}

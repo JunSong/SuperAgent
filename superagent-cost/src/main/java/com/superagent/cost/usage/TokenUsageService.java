@@ -6,7 +6,6 @@ import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentStore;
 import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.gateway.GatewayReportPolicy;
-import com.superagent.core.gateway.GatewaySettlementUsage;
 import com.superagent.core.usage.TokenUsage;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageRecord;
@@ -44,6 +43,8 @@ public class TokenUsageService implements UsageRecorder {
     private static final double CACHE_READ = 0.1;
     /** The background's own checks are booked to this "user" (see ProviderInferenceProbe). */
     private static final String SYSTEM = com.superagent.platform.provider.ProviderInferenceProbe.SYSTEM_USER;
+    /** How far outside a report window a gateway row may sit from the CLI row of the same managed run. */
+    private static final java.time.Duration SHADOW_MARGIN = java.time.Duration.ofDays(2);
     private static final double CACHE_WRITE = 1.25;
     private static final double CACHE_WRITE_1H = 2.0;
 
@@ -57,7 +58,6 @@ public class TokenUsageService implements UsageRecorder {
     private final com.superagent.core.task.TaskStore tasks;
     private com.superagent.core.task.TaskLinkStore links; // null in tests: no subtasks
     private GatewayReportPolicy reportPolicy; // null in tests / no gateway: LEGACY
-    private GatewaySettlementUsage gatewaySettlements; // null → cannot serve GATEWAY_PRIMARY
     private com.superagent.core.project.ProjectAccess projects; // null in tests: no project on the records
     private com.superagent.core.project.ProjectStore projectStore; // null in tests: projects show by id
     private com.superagent.platform.provider.ProviderService providers; // null in tests: no model status to keep
@@ -73,16 +73,13 @@ public class TokenUsageService implements UsageRecorder {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setGatewayReport(ObjectProvider<GatewayReportPolicy> policy,
-                          ObjectProvider<GatewaySettlementUsage> settlements) {
+    void setGatewayReport(ObjectProvider<GatewayReportPolicy> policy) {
         this.reportPolicy = policy == null ? null : policy.getIfAvailable();
-        this.gatewaySettlements = settlements == null ? null : settlements.getIfAvailable();
     }
 
     /** Tests wire report mode without Spring. */
-    void setGatewayReportForTest(GatewayReportPolicy policy, GatewaySettlementUsage settlements) {
+    void setGatewayReportForTest(GatewayReportPolicy policy) {
         this.reportPolicy = policy;
-        this.gatewaySettlements = settlements;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -337,20 +334,19 @@ public class TokenUsageService implements UsageRecorder {
         if (reportPolicy == null) {
             return GatewayReportMode.LEGACY;
         }
-        GatewayReportMode mode = reportPolicy.reportMode();
-        if (mode == GatewayReportMode.GATEWAY_PRIMARY && gatewaySettlements == null) {
-            log.warn("gateway report mode is GATEWAY_PRIMARY but no GatewaySettlementUsage bean; falling back to LEGACY");
-            return GatewayReportMode.LEGACY;
-        }
-        return mode;
+        return reportPolicy.reportMode();
     }
 
     private List<UsageRecord> loadForReport(GatewayReportMode mode, String user, Instant from, Instant to) {
         if (mode == GatewayReportMode.GATEWAY_PRIMARY) {
-            // Settlements in the display window are authoritative totals. Shadow CLI by managed runId
-            // even when the settlement fell outside [from,to) (cross-midnight / delayed reconcile).
-            List<UsageRecord> settlements = gatewaySettlements.between(user, from, to);
-            List<UsageRecord> legacyCandidates = store.between(user, from, to).stream()
+            // Gateway rows (shadow metering, written by the proxy into the usage store) in the display window are
+            // authoritative totals. Shadow CLI by managed runId even when the gateway row fell outside [from,to)
+            // (cross-midnight): look a margin further out for those.
+            List<UsageRecord> inWindow = store.between(user, from, to);
+            List<UsageRecord> settlements = inWindow.stream()
+                    .filter(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()))
+                    .toList();
+            List<UsageRecord> legacyCandidates = inWindow.stream()
                     .filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source()))
                     .toList();
             java.util.Set<String> candidateRunIds = new java.util.LinkedHashSet<>();
@@ -362,7 +358,10 @@ public class TokenUsageService implements UsageRecorder {
             }
             List<UsageRecord> identity = candidateRunIds.isEmpty()
                     ? List.of()
-                    : gatewaySettlements.settlementsForRunIds(user, candidateRunIds);
+                    : store.between(user, from.minus(SHADOW_MARGIN), to.plus(SHADOW_MARGIN)).stream()
+                            .filter(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()))
+                            .filter(r -> candidateRunIds.contains(r.runId()))
+                            .toList();
             Map<String, List<UsageRecord>> identityByRun = indexSettlementsByRunId(identity);
             List<UsageRecord> legacy = legacyCandidates.stream()
                     .filter(r -> !shadowedBySettlement(r, identityByRun))

@@ -1,7 +1,5 @@
 package com.superagent.gateway;
 
-import com.superagent.core.gateway.GatewayMetering;
-import com.superagent.core.gateway.GatewayPeriods;
 import com.superagent.core.gateway.ModelRunLease;
 import com.superagent.core.gateway.ModelRunLeaseService;
 import com.superagent.core.tenant.TenantContext;
@@ -30,8 +28,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 /**
- * In-memory model-run tokens (same lifecycle idea as MCP grants): issued per CLI process, revoked when the
- * run ends, never shared across companies. Single control-plane JVM only.
+ * In-memory {@link ModelRunLeaseService}: model-run tokens (same lifecycle idea as MCP grants) issued per CLI process,
+ * revoked when the run ends, never shared across companies. Single control-plane JVM only; a signed-token or
+ * database-backed implementation of the interface can replace this map for sandboxed agents that cannot reach this JVM.
+ * The base URL handed to the CLI is {@code superagent.gateway.self-url} when set; otherwise it falls back to
+ * {@code http://127.0.0.1:<port>} (the bound server port), which only works for CLIs on the same host.
  * Managed-CLI membership comes from company {@link GatewayPolicyService} (admin UI), not process env alone.
  * Expired / revoked entries are swept on a timer so the map cannot grow without bound.
  */
@@ -56,7 +57,6 @@ public class ModelRunGrants implements ModelRunLeaseService {
         return t;
     });
     private volatile String selfBase;
-    private GatewayMetering metering; // null in early tests: managed CLIs are not assignable to payers
 
     @Autowired
     public ModelRunGrants(
@@ -68,11 +68,6 @@ public class ModelRunGrants implements ModelRunLeaseService {
             @Value("${superagent.gateway.token-sweep.interval-seconds:60}") long sweepIntervalSeconds) {
         this(policy::managed, selfUrl, port, clock, selfUrl != null && !selfUrl.isBlank(),
                 sweepEnabled, sweepIntervalSeconds);
-    }
-
-    @Autowired(required = false)
-    void setMetering(GatewayMetering metering) {
-        this.metering = metering;
     }
 
     /** Test / explicit wiring with a fixed managed set (no scheduled sweep). */
@@ -147,20 +142,6 @@ public class ModelRunGrants implements ModelRunLeaseService {
     @Override
     public boolean managed(String cli) {
         return managedCheck.test(cli);
-    }
-
-    @Override
-    public boolean payerMayUse(String cli, String payerUserId) {
-        if (!managed(cli)) {
-            return true;
-        }
-        if (metering == null || payerUserId == null || payerUserId.isBlank()) {
-            return false;
-        }
-        String period = GatewayPeriods.current(clock);
-        return metering.findEmployee(period, payerUserId)
-                .filter(a -> a.baseQuota() > 0 || a.available() > 0)
-                .isPresent();
     }
 
     @Override

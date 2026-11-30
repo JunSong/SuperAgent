@@ -143,8 +143,7 @@ class UpstreamProxyTimeoutTest {
         CredentialService credentials = mock(CredentialService.class);
         when(credentials.current(eq("deepseek"))).thenReturn(new CredentialService.Choice(
                 new RunCredential("k1", stubBase, "sk-test", true)));
-        return new UpstreamProxy(credentials, HttpClient.newHttpClient(), clock,
-                new QuotaReserveGate(clock), timeouts);
+        return new UpstreamProxy(credentials, HttpClient.newHttpClient(), clock, timeouts);
     }
 
     private static void forward(UpstreamProxy proxy) throws IOException, InterruptedException {

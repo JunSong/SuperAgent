@@ -1,5 +1,7 @@
 package com.superagent.gateway;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.error.ForbiddenException;
 
 import java.net.URLDecoder;
@@ -20,6 +22,8 @@ public final class GatewayRoutePolicy {
     private static final Set<String> OPENAI_PATHS = Set.of(
             "/v1/chat/completions", "/v1/responses",
             "/chat/completions", "/responses");
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private GatewayRoutePolicy() {
     }
@@ -74,10 +78,22 @@ public final class GatewayRoutePolicy {
             throw new ForbiddenException("unknown protocol");
         }
         if (grantModel != null && !grantModel.isBlank()) {
-            String reqModel = ReservationEstimator.requestModel(body);
+            String reqModel = requestModel(body);
             if (reqModel != null && !reqModel.isBlank() && !modelMatches(grantModel.strip(), reqModel.strip())) {
                 throw new ForbiddenException("请求模型与运行令牌不一致");
             }
+        }
+    }
+
+    static String requestModel(byte[] body) {
+        if (body == null || body.length == 0) {
+            return null;
+        }
+        try {
+            JsonNode n = JSON.readTree(body).get("model");
+            return n != null && n.isTextual() ? n.asText() : null;
+        } catch (Exception e) {
+            return null;
         }
     }
 

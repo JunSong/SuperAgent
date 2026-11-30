@@ -54,11 +54,12 @@ superagent:
       max-users: ${SUPERAGENT_QUOTA_MAX_USERS:0}
       max-running-tasks: ${SUPERAGENT_QUOTA_MAX_RUNNING_TASKS:0}
       monthly-tokens: ${SUPERAGENT_QUOTA_MONTHLY_TOKENS:0}
-  # Model gateway (#34): bootstrap default for managed CLIs until an admin saves Gateway policy in the UI
-  # (company setting gateway.managed-clis). Empty = metering off / legacy Key in the CLI. Example: deepseek
+  # Model gateway (#34): default managed CLIs (Anthropic / OpenAI protocol ones) until an admin saves Gateway policy
+  # in the UI (company setting gateway.managed-clis). A company clears the list to turn the gateway off and give the
+  # CLIs the Key directly; the env var set to empty does the same for the whole install.
   gateway:
-    managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}
-    # self-url: ${SUPERAGENT_GATEWAY_SELF_URL:}   # optional; defaults to http://127.0.0.1:<server.port>
+    managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:deepseek,claude,glm,codex,kimi,qwen,grok}
+    # self-url: ${SUPERAGENT_GATEWAY_SELF_URL:}   # address CLIs reach the gateway at; defaults to http://127.0.0.1:<server.port> (same host only)
     connect-timeout-seconds: ${SUPERAGENT_GATEWAY_CONNECT_TIMEOUT:5}
     first-byte-timeout-seconds: ${SUPERAGENT_GATEWAY_FIRST_BYTE_TIMEOUT:30}
     idle-timeout-seconds: ${SUPERAGENT_GATEWAY_IDLE_TIMEOUT:120}
@@ -66,9 +67,6 @@ superagent:
     token-sweep:
       enabled: ${SUPERAGENT_GATEWAY_TOKEN_SWEEP_ENABLED:true}
       interval-seconds: ${SUPERAGENT_GATEWAY_TOKEN_SWEEP_INTERVAL:60}
-    recon-topup:
-      enabled: ${SUPERAGENT_GATEWAY_RECON_TOPUP_ENABLED:true}
-      interval-minutes: ${SUPERAGENT_GATEWAY_RECON_TOPUP_INTERVAL:60}
   storage:
     # Business data is always in MySQL. Analytics data (token usage, the agent run log, turn timings) is too, unless
     # this is clickhouse; then those tables alone go to superagent.storage.clickhouse.* (url, username, password).

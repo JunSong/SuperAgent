@@ -82,6 +82,20 @@ class ModelRunGrantsTest {
         assertThat(grants.managed("claude")).isFalse();
     }
 
+    @Test
+    void configuredSelfUrlIsUsedAsGatewayBase() {
+        ModelRunGrants grants = new ModelRunGrants(Set.of("claude", "codex"),
+                "https://host.docker.internal:18080", Clock.systemUTC());
+        ModelRunLease anthropic = TenantContext.call("co1",
+                () -> grants.issue("t", "r1", "alice", "claude", "opus", Duration.ofMinutes(5)));
+        ModelRunLease openai = TenantContext.call("co1",
+                () -> grants.issue("t", "r2", "alice", "codex", "gpt", Duration.ofMinutes(5)));
+        assertThat(anthropic.gatewayBaseUrl())
+                .isEqualTo("https://host.docker.internal:18080/api/v1/gateway/model/anthropic");
+        assertThat(openai.gatewayBaseUrl())
+                .isEqualTo("https://host.docker.internal:18080/api/v1/gateway/model/openai");
+    }
+
     /** Mutable UTC clock for expiry tests. */
     static final class MutableClock extends Clock {
         private final AtomicReference<Instant> now;

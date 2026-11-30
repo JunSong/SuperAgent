@@ -805,19 +805,19 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     /**
-     * Picks a model this payer can actually run: company-authenticated CLI, and if that CLI is managed,
-     * the payer must already have a monthly gateway quota account.
+     * Picks a model this payer can actually run: a company-authenticated CLI; a managed CLI additionally needs the
+     * company's own API key (the gateway never falls back to the machine's login).
      */
     public String resolveModel(Agent agent, String payerUserId) {
         if (modelRouter != null) {
             List<String> company = modelRouter.chatModels();
-            List<String> usable = company.stream().filter(m -> assignableToPayer(m, payerUserId)).toList();
+            List<String> usable = company.stream().filter(this::authenticatable).toList();
             if (!usable.isEmpty()) {
                 return usable.get(0);
             }
             if (!company.isEmpty()) {
                 throw new ForbiddenException(
-                        "可用的受管模型需要先分配额度：请管理员在「模型额度」里为你分配本月额度");
+                        "可用的受管模型需要本公司配置对应 CLI 的 API Key：请管理员在「模型」里添加");
             }
             throw new ForbiddenException(
                     "本公司还没有可用的大模型：请管理员在「模型」里为至少一个 CLI 配置 API Key，并确认默认/备份模型可用");
@@ -826,12 +826,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return model != null ? model : defaultModel;
     }
 
-    /**
-     * Unmanaged + company-auth → OK. Managed → company API key (not machine login) and payer has gateway quota.
-     * When {@code payerUserId} is null (UI preview without user), managed CLIs are still listed only if the
-     * company can authenticate them; quota is checked at send time.
-     */
-    private boolean assignableToPayer(String model, String payerUserId) {
+    /** Unmanaged + company-auth → OK. Managed → the company's own API key (not the machine login) is required. */
+    private boolean authenticatable(String model) {
         String cli = providerService.cliFor(model).orElse(null);
         if (cli == null || !providerService.canAuthenticate(cli)) {
             return false;
@@ -839,13 +835,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (modelRunLeases == null || !modelRunLeases.managed(cli)) {
             return true;
         }
-        if (credentials != null && !credentials.hasOwnKey(cli)) {
-            return false;
-        }
-        if (payerUserId == null || payerUserId.isBlank()) {
-            return true; // company-level preview; send path always passes the payer
-        }
-        return modelRunLeases.payerMayUse(cli, payerUserId);
+        return credentials == null || credentials.hasOwnKey(cli);
     }
 
     /**

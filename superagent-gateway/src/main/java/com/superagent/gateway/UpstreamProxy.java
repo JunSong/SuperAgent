@@ -2,18 +2,8 @@ package com.superagent.gateway;
 
 import com.superagent.core.chat.RunCredential;
 import com.superagent.core.error.ForbiddenException;
-import com.superagent.core.gateway.GatewayAttempt;
-import com.superagent.core.gateway.GatewayInputBoundMode;
-import com.superagent.core.gateway.GatewayMetering;
-import com.superagent.core.gateway.GatewayPeriods;
-import com.superagent.core.gateway.GatewayPolicy;
-import com.superagent.core.gateway.GatewayQuotaMode;
-import com.superagent.core.gateway.InputCountSource;
 import com.superagent.core.provider.ProviderCatalog;
 import com.superagent.core.tenant.TenantContext;
-import com.superagent.gateway.count.InputCountRequest;
-import com.superagent.gateway.count.InputCountResult;
-import com.superagent.gateway.count.InputTokenCounterService;
 import com.superagent.platform.provider.CredentialService;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -33,7 +23,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -45,9 +34,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Forwards a model HTTP call to the company upstream with the real Key swapped in.
- * Streams the response body; never buffers the whole reply. When {@link GatewayMetering} is present
- * and the payer has a LIMITED account, reserves tokens before the upstream call (#34 PR-03).
- * Bounded connect / first-byte / idle / request timeouts (#34 §4).
+ * Streams the response body; never buffers the whole reply. Bounded connect / first-byte / idle / request timeouts
+ * (#34 §4). Metering is shadow-only: when the vendor reports final usage, it is handed to {@link GatewayShadowUsage};
+ * there is no quota reserve or freeze lifecycle here.
  */
 @Component
 public class UpstreamProxy {
@@ -69,24 +58,19 @@ public class UpstreamProxy {
     private final CredentialService credentials;
     private final HttpClient http;
     private final Clock clock;
-    private final QuotaReserveGate reserveGate;
     private final GatewayProxyTimeouts timeouts;
-    private final InputTokenCounterService inputCounters;
     private final ScheduledExecutorService idleWatch = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "gateway-proxy-idle");
         t.setDaemon(true);
         return t;
     });
-    private GatewayMetering metering; // null in tests / legacy: no ledger
     private ModelRunGrants grants; // null in some unit tests: skip live-token recheck
-    private GatewayPolicyService policyService; // null in tests → soft heuristic only
+    private GatewayShadowUsage shadowUsage; // null in tests: no shadow row
 
     @Autowired
     public UpstreamProxy(
             CredentialService credentials,
-            QuotaReserveGate reserveGate,
             Clock clock,
-            InputTokenCounterService inputCounters,
             @Value("${superagent.gateway.connect-timeout-seconds:5}") long connectTimeoutSeconds,
             @Value("${superagent.gateway.first-byte-timeout-seconds:30}") long firstByteTimeoutSeconds,
             @Value("${superagent.gateway.idle-timeout-seconds:120}") long idleTimeoutSeconds,
@@ -96,10 +80,8 @@ public class UpstreamProxy {
                         .connectTimeout(Duration.ofSeconds(Math.max(1, connectTimeoutSeconds)))
                         .build(),
                 clock,
-                reserveGate,
                 GatewayProxyTimeouts.ofSeconds(
-                        connectTimeoutSeconds, firstByteTimeoutSeconds, idleTimeoutSeconds, requestTimeoutSeconds),
-                inputCounters);
+                        connectTimeoutSeconds, firstByteTimeoutSeconds, idleTimeoutSeconds, requestTimeoutSeconds));
     }
 
     /** Tests inject a client pointed at a local stub. */
@@ -108,26 +90,14 @@ public class UpstreamProxy {
     }
 
     public UpstreamProxy(CredentialService credentials, HttpClient http, Clock clock) {
-        this(credentials, http, clock, new QuotaReserveGate(clock));
+        this(credentials, http, clock, GatewayProxyTimeouts.TESTS);
     }
 
-    public UpstreamProxy(CredentialService credentials, HttpClient http, Clock clock, QuotaReserveGate reserveGate) {
-        this(credentials, http, clock, reserveGate, GatewayProxyTimeouts.TESTS, InputTokenCounterService.alwaysHeuristic());
-    }
-
-    UpstreamProxy(CredentialService credentials, HttpClient http, Clock clock, QuotaReserveGate reserveGate,
-                  GatewayProxyTimeouts timeouts) {
-        this(credentials, http, clock, reserveGate, timeouts, InputTokenCounterService.alwaysHeuristic());
-    }
-
-    UpstreamProxy(CredentialService credentials, HttpClient http, Clock clock, QuotaReserveGate reserveGate,
-                  GatewayProxyTimeouts timeouts, InputTokenCounterService inputCounters) {
+    UpstreamProxy(CredentialService credentials, HttpClient http, Clock clock, GatewayProxyTimeouts timeouts) {
         this.credentials = credentials;
         this.http = http;
         this.clock = clock;
-        this.reserveGate = reserveGate != null ? reserveGate : new QuotaReserveGate(clock);
         this.timeouts = timeouts != null ? timeouts : GatewayProxyTimeouts.TESTS;
-        this.inputCounters = inputCounters != null ? inputCounters : new InputTokenCounterService(http);
     }
 
     @PreDestroy
@@ -136,25 +106,20 @@ public class UpstreamProxy {
     }
 
     @Autowired(required = false)
-    void setMetering(GatewayMetering metering) {
-        this.metering = metering;
-    }
-
-    @Autowired(required = false)
     void setGrants(ModelRunGrants grants) {
         this.grants = grants;
     }
 
     @Autowired(required = false)
-    void setPolicyService(GatewayPolicyService policyService) {
-        this.policyService = policyService;
+    void setShadowUsage(GatewayShadowUsage shadowUsage) {
+        this.shadowUsage = shadowUsage;
     }
 
     /**
      * @param protocol path segment ({@code anthropic} / {@code openai})
      * @param suffix   path after {@code /model/{protocol}}, e.g. {@code /v1/messages}
      * @param requestHeaders inbound headers (auth stripped by caller)
-     * @param body     full request body (bounded by the controller)
+     * @param body     full request body (bounded by the controller); forwarded as-is
      * @param out      response body stream to the CLI
      * @param onResponseHeaders status + upstream Content-Type (nullable type)
      * @return upstream status code
@@ -170,19 +135,10 @@ public class UpstreamProxy {
             java.util.function.BiConsumer<Integer, String> onResponseHeaders) throws IOException, InterruptedException {
         String normalizedSuffix = GatewayRoutePolicy.normalizeSuffix(suffix);
         GatewayRoutePolicy.assertAllowed(protocol, method, normalizedSuffix, grant.model(), body);
-        ReservationEstimator.Clamped clamped = ReservationEstimator.clamp(body, protocol, normalizedSuffix);
         try {
             return TenantContext.call(grant.companyId(), () -> {
-                GatewayAttempt attempt = null;
-                // sendClaimed: beginSend succeeded (RESERVED→SENDING). outboundStarted: sendAsync invoked.
-                // Known-unsent failures after claim must abortUnsent, not markPending.
-                boolean sendClaimed = false;
-                AtomicBoolean outboundStarted = new AtomicBoolean(false);
                 try {
-                    // Grant + quota before any vendor count (keys / cost must not run for revoked or
-                    // zero-quota payers). Whole-request deadline covers count + upstream.
-                    requireGrantStillUsable(grant, null);
-                    assertQuotaMayProceed(grant);
+                    requireGrantStillUsable(grant);
                     long deadlineNanos = System.nanoTime() + timeouts.request().toNanos();
 
                     CredentialService.Choice choice = credentials.current(grant.cli());
@@ -191,32 +147,6 @@ public class UpstreamProxy {
                         throw new ForbiddenException("本公司还没有配置 " + grant.cli() + " 的 API Key");
                     }
                     String upstreamBase = resolveUpstreamBase(grant.cli(), cred.baseUrl());
-                    GatewayPolicy policy = policyService != null ? policyService.get() : GatewayPolicy.defaults();
-                    boolean hardPreferred = policy.inputBoundModeFor(grant.cli()) == GatewayInputBoundMode.PROVEN;
-                    Duration countBudget = remainingBudget(deadlineNanos);
-                    log.debug("gateway input-count start cli={} payer={} runId={} hardPreferred={}",
-                            grant.cli(), grant.payerUserId(), grant.runId(), hardPreferred);
-                    InputCountResult counted = inputCounters.count(new InputCountRequest(
-                            grant.cli(), protocol, upstreamBase, cred.apiKey(), cred.bearer(),
-                            clamped.body(), hardPreferred, countBudget));
-                    // Recheck after count (revoke window between pre-count gate and reserve).
-                    requireGrantStillUsable(grant, null);
-                    // Soft count may fall back after the budget is gone — stop before reserve/outbound.
-                    requireBudgetRemaining(deadlineNanos);
-                    // Hard CLI: never fall back to bytes/4 (C under-shoots tools). Soft: warn+C already.
-                    if (hardPreferred && counted.source() != InputCountSource.PROVIDER) {
-                        throw new ForbiddenException(
-                                "硬限额 CLI 的厂商 input count 未成功，拒绝出站（不会回落启发式）");
-                    }
-                    GatewayInputBoundMode boundMode = hardPreferred
-                            ? GatewayInputBoundMode.PROVEN
-                            : GatewayInputBoundMode.HEURISTIC;
-                    ReservationEstimator.Prepared prepared = ReservationEstimator.prepare(
-                            clamped.body(), protocol, normalizedSuffix, counted, boundMode);
-                    attempt = openAttempt(grant, prepared.reservedTokens());
-                    requireGrantStillUsable(grant, attempt);
-                    // Reserve/wait may consume the rest of the budget — cancel unsent freeze, no outbound.
-                    requireBudgetRemaining(deadlineNanos);
 
                     String target = joinUrl(upstreamBase, normalizedSuffix);
                     // JDK HttpRequest.timeout races our pumpBody watchdog on the same deadline and can
@@ -224,27 +154,14 @@ public class UpstreamProxy {
                     // custom absolute deadline / idle watcher owns the message and test coverage.
                     HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(target))
                             .timeout(timeouts.request().plus(JDK_REQUEST_TIMEOUT_SLACK));
-                    applyMethod(req, method, prepared.body());
+                    applyMethod(req, method, body);
                     copyForwardHeaders(requestHeaders, req);
                     applyCompanyAuth(req, protocol, cred);
-                    int bodyBytes = prepared.body() == null ? 0 : prepared.body().length;
+                    int bodyBytes = body == null ? 0 : body.length;
                     log.debug("gateway forward model={} bytes={} → {}", grant.model(), bodyBytes, redact(target));
 
-                    if (attempt != null) {
-                        requireGrantStillUsable(grant, attempt);
-                        requireBudgetRemaining(deadlineNanos);
-                        if (!metering.beginSend(attempt.id())) {
-                            metering.cancel(attempt.id());
-                            throw new ForbiddenException("无法取得发送权：预占已失效");
-                        }
-                        sendClaimed = true;
-                        // beginSend (DB wait) may exhaust the budget — abort before HTTP.
-                        requireBudgetRemaining(deadlineNanos);
-                    }
-
-                    requireGrantStillUsable(grant, attempt);
-                    HttpResponse<InputStream> resp = sendWithFirstByteTimeout(
-                            req.build(), deadlineNanos, () -> outboundStarted.set(true));
+                    requireGrantStillUsable(grant);
+                    HttpResponse<InputStream> resp = sendWithFirstByteTimeout(req.build(), deadlineNanos);
                     int status = resp.statusCode();
                     if (onResponseHeaders != null) {
                         onResponseHeaders.accept(status,
@@ -255,23 +172,17 @@ public class UpstreamProxy {
                         pumpBody(in, out, usageProbe, deadlineNanos);
                     }
                     usageProbe.finish();
-                    // Auth / rate-limit / upstream errors: mark the key failing so the next call uses another,
-                    // then release the freeze when there is no usage to settle (not billed).
+                    // Auth / rate-limit failures: mark the key failing so the next call uses another.
                     if (status == 401 || status == 403 || status == 429) {
                         credentials.failover(grant.cli(), choice, "HTTP " + status);
                     }
-                    settleOrPending(attempt, usageProbe, status);
+                    recordShadow(grant, usageProbe, body);
                     return status;
                 } catch (IOException e) {
-                    safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
                     throw new java.io.UncheckedIOException(e);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
                     throw new IllegalStateException("upstream interrupted", e);
-                } catch (RuntimeException e) {
-                    safeReleaseAttemptOnFailure(attempt, sendClaimed, outboundStarted.get());
-                    throw e;
                 }
             });
         } catch (java.io.UncheckedIOException e) {
@@ -284,35 +195,21 @@ public class UpstreamProxy {
         }
     }
 
-    /**
-     * Release ledger freeze after a failed forward. Distinguishes known-unsent (cancel / abortUnsent)
-     * from uncertain outbound (markPending).
-     */
-    private void releaseAttemptOnFailure(GatewayAttempt attempt, boolean sendClaimed, boolean outboundStarted) {
-        if (attempt == null || metering == null) {
+    /** Only a completed stream with vendor usage leaves a shadow row; the response has already reached the CLI. */
+    private void recordShadow(ModelRunGrant grant, StreamingUsageProbe usageProbe, byte[] body) {
+        if (shadowUsage == null || usageProbe.total().isEmpty()) {
             return;
         }
-        if (outboundStarted) {
-            metering.markPending(attempt.id());
-        } else if (sendClaimed) {
-            metering.abortUnsent(attempt.id());
-        } else {
-            metering.cancel(attempt.id());
-        }
-    }
-
-    /** Same as {@link #releaseAttemptOnFailure}; swallows release failures so the original error surfaces. */
-    private void safeReleaseAttemptOnFailure(GatewayAttempt attempt, boolean sendClaimed, boolean outboundStarted) {
         try {
-            releaseAttemptOnFailure(attempt, sendClaimed, outboundStarted);
-        } catch (RuntimeException ignored) {
-            // keep freeze if release itself fails; caller still throws the original cause
+            shadowUsage.record(grant, usageProbe.inputTokens(), usageProbe.outputTokens(),
+                    GatewayRoutePolicy.requestModel(body));
+        } catch (RuntimeException e) {
+            log.warn("gateway shadow usage not recorded runId={}: {}", grant.runId(), e.toString());
         }
     }
 
     private HttpResponse<InputStream> sendWithFirstByteTimeout(
-            HttpRequest request, long deadlineNanos, Runnable onOutboundStarted)
-            throws IOException, InterruptedException {
+            HttpRequest request, long deadlineNanos) throws IOException, InterruptedException {
         // Do not coerce an expired (or sub-ms) budget into a 1ms send — that still starts outbound.
         long leftNanos = deadlineNanos - System.nanoTime();
         if (leftNanos <= 0) {
@@ -323,16 +220,11 @@ public class UpstreamProxy {
             throw new IOException("upstream request timeout after " + timeouts.request());
         }
         long waitMs = Math.min(timeouts.firstByte().toMillis(), remainingMs);
-        // Mark outbound only after sendAsync returns a future: a sync reject (executor saturated,
-        // illegal request) never left the JVM and must abortUnsent, not markPending (R14 I-1).
         java.util.concurrent.CompletableFuture<HttpResponse<InputStream>> future;
         try {
             future = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (RuntimeException e) {
             throw new IOException("upstream send rejected before outbound: " + e.getMessage(), e);
-        }
-        if (onOutboundStarted != null) {
-            onOutboundStarted.run();
         }
         try {
             return future.get(waitMs, TimeUnit.MILLISECONDS);
@@ -426,12 +318,9 @@ public class UpstreamProxy {
         }
     }
 
-    private void requireGrantStillUsable(ModelRunGrant grant, GatewayAttempt attempt) {
+    private void requireGrantStillUsable(ModelRunGrant grant) {
         if (grants == null) {
             if (!grant.usable(clock.instant())) {
-                if (attempt != null && metering != null) {
-                    metering.cancel(attempt.id());
-                }
                 throw new ModelRunGrants.UnauthorizedGatewayException("invalid or revoked run token");
             }
             return;
@@ -439,124 +328,8 @@ public class UpstreamProxy {
         // Re-read the map entry: revoke() replaces the record; the caller's copy stays stale (C6).
         var live = grants.find(grant.token()).filter(g -> g.usable(clock.instant()));
         if (live.isEmpty()) {
-            if (attempt != null && metering != null) {
-                try {
-                    metering.cancel(attempt.id());
-                } catch (RuntimeException ignored) {
-                    // best-effort
-                }
-            }
             throw new ModelRunGrants.UnauthorizedGatewayException("invalid or revoked run token");
         }
-    }
-
-    /**
-     * Light pre-check before vendor count: no account / fully exhausted LIMITED payers must not
-     * trigger a company-key count call. In-flight reserved may free room — those still proceed
-     * to count and then {@link #openAttempt} (which waits via {@link QuotaReserveGate}).
-     * Same-turn float continuation (B exactly spent, F unclaimed, prior live attempt) must also
-     * reach authoritative {@code reserve} — do not treat {@code available=0 && reserved=0} alone
-     * as terminal exhaustion.
-     */
-    private void assertQuotaMayProceed(ModelRunGrant grant) {
-        if (metering == null) {
-            return;
-        }
-        String period = GatewayPeriods.current(clock);
-        var account = metering.findEmployee(period, grant.payerUserId());
-        if (account.isEmpty()) {
-            throw new ForbiddenException("本月尚未分配模型额度，无法调用受管网关");
-        }
-        var a = account.get();
-        if (a.quotaMode() == GatewayQuotaMode.UNLIMITED) {
-            return;
-        }
-        if (a.available() > 0 || a.reserved() > 0) {
-            return;
-        }
-        boolean floatUnclaimed = a.floatTurnId() == null || a.floatTurnId().isBlank();
-        boolean sameTurnFloatEligible = a.floatAllowance() > 0
-                && floatUnclaimed
-                && metering.hasAttemptForTurn(period, grant.payerUserId(), grant.turnId());
-        if (!sameTurnFloatEligible) {
-            throw new ForbiddenException("本月模型额度已用尽，无法调用受管网关");
-        }
-    }
-
-    private void requireBudgetRemaining(long deadlineNanos) throws IOException {
-        if (System.nanoTime() >= deadlineNanos) {
-            throw new IOException("upstream request timeout after " + timeouts.request());
-        }
-    }
-
-    private static Duration remainingBudget(long deadlineNanos) {
-        long leftNanos = deadlineNanos - System.nanoTime();
-        if (leftNanos <= 0) {
-            return Duration.ofMillis(1);
-        }
-        return Duration.ofNanos(leftNanos);
-    }
-
-    private GatewayAttempt openAttempt(ModelRunGrant grant, long reservedTokens) {
-        if (metering == null) {
-            return null;
-        }
-        String period = GatewayPeriods.current(clock);
-        var account = metering.findEmployee(period, grant.payerUserId());
-        // Missing account is not unlimited (R02 / C4): refuse with zero outbound.
-        if (account.isEmpty()) {
-            throw new ForbiddenException("本月尚未分配模型额度，无法调用受管网关");
-        }
-        if (account.get().quotaMode() == GatewayQuotaMode.UNLIMITED) {
-            return null; // explicit unlimited: no ledger gate
-        }
-        return reserveGate.reserve(metering, new GatewayMetering.ReserveRequest(
-                UUID.randomUUID().toString(),
-                grant.turnId(),
-                grant.runId(),
-                grant.payerUserId(),
-                grant.cli(),
-                grant.model(),
-                period,
-                reservedTokens));
-    }
-
-    /**
-     * Prefer settle(A) when usage is present. A completed vendor error with no usage (401/403/429/5xx) is not
-     * billed — release the freeze instead of freezing the employee's month as PENDING_RECONCILIATION.
-     */
-    private void settleOrPending(GatewayAttempt attempt, StreamingUsageProbe usageProbe, int status) {
-        if (attempt == null || metering == null) {
-            return;
-        }
-        var total = usageProbe.total();
-        if (total.isPresent()) {
-            long a = total.getAsLong();
-            try {
-                metering.settle(attempt.id(), a);
-            } catch (RuntimeException e) {
-                log.warn("gateway settle failed attempt={}: {}", attempt.id(), e.getMessage());
-                metering.markPending(attempt.id(), a);
-            }
-            return;
-        }
-        if (isKnownUnbilledStatus(status)) {
-            log.info("gateway settling unbilled attempt={} status={} as A=0", attempt.id(), status);
-            try {
-                metering.settle(attempt.id(), 0);
-            } catch (RuntimeException e) {
-                log.warn("gateway unbilled settle failed attempt={}: {}", attempt.id(), e.getMessage());
-                metering.abortUnsent(attempt.id());
-            }
-            return;
-        }
-        metering.markPending(attempt.id());
-    }
-
-    /** Vendor rejected or failed the call before (or without) reporting usage — not a billable completion. */
-    static boolean isKnownUnbilledStatus(int status) {
-        return status == 401 || status == 403 || status == 429
-                || status == 500 || status == 502 || status == 503 || status == 504 || status == 529;
     }
 
     static String resolveUpstreamBase(String cli, String credentialBaseUrl) {

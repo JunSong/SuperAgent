@@ -188,11 +188,7 @@ public class ModelPriceService implements ModelRouter {
 
     // --- what can run, at what price ---
 
-    /**
-     * Every model people may use now (on the company's list, switched on, and able to run), cheapest first (unpriced last).
-     * Probe-pass alone is not enough: the CLI must also be authenticatable (company API key,
-     * or allowed Codex login) — otherwise chat/task would pick a model that always fails.
-     */
+    /** Every model people may use now (on the company's list, switched on, and able to run), cheapest first (unpriced last). */
     public List<Candidate> candidates() {
         return listed().stream().filter(Listed::usable).map(Listed::candidate).toList();
     }
@@ -214,9 +210,6 @@ public class ModelPriceService implements ModelRouter {
         Map<String, String> clis = new LinkedHashMap<>();
         Map<String, Boolean> available = new LinkedHashMap<>();
         for (ProviderCatalog.Entry e : ProviderCatalog.all()) {
-            if (!providers.canAuthenticate(e.key())) {
-                continue;
-            }
             for (ProviderModelDto m : providers.storedModels(e.key())) {
                 if (m.canInfer()) {
                     providers.cliFor(m.id()).ifPresent(cli -> {
@@ -304,34 +297,22 @@ public class ModelPriceService implements ModelRouter {
     public List<String> chatModels() {
         String def = settings == null ? null : settings.agentDefaultModel();
         List<Candidate> runnable = candidates();
-        java.util.function.Predicate<String> authenticatable = id -> runnable.stream().anyMatch(c -> c.id().equals(id));
-        java.util.function.Predicate<String> usable = id -> authenticatable.test(id) && !coolingDown(id);
+        java.util.function.Predicate<String> usable = id -> runnable.stream().anyMatch(c -> c.id().equals(id)) && !coolingDown(id);
         if (def == null) { // none set: the best of the standard tier, not the dearest model there is
             List<String> order = fallbackOrder(runnable);
             List<String> live = order.stream().filter(usable).toList();
             return live.isEmpty() ? order : live;
         }
-        List<String> out = preferred(def, usable, runnable);
-        if (out.isEmpty()) {
-            // Everything that can authenticate is cooling down: one failure must not empty chat, so try them anyway.
-            // Only when nothing authenticatable remains do callers fail closed.
-            out = preferred(def, authenticatable, runnable);
-        }
-        if (out.isEmpty()) {
-            return List.of();
-        }
-        noteStandIn(def, out.get(0));
-        return out;
-    }
-
-    /** The default, then the backups, then the tiered fallback (standard → advanced → basic), those passing {@code ok}. */
-    private List<String> preferred(String def, java.util.function.Predicate<String> ok, List<Candidate> runnable) {
         List<String> out = new java.util.ArrayList<>();
-        if (ok.test(def)) {
+        if (usable.test(def)) {
             out.add(def);
         }
-        settings.backupModels().stream().filter(ok).filter(m -> !out.contains(m)).forEach(out::add);
-        fallbackOrder(runnable).stream().filter(ok).filter(m -> !out.contains(m)).forEach(out::add);
+        settings.backupModels().stream().filter(usable).filter(m -> !out.contains(m)).forEach(out::add);
+        fallbackOrder(runnable).stream().filter(usable).filter(m -> !out.contains(m)).forEach(out::add);
+        if (out.isEmpty()) {
+            out.add(def); // nothing else either: keep trying the default
+        }
+        noteStandIn(def, out.get(0));
         return out;
     }
 

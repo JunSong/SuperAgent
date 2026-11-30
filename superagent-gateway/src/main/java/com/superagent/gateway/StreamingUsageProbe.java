@@ -102,6 +102,16 @@ final class StreamingUsageProbe {
         return OptionalLong.of(Math.max(0, inputish) + Math.max(0, output));
     }
 
+    /** Input-side tokens of the final usage; meaningful only when {@link #total()} is present. */
+    long inputTokens() {
+        return Math.max(0, inputish);
+    }
+
+    /** Output tokens of the final usage; meaningful only when {@link #total()} is present. */
+    long outputTokens() {
+        return Math.max(0, output);
+    }
+
     private void finishLine() {
         if (line.isEmpty()) {
             return;

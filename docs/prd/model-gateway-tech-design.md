@@ -1,16 +1,23 @@
 # SuperAgent 大模型网关：技术方案与阶段实施方案
 
-> 一句话结论：**不新建 Agent，也不做协议转换**；在控制面内新增 `superagent-gateway`（L3），把 `RunCredential` 从「厂商真 Key + 厂商地址」切换成「单次运行令牌 + 网关地址」，用三个透传适配器覆盖 Anthropic Messages / OpenAI Chat Completions / OpenAI Responses，把换 Key、路由、计量、限速、多 Key 轮换收在一处。全链路以开关默认关闭、按公司灰度、秒级回滚的方式分 5 个阶段落地，每阶段有可执行命令和数字阈值。
+> 一句话结论：**不新建 Agent，也不做协议转换**；在控制面内新增 `superagent-gateway`（L3），把 `RunCredential` 从「厂商真 Key + 厂商地址」切换成「单次运行令牌 + 网关地址」，用三个透传适配器覆盖 Anthropic Messages / OpenAI Chat Completions / OpenAI Responses，把换 Key、路由、影子计量、多 Key 轮换收在一处。
 
 | 项 | 值 |
 | --- | --- |
-| 版本 | v0.1（方案评审稿，未写代码） |
-| 日期 | 2026-11-23 |
-| 仓库 | `/Users/junsongyoung/mini_workspace/SuperAgent`，分支 `feat/employee-handover`，HEAD `938c214` |
+| 版本 | v1.0（与 `feat/model-gateway` 实现对齐） |
+| 日期 | 2026-11-30 |
 | 上游 | https://github.com/oryx-labs/SuperAgent |
-| 文体 | `tech-design`（`superagent-skills/src/main/java/com/superagent/skills/GenreSeeds.java:91-172`） |
-| 交付模式 | 只出方案；代码在阶段实施时交付 |
-| 范围 | G0–G4（控制面进程内网关）。G5（Worker/沙箱/独立部署）只定义接口，不在本轮实现 |
+| 范围 | 网关核心 + 影子计量（本 PR）。员工配额账本另开 PR。 |
+
+## 已落地（本 PR）
+
+- **令牌**：`ModelRunLeaseService`（接口）+ `ModelRunGrants`（进程内实现）；TTL、撤销、定时清理。沙箱/跨进程可换签名令牌或查库实现。
+- **自描述地址**：`superagent.gateway.self-url`（可配成容器访问宿主机）；默认 `http://127.0.0.1:<server.port>`。
+- **受管 CLI（默认开启）**：`deepseek,claude,glm,codex,kimi,qwen,grok`（Anthropic / OpenAI 线协议）。公司清空 `gateway.managed-clis` 即可回滚。
+- **调用点**：对话、任务、SuperAgent、ModelCall、FileTagger、记忆均经 managed lease；CLI 零改动，只换 `RunCredential`。
+- **计量**：网关解析上游 usage → `SOURCE_GATEWAY` 影子行（带 `runId`），与 CLI `token_usage` 对账；报表默认仍以 CLI 为准（`LEGACY`）。
+- **故障切换**：上游 401/403/429 时网关内 `CredentialService.failover`。
+- **不做（本 PR）**：员工额度冻结/结算/浮动/对账池、预算 API/UI、厂商 count 预估器。
 
 ## 背景
 

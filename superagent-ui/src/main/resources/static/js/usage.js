@@ -8,7 +8,6 @@ Object.assign(api, {
   usage: (scope, period) => fetch((scope === "all" ? "/api/v1/admin/usage" : "/api/v1/usage") + "?period=" + period
     + "&tz=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "")).then(kbJson),
   taskUsage: id => fetch("/api/v1/tasks/" + encodeURIComponent(id) + "/usage").then(kbJson),
-  gwBalance: () => fetch("/api/v1/gateway/me/balance").then(kbJson),
   replyUsage: (agentId, ids) => kbPost("/api/v1/agents/" + encodeURIComponent(agentId) + "/usage", ids),
 });
 
@@ -26,9 +25,6 @@ const usEl = {
   tasksCount: document.getElementById("usTasksCount"),
   detail: document.getElementById("usDetail"),
   people: document.getElementById("usPeople"),
-  gwBox: document.getElementById("gwQuotaBox"),
-  gwEmpty: document.getElementById("gwEmpty"),
-  gwCards: document.getElementById("gwQuotaCards"),
 };
 let usScope = "me"; // "all" on the admin's company page (set by setView)
 let usKind = "agents";
@@ -79,7 +75,6 @@ async function loadUsage() {
   const company = usScope === "all";
   usEl.title.textContent = L(company ? "us.companyTitle" : "us.title");
   usEl.sub.textContent = L(company ? "us.companySub" : "us.sub");
-  loadGatewayQuota();
   let s;
   try { s = await api.usage(usScope, usEl.period.value); } catch (e) { showToast(e.message, true); return; }
   usLast = s;
@@ -553,39 +548,6 @@ async function loadTaskUsage(taskId) {
       usCalls(r), r.contextTokens ? usShort(r.contextTokens) : "—", usW(r.input), usW(r.cacheRead),
       usW(r.cacheWrite), usW(r.output), usCost(r)],
   }));
-}
-
-/** Personal model-gateway quota for this month (admin pool/allocate lives on #model-quota). */
-async function loadGatewayQuota() {
-  if (!usEl.gwBox) return;
-  usEl.gwBox.hidden = true;
-  if (usEl.gwEmpty) usEl.gwEmpty.hidden = true;
-  usEl.gwCards.replaceChildren();
-
-  let bal = null;
-  try { bal = await api.gwBalance(); } catch (_) { bal = null; }
-  if (!bal) return;
-
-  const metric = (value, label) => {
-    const m = document.createElement("div");
-    m.className = "gq-metric";
-    const v = document.createElement("span");
-    v.className = "gq-metric__value";
-    v.textContent = value;
-    const l = document.createElement("span");
-    l.className = "gq-metric__label";
-    l.textContent = label;
-    m.append(v, l);
-    return m;
-  };
-
-  usEl.gwBox.hidden = false;
-  usEl.gwCards.append(
-    metric(usShort(bal.available), L("gw.available")),
-    metric(usShort(bal.reserved), L("gw.reserved")),
-    metric(usShort(bal.settled), L("gw.settled")),
-    metric(usShort(bal.baseQuota), L("gw.base")),
-    metric(usShort(bal.floatAllowance || 0), L("gw.float")));
 }
 
 /** A task step's name as the task page shows it; "" = runs outside the steps. */

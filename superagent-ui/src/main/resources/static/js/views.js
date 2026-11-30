@@ -29,11 +29,11 @@ let modelDetailId = null;
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "connectors", "models",
   "users", "settings", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage",
-  "model-prices", "model-quota", "proxy-confirm"]);
+  "model-prices", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
 const ADMIN_VIEWS = new Set(["settings", "environment-software", "integrations", "file-storage", "analytics",
-  "company-usage", "models", "model-prices", "model-quota", "users"]);
+  "company-usage", "models", "model-prices", "users"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -82,7 +82,6 @@ function setView(view) {
   const isUsers = view === "users";
   const isModels = view === "models";
   const isModelPrices = view === "model-prices";
-  const isModelQuota = view === "model-quota";
   const isSettings = view === "settings";
   const isEnvironmentSoftware = view === "environment-software";
   const isIntegrations = view === "integrations";
@@ -106,7 +105,6 @@ function setView(view) {
   usersPane.hidden = !isUsers;
   modelsPane.hidden = !isModels;
   document.querySelector('[data-pane="model-prices"]').hidden = !isModelPrices;
-  document.querySelector('[data-pane="model-quota"]').hidden = !isModelQuota;
   settingsPane.hidden = !isSettings;
   document.querySelector('[data-pane="environment-software"]').hidden = !isEnvironmentSoftware;
   integrationsPane.hidden = !isIntegrations;
@@ -114,7 +112,7 @@ function setView(view) {
   skPane.hidden = !isSkills;
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
-  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices || isModelQuota
+  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
     || isSettings || isIntegrations || isFileStorage || isAutomation || isSkills || isProjects || isAnalytics
     || isTodo || isFiles || isUsage || isEnvironmentSoftware;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
@@ -139,7 +137,6 @@ function setView(view) {
   if (enteredTasksFrom) setTimeout(() => { enteredTasksFrom = null; }, 0);
   if (isModels) { showModelList(); startModelPolling(); } else { stopModelPolling(); }
   if (isModelPrices) mpLoad();
-  if (isModelQuota) gqLoad();
 }
 
 // The admin sidebar folds down to a narrow strip (open by default); the choice is remembered on this browser.
