@@ -40,6 +40,20 @@ public final class Tokens {
                 u.cacheWrite1h(), u.output(), u.reasoning(), u.cliCostUsd(), contextTokens)).toList();
     }
 
+    /**
+     * Puts each model's API request count on its usage ({@code byModel} as the messages named the models); with one
+     * model, all the requests are its own (a relay may name it its own way).
+     */
+    static List<TokenUsage> withRequests(List<TokenUsage> usage, java.util.Map<String, Integer> byModel) {
+        if (byModel == null || byModel.isEmpty()) {
+            return usage;
+        }
+        int all = byModel.values().stream().mapToInt(Integer::intValue).sum();
+        return usage.stream().map(u -> new TokenUsage(u.model(), u.input(), u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(),
+                u.output(), u.reasoning(), u.cliCostUsd(), u.contextTokens(),
+                usage.size() == 1 ? all : byModel.getOrDefault(u.model(), 0))).toList();
+    }
+
     public static List<TokenUsage> parse(String json) {
         try {
             return List.of(JSON.readValue(json, TokenUsage[].class));

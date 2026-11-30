@@ -21,5 +21,14 @@ public record SkillDto(
         String createdBy,
         String updatedBy,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        /** One the platform ships and relies on: its text can change and it can be switched off, never deleted or renamed. */
+        boolean builtIn) {
+
+    public SkillDto(String id, String name, String description, String category, String content, boolean enabled,
+                    String space, boolean canWrite, List<String> images, String createdBy, String updatedBy,
+                    Instant createdAt, Instant updatedAt) {
+        this(id, name, description, category, content, enabled, space, canWrite, images, createdBy, updatedBy,
+                createdAt, updatedAt, false);
+    }
 }

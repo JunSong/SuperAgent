@@ -63,7 +63,7 @@ class AgentSkillMcpToolsTest {
     }
 
     private static Agent agent(String id, String name, AgentKind kind) {
-        return new Agent(id, name, null, null, null, null, AgentStatus.ACTIVE, "ada", kind, null, Instant.now(), Instant.now());
+        return new Agent(id, name, null, null, null, null, AgentStatus.ACTIVE, "ada", kind, Instant.now(), Instant.now());
     }
 
     private static SkillDto skill(String id, String name) {

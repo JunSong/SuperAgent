@@ -57,5 +57,7 @@ public record TaskDto(
         /** The tasks it waits for before it starts (not done yet); empty once it may start. */
         java.util.List<TaskRefDto> waitingFor,
         /** Why it can't start on its own (a task it waits for failed or was stopped), or null. */
-        String blocked) {
+        String blocked,
+        /** The work type it runs by (a task of kind worktype), or null. */
+        String workType) {
 }

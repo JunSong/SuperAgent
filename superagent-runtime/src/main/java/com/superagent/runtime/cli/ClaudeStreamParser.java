@@ -58,7 +58,12 @@ public class ClaudeStreamParser {
      */
     public record ResultUsage(String sessionId, List<TokenUsage> sinceLast, Double sinceLastCostUsd,
                               List<TokenUsage> cumulative, Double totalCostUsd, List<TokenUsage> calls,
-                              long contextTokens) {
+                              long contextTokens, Map<String, Integer> requests) {
+
+        public ResultUsage(String sessionId, List<TokenUsage> sinceLast, Double sinceLastCostUsd,
+                           List<TokenUsage> cumulative, Double totalCostUsd, List<TokenUsage> calls, long contextTokens) {
+            this(sessionId, sinceLast, sinceLastCostUsd, cumulative, totalCostUsd, calls, contextTokens, Map.of());
+        }
     }
 
     public Optional<ParsedEvent> parse(String line) {
@@ -245,7 +250,14 @@ public class ClaudeStreamParser {
         }
         String session = root.path("session_id").asText("");
         return new ResultUsage(session.isEmpty() ? null : session, sinceLast, sinceLastCost,
-                cumulative == null ? List.of() : cumulative, total, calls, context);
+                cumulative == null ? List.of() : cumulative, total, calls, context, requests());
+    }
+
+    /** API requests this run made so far, per model the messages named ("" for none). */
+    public Map<String, Integer> requests() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        messageUsage.keySet().forEach(id -> out.merge(String.valueOf(messageModel.get(id) == null ? "" : messageModel.get(id)), 1, Integer::sum));
+        return out;
     }
 
     /**

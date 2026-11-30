@@ -98,90 +98,7 @@ async function loadModels() {
   mel.rows.innerHTML = "";
   mel.empty.hidden = list.length > 0;
   list.forEach(p => mel.rows.appendChild(modelRow(p)));
-  renderNodeRuntime(list);
-  renderFfmpeg();
 }
-
-// ---------- Node.js runtime (what the npm-based CLIs install and run on) ----------
-const nel = {
-  state: document.getElementById("nodeState"),
-  hint: document.getElementById("nodeHint"),
-  btn: document.getElementById("nodeInstallBtn"),
-  logBtn: document.getElementById("nodeLogBtn"),
-};
-
-/** The highest Node any added CLI needs, so the card can say whether the current one is enough. */
-function nodeNeeded(providers) {
-  return providers.map(p => p.minNode).filter(Boolean)
-    .sort((a, b) => semverCmp(b, a))[0] || null;
-}
-
-function semverCmp(a, b) {
-  const pa = String(a).replace(/^v/, "").split(".").map(Number), pb = String(b).replace(/^v/, "").split(".").map(Number);
-  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0); }
-  return 0;
-}
-
-async function renderNodeRuntime(providers) {
-  let n;
-  try { const res = await api.nodeRuntime(); n = res && res.data; } catch (e) { return; }
-  if (!n) return;
-  const need = nodeNeeded(providers);
-  const tooOld = n.version && need && semverCmp(n.version, need) < 0;
-  nel.state.className = "status-badge node-card__state " + (n.installing ? "is-model-installing"
-    : !n.version || tooOld ? "is-model-no_auth" : "is-model-ok");
-  nel.state.textContent = n.installing ? L("node.installing")
-    : !n.version ? L("node.missing")
-    : n.version + " · " + L(n.source === "private" ? "node.private" : "node.system");
-  nel.hint.textContent = n.installing && n.step ? n.step
-    : n.error ? L("node.failed", { msg: n.error })
-    : !n.version ? L("node.missingHint")
-    : tooOld ? L("node.tooOld", { need })
-    : n.source === "private" ? L("node.privateHint") : L("node.systemHint");
-  nel.hint.classList.toggle("is-error", !!n.error);
-  // Offered when there's no Node or it's too old; a working system Node is left alone.
-  nel.btn.hidden = n.installing || (n.version && !tooOld && n.source !== "private");
-  nel.btn.textContent = L(n.source === "private" ? "node.update" : "node.install");
-  nel.btn.disabled = n.installing;
-  nel.logBtn.hidden = !n.hasLog;
-}
-
-nel.logBtn.addEventListener("click", () => openInstallLog("Node.js", api.nodeInstallLog));
-
-// ---------- ffmpeg (subtitles and transcription convert and cut audio with it) ----------
-const fel = {
-  state: document.getElementById("ffmpegState"),
-  hint: document.getElementById("ffmpegHint"),
-  btn: document.getElementById("ffmpegInstallBtn"),
-  logBtn: document.getElementById("ffmpegLogBtn"),
-};
-
-async function renderFfmpeg() {
-  let f;
-  try { const res = await api.ffmpeg(); f = res && res.data; } catch (e) { return; }
-  if (!f) return;
-  fel.state.className = "status-badge node-card__state " + (f.installing ? "is-model-installing"
-    : f.installed ? "is-model-ok" : "is-model-no_auth");
-  fel.state.textContent = f.installing ? L("ffmpeg.installing")
-    : !f.installed ? L("ffmpeg.missing")
-    : (f.version || L("ffmpeg.installed"));
-  fel.hint.textContent = f.installing && f.step ? f.step
-    : f.error ? L("ffmpeg.failed", { msg: f.error })
-    : f.installed ? L("ffmpeg.okHint", { path: f.path || "" })
-    : L("ffmpeg.missingHint");
-  fel.hint.classList.toggle("is-error", !!f.error && !f.installed);
-  fel.btn.hidden = f.installed || f.installing;
-  fel.btn.disabled = f.installing;
-  fel.logBtn.hidden = !f.hasLog;
-}
-
-fel.logBtn.addEventListener("click", () => openInstallLog("ffmpeg", api.ffmpegInstallLog));
-fel.btn.addEventListener("click", async () => {
-  fel.btn.disabled = true;
-  try { await api.installFfmpeg(); } catch (e) { showToast(e.message, true); }
-  renderFfmpeg();
-  openInstallLog("ffmpeg", api.ffmpegInstallLog);
-});
 
 // ---------- install / upgrade log ----------
 const iel = {
@@ -233,13 +150,6 @@ async function renderInstallLog() {
 }
 
 iel.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeInstallLog));
-
-nel.btn.addEventListener("click", async () => {
-  nel.btn.disabled = true;
-  try { await api.installNode(); } catch (e) { showToast(e.message, true); }
-  loadModels(); // the 3s poll keeps the card current while it installs
-  openInstallLog("Node.js", api.nodeInstallLog);
-});
 
 function yesNo(v, supported) {
   if (!supported) return "—";
@@ -719,7 +629,8 @@ function openCredentialForm(c) {
   cel2.label.value = c ? c.label : "";
   cel2.url.value = c ? c.baseUrl || "" : "";
   const official = (credList.find(x => x.defaultBaseUrl) || {}).defaultBaseUrl;
-  cel2.url.placeholder = official ? L("cred.fUrlPhDefault", { url: official }) : L("cred.fUrlPh");
+  cel2.url.placeholder = credProviderKey === "qoder" ? L("cred.fUrlPhQoder")
+    : official ? L("cred.fUrlPhDefault", { url: official }) : L("cred.fUrlPh");
   cel2.key.value = "";
   cel2.key.placeholder = c ? L("cred.keepKey", { hint: c.keyHint }) : "";
   cel2.key.required = !c;

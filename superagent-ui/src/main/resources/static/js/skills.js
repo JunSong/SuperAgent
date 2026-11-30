@@ -57,12 +57,17 @@ let skEditing = null;        // null = viewing; "new" or a skill id = editing
 
 const skLayerOf = s => s.space === "personal" ? "personal" : "company";
 
+/** A work type is kept as a skill whose text opens with a {@code worktype:} block; it has its own tab. */
+const isWorkTypeText = content => /^\s*---\s*\n(?:[^\n]*\n)*?worktype:/.test(content || "");
+
 async function loadSkillList() {
-  try { skills = (await api.listSkills()) || []; } catch (e) { skills = []; showToast(e.message, true); }
+  try { skills = ((await api.listSkills()) || []).filter(s => !isWorkTypeText(s.content)); }
+  catch (e) { skills = []; showToast(e.message, true); }
   return skills;
 }
 
 async function loadSkills() {
+  if (typeof loadWorkTypes === "function") loadWorkTypes(); // the pane opens on its work types
   await Promise.all([loadSkillList(), loadSkillPeople()]);
   const open = skills.find(s => s.id === skSelectedId);
   if (open) openSkillDrawer(open.id); else closeSkillDrawer();
@@ -83,7 +88,9 @@ const skNewLayer = () => skel.source.value === "company" ? "company" : "personal
 
 // ---------- category side panel: categories come from the skills themselves, with counts ----------
 const SK_UNCATEGORIZED = "\u0000";
+const SK_BUILTIN = "\u0001"; // the platform's own skills: one category of their own, kept out of the others
 let skCategory = "";
+const skCategoryOf = s => s.builtIn ? SK_BUILTIN : ((s.category || "").trim() || SK_UNCATEGORIZED);
 const SK_CAT_ICONS = {
   "写作": '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   "设计": '<circle cx="12" cy="12" r="8.5"/><circle cx="8.5" cy="10" r="1.2"/><circle cx="12" cy="7.5" r="1.2"/><circle cx="15.5" cy="10" r="1.2"/><path d="M12 20.5c-1.5 0-2-1.2-1.4-2.3.7-1.3-.2-2.7-1.7-2.7H6"/>',
@@ -91,14 +98,16 @@ const SK_CAT_ICONS = {
   "运营": '<path d="M4 10v4h3l6 4V6L7 10z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>',
   all: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   other: '<path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5z"/><path d="M4 7.5 12 11l8-3.5M12 11v9"/>',
+  builtin: '<path d="M12 3.5 19 6v5.5c0 4.3-2.9 7.7-7 9-4.1-1.3-7-4.7-7-9V6z"/><path d="m9 12 2 2 4-4"/>',
 };
 
 function renderSkillSide() {
   const side = document.getElementById("skSide");
   const counts = new Map();
-  skills.forEach(s => { const c = (s.category || "").trim() || SK_UNCATEGORIZED; counts.set(c, (counts.get(c) || 0) + 1); });
+  skills.forEach(s => { const c = skCategoryOf(s); counts.set(c, (counts.get(c) || 0) + 1); });
   if (skCategory && !counts.has(skCategory)) skCategory = ""; // the chosen category was emptied
-  const cats = [...counts.keys()].filter(c => c !== SK_UNCATEGORIZED).sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+  const cats = [...counts.keys()].filter(c => c !== SK_UNCATEGORIZED && c !== SK_BUILTIN)
+    .sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
   if (counts.has(SK_UNCATEGORIZED)) cats.push(SK_UNCATEGORIZED);
   side.innerHTML = "";
   const head = document.createElement("div");
@@ -106,7 +115,8 @@ function renderSkillSide() {
   head.textContent = L("sk.categories");
   side.appendChild(head);
   const item = (key, label, n) => {
-    const b = wsItem(label, key === "" ? "all" : SK_CAT_ICONS[key] ? key : "other", skCategory === key, () => {
+    const icon = key === "" ? "all" : key === SK_BUILTIN ? "builtin" : SK_CAT_ICONS[key] ? key : "other";
+    const b = wsItem(label, icon, skCategory === key, () => {
       skCategory = key;
       renderSkillGrid();
     });
@@ -117,6 +127,14 @@ function renderSkillSide() {
     side.appendChild(b);
   };
   item("", L("sk.catAll"), skills.length);
+  if (counts.has(SK_BUILTIN)) {
+    item(SK_BUILTIN, L("sk.catBuiltIn"), counts.get(SK_BUILTIN));
+    if (cats.length) {
+      const sep = document.createElement("div");
+      sep.className = "sk-side__sep";
+      side.appendChild(sep);
+    }
+  }
   cats.forEach(c => item(c, c === SK_UNCATEGORIZED ? L("sk.uncategorized") : c, counts.get(c)));
 }
 
@@ -126,7 +144,7 @@ function renderSkillGrid() {
   const q = skel.search.value.trim().toLowerCase();
   const source = skel.source.value, owner = skel.owner.value, state = skel.state.value;
   const shown = skills.filter(s =>
-    (!skCategory || ((s.category || "").trim() || SK_UNCATEGORIZED) === skCategory)
+    (!skCategory || skCategoryOf(s) === skCategory)
     && (!q || [s.name, s.description, s.category].some(v => (v || "").toLowerCase().includes(q)))
     && (!source || skLayerOf(s) === source)
     && (!owner || s.createdBy === owner)
@@ -185,7 +203,9 @@ function skillCard(s) {
       b.addEventListener("click", e => { e.stopPropagation(); fn(s); });
       return b;
     };
-    actions.append(act("sk.edit", "link-btn--muted", editSkill), act("common.delete", "link-btn--danger", confirmDeleteSkill));
+    actions.append(act("sk.edit", "link-btn--muted", editSkill));
+    // A built-in skill can be edited and switched off, never deleted.
+    if (!s.builtIn) actions.append(act("common.delete", "link-btn--danger", confirmDeleteSkill));
     head.appendChild(actions);
   }
   const tags = document.createElement("div");
@@ -196,6 +216,7 @@ function skillCard(s) {
     t.textContent = text;
     tags.appendChild(t);
   };
+  if (s.builtIn) tag(L("sk.builtIn"), "is-builtin");
   tag(skLayerLabel(s.space));
   if (s.category) tag(s.category);
   tag(L(s.enabled ? "sk.stateOn" : "sk.stateOff"), s.enabled ? "is-on" : "is-off");
@@ -273,13 +294,14 @@ function renderSkill() {
   skel.form.hidden = !skEditing;
   skel.view.hidden = !!skEditing;
   skel.actions.hidden = !!skEditing || !skill || !skill.canWrite;
+  skel.del.hidden = !!(skill && skill.builtIn);
   if (skEditing) return;
   skel.view.innerHTML = "";
   if (!skill) { closeSkillDrawer(); return; }
   skel.heading.textContent = skill.name;
   const meta = document.createElement("p");
   meta.className = "sk-meta";
-  meta.textContent = [skLayerLabel(skill.space), skill.category || L("sk.uncategorized"),
+  meta.textContent = [skill.builtIn ? L("sk.builtIn") : null, skLayerLabel(skill.space), skill.category || L("sk.uncategorized"),
     skill.canWrite ? null : L("sk.readOnly"), skill.enabled ? null : L("sk.disabled"),
     L("sk.updatedBy", { user: skill.updatedBy || skill.createdBy || "—", time: formatDateTime(skill.updatedAt) })]
     .filter(Boolean).join(" · ");
@@ -299,6 +321,9 @@ function openSkillForm(skill) {
   skel.drawer.hidden = false;
   skel.heading.textContent = skill ? L("sk.editTitle", { name: skill.name }) : L("sk.newTitle");
   skel.name.value = skill ? skill.name : "";
+  // The platform finds a built-in skill by its name: it keeps it.
+  skel.name.readOnly = !!(skill && skill.builtIn);
+  skel.name.title = skill && skill.builtIn ? L("sk.builtInName") : "";
   skel.category.value = skill ? skill.category || "" : "";
   skel.description.value = skill ? skill.description || "" : "";
   skel.content.value = skill ? skill.content || "" : "";
@@ -313,8 +338,9 @@ function openSkillForm(skill) {
   skel.imagesField.hidden = !skill; // images attach to a saved skill
   if (skill) renderSkillImages(skill);
   renderSkillSpaces(skill ? skill.space : "personal", skill ? null : skNewLayer());
+  skel.space.disabled = !!(skill && skill.builtIn); // a built-in skill stays the company's
   renderSkill();
-  skel.name.focus();
+  (skill && skill.builtIn ? skel.content : skel.name).focus();
 }
 
 // The layers the user may put a skill in: their own, or the company's (admins). A new skill starts in

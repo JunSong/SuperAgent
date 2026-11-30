@@ -61,3 +61,7 @@ scripts/.package-last-commit
 
 # Regenerable G0 soak bodies (rebuild: python3 scripts/g0-deepseek-false-reject-soak.py --corpus-only)
 docs/prd/g0-evidence/deepseek/soak-corpus/
+
+# Runtime files the platform writes into task workspaces (CLI session ids, installed skills).
+# The skills already tracked under .superagent/skills stay tracked; nothing new is added from here.
+.superagent/

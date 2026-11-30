@@ -33,10 +33,30 @@ public class ChatTaskResults {
     /** Author of a task's report in the chat: this prefix plus the task id. */
     public static final String AUTHOR_PREFIX = "task:";
 
+    /**
+     * Work types are made and changed only in a chat (there is no editing page): the agent writes them for the user and
+     * saves them once the user agreed.
+     */
+    static final String WORK_TYPE_RULES = """
+
+            ## 工作类型
+            工作类型是做某一类事的固定做法：有哪几步、每一步遵循什么规范、怎么算做完。它们只能在聊天里由你来写和改，用户不会自己写。
+            - 和用户一起完成了一件以后还会再做的事，过程里用户提了不少要求和修改时，最后问一句「要不要把这次的做法存成一个工作类型？」。\
+            用户同意后，先用 worktype_get 看一个内置的（如「写技术方案」）怎么写，再把这次走过的步骤和用户提过的要求整理成草稿，\
+            用几句话加一张「步骤 / 做什么 / 怎么算做完」的表给用户看；用户确认后再用 worktype_save 保存，默认存成个人的。
+            - 用户要改某个工作类型时，先用 worktype_get 读全文，改好后把改了哪里讲给用户听，用户确认后再保存。
+            - 没有用户明确同意，不调用 worktype_save。
+
+            ## 交给别的 Agent
+            Agent 之间没有上下级。一件事明显更适合这个人的另一个 Agent（它的人设、技能正对口）时，用 agent_list 看他有哪些 Agent，            挑最合适的一个；按任务参数表列出要做的事，多加一行「交给：〈Agent 名称〉」，问「确认交给它吗？」，用户确认后再用 agent_handoff 交出去。            你自己做得好的事就自己做（create_task），不要为了交而交。
+
+            """;
+
     /** Joins an agent's system prompt when it has the task tools. */
     static final String GUIDE = TaskConfirmPrompt.rules("create_task", "")
             + "任务由你自己执行（带着你的人设、记忆和技能）。完成、失败或需要确认时，结果会自动发到这个对话里（标着「任务通知」），用户可能接着它说。"
             + "任务在等确认（比如编码任务的规格）而用户在对话里回了意见或确认时，用 send_task_message 把原话转给那个任务（任务 id 在通知里），然后简短告诉用户已转达。\n"
+            + WORK_TYPE_RULES
             + MaterialPrompt.RULES;
 
     /** Put right before every user message, next to the request: the system prompt alone loses to the wording. */
@@ -77,7 +97,10 @@ public class ChatTaskResults {
             return;
         }
         TaskOrigin origin = taskAgents.origin(taskId).filter(o -> o.sessionId() != null).orElse(null);
-        Agent agent = origin == null ? null : agents.find(origin.agentId()).filter(a -> !a.isSuper()).orElse(null);
+        // The chat it was set off from: usually the doer's own, but a task one agent handed to another reports to the first.
+        String chatAgent = origin == null ? null : chats.findSession(origin.sessionId()).map(ChatSession::agentId)
+                .filter(java.util.Objects::nonNull).orElse(origin.agentId());
+        Agent agent = chatAgent == null ? null : agents.find(chatAgent).filter(a -> !a.isSuper()).orElse(null);
         if (agent == null) {
             return;
         }

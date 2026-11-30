@@ -161,12 +161,13 @@ function addAssistantBubble() {
 // Phase 1 is 1 agent : 1 session; each agent carries its owning sessionId, which
 // is what we actually open to chat. The agent is the named role; the session is plumbing.
 async function loadAgents(autoOpen) {
-  const [res] = await Promise.all([api.listAgents(), refreshProjects()]); // projects group the sidebar
+  const [res] = await Promise.all([api.listAgents(), refreshProjects(), refreshAgentGroups()]);
   agents = res.data || [];
   renderThreads(agents);
   if (autoOpen && !activeAgentId) {
     const lastId = rememberedAgentId();
-    const open = agents.find(a => a.id === lastId && a.sessionId) || agents.find(a => a.sessionId);
+    const chattable = agents.filter(a => !projectOfAgentId(a.id)); // a project's agent is talked to on its project
+    const open = chattable.find(a => a.id === lastId && a.sessionId) || chattable.find(a => a.sessionId);
     if (open) selectAgent(open);
   }
 }
@@ -184,36 +185,38 @@ function rememberAgent(id) {
 const isShared = a => !!(a && a.members && a.members.length > 1);
 const isOwner = a => !a || a.role !== "collaborator";
 
+// The sidebar, top to bottom: the SuperAgent; the person's own groups; then whatever they haven't grouped, theirs and
+// shared ones apart. Groups are each person's own and change nothing but this list. A project's agent isn't here: it
+// lives on its project, so projects and chats don't mix.
 function renderThreads(list) {
   el.threadList.innerHTML = "";
   const supers = list.filter(a => a.kind === "super");
-  // An agent in a project is listed under it (whoever owns it); the rest are mine or shared.
-  const loose = list.filter(a => a.kind !== "super" && !projectOfAgentId(a.id));
-  const mine = loose.filter(a => !isShared(a));
-  const shared = loose.filter(a => isShared(a));
   supers.forEach(a => el.threadList.append(superThread(a), threadSeparator()));
-  projectList.forEach(p => {
-    const inIt = list.filter(a => a.kind !== "super" && (p.agentIds || []).includes(a.id));
-    if (!inIt.length) return;
-    const key = "p:" + p.id;
-    const head = threadGroup(p.name + (p.status === "archived" ? " · " + L("proj.archived") : ""), inIt.length, key);
-    head.classList.add("thread-group--project");
-    head.title = L("proj.sidebarHint");
-    head.addEventListener("click", () => { setView("projects"); refreshProjects().then(() => openProject(p)); });
-    el.threadList.appendChild(head);
-    inIt.forEach(a => renderThread(a, key));
+  const rest = list.filter(a => a.kind !== "super" && !projectOfAgentId(a.id));
+  const known = new Set(agentGroups.map(g => g.id));
+  // An empty group stays out of the way (it is still offered under ⋯ → Move to group); only one just made shows,
+  // so there's somewhere to drag its first agent.
+  const shownGroups = agentGroups.filter(g => g.id === groupJustMade || rest.some(a => a.groupId === g.id));
+  shownGroups.forEach(g => {
+    const inIt = rest.filter(a => a.groupId === g.id);
+    el.threadList.appendChild(agentGroupHeader(g, inIt.length));
+    if (inIt.length) inIt.forEach(a => renderThread(a, groupKey(g.id)));
+    else el.threadList.appendChild(threadEmpty(L("grp.empty"), groupKey(g.id)));
   });
-  // Both groups always show, so it's clear where shared agents will appear even before there are any.
-  const mineHead = threadGroup(L("co.myAgents"), mine.length, "mine");
+  // Shared agents sit with the others (marked 👥 on their row), not in a section of their own.
+  const loose = rest.filter(a => !a.groupId || !known.has(a.groupId));
+  const mineHead = threadGroup(L(shownGroups.length ? "grp.ungrouped" : "co.myAgents"), loose.length, "mine");
   mineHead.addEventListener("click", () => toggleThreadGroup("mine"));
+  const newGroup = groupAct("", L("grp.new"), () => openNewGroupModal());
+  newGroup.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 4.25v8a1 1 0 0 0 1 1h10.5a1 1 0 0 0 1-1V5.75a1 1 0 0 0-1-1H8L6.5 2.75H2.75a1 1 0 0 0-1 1.5z"/>'
+    + '<path d="M8 7.25v4M6 9.25h4"/></svg>';
+  newGroup.classList.add("thread-group__act--always"); // the only way to start a group, so it doesn't hide behind a hover
+  mineHead.querySelector(".thread-group__end").prepend(newGroup);
+  acceptAgentDrop(mineHead, null);
   el.threadList.appendChild(mineHead);
-  if (mine.length) mine.forEach(a => renderThread(a, "mine"));
+  if (loose.length) loose.forEach(a => renderThread(a, "mine"));
   else el.threadList.appendChild(threadEmpty(L("co.myEmpty"), "mine"));
-  const sharedHead = threadGroup(L("co.sharedAgents"), shared.length, "shared");
-  sharedHead.addEventListener("click", () => toggleThreadGroup("shared"));
-  el.threadList.appendChild(sharedHead);
-  if (shared.length) shared.forEach(a => renderThread(a, "shared"));
-  else el.threadList.appendChild(threadEmpty(L("co.sharedEmpty"), "shared"));
   applyThreadFolds();
 }
 
@@ -271,12 +274,14 @@ function threadEmpty(text, key) {
   return li;
 }
 
-function renderThread(a, group) {
+/** One agent's row; {@code project} when it is that project's lead (it stays under 项目, out of any group). */
+function renderThread(a, group, project) {
   {
     const li = document.createElement("li");
     li.className = "thread" + (a.id === activeAgentId ? " is-active" : "");
     li.dataset.id = a.id;
     li.dataset.group = group;
+    if (project) li.dataset.lead = project.id;
 
     const avatar = document.createElement("span");
     avatar.className = "agent-avatar";
@@ -288,18 +293,21 @@ function renderThread(a, group) {
     name.textContent = a.name || "";
     name.title = a.name || "";
 
-    if (a.managedBy) {
+    if (project && project.status === "archived") {
       const tag = document.createElement("span");
       tag.className = "thread__tag";
-      tag.textContent = L("super.teamTag");
-      tag.title = L("super.teamHint");
+      tag.textContent = L("proj.archived");
       name.appendChild(tag);
     }
     if (isShared(a)) {
       const tag = document.createElement("span");
       tag.className = "thread__shared";
-      tag.textContent = "👥 " + a.members.length;
-      tag.title = a.members.map(m => m.displayName).join("、");
+      tag.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor"'
+        + ' stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2.25"/>'
+        + '<path d="M1.75 13c.4-2.3 2.1-3.6 4.25-3.6s3.85 1.3 4.25 3.6"/><path d="M10.5 3.4a2.25 2.25 0 0 1 0 4.2"/>'
+        + '<path d="M12 9.6c1.2.5 2 1.6 2.25 3.4"/></svg>';
+      tag.append(String(a.members.length));
+      tag.title = L("co.sharedTag", { n: a.members.length }) + "：" + a.members.map(m => m.displayName).join("、");
       name.appendChild(tag);
     }
 
@@ -309,17 +317,21 @@ function renderThread(a, group) {
 
     const actions = document.createElement("span");
     actions.className = "thread__actions";
-    const rename = document.createElement("button");
-    rename.className = "thread__act";
-    rename.title = L("common.edit");
-    rename.textContent = "✎";
-    rename.addEventListener("click", e => { e.stopPropagation(); openAgentModal(a); });
-    const del = document.createElement("button");
-    del.className = "thread__act";
-    del.title = L("common.delete");
-    del.textContent = "×";
-    del.addEventListener("click", e => { e.stopPropagation(); deleteThread(li, a); });
-    if (isOwner(a)) actions.append(rename, del); // collaborators can't edit or delete someone else's agent
+    // Collaborators can't edit or delete someone else's agent; a project's lead goes only with its project.
+    if (isOwner(a) || !project) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "thread__act thread__more";
+      more.title = L("grp.more");
+      more.setAttribute("aria-label", more.title);
+      more.textContent = "⋯";
+      more.addEventListener("click", e => {
+        e.stopPropagation();
+        if (more.classList.contains("is-open")) closeGroupMenu();
+        else openMenu(more, agentRowMenu(more, a, project));
+      });
+      actions.append(more);
+    }
 
     li.append(avatar, name, replyMark(a.id), time, actions);
     li.addEventListener("click", () => selectAgent(a));
@@ -343,15 +355,20 @@ function enableThreadDrag(li) {
     e.dataTransfer.setData("text/plain", li.dataset.id);
   });
   li.addEventListener("dragover", e => {
-    if (!draggedThread || draggedThread === li || li.dataset.group !== draggedThread.dataset.group) return;
+    if (!draggedThread || draggedThread === li || li.dataset.lead || draggedThread.dataset.lead) return;
     e.preventDefault();
     const after = e.clientY > li.getBoundingClientRect().top + li.offsetHeight / 2;
     clearDropMarks();
     li.classList.add(after ? "thread--drop-after" : "thread--drop-before");
   });
   li.addEventListener("drop", async e => {
-    if (!draggedThread || draggedThread === li || li.dataset.group !== draggedThread.dataset.group) return;
+    if (!draggedThread || draggedThread === li || li.dataset.lead || draggedThread.dataset.lead) return;
     e.preventDefault();
+    if (li.dataset.group !== draggedThread.dataset.group) { // into another group: placed there
+      const target = li.dataset.group.startsWith("g:") ? li.dataset.group.slice(2) : null;
+      moveAgentToGroup(draggedThread.dataset.id, target);
+      return;
+    }
     const after = li.classList.contains("thread--drop-after");
     li.parentNode.insertBefore(draggedThread, after ? li.nextSibling : li);
     const group = li.dataset.group;
@@ -366,23 +383,35 @@ function enableThreadDrag(li) {
   });
 }
 
-// The SuperAgent isn't one more row: it leads the list as an orb with its role under the name.
+// The SuperAgent leads the list with its own character.
 function superThread(a) {
   const li = document.createElement("li");
   li.className = "thread thread--super" + (a.id === activeAgentId ? " is-active" : "");
   li.dataset.id = a.id;
-  const stage = liquidCore("super-core");
-  const body = document.createElement("span");
-  body.className = "super-body";
-  const name = document.createElement("span");
-  name.className = "thread__name super-name";
-  name.textContent = a.name || "SuperAgent";
-  const role = document.createElement("span");
-  role.className = "super-role";
-  role.textContent = L("super.role");
-  body.append(name, role);
-  li.append(stage, body, replyMark(a.id));
+  li.setAttribute("role", "button");
+  li.tabIndex = 0;
+  li.setAttribute("aria-label", (a.name || "SuperAgent") + ": " + L("super.open"));
+  li.title = L("super.open");
+  if (a.id === activeAgentId) li.setAttribute("aria-current", "page");
+  const stage = document.createElement("span");
+  stage.className = "super-robot-stage";
+  stage.setAttribute("aria-hidden", "true");
+  const language = window.I18N.getLang() === "zh" ? "zh" : "en";
+  const picture = document.createElement("picture");
+  const still = document.createElement("source");
+  still.media = "(prefers-reduced-motion: reduce)";
+  still.srcset = "/super-robot-" + language + "-still.png";
+  const robot = document.createElement("img");
+  robot.className = "super-robot";
+  robot.src = "/super-robot-" + language + ".gif";
+  robot.alt = "";
+  picture.append(still, robot);
+  stage.appendChild(picture);
+  li.append(stage, replyMark(a.id));
   li.addEventListener("click", () => selectAgent(a));
+  li.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectAgent(a); }
+  });
   return li;
 }
 
@@ -430,9 +459,7 @@ function beginRename(li, agent, nameEl) {
     const value = input.value.trim();
     if (save && value && value !== original) {
       try {
-        await api.updateAgent(agent.id, {
-          name: value, avatar: agent.avatar, character: agent.character, persona: agent.persona, model: agent.model,
-        });
+        await api.updateAgent(agent.id, { name: value }); // fields left out keep their values
         agent.name = value;
         span.textContent = value;
       } catch (e) { span.textContent = original; }
@@ -463,8 +490,13 @@ async function deleteThread(li, agent) {
 }
 
 function markActiveThread() {
-  el.threadList.querySelectorAll(".thread").forEach(t =>
-    t.classList.toggle("is-active", t.dataset.id === activeAgentId));
+  el.threadList.querySelectorAll(".thread").forEach(t => {
+    const active = t.dataset.id === activeAgentId;
+    t.classList.toggle("is-active", active);
+    if (t.classList.contains("thread--super")) {
+      if (active) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
+    }
+  });
   applyThreadFolds();
 }
 
@@ -495,8 +527,13 @@ function renderAgentPanel(agent) {
   panel.hidden = false;
   document.getElementById("agentInfoName").textContent = agent.name || "Agent";
   const avatar = document.getElementById("agentInfoAvatar");
-  if (agent.kind === "super") avatar.replaceChildren(liquidCore("liquid-core--sm"));
-  else avatar.textContent = agent.avatar || "🙂";
+  if (agent.kind === "super") {
+    const icon = document.createElement("img");
+    icon.src = "/super-robot-en-still.png";
+    icon.className = "super-panel-avatar";
+    icon.alt = "";
+    avatar.replaceChildren(icon);
+  } else avatar.textContent = agent.avatar || "🙂";
   const ch = characterByKey(agent.character);
   const roleLine = agent.kind === "super" ? L("super.role")
     : ch ? ch.emoji + " " + characterName(ch) : L("agent.characterCustom");
@@ -505,8 +542,6 @@ function renderAgentPanel(agent) {
   const editBtn = document.getElementById("agentEditBtn");
   if (editBtn) editBtn.hidden = agent.kind === "super" || !isOwner(agent);
   document.getElementById("agentLogBtn").hidden = !isOwner(agent); // the run log is the owner's only
-  composerModel.disabled = !isOwner(agent);
-  composerModel.title = isOwner(agent) ? "" : L("co.modelOwnerOnly");
   renderMembers(agent);
   panel.classList.toggle("agent-info--super", agent.kind === "super");
   // Every agent has a details drawer; the SuperAgent's holds only what it has (memory, run log, messages).
@@ -514,7 +549,6 @@ function renderAgentPanel(agent) {
   document.getElementById("agentInfoDetails").classList.toggle("is-super", agent.kind === "super");
   renderAgentWork(agent);
   renderAgentProject(agent);
-  renderAgentParent(agent);
   const persona = document.getElementById("agentInfoPersona");
   persona.textContent = agent.persona || "";
   document.getElementById("agentPersonaWrap").hidden = !agent.persona;
@@ -531,19 +565,7 @@ function renderAgentPanel(agent) {
   renderAgentSkills(agent);
 }
 
-// The project the agent is in, on its card and in its details; a click opens the project.
-/** The agent it reports to (set when the SuperAgent hired it, or later in a chat with the SuperAgent); click to open it. */
-function renderAgentParent(agent) {
-  const parent = agent.parentId ? agents.find(a => a.id === agent.parentId) : null;
-  const name = agent.parentName || (parent && parent.name);
-  const card = document.getElementById("agentInfoParent");
-  card.hidden = !name;
-  card.textContent = name ? L("agent.parentLine", { name }) : "";
-  card.onclick = parent ? () => selectAgent(parent) : null;
-  document.getElementById("agentDetailParentField").hidden = agent.kind === "super";
-  document.getElementById("agentDetailParent").textContent = name || L("agent.parentNone");
-}
-
+// The project the agent leads, on its card and in its details; a click opens the project.
 function renderAgentProject(agent) {
   const p = agent.kind === "super" ? null : projectOfAgentId(agent.id);
   const card = document.getElementById("agentInfoProject");
@@ -573,44 +595,155 @@ function setupPersonaClamp() {
   };
 }
 
-// Composer model picker: the agent's model override, limited to Claude models the background probe saw answer.
+// Composer model picker: the reply runs on the default model unless the sender picks another that can run now. The
+// pick is remembered per agent on this browser and sent with each message; a different model than the conversation's
+// starts a new session (from memory and the recent messages), as any change of model does.
 const composerModel = document.getElementById("statusHint");
+const mpickEl = {
+  wrap: document.getElementById("modelPick"),
+  icon: document.getElementById("modelPickIcon"),
+  label: document.getElementById("modelPickLabel"),
+  menu: document.getElementById("modelMenu"),
+  search: document.getElementById("modelSearch"),
+  list: document.getElementById("modelList"),
+};
+const MPICK_TIERS = ["basic", "standard", "advanced"];
+const MPICK_VENDORS = { anthropic: "Anthropic", openai: "OpenAI", zhipu: "智谱 GLM", moonshot: "Kimi", alibaba: "Qwen",
+  deepseek: "DeepSeek", google: "Gemini", xai: "xAI", minimax: "MiniMax" };
+let chatModelChoices = { defaultModel: null, models: [] };
 
-// No model has passed its probe: chatting can't work, so say so instead of offering a "Default" that would fail.
+// No model has passed its probe: chatting can't work, so say so instead of offering a model that would fail.
 let noChatModel = false;
 
-// Nobody picks a model for a conversation any more: the admin sets it (System Settings). The picker only shows to
-// say that no model can run at all.
-async function renderComposerModel(agent) {
-  composerModel.hidden = true;
-  const { groups, failed } = await loadChatModels();
-  if (activeAgent !== agent) return; // switched agents while loading
-  composerModel.innerHTML = "";
-  setNoChatModel(!failed && !groups.length);
-  if (noChatModel) {
-    const none = document.createElement("option");
-    none.value = "";
-    none.textContent = L("chat.noModel");
-    composerModel.appendChild(none);
-    composerModel.disabled = true;
-    return;
-  }
-  const def = document.createElement("option");
-  def.value = "";
-  def.textContent = L("chat.modelDefault", { model: systemSettings.agentDefaultModel || L("settings.modelAuto") });
-  composerModel.appendChild(def);
-  fillModelGroups(composerModel, groups, m => m.id);
-  // Show the truth when the saved model has since failed its probe, rather than silently displaying another.
-  if (agent.model && !groups.some(g => g.models.some(m => m.id === agent.model))) {
-    fillModelGroups(composerModel, [{ label: L("settings.modelCurrent"), models: [{ id: agent.model }] }], m => m.id);
-  }
-  composerModel.value = agent.model || "";
+const pickKey = agent => "superagent.chatModel." + (agent ? agent.id : "");
+function pickedModelFor(agent) {
+  let id = "";
+  try { id = localStorage.getItem(pickKey(agent)) || ""; } catch (e) { /* not remembered */ }
+  return id && chatModelChoices.models.some(m => m.id === id) ? id : ""; // one that can't run any more: the default
+}
+/** The model to send with the next message (null: the default). */
+function pickedChatModel() {
+  return pickedModelFor(activeAgent) || null;
 }
 
+async function renderComposerModel(agent) {
+  let failed = false;
+  try { const res = await fetch("/api/v1/chat-models").then(kbJson); chatModelChoices = res || chatModelChoices; }
+  catch (e) { failed = true; }
+  if (activeAgent !== agent) return; // switched agents while loading
+  setNoChatModel(!failed && !chatModelChoices.models.length);
+  paintModelPick(agent);
+}
+
+function vendorMark(vendor) {
+  const mark = document.createElement("span");
+  mark.className = "mpick__mark mpick__mark--" + (vendor || "other");
+  mark.textContent = (MPICK_VENDORS[vendor] || vendor || "?").replace(/[^A-Za-z一-龥]/g, "").charAt(0).toUpperCase();
+  mark.setAttribute("aria-hidden", "true");
+  return mark;
+}
+
+function paintModelPick(agent) {
+  const id = pickedModelFor(agent);
+  const shown = id || chatModelChoices.defaultModel;
+  const m = chatModelChoices.models.find(x => x.id === shown);
+  mpickEl.icon.replaceChildren(vendorMark(m && m.vendor));
+  mpickEl.label.textContent = noChatModel ? L("chat.noModel") : id ? id : L("chat.modelAuto", { model: shown || L("settings.modelAuto") });
+  composerModel.classList.toggle("is-picked", !!id);
+  composerModel.disabled = noChatModel;
+}
+
+function renderModelMenu() {
+  const q = mpickEl.search.value.trim().toLowerCase();
+  const current = pickedModelFor(activeAgent);
+  const match = m => !q || m.id.toLowerCase().includes(q) || (MPICK_VENDORS[m.vendor] || m.vendor || "").toLowerCase().includes(q);
+  const rows = [];
+  const item = (value, name, model, hint) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mpick__item" + (value === current ? " is-current" : "");
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", String(value === current));
+    b.dataset.value = value;
+    const label = document.createElement("span");
+    label.className = "mpick__name";
+    label.textContent = name;
+    b.append(vendorMark(model && model.vendor), label);
+    if (hint) {
+      const h = document.createElement("span");
+      h.className = "mpick__hint";
+      h.textContent = hint;
+      b.appendChild(h);
+    }
+    const check = document.createElement("span");
+    check.className = "mpick__check";
+    check.textContent = value === current ? "✓" : "";
+    b.appendChild(check);
+    b.addEventListener("click", () => chooseModel(value));
+    return b;
+  };
+  const def = chatModelChoices.models.find(m => m.id === chatModelChoices.defaultModel);
+  if (!q || L("chat.modelDefaultItem").toLowerCase().includes(q) || (def && match(def))) {
+    rows.push(item("", L("chat.modelDefaultItem"), def, chatModelChoices.defaultModel || L("settings.modelAuto")));
+  }
+  MPICK_TIERS.forEach(t => {
+    const ms = chatModelChoices.models.filter(m => m.tier === t && match(m));
+    if (!ms.length) return;
+    const head = document.createElement("div");
+    head.className = "mpick__group";
+    head.textContent = L("mp.tier." + t);
+    rows.push(head, ...ms.map(m => item(m.id, m.id, m, m.input == null ? "" : "$" + m.input + " / $" + m.output)));
+  });
+  if (rows.length === 0) {
+    const none = document.createElement("div");
+    none.className = "mpick__empty";
+    none.textContent = L("chat.modelNone");
+    rows.push(none);
+  }
+  mpickEl.list.replaceChildren(...rows);
+}
+
+function chooseModel(id) {
+  try {
+    if (id) localStorage.setItem(pickKey(activeAgent), id); else localStorage.removeItem(pickKey(activeAgent));
+  } catch (e) { /* this browser won't remember it */ }
+  closeModelMenu();
+  paintModelPick(activeAgent);
+  el.input.focus();
+}
+
+function openModelMenu() {
+  if (composerModel.disabled) return;
+  mpickEl.menu.hidden = false;
+  composerModel.setAttribute("aria-expanded", "true");
+  mpickEl.search.value = "";
+  renderModelMenu();
+  mpickEl.search.focus();
+  const cur = mpickEl.list.querySelector(".is-current");
+  if (cur) cur.scrollIntoView({ block: "nearest" });
+}
+
+function closeModelMenu() {
+  mpickEl.menu.hidden = true;
+  composerModel.setAttribute("aria-expanded", "false");
+}
+
+composerModel.addEventListener("click", () => (mpickEl.menu.hidden ? openModelMenu() : closeModelMenu()));
+mpickEl.search.addEventListener("input", renderModelMenu);
+mpickEl.search.addEventListener("keydown", e => {
+  if (e.key === "Escape") { closeModelMenu(); composerModel.focus(); }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const first = mpickEl.list.querySelector(".mpick__item");
+    if (first) chooseModel(first.dataset.value);
+  }
+});
+document.addEventListener("mousedown", e => {
+  if (!mpickEl.menu.hidden && !mpickEl.wrap.contains(e.target)) closeModelMenu();
+});
 
 function setNoChatModel(on) {
   noChatModel = on;
-  composerModel.hidden = !on;
   el.composer.classList.toggle("composer--nomodel", on);
   el.sendBtn.disabled = on;
   el.input.setAttribute("placeholder", on ? L(isAdmin ? "chat.noModelAdmin" : "chat.noModelUser")
@@ -647,7 +780,6 @@ function fillModelGroups(select, groups, label) {
   });
 }
 
-// The picker only says that no model can run; it chooses nothing (the admin sets the model).
 
 // ---------- reply marks in the sidebar ----------
 // While an agent is answering, its row spins (blue); a reply that finished while the user was looking elsewhere
@@ -670,7 +802,7 @@ function saveUnseen() {
 
 /** The user is looking at this agent's chat right now. */
 function viewingAgent(id) {
-  return id === activeAgentId && !document.hidden && !document.querySelector('[data-pane="chat"]').hidden;
+  return id === activeAgentId && !document.hidden && !el.messages.closest(".chat").hidden; // the Chat page, or a project's conversation
 }
 
 function seeReply(id) {

@@ -31,7 +31,7 @@ class AgentStoreTest {
         MysqlAgentStore store = new MysqlAgentStore(h2()); // constructor creates the table
         Instant now = Instant.now();
         Agent a = new Agent("a1", "Researcher", "🧑‍🔬", "researcher", "You dig deep.", "sonnet", AgentStatus.ACTIVE,
-                "alice", AgentKind.STANDARD, null, now, now);
+                "alice", AgentKind.STANDARD, now, now);
 
         store.create(a);
         assertThat(store.find("a1")).hasValueSatisfying(got -> {
@@ -43,7 +43,6 @@ class AgentStoreTest {
             assertThat(got.status()).isEqualTo(AgentStatus.ACTIVE);
             assertThat(got.owner()).isEqualTo("alice");
             assertThat(got.kind()).isEqualTo(AgentKind.STANDARD);
-            assertThat(got.managedBy()).isNull();
         });
         assertThat(store.list()).hasSize(1);
 
@@ -62,13 +61,13 @@ class AgentStoreTest {
         MysqlAgentStore store = new MysqlAgentStore(h2());
         Instant now = Instant.now();
         store.create(new Agent("a1", "Researcher", null, null, null, null, AgentStatus.ACTIVE, "alice",
-                AgentKind.STANDARD, null, now, now));
+                AgentKind.STANDARD, now, now));
 
         TenantContext.run(InCompany.OTHER, () -> {
             assertThat(store.find("a1")).isEmpty();
             assertThat(store.list()).isEmpty();
             store.update(new Agent("a1", "Intruder", null, null, null, null, AgentStatus.ACTIVE, "eve",
-                    AgentKind.STANDARD, null, now, now));
+                    AgentKind.STANDARD, now, now));
         });
         assertThat(store.find("a1")).hasValueSatisfying(got -> assertThat(got.name()).isEqualTo("Researcher"));
         assertThat(store.list()).hasSize(1);

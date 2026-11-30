@@ -5,7 +5,8 @@ import com.superagent.api.task.HarnessDto;
 /** The harness state as the task page shows it (without the per-file diffs: those are fetched one at a time). */
 public final class HarnessViews {
 
-    private static final String GENERAL = "general", COMPLEX = "complex";
+    /** The flows shown as a checklist plus check rounds: the general one, a complex task's conclusion, a work type's run. */
+    private static final String GENERAL = "general", COMPLEX = "complex", WORKTYPE = "worktype";
 
     private HarnessViews() {
     }
@@ -32,7 +33,7 @@ public final class HarnessViews {
                         r.rebuttals().stream().map(b -> new HarnessDto.Rebuttal(b.id(), b.reason(), b.ruling(), b.rulingReason()))
                                 .toList(), r.reverted())).toList(),
                 s.stopReason,
-                !GENERAL.equals(s.harness) && !COMPLEX.equals(s.harness) ? null : new HarnessDto.General(s.round, s.roundLimit,
+                !GENERAL.equals(s.harness) && !COMPLEX.equals(s.harness) && !WORKTYPE.equals(s.harness) ? null : new HarnessDto.General(s.round, s.roundLimit,
                         s.deliverables.stream().map(d -> new HarnessDto.Deliverable(d.name(), d.type())).toList(),
                         s.checks.stream().map(c -> new HarnessDto.CheckRound(c.round(), c.at(), c.passed(),
                                 c.platform().stream().map(p -> new HarnessDto.PlatformCheck(p.name(), p.passed(), p.detail(), p.warning())).toList(),

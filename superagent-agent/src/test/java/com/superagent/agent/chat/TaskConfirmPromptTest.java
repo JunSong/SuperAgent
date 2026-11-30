@@ -24,17 +24,16 @@ class TaskConfirmPromptTest {
     }
 
     @Test
-    void aWritingTaskNamesItsGenreAndTheAgentLooksUpWhatIsOnOffer() {
+    void theTypeIsChosenSpecialFirstThenAWorkTypeAndOnlyThenGeneral() {
         String rules = TaskConfirmPrompt.rules("create_task", "");
-        assertThat(rules).contains("| 任务类型 | ✅ 已确定 | 写作 |", "| 文体 |", "article_genres", "技术调研", "技术方案", "通用长文", "genre");
-        // The SuperAgent's own tool has neither the lookup nor the field.
-        assertThat(TaskConfirmPrompt.rules("start_task", "")).doesNotContain("| 文体 |").doesNotContain("article_genres");
+        assertThat(rules).contains("选任务类型按这个顺序", "编码", "字幕", "复杂", "worktype_list", "都对不上，才用普通",
+                "| 任务类型 | ✅ 已确定 | 工作类型：〈名字〉 |", "| 步骤 |");
+        assertThat(rules).doesNotContain("| 文体 |").doesNotContain("article_genres").doesNotContain("写作（一篇长文");
     }
 
     @Test
-    void aTechnicalResearchOrDesignDeliverableIsRecommendedAsAWritingTask() {
-        assertThat(TaskConfirmPrompt.rules("create_task", "")).contains("技术调研或技术方案", "推荐「写作」");
-        assertThat(TaskConfirmPrompt.rules("create_task", "")).doesNotContain("%5$s");
+    void theSuperAgentsChatChoosesWorkTypesTheSameWay() {
+        assertThat(TaskConfirmPrompt.rules("start_task", "")).contains("worktype_list", "kind=worktype").doesNotContain("%6$s");
     }
 
     @Test

@@ -131,8 +131,10 @@ const acel = {
 };
 
 /** {@code forced}: a password someone else set, to be replaced before anything else (no way to close it). */
-function openAccount(forced) {
+function openAccount(forced, tab) {
   const me = currentMe;
+  document.getElementById("acTabs").hidden = !!forced; // a forced password change comes first
+  showAccountTab(forced ? "account" : tab || "account");
   acel.modal.classList.toggle("is-forced", !!forced);
   document.getElementById("acForced").hidden = !forced;
   renderAccountAvatar();
@@ -176,6 +178,22 @@ function squareAvatar(file) {
     img.src = url;
   });
 }
+
+function showAccountTab(tab) {
+  document.querySelectorAll("#acTabs .account-tab").forEach(b => b.classList.toggle("is-active", b.dataset.acTab === tab));
+  document.querySelectorAll("#accountModal [data-ac-panel]").forEach(p => { p.hidden = p.dataset.acPanel !== tab; });
+  if (tab === "proxy") renderProxyConfirmPanel(document.getElementById("acProxyBody"), "");
+}
+document.getElementById("acTabs").addEventListener("click", e => {
+  const b = e.target.closest(".account-tab");
+  if (b) showAccountTab(b.dataset.acTab);
+});
+
+// My usage sits in the avatar menu: following the link closes the menu like any other item.
+document.getElementById("myUsageLink").addEventListener("click", () => {
+  document.getElementById("userMenu").classList.remove("is-open");
+  document.activeElement.blur();
+});
 
 document.getElementById("accountBtn").addEventListener("click", () => {
   document.getElementById("userMenu").classList.remove("is-open");

@@ -98,8 +98,14 @@ public class GenrePacks {
         GenrePack pack = GenrePack.parse(s.name(), s.content());
         StringBuilder guide = new StringBuilder(GenrePack.body(s.content()));
         for (String standard : pack.standards()) {
-            Skill std = all.stream().filter(x -> x.name().strip().equalsIgnoreCase(standard)).findFirst()
-                    .orElseThrow(() -> new GenrePackException(s.name(), "standards", "找不到规范 skill「" + standard + "」（要是公司的、已启用的 skill）"));
+            Skill std = all.stream().filter(x -> x.name().strip().equalsIgnoreCase(standard)).findFirst().orElse(null);
+            if (std == null) {
+                // A built-in standard the company switched off is simply left out; any other name is a mistake in the pack.
+                if (com.superagent.skills.GenreSeeds.BUILT_IN.stream().anyMatch(b -> b.equalsIgnoreCase(standard.strip()))) {
+                    continue;
+                }
+                throw new GenrePackException(s.name(), "standards", "找不到规范 skill「" + standard + "」（要是公司的、已启用的 skill）");
+            }
             guide.append("\n\n## 规范：").append(std.name()).append("\n").append(GenrePack.body(std.content()));
         }
         String text = guide.toString();

@@ -22,10 +22,24 @@ public class UsageController {
 
     private final TokenUsageService usage;
     private final TaskService tasks;
+    private final com.superagent.agent.AgentService agents;
 
-    public UsageController(TokenUsageService usage, TaskService tasks) {
+    public UsageController(TokenUsageService usage, TaskService tasks, com.superagent.agent.AgentService agents) {
         this.usage = usage;
         this.tasks = tasks;
+        this.agents = agents;
+    }
+
+    /** What these replies in an agent's chat cost; anyone who can see the agent sees what its replies cost. */
+    // A POST: a long conversation's reply ids don't fit in a URL (Tomcat refuses headers over 8 KB).
+    @org.springframework.web.bind.annotation.PostMapping(ApiPaths.AGENTS + "/{id}/usage")
+    public ApiResponse<java.util.List<UsageDtos.Turn>> replies(@PathVariable String id,
+                                                               @org.springframework.web.bind.annotation.RequestBody java.util.List<String> messages,
+                                                               Authentication auth) {
+        agents.requireViewer(id, auth.getName());
+        java.util.List<String> ids = messages.stream().filter(java.util.Objects::nonNull).map(String::strip)
+                .filter(s -> !s.isEmpty()).distinct().limit(500).toList();
+        return ApiResponse.ok(usage.forReplies(id, ids));
     }
 
     @GetMapping(ApiPaths.TASKS + "/{id}/usage")
@@ -47,14 +61,41 @@ public class UsageController {
         return ApiResponse.ok(summary(null, period, tz));
     }
 
-    /** In the viewer's time zone: this month from its first day, or the last N whole days, today included. */
-    private UsageDtos.Summary summary(String user, String period, String tz) {
-        ZoneId zone;
+    /** Every record of the period as CSV: the caller's own. */
+    @GetMapping(ApiPaths.USAGE + "/export")
+    public org.springframework.http.ResponseEntity<byte[]> exportMine(@RequestParam(defaultValue = "month") String period,
+                                                                      @RequestParam(required = false) String tz, Authentication auth) {
+        return csv(auth.getName(), period, tz);
+    }
+
+    /** …everyone's (admins). */
+    @GetMapping(ApiPaths.ADMIN_USAGE + "/export")
+    public org.springframework.http.ResponseEntity<byte[]> exportAll(@RequestParam(defaultValue = "month") String period,
+                                                                     @RequestParam(required = false) String tz) {
+        return csv(null, period, tz);
+    }
+
+    private org.springframework.http.ResponseEntity<byte[]> csv(String user, String period, String tz) {
+        ZoneId zone = zone(tz);
+        Instant from = start(period, zone);
+        String body = usage.exportCsv(user, from, Instant.now().plus(1, ChronoUnit.MINUTES), zone);
+        String name = "usage-" + LocalDate.now(zone) + ".csv";
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static ZoneId zone(String tz) {
         try {
-            zone = tz == null || tz.isBlank() ? ZoneId.systemDefault() : ZoneId.of(tz);
+            return tz == null || tz.isBlank() ? ZoneId.systemDefault() : ZoneId.of(tz);
         } catch (RuntimeException e) {
-            zone = ZoneId.systemDefault();
+            return ZoneId.systemDefault();
         }
+    }
+
+    /** In the viewer's time zone: this month from its first day, or the last N whole days, today included. */
+    private static Instant start(String period, ZoneId zone) {
         LocalDate today = LocalDate.now(zone);
         LocalDate start;
         if ("month".equals(period)) {
@@ -68,7 +109,11 @@ public class UsageController {
             }
             start = today.minusDays(Math.max(1, Math.min(days, 366)) - 1L);
         }
-        Instant from = start.atStartOfDay(zone).toInstant();
-        return usage.summary(user, from, Instant.now().plus(1, ChronoUnit.MINUTES), zone);
+        return start.atStartOfDay(zone).toInstant();
+    }
+
+    private UsageDtos.Summary summary(String user, String period, String tz) {
+        ZoneId zone = zone(tz);
+        return usage.summary(user, start(period, zone), Instant.now().plus(1, ChronoUnit.MINUTES), zone);
     }
 }

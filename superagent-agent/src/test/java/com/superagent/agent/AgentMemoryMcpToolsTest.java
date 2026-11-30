@@ -27,7 +27,7 @@ class AgentMemoryMcpToolsTest {
     private final AgentMemoryMcpTools tools = new AgentMemoryMcpTools(agents, taskAgents);
     private final ObjectMapper json = new ObjectMapper();
     private final Agent ada = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
-            AgentKind.STANDARD, null, Instant.now(), Instant.now());
+            AgentKind.STANDARD, Instant.now(), Instant.now());
 
     @Test
     void chatsAndTasksWriteTheirAgentsMemory() throws Exception {

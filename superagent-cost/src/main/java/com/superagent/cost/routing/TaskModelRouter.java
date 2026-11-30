@@ -23,13 +23,15 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Picks each task's model before it runs: the cheapest one able to do the job well. The admin's default model (the
- * one conversations run on) reads the task and the models tasks may use, with their prices, and picks; what it knows
- * of those models fills the gap we have — prices are known here, ability isn't. If it can't answer, the dearest other
- * models try; if none can, the task runs on the default model and the record says why.
+ * Picks each task's model before it runs: the cheapest one able to do the job well, within the tier its difficulty
+ * calls for (easy basic, medium standard, hard advanced; see {@link ModelPriceService#TIERS}). The admin's default model
+ * (the one conversations run on) reads the task and the models tasks may use, with their tiers and prices, judges the
+ * difficulty and picks in that tier; what it knows of those models fills the gap we have — prices are known here,
+ * ability isn't. If it can't answer, the dearest other models try; if none can, the task runs on the default model and
+ * the record says why.
  *
- * <p>When a task fails it moves to the next dearer model and starts over, step by step up to the default model: the
- * outcome stays in hand, and the cost only rises as far as it must.
+ * <p>When a task fails it moves up a tier, to the cheapest model there, and starts over; from the top tier, to the
+ * default model if it hasn't run on it yet. The outcome stays in hand, and the cost only rises as far as it must.
  *
  * <p>When the admin holds tasks to fixed models, every task (plain, complex, subtask, automation) skips judging: it
  * starts on the cheapest of them and moves up through them on failure. When none is left, the choice says the task
@@ -43,7 +45,10 @@ public class TaskModelRouter implements TaskModelSelector {
     private static final int JUDGES = 3;
     private static final long JUDGE_SECONDS = 180;
     private static final int BRIEF_CHARS = 4000;
+    /** In tier order: easy is matched to the basic tier, medium to standard, hard to advanced. */
     private static final List<String> DIFFICULTIES = List.of("easy", "medium", "hard");
+    private static final java.util.Map<String, String> TIER_NAMES = java.util.Map.of(
+            ModelPriceService.BASIC, "普通", ModelPriceService.STANDARD, "标准", ModelPriceService.ADVANCED, "高级");
 
     private final ModelPriceService prices;
     private final SettingsService settings;
@@ -86,7 +91,7 @@ public class TaskModelRouter implements TaskModelSelector {
                 problems.add(judge.id() + "：" + clip(e.getMessage(), 200));
             }
         }
-        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_FALLBACK, null, null, fallback.id(),
+        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_FALLBACK, null, fallback.tier(), fallback.id(),
                 fallback.cli(), null, listed, "没能判断这个任务（" + (problems.isEmpty() ? "没有可用来判断的模型" : String.join("；", problems))
                 + "），用" + (fallback.id().equals(defaultModel()) ? "默认模型 " : "最贵的 ") + fallback.id() + "。", Instant.now()));
     }
@@ -103,18 +108,20 @@ public class TaskModelRouter implements TaskModelSelector {
             return Optional.empty(); // already on the default model: nothing further up to try
         }
         Candidate current = forTasks.stream().filter(c -> c.id().equals(task.model())).findFirst().orElse(null);
-        // The next dearer model, not past the default one; without prices to compare, straight to the default.
-        Candidate next = current == null || !current.priced() || !top.priced() ? top
-                : forTasks.stream().filter(Candidate::priced)
-                        .filter(c -> c.blended() > current.blended() && c.blended() <= top.blended())
-                        .min(Comparator.comparingDouble(Candidate::blended)).orElse(top);
-        if (next.id().equals(task.model())) {
+        // The cheapest of the next tier up that has a model; from the top tier (or a model tasks can't use any more),
+        // the default model.
+        int rank = current == null ? ModelPriceService.TIERS.size() : current.rank();
+        Candidate next = forTasks.stream().filter(c -> c.rank() > rank)
+                .min(Comparator.comparingInt(Candidate::rank).thenComparingDouble(Candidate::blended))
+                .orElse(current == null || top.rank() >= rank ? top : null); // never down to a weaker tier
+        if (next == null || next.id().equals(task.model())) {
             return Optional.empty();
         }
-        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_ESCALATION, null, null, next.id(),
+        String why = next.rank() > rank ? "升到" + tierName(next) + "档，换这一档最便宜的 " + next.id()
+                : "已在最高档，换" + (next.id().equals(defaultModel()) ? "默认模型 " : "最贵的 ") + next.id();
+        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_ESCALATION, null, next.tier(), next.id(),
                 next.cli(), null, describe(forTasks), "在 " + task.model() + " 上失败：" + clip(failure, 300)
-                + "。换下一个更贵的 " + next.id() + (next.id().equals(top.id()) ? "（默认模型，再失败就不再换）" : "")
-                + " 重新执行。", Instant.now()));
+                + "。" + why + (next.id().equals(top.id()) ? "（再失败就不再换）" : "") + "，重新执行。", Instant.now()));
     }
 
     @Override
@@ -128,7 +135,7 @@ public class TaskModelRouter implements TaskModelSelector {
         if (top == null) {
             return Optional.empty();
         }
-        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_DEFAULT, "hard", null, top.id(), top.cli(),
+        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_DEFAULT, "hard", top.tier(), top.id(), top.cli(),
                 null, describe(forTasks), "复杂任务：拆分子任务和最后汇总决定整体质量，不按难度省钱，直接用"
                 + (top.id().equals(defaultModel()) ? "默认模型 " : "最贵的 ") + top.id() + "；子任务各自按难度选最便宜够用的模型。",
                 Instant.now()));
@@ -266,12 +273,12 @@ public class TaskModelRouter implements TaskModelSelector {
                 说明：
                 %s
 
-                ## 现在能用的模型（价格是每百万 token 的美元价，输入 / 输出，从便宜到贵）
+                ## 现在能用的模型（分三档：普通 / 标准 / 高级；价格是每百万 token 的美元价，输入 / 输出，从便宜到贵）
                 %s
 
                 ## 怎么选
                 1. 先判断难度：easy（简单整理、改写、格式转换、照着做的小活）、medium（要理解和组织的常规工作：写文档、一般分析、小范围改代码）、hard（复杂推理、大范围改代码、调研要求高、出错代价大）。
-                2. 再从上面的列表里选一个**能做好这件事的最便宜的模型**。按你对这些模型能力的了解来判断，同样能做好时选便宜的。
+                2. 难度对应档位：easy 用普通档，medium 用标准档，hard 用高级档。在对应的那一档里选一个**能做好这件事的最便宜的模型**；那一档没有模型时，用高一档的。
                 3. 只能选列表里的模型，写它的完整 id。
 
                 只输出一个 JSON，不要别的内容：
@@ -279,7 +286,10 @@ public class TaskModelRouter implements TaskModelSelector {
                 """.formatted(task.title(), kind, clip(brief, BRIEF_CHARS), listed);
     }
 
-    /** The judge's answer as a choice; a model it named that tasks can't use is replaced by the rule for its difficulty. */
+    /**
+     * The judge's answer as a choice. Its model must be in the tier its difficulty calls for (the nearest tier with a
+     * model, going up first); otherwise the cheapest of that tier takes its place.
+     */
     TaskModelChoice verdict(Task task, List<Candidate> forTasks, Candidate fallback, String listed, String judge, String answer) {
         JsonNode node = parse(answer);
         String difficulty = node.path("difficulty").asText("").strip().toLowerCase(Locale.ROOT);
@@ -288,23 +298,40 @@ public class TaskModelRouter implements TaskModelSelector {
         }
         String reason = node.path("reason").asText("").strip();
         String named = node.path("model").asText("").strip();
-        Candidate pick = forTasks.stream().filter(c -> c.id().equals(named)).findFirst().orElse(null);
+        List<Candidate> tier = tierFor(forTasks, DIFFICULTIES.indexOf(difficulty));
+        Candidate pick = tier.stream().filter(c -> c.id().equals(named)).findFirst().orElse(null);
         if (pick == null) {
-            pick = byDifficulty(forTasks, fallback, difficulty);
-            reason = (reason.isEmpty() ? "" : reason + " ") + "（它选的「" + named + "」任务用不了，按难度 " + difficulty
-                    + " 改用 " + pick.id() + "。）";
+            pick = tier.isEmpty() ? fallback : tier.get(0);
+            boolean usable = forTasks.stream().anyMatch(c -> c.id().equals(named));
+            reason = (reason.isEmpty() ? "" : reason + " ") + "（它选的「" + named + "」" + (usable ? "不在" + tierName(pick) + "档"
+                    : "任务用不了") + "，按难度 " + difficulty + " 改用" + tierName(pick) + "档最便宜的 " + pick.id() + "。）";
         }
-        return new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_JUDGE, difficulty, null, pick.id(), pick.cli(), judge,
+        return new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_JUDGE, difficulty, pick.tier(), pick.id(), pick.cli(), judge,
                 listed, reason, Instant.now());
     }
 
-    /** Without a usable pick: easy the cheapest, medium the middle by price, hard the default model. */
-    private static Candidate byDifficulty(List<Candidate> forTasks, Candidate fallback, String difficulty) {
-        List<Candidate> priced = forTasks.stream().filter(Candidate::priced).toList();
-        if (priced.isEmpty() || "hard".equals(difficulty)) {
-            return fallback;
+    /**
+     * The models of tier {@code rank} (0 basic … 2 advanced), cheapest first; when it has none, the nearest tier that
+     * has, up first (a harder tier can do an easier job, not the other way round).
+     */
+    static List<Candidate> tierFor(List<Candidate> forTasks, int rank) {
+        java.util.function.IntFunction<List<Candidate>> at = r -> forTasks.stream().filter(c -> c.rank() == r)
+                .sorted(Comparator.comparingDouble(Candidate::blended).thenComparing(Candidate::id)).toList();
+        for (int r = rank; r < ModelPriceService.TIERS.size(); r++) {
+            if (!at.apply(r).isEmpty()) {
+                return at.apply(r);
+            }
         }
-        return "easy".equals(difficulty) ? priced.get(0) : priced.get(priced.size() / 2);
+        for (int r = rank - 1; r >= 0; r--) {
+            if (!at.apply(r).isEmpty()) {
+                return at.apply(r);
+            }
+        }
+        return List.of();
+    }
+
+    private static String tierName(Candidate c) {
+        return TIER_NAMES.getOrDefault(ModelPriceService.TIERS.get(c.rank()), "标准");
     }
 
     private JsonNode parse(String answer) {
@@ -320,13 +347,22 @@ public class TaskModelRouter implements TaskModelSelector {
         }
     }
 
+    /** The models tasks may use, by tier (basic first), each tier cheapest first. */
     static String describe(List<Candidate> candidates) {
         StringBuilder sb = new StringBuilder();
-        for (Candidate c : candidates) {
-            sb.append("- ").append(c.id()).append(" | ")
-                    .append(c.priced() ? "$" + price(c.input()) + " / $" + price(c.output()) : "价格未知")
-                    .append(c.released() == null ? "" : " | 发布 " + c.released())
-                    .append(" | ").append(c.cli()).append("\n");
+        for (int r = 0; r < ModelPriceService.TIERS.size(); r++) {
+            int rank = r;
+            List<Candidate> tier = candidates.stream().filter(c -> c.rank() == rank).toList();
+            if (tier.isEmpty()) {
+                continue;
+            }
+            sb.append(TIER_NAMES.get(ModelPriceService.TIERS.get(r))).append("档：\n");
+            for (Candidate c : tier) {
+                sb.append("- ").append(c.id()).append(" | ")
+                        .append(c.priced() ? "$" + price(c.input()) + " / $" + price(c.output()) : "价格未知")
+                        .append(c.released() == null ? "" : " | 发布 " + c.released())
+                        .append(" | ").append(c.cli()).append("\n");
+            }
         }
         return sb.toString().stripTrailing();
     }

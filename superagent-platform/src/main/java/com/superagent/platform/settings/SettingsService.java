@@ -25,6 +25,7 @@ public class SettingsService {
     static final String REVIEW_MAX_SPEND = "task.coding.review-max-spend";
     static final String CHAT_MAX_TOKENS = "chat.session.max-tokens";
     static final String CHAT_MAX_TURNS = "chat.session.max-turns";
+    static final String CHAT_TURN_MAX_TOOL_CALLS = "chat.turn.max-tool-calls";
     static final String DOC_STYLE_ON = "doc-style.on", DOC_STYLE_SKILL = "doc-style.skill";
     static final String SUBTITLE_CALIBRATORS = "task.subtitle.max-calibrators";
     /** The same key the CodeBuddy runner and probe read. */
@@ -38,6 +39,7 @@ public class SettingsService {
     public static final int DEFAULT_SUBTITLE_CALIBRATORS = 3;
     public static final int DEFAULT_CHAT_MAX_TOKENS = 300_000;
     public static final int DEFAULT_CHAT_MAX_TURNS = 40;
+    public static final int DEFAULT_CHAT_TURN_MAX_TOOL_CALLS = 60;
 
     private final SystemSettingStore store;
     private final ProviderService providerService;
@@ -74,7 +76,8 @@ public class SettingsService {
                 number(all, SUBTITLE_CALIBRATORS, DEFAULT_SUBTITLE_CALIBRATORS),
                 trimToNull(all.get(CODEBUDDY_INTERNET_ENV)) == null ? "internal" : all.get(CODEBUDDY_INTERNET_ENV).strip(),
                 number(all, CHAT_MAX_TOKENS, DEFAULT_CHAT_MAX_TOKENS), number(all, CHAT_MAX_TURNS, DEFAULT_CHAT_MAX_TURNS),
-                !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)));
+                !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
+                number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS));
     }
 
     /** One of CodeBuddy's regions, lower-cased; anything else is refused. */
@@ -92,7 +95,8 @@ public class SettingsService {
      * being listed isn't enough. Chat picks the CLI from the model at run time.
      */
     public SystemSettingsDto update(SystemSettingsDto request) {
-        String model = trimToNull(request.agentDefaultModel());
+        // Like every other field: null (left out) keeps the saved value, blank clears it.
+        String model = request.agentDefaultModel() == null ? agentDefaultModel() : trimToNull(request.agentDefaultModel());
         // Only a newly chosen model is checked: one that has since failed mustn't block saving the other settings.
         if (model != null && !model.equals(agentDefaultModel()) && providerService.cliFor(model).isEmpty()) {
             throw new IllegalArgumentException("Model " + model + " has not passed the inference check");
@@ -120,12 +124,18 @@ public class SettingsService {
                 : bounded(request.chatSessionMaxTokens(), 20_000, 5_000_000, "会话切换的 token 阈值");
         Integer chatTurns = request.chatSessionMaxTurns() == null ? null
                 : bounded(request.chatSessionMaxTurns(), 5, 1000, "会话切换的轮数阈值");
+        Integer toolCalls = request.chatTurnMaxToolCalls() == null ? null
+                : request.chatTurnMaxToolCalls() == 0 ? 0 : bounded(request.chatTurnMaxToolCalls(), 10, 2000, "单轮对话的工具调用上限");
         String companyName = name(request.companyName(), 100);
         String shortName = name(request.companyShortName(), 20);
 
         store.put(AGENT_DEFAULT_MODEL, model);
-        store.put(COMPANY_NAME, companyName);
-        store.put(COMPANY_SHORT_NAME, shortName);
+        if (request.companyName() != null) {
+            store.put(COMPANY_NAME, companyName);
+        }
+        if (request.companyShortName() != null) {
+            store.put(COMPANY_SHORT_NAME, shortName);
+        }
         if (backups != null) {
             store.put(BACKUP_MODELS, join(backups));
         }
@@ -154,6 +164,9 @@ public class SettingsService {
         }
         if (chatTokens != null) {
             store.put(CHAT_MAX_TOKENS, String.valueOf(chatTokens));
+        }
+        if (toolCalls != null) {
+            store.put(CHAT_TURN_MAX_TOOL_CALLS, String.valueOf(toolCalls));
         }
         if (chatTurns != null) {
             store.put(CHAT_MAX_TURNS, String.valueOf(chatTurns));
@@ -221,6 +234,11 @@ public class SettingsService {
     /** …or once it has had this many turns. */
     public int chatSessionMaxTurns() {
         return number(store.all(), CHAT_MAX_TURNS, DEFAULT_CHAT_MAX_TURNS);
+    }
+
+    /** One chat reply stops after this many tool calls (0 = no limit). */
+    public int chatTurnMaxToolCalls() {
+        return number(store.all(), CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS);
     }
 
     /** A subtitle task's disputed spans go to at most this many text models. */

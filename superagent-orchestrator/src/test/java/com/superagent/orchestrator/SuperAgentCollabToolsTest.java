@@ -38,7 +38,7 @@ class SuperAgentCollabToolsTest {
 
     @Test
     void invitesFromTheChatBecomeACardUnderItsReply() throws Exception {
-        when(agents.require("m1", "ada")).thenReturn(agent("m1", "市场调研员", AgentKind.STANDARD, "sa1"));
+        when(agents.require("m1", "ada")).thenReturn(agent("m1", "市场调研员", AgentKind.STANDARD));
         when(invites.propose(eq("m1"), eq("ada"), anyList(), any(), any())).thenReturn(new AgentInvite("i1", "m1", "ada",
                 List.of("bob"), "sa-session", "reply-1", AgentInvite.Status.PENDING, Instant.now(), Instant.now()));
 
@@ -60,7 +60,7 @@ class SuperAgentCollabToolsTest {
         when(agents.require("x1", "ada")).thenThrow(new AgentNotFoundException("x1")); // someone else's, shared with ada
         assertThatThrownBy(() -> tools.call(chat, "collab_invite", json.readTree("{\"agent_id\":\"x1\",\"usernames\":[\"bob\"]}")))
                 .isInstanceOf(McpToolException.class);
-        when(agents.require("sa1", "ada")).thenReturn(agent("sa1", "SuperAgent", AgentKind.SUPER, null));
+        when(agents.require("sa1", "ada")).thenReturn(agent("sa1", "SuperAgent", AgentKind.SUPER));
         assertThatThrownBy(() -> tools.call(chat, "collab_remove", json.readTree("{\"agent_id\":\"sa1\",\"username\":\"bob\"}")))
                 .isInstanceOf(McpToolException.class).hasMessageContaining("SuperAgent");
     }
@@ -69,7 +69,7 @@ class SuperAgentCollabToolsTest {
         return new McpGrants.Grant(token, McpGrants.Kind.SUPER, "ada", null, "sa1", sessionId, messageId, null);
     }
 
-    private static Agent agent(String id, String name, AgentKind kind, String managedBy) {
-        return new Agent(id, name, null, null, null, null, AgentStatus.ACTIVE, "ada", kind, managedBy, Instant.now(), Instant.now());
+    private static Agent agent(String id, String name, AgentKind kind) {
+        return new Agent(id, name, null, null, null, null, AgentStatus.ACTIVE, "ada", kind, Instant.now(), Instant.now());
     }
 }

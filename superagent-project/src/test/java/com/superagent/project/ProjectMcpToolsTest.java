@@ -46,12 +46,15 @@ class ProjectMcpToolsTest {
         Instant now = Instant.now();
         for (String id : new String[]{"a1", "a2"}) {
             when(agents.find(id)).thenReturn(Optional.of(new Agent(id, id, null, null, null, null, AgentStatus.ACTIVE, "ada",
-                    AgentKind.STANDARD, null, now, now)));
+                    AgentKind.STANDARD, now, now)));
         }
         UserStore users = mock(UserStore.class);
         when(users.findById(anyString())).thenReturn(Optional.empty());
         projects = new ProjectService(new MysqlProjectStore(jdbc), new MysqlProjectItemStore(jdbc), new MysqlProjectContextStore(jdbc),
                 new MysqlProjectFolderStore(jdbc), mock(WorkFileStore.class), agents, users);
+        org.springframework.beans.factory.support.StaticListableBeanFactory beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("leads", (com.superagent.core.project.ProjectLeads) (owner, name) -> "a1"); // a1 leads every project
+        projects.setLeads(beans.getBeanProvider(com.superagent.core.project.ProjectLeads.class));
         tools = new ProjectMcpTools(projects);
     }
 
@@ -76,7 +79,6 @@ class ProjectMcpToolsTest {
     void agentsInAProjectWriteItsMemoryWithTheirProvenance() {
         assertThat(tools.kinds()).contains(McpGrants.Kind.CHAT, McpGrants.Kind.TASK);
         String pid = projects.create("ada", "看板", null).id();
-        projects.setAgentProject("a1", "ada", pid);
 
         String reply = tools.call(chat("a1"), "project_memory_write", args("title", "接口统一返回 ApiResponse", "content", "不要裸返回")).text();
         assertThat(reply).contains("已记进项目记忆");
@@ -106,7 +108,6 @@ class ProjectMcpToolsTest {
     @Test
     void anAgentKeepsTheBriefAndReposWhenTheOwnerSetItOff() {
         String pid = projects.create("ada", "看板", null).id();
-        projects.setAgentProject("a1", "ada", pid);
         projects.saveBrief(pid, "ada", new com.superagent.api.project.ProjectRequests.Brief("旧目标", "给 A 客户", null, null));
 
         String reply = tools.call(chat("a1"), "project_update", args("goal", "十二月上线", "glossary", "GMV：成交额")).text();
@@ -148,7 +149,6 @@ class ProjectMcpToolsTest {
     @Test
     void aTaskSetOffByTheOwnerCanChangeTheBrief() {
         String pid = projects.create("ada", "看板", null).id();
-        projects.setAgentProject("a1", "ada", pid);
         projects.recordTask("t1", "a1");
         McpGrants.Grant task = new McpGrants.Grant("tok", McpGrants.Kind.TASK, "ada", "t1", null, null, null, null);
         tools.call(task, "project_update", args("norms", "金额保留两位"));

@@ -17,6 +17,7 @@ import com.superagent.core.project.ProjectContextStore;
 import com.superagent.core.project.ProjectAccess;
 import com.superagent.core.project.ProjectItemKind;
 import com.superagent.core.project.ProjectItemStore;
+import com.superagent.core.project.ProjectLeads;
 import com.superagent.core.project.ProjectMember;
 import com.superagent.core.project.ProjectMemory;
 import com.superagent.core.project.ProjectRepo;
@@ -64,6 +65,14 @@ public class ProjectService implements ProjectAccess {
     private final AgentStore agents;
     private final UserStore users;
 
+    // Lazy: the lead's maker (the agent module) itself reads projects.
+    private org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads; // null in tests: no lead agent
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setLeads(org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads) {
+        this.leads = leads;
+    }
+
     public ProjectService(ProjectStore store, ProjectItemStore items, ProjectContextStore context, ProjectFolderStore folders,
                           WorkFileStore files, AgentStore agents, UserStore users) {
         this.store = store;
@@ -83,6 +92,10 @@ public class ProjectService implements ProjectAccess {
                 now, now, null);
         store.save(p);
         store.saveMember(new ProjectMember(p.id(), owner, owner, true, now, now));
+        ProjectLeads maker = leads == null ? null : leads.getIfAvailable();
+        if (maker != null) {
+            items.assign(ProjectItemKind.AGENT, maker.createLead(owner, p.name()), p.id());
+        }
         log.info("project {} created by {}", p.id(), owner);
         return toDto(p, owner);
     }
@@ -360,38 +373,7 @@ public class ProjectService implements ProjectAccess {
         return n;
     }
 
-    // --- agents ---
-
-    /**
-     * Moves the user's own agent into a project they are in (or out of any project when {@code projectId} is null).
-     * An agent is in at most one project; the SuperAgent is each person's own and never in one.
-     */
-    public void setAgentProject(String agentId, String user, String projectId) {
-        Agent a = agents.find(agentId).filter(x -> x.status() != AgentStatus.DELETED)
-                .orElseThrow(() -> new IllegalArgumentException("没有这个 Agent：" + agentId));
-        if (!Objects.equals(a.owner(), user)) {
-            throw new ProjectForbiddenException("只有 Agent 的所有者能把它放进或移出项目");
-        }
-        if (a.isSuper()) {
-            throw new IllegalArgumentException("SuperAgent 不能放进项目");
-        }
-        if (projectId == null || projectId.isBlank()) {
-            items.unassign(ProjectItemKind.AGENT, agentId);
-            return;
-        }
-        Project p = requireMember(projectId, user);
-        if (p.archived()) {
-            throw new IllegalArgumentException("项目已归档，不能再放入 Agent");
-        }
-        items.assign(ProjectItemKind.AGENT, agentId, projectId);
-    }
-
     // --- ProjectAccess ---
-
-    @Override
-    public void placeAgent(String agentId, String user, String projectId) {
-        setAgentProject(agentId, user, projectId);
-    }
 
     @Override
     public List<String> agentsThroughProjects(String user) {
@@ -495,6 +477,11 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public Map<String, String> projectsOfKind(ProjectItemKind kind) {
+        return kind == null ? Map.of() : items.projectsOfKind(kind);
+    }
+
+    @Override
     public List<ProjectRepo> reposOfAgent(String agentId) {
         return projectOfAgent(agentId).map(context::repos).orElse(List.of());
     }
@@ -575,12 +562,17 @@ public class ProjectService implements ProjectAccess {
                 .sorted(Comparator.comparing((ProjectMember m) -> !m.username().equals(p.owner())))
                 .map(m -> new ProjectDto.Member(m.username(), displayName(m.username()), m.username().equals(p.owner())))
                 .toList();
-        List<String> agentIds = items.items(ProjectItemKind.AGENT, p.id()).stream()
-                .filter(id -> agents.find(id).filter(a -> a.status() != AgentStatus.DELETED).isPresent()).toList();
+        String lead = leadOf(p.id());
         return new ProjectDto(p.id(), p.name(), p.description(), p.owner(), displayName(p.owner()),
-                p.status().name().toLowerCase(), Objects.equals(p.owner(), viewer), members, agentIds,
+                p.status().name().toLowerCase(), Objects.equals(p.owner(), viewer), members, lead,
                 items.items(ProjectItemKind.TASK, p.id()).size(), filesIn(p.id()).size(),
                 p.createdAt(), p.updatedAt(), p.archivedAt());
+    }
+
+    /** The project's lead agent (the one agent it has), or null. */
+    public String leadOf(String projectId) {
+        return items.items(ProjectItemKind.AGENT, projectId).stream()
+                .filter(id -> agents.find(id).filter(a -> a.status() != AgentStatus.DELETED).isPresent()).findFirst().orElse(null);
     }
 
     private ProjectRepoDto toDto(ProjectRepo r) {

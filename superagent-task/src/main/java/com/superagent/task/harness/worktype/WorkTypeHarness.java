@@ -1,0 +1,582 @@
+package com.superagent.task.harness.worktype;
+
+import com.superagent.core.task.Task;
+import com.superagent.core.task.TaskModelChoice;
+import com.superagent.task.harness.HarnessHost;
+import com.superagent.task.harness.HarnessRun;
+import com.superagent.task.harness.HarnessState;
+import com.superagent.task.harness.HarnessState.Status;
+import com.superagent.task.harness.TaskHarness;
+import com.superagent.task.harness.general.GeneralPrompts;
+import com.superagent.task.harness.general.OutputChecks;
+import com.superagent.worktypes.WorkType;
+import com.superagent.worktypes.WorkTypeService;
+import com.superagent.worktypes.WorkTypes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Runs a task by its work type: the steps it names, each the way its action says (confirm with the user, do a part of
+ * the work, write the deliverable and have the platform check it, have another model check it against the acceptance
+ * list, deliver), each with the standards it names in front of the agent. The work type's text is kept with the task,
+ * so changing the work type later doesn't change a run under way. All work happens in the task's own conversation;
+ * only the review starts a new one, on another model.
+ */
+@Component
+public class WorkTypeHarness implements TaskHarness {
+
+    private static final Logger log = LoggerFactory.getLogger(WorkTypeHarness.class);
+
+    public static final String KIND = "worktype";
+    /** Where the run keeps its work type's name (the task list shows it). */
+    public static final String NAME_KEY = "wt.name";
+    static final String NAME = NAME_KEY, ID = "wt.id", SPACE = "wt.space", TEXT = "wt.text", REVISE = "wt.revise";
+    private static final String INTRODUCED = "introduced", FIXES = "wt.fixes";
+    /** How many times the platform's check sends a written document back before the review takes it as it is. */
+    static final int WRITE_FIXES = 2;
+    /** How many times the review sends the work back before the user decides. */
+    static final int REVIEW_RETURNS = 2;
+    private static final int STANDARD_CHARS = 16_000, NOTES_CHARS = 60_000;
+    static final String EVIDENCE_FILE = "证据.md", EVIDENCE_TEXT = "wt.evidence";
+
+    private java.util.function.Function<String, com.superagent.task.harness.article.ArticleChecks.LinkStatus> linkProbe =
+            new com.superagent.task.harness.article.LinkProbe();
+
+    /** For tests: how links are checked. */
+    void setLinkProbe(java.util.function.Function<String, com.superagent.task.harness.article.ArticleChecks.LinkStatus> probe) {
+        this.linkProbe = probe;
+    }
+
+    private WorkTypeService workTypes; // null in tests that don't use work types
+
+    @Autowired(required = false)
+    public void setWorkTypes(WorkTypeService workTypes) {
+        this.workTypes = workTypes;
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    @Override
+    public boolean usesTaskSession() {
+        return true;
+    }
+
+    @Override
+    public boolean reopens() {
+        return true;
+    }
+
+    @Override
+    public HarnessState start(Task task, String delivery) {
+        return start(task, delivery, null);
+    }
+
+    /** {@code genre}: the work type's name (create_task's {@code work_type}). */
+    @Override
+    public HarnessState start(Task task, String delivery, String genre) {
+        if (genre == null || genre.isBlank()) {
+            throw new IllegalArgumentException("工作类型任务要指定用哪个工作类型（work_type，用 worktype_list 看有哪些）");
+        }
+        if (workTypes == null) {
+            throw new IllegalStateException("work types are not available here");
+        }
+        WorkType w = workTypes.find(genre, task.createdBy()).orElseThrow(() -> new IllegalArgumentException(
+                "没有叫「" + genre.strip() + "」的工作类型，或者它被停用了（用 worktype_list 看有哪些）"));
+        String repo = task.repo() == null ? "" : task.repo().strip();
+        if (w.repo() == WorkType.Repo.REQUIRED && repo.isEmpty()) {
+            throw new IllegalArgumentException("「" + w.name() + "」要读代码：请给代码位置（repo，这台服务器上的本地仓库路径）");
+        }
+        if (w.repo() != WorkType.Repo.NONE && repo.contains("://")) {
+            throw new IllegalArgumentException("「" + w.name() + "」只读这台服务器上的本地仓库：代码位置请写本地路径，不要写 git 地址");
+        }
+        return state(w);
+    }
+
+    /** A new run's state: the work type's steps, its acceptance list as the checklist, and its text kept with the task. */
+    static HarnessState state(WorkType w) {
+        HarnessState s = new HarnessState();
+        s.harness = KIND;
+        s.steps = new ArrayList<>(w.steps().stream().map(st -> new HarnessState.Step(st.key(), st.name())).toList());
+        s.criteria = new ArrayList<>(w.acceptance().stream().map(a -> new HarnessState.Criterion(a, false, null)).toList());
+        s.deliverables = new ArrayList<>(w.deliverables().stream()
+                .map(d -> new HarnessState.Deliverable(w.deliverable() == null ? d : w.deliverable(), d)).toList());
+        s.roundLimit = REVIEW_RETURNS + 1;
+        s.data.put(NAME, w.name());
+        if (w.id() != null) {
+            s.data.put(ID, w.id());
+        }
+        s.data.put(SPACE, w.space() == null ? "company" : w.space());
+        s.data.put(TEXT, w.content());
+        return s;
+    }
+
+    /** The work type the run was started with. */
+    static WorkType workType(HarnessState s) {
+        return WorkTypes.parse(s.data.get(ID), s.data.get(NAME), null, s.data.get(SPACE), false, true, false, s.data.get(TEXT));
+    }
+
+    @Override
+    public void drive(HarnessRun run) {
+        HarnessState s = run.state();
+        WorkType w = workType(s);
+        String reply = run.reply();
+        if (s.finished() && reply != null) {
+            // A message after delivery: another round from the writing (or the last working) step, with the user's words.
+            s.hint = reply;
+            redo(s, w);
+            s.roundLimit = s.round + REVIEW_RETURNS; // the user's request gets its own rounds
+            reply = null;
+            run.save();
+        }
+        if (w.repo() != WorkType.Repo.NONE && s.repoRoot == null && run.task().repo() != null && !run.task().repo().isBlank()) {
+            Path root = repoRoot(run);
+            if (root != null) {
+                s.repoRoot = root.toString();
+                run.save();
+            } else if (w.repo() == WorkType.Repo.REQUIRED) {
+                HarnessState.Step first = s.current() == null ? s.steps.get(0) : s.current();
+                // No stronger model reads a path that isn't there: the user fixes the path.
+                run.fail(first, "找不到代码位置 " + run.task().repo() + "：要是这台服务器上的目录，并在管理员允许的代码目录里", false);
+                return;
+            }
+        }
+        while (!run.settled()) {
+            HarnessState.Step step = s.current();
+            if (step == null) {
+                run.finish(GeneralPrompts.output(run.task(), s, run.host().produced(run.task())));
+                return;
+            }
+            if (run.cancelled()) {
+                run.stopped(step);
+                return;
+            }
+            String answer = reply != null && step.key.equals(s.waitingOn) ? reply : null;
+            if (reply != null && answer == null) {
+                s.hint = reply; // said while not asked: it still counts for the work
+            }
+            reply = null;
+            WorkType.Step def = w.steps().stream().filter(x -> x.key().equals(step.key)).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("Unknown step " + step.key));
+            try {
+                switch (def.action()) {
+                    case CONFIRM -> confirm(run, w, def, step, answer);
+                    case WORK -> work(run, w, def, step, answer);
+                    case WRITE -> write(run, w, def, step, answer);
+                    case REVIEW -> review(run, w, def, step, answer);
+                    case DELIVER -> {
+                        run.begin(step);
+                        run.done(step, "已交付");
+                    }
+                }
+            } catch (com.superagent.core.error.NeedsUserException e) {
+                run.waitFor(step, step.name + "这一步停下了：" + e.getMessage()); // no retry or stronger model fixes it
+            } catch (RuntimeException e) {
+                log.warn("task {}: work type step {} failed", run.task().id(), step.key, e);
+                run.fail(step, step.name + "这一步出错：" + e.getMessage());
+            }
+        }
+    }
+
+    // --- the actions ---
+
+    /** The agent puts together what the user should agree to; the task waits until they do (or runs on, on its own). */
+    private void confirm(HarnessRun run, WorkType w, WorkType.Step def, HarnessState.Step step, String answer) {
+        HarnessState s = run.state();
+        if (answer != null && GeneralPrompts.approves(answer)) {
+            run.done(step, "你已确认");
+            return;
+        }
+        run.begin(step);
+        String prompt = answer != null
+                ? "用户的答复：\n" + answer + "\n\n按用户的意思改好，再请用户确认，格式和上次一样。"
+                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, s.repoRoot) + WorkTypePrompts.CONFIRM;
+        s.hint = null;
+        HarnessHost.Turn turn = turn(run, prompt, step.key);
+        if (turn.cancelled()) {
+            run.stopped(step);
+            return;
+        }
+        s.data.put(WorkTypePrompts.OUT + step.key, turn.text());
+        if (run.host().onItsOwn(run.task())) {
+            run.done(step, "按推荐的做（不停下等确认）");
+            return;
+        }
+        String ask = GeneralPrompts.asks(turn.text()) ? GeneralPrompts.question(turn.text()) : turn.text().strip();
+        run.waitFor(step, WorkTypePrompts.withConfirmButton(ask));
+    }
+
+    /** A part of the work, in the task's conversation; it may stop to ask the user. */
+    private void work(HarnessRun run, WorkType w, WorkType.Step def, HarnessState.Step step, String answer) {
+        HarnessState s = run.state();
+        run.begin(step);
+        String prompt = answer != null ? "用户的答复：\n" + answer + "\n\n接着把这一步做完。" + WorkTypePrompts.WORK_END
+                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, s.repoRoot)
+                        + (def.evidence() ? WorkTypePrompts.EVIDENCE : "") + WorkTypePrompts.WORK_END;
+        s.hint = null;
+        HarnessHost.Turn turn = turn(run, prompt, step.key);
+        if (turn.cancelled()) {
+            run.stopped(step);
+            return;
+        }
+        if (asked(run, step, turn)) {
+            return;
+        }
+        s.data.put(WorkTypePrompts.OUT + step.key, turn.text());
+        s.reply = turn.text();
+        if (def.evidence()) {
+            List<HarnessState.Article.Evidence> log = evidence(run, turn.text());
+            if (log.isEmpty()) {
+                HarnessHost.Turn again = turn(run, WorkTypePrompts.EVIDENCE_AGAIN, step.key);
+                if (again.cancelled()) {
+                    run.stopped(step);
+                    return;
+                }
+                log = evidence(run, again.text());
+            }
+            if (log.isEmpty()) {
+                run.fail(step, "这一步要记证据日志（notes/证据.md，### E1 | 类型 | 要点 这样的条目），两次都没有记下来");
+                return;
+            }
+            run.done(step, log.size() + " 条证据 · " + GeneralPrompts.firstLine(turn.text()));
+            return;
+        }
+        run.done(step, GeneralPrompts.firstLine(turn.text()));
+    }
+
+    /**
+     * The deliverable: the agent writes it, then the platform checks what was handed over (the files, the sections, the
+     * company's word list) and sends it back while there are fixes left; what still fails goes on to the review.
+     */
+    private void write(HarnessRun run, WorkType w, WorkType.Step def, HarnessState.Step step, String answer) {
+        HarnessState s = run.state();
+        run.begin(step, step.name + (s.round > 1 ? " · 第 " + s.round + " 轮" : ""));
+        String revise = s.data.remove(REVISE);
+        String prompt = answer != null ? "用户的答复：\n" + answer + "\n\n接着写完并交付。"
+                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, s.repoRoot) + WorkTypePrompts.write(w, revise);
+        s.hint = null;
+        HarnessHost.Turn turn = turn(run, prompt, step.key);
+        if (turn.cancelled()) {
+            run.stopped(step);
+            return;
+        }
+        if (asked(run, step, turn)) {
+            return;
+        }
+        s.reply = turn.text();
+        int fixes = 0;
+        while (true) {
+            List<HarnessState.PlatformCheck> platform = platformChecks(run, w, def);
+            platform.forEach(p -> run.note((!p.passed() ? "✕ " : p.warning() ? "⚠ " : "✓ ") + p.name() + "：" + p.detail()));
+            List<String> issues = platform.stream().filter(p -> !p.passed()).map(p -> p.name() + "：" + p.detail()).toList();
+            List<HarnessState.CheckRound> checks = new ArrayList<>(s.checks);
+            checks.add(new HarnessState.CheckRound(s.round, Instant.now(), issues.isEmpty(), platform, null, null, issues));
+            s.checks = checks;
+            run.save();
+            if (issues.isEmpty()) {
+                run.done(step, "平台核对通过" + (fixes > 0 ? "（改了 " + fixes + " 次）" : ""));
+                return;
+            }
+            if (fixes >= WRITE_FIXES) {
+                run.note("平台核对改了 " + fixes + " 次仍有问题，交给评审一起看");
+                run.done(step, "平台核对未全部通过");
+                return;
+            }
+            fixes++;
+            s.data.put(FIXES, String.valueOf(fixes));
+            run.tell("平台核对没通过（" + String.join("；", issues.stream().limit(3).toList()) + "），正在修改");
+            HarnessHost.Turn fix = turn(run, WorkTypePrompts.fix(issues), step.key);
+            if (fix.cancelled()) {
+                run.stopped(step);
+                return;
+            }
+            s.reply = fix.text();
+        }
+    }
+
+    /** Another model, in a new conversation, checks the work against the acceptance list; failures go back to be redone. */
+    private void review(HarnessRun run, WorkType w, WorkType.Step def, HarnessState.Step step, String answer) {
+        HarnessState s = run.state();
+        if (answer != null) {
+            if (GeneralPrompts.approves(answer)) {
+                run.note("你确认照现在的样子交付");
+                run.done(step, "你确认交付");
+            } else {
+                s.hint = answer;
+                redo(s, w);
+                s.roundLimit = s.round + REVIEW_RETURNS;
+                run.save();
+            }
+            return;
+        }
+        run.begin(step, step.name + (s.round > 1 ? " · 第 " + s.round + " 轮" : ""));
+        Task task = run.task();
+        List<HarnessHost.Produced> produced = run.host().produced(task);
+        HarnessHost.Model model = reviewer(run);
+        String checker = model != null ? model.model() : task.model();
+        List<String> roles = def.reviewers().isEmpty() ? java.util.Collections.singletonList(null) : def.reviewers();
+        List<HarnessState.Criterion> criteria = s.criteria;
+        List<String> issues = new ArrayList<>();
+        boolean passed = true;
+        boolean first = true;
+        for (String role : roles) {
+            run.note("独立评审" + (role == null ? "" : "（" + WorkTypePrompts.roleName(role) + "）") + "：新会话"
+                    + (checker == null ? "" : " · " + checker));
+            // A new conversation for every perspective: none sees how the work came about, or what another reviewer said.
+            HarnessHost.Turn turn = run.reviewTurn(model, GeneralPrompts.check(task.title(), s, produced, s.reply)
+                    + WorkTypePrompts.role(role, s.repoRoot, notes(run)) + WorkTypePrompts.review(w, def),
+                    UUID.randomUUID().toString(), step.key);
+            if (turn.cancelled()) {
+                run.stopped(step);
+                return;
+            }
+            GeneralPrompts.Review r = GeneralPrompts.parseReview(turn.text(), s.criteria);
+            criteria = both(criteria, r.criteria(), first);
+            first = false;
+            passed &= r.passed();
+            String prefix = role == null ? "" : "【" + WorkTypePrompts.roleName(role) + "】";
+            r.issues().forEach(i -> issues.add(prefix + i));
+        }
+        GeneralPrompts.Review r = new GeneralPrompts.Review(criteria, passed ? "PASS" : "FAIL", passed, issues);
+        s.criteria = r.criteria();
+        List<HarnessState.CheckRound> checks = new ArrayList<>(s.checks);
+        checks.add(new HarnessState.CheckRound(s.round, Instant.now(), r.passed(), List.of(), r.verdict(),
+                checker + (def.reviewers().isEmpty() ? "" : " · " + String.join("、", def.reviewers().stream().map(WorkTypePrompts::roleName).toList())),
+                r.issues()));
+        s.checks = checks;
+        run.save();
+        if (r.passed()) {
+            run.done(step, "第 " + s.round + " 轮通过");
+            return;
+        }
+        if (s.round < s.roundLimit) {
+            run.tell("评审第 " + s.round + " 轮没通过（" + String.join("；", r.issues().stream().limit(3).toList())
+                    + "），退回修改，改完重新评审");
+            s.data.put(REVISE, String.join("\n", r.issues()));
+            redo(s, w);
+            run.save();
+            return;
+        }
+        if (run.host().onItsOwn(task)) {
+            run.note("评审 " + s.round + " 轮仍未通过，按现在的样子交付并列出问题");
+            run.done(step, "未通过，照现状交付");
+        } else {
+            run.waitFor(step, GeneralPrompts.stuck(s, r.issues()));
+        }
+    }
+
+    // --- helpers ---
+
+    /**
+     * A criterion is met only when every perspective found it met; the evidence kept is the first reviewer's, or the one
+     * that found it unmet. {@code first}: {@code judged} is the first verdict (it replaces the unjudged list).
+     */
+    private static List<HarnessState.Criterion> both(List<HarnessState.Criterion> sofar, List<HarnessState.Criterion> judged,
+                                                     boolean first) {
+        if (first || sofar.size() != judged.size()) {
+            return judged;
+        }
+        List<HarnessState.Criterion> out = new ArrayList<>();
+        for (int i = 0; i < sofar.size(); i++) {
+            HarnessState.Criterion a = sofar.get(i), b = judged.get(i);
+            out.add(a.met() && !b.met() ? b : a);
+        }
+        return out;
+    }
+
+    /**
+     * The platform's own checks on what was handed over. A writing step that names {@code checks} also gets the writing
+     * flow's document checks (its sections, the word list, links, numbers against the notes, evidence ids…); without
+     * them, the files, the company's word list and the required sections.
+     */
+    private List<HarnessState.PlatformCheck> platformChecks(HarnessRun run, WorkType w, WorkType.Step def) {
+        Task task = run.task();
+        HarnessState s = run.state();
+        List<HarnessHost.Produced> produced = run.host().produced(task);
+        boolean documentChecks = !def.checks().isEmpty();
+        List<HarnessState.PlatformCheck> out = new ArrayList<>(OutputChecks.run(s.deliverables, produced, run.host().materials(task),
+                s.reply, documentChecks ? null : run.host().styleLexicon()));
+        String document = WorkTypePrompts.document(produced);
+        if (!documentChecks) {
+            if (!def.sections().isEmpty()) {
+                out.add(WorkTypePrompts.sections(def.sections(), document));
+            }
+            return out;
+        }
+        if (document == null) {
+            out.add(new HarnessState.PlatformCheck("文档", false, "没有找到交付的文档"));
+            return out;
+        }
+        Path ws = workspace(run);
+        java.util.Set<String> delivered = new java.util.HashSet<>(produced.stream().map(HarnessHost.Produced::name).toList());
+        com.superagent.task.harness.article.GenrePack pack = new com.superagent.task.harness.article.GenrePack(w.name(), KIND,
+                hasEvidence(w) ? com.superagent.task.harness.article.GenrePack.INVESTIGATE : com.superagent.task.harness.article.GenrePack.COLLECT,
+                w.repo() == WorkType.Repo.REQUIRED, 0, Integer.MAX_VALUE, def.sections(), def.checks(), List.of(), null, 5, 0,
+                def.standards(), List.of());
+        com.superagent.task.harness.article.ArticleChecks.Result r = com.superagent.task.harness.article.ArticleChecks.run(
+                new com.superagent.task.harness.article.ArticleChecks.Input(null, List.of(), document, Map.of(), notes(run),
+                        p -> delivered.contains(Path.of(p).getFileName().toString()) || (ws != null && Files.exists(ws.resolve(p).normalize())),
+                        linkProbe, new com.superagent.task.harness.article.ArticleChecks.Tech(pack, evidence(run, null),
+                        s.repoRoot == null ? null : Path.of(s.repoRoot)), run.host().styleLexicon()));
+        r.items().forEach(i -> out.add(new HarnessState.PlatformCheck(i.check(), !i.failed(),
+                (i.where() == null ? "" : i.where() + "：") + i.note(), "WARN".equalsIgnoreCase(i.level()))));
+        return out;
+    }
+
+    private static boolean hasEvidence(WorkType w) {
+        return w.steps().stream().anyMatch(WorkType.Step::evidence);
+    }
+
+    /** The task's workspace (where its notes are), or null. */
+    private static Path workspace(HarnessRun run) {
+        String dir = run.task().workspaceDir();
+        return dir == null || dir.isBlank() ? null : Path.of(dir);
+    }
+
+    /** What the agent noted along the way (its notes/*.md and each step's answer): what numbers and facts are checked against. */
+    static String notes(HarnessRun run) {
+        StringBuilder sb = new StringBuilder();
+        Path ws = workspace(run);
+        if (ws != null && Files.isDirectory(ws.resolve("notes"))) {
+            try (java.util.stream.Stream<Path> files = Files.list(ws.resolve("notes"))) {
+                for (Path f : files.filter(p -> p.toString().endsWith(".md")).sorted().toList()) {
+                    sb.append("\n## ").append(f.getFileName()).append("\n").append(Files.readString(f));
+                }
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        run.state().data.entrySet().stream().filter(e -> e.getKey().startsWith(WorkTypePrompts.OUT))
+                .forEach(e -> sb.append("\n").append(e.getValue()));
+        String all = sb.toString();
+        return all.length() > NOTES_CHARS ? all.substring(0, NOTES_CHARS) : all;
+    }
+
+    /** The evidence log: notes/证据.md in the workspace, else what the agent answered ({@code answer}). */
+    private static List<HarnessState.Article.Evidence> evidence(HarnessRun run, String answer) {
+        Path ws = workspace(run);
+        Path file = ws == null ? null : ws.resolve("notes").resolve(EVIDENCE_FILE);
+        try {
+            if (file != null && Files.exists(file)) {
+                List<HarnessState.Article.Evidence> log = com.superagent.task.harness.article.EvidenceLog.parse(Files.readString(file));
+                if (!log.isEmpty()) {
+                    return log;
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        String kept = run.state().data.get(EVIDENCE_TEXT);
+        String text = answer != null ? answer : kept;
+        List<HarnessState.Article.Evidence> log = text == null ? List.of() : com.superagent.task.harness.article.EvidenceLog.parse(text);
+        if (answer != null && !log.isEmpty()) {
+            run.state().data.put(EVIDENCE_TEXT, answer);
+        }
+        return log;
+    }
+
+    /** A local repository the task may read: a directory, under the directories the admin allowed (when there are any). */
+    private static Path repoRoot(HarnessRun run) {
+        String repo = run.task().repo();
+        if (repo == null || repo.isBlank() || repo.contains("://")) {
+            return null;
+        }
+        try {
+            Path real = Path.of(repo.strip()).toRealPath();
+            if (!Files.isDirectory(real)) {
+                return null;
+            }
+            List<Path> roots = run.host().localRoots();
+            return roots.isEmpty() || roots.stream().anyMatch(real::startsWith) ? real : null;
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    /** The standards the step names, as their text; one that isn't there (switched off, renamed) is left out and noted. */
+    private Map<String, String> standards(HarnessRun run, WorkType.Step def) {
+        if (def.standards().isEmpty() || workTypes == null) {
+            return Map.of();
+        }
+        Map<String, String> found = workTypes.standards(def.standards(), run.task().createdBy());
+        def.standards().stream().filter(n -> found.keySet().stream().noneMatch(k -> k.equalsIgnoreCase(n.strip())))
+                .forEach(n -> run.note("规范「" + n + "」没找到或已停用，这一步不带它"));
+        Map<String, String> clipped = new java.util.LinkedHashMap<>();
+        found.forEach((k, v) -> clipped.put(k, v.length() > STANDARD_CHARS ? v.substring(0, STANDARD_CHARS) + "\n…（后面略）" : v));
+        return clipped;
+    }
+
+    /** Who reviews; a new pick goes into the task's 「模型选择」. Null: the task's own model. */
+    private static HarnessHost.Model reviewer(HarnessRun run) {
+        HarnessState s = run.state();
+        TaskModelChoice choice = run.host().reviewer(run.task()).filter(c -> c.model() != null).orElse(null);
+        if (choice == null) {
+            return null;
+        }
+        if (!choice.model().equals(s.reviewerModel)) {
+            run.host().recordChoice(choice);
+            s.reviewerModel = choice.model();
+            s.reviewerCli = choice.cli();
+            run.note("评审用 " + choice.model() + "：" + choice.reasoning());
+        }
+        return new HarnessHost.Model(choice.model(), choice.cli());
+    }
+
+    /**
+     * A turn in the task's own session. A conversation that hasn't had this task yet (its first, a fresh one after a
+     * failure, or a reused one that held other tasks) is given the brief first.
+     */
+    private static HarnessHost.Turn turn(HarnessRun run, String prompt, String label) {
+        HarnessState s = run.state();
+        boolean first = !s.conversationStarted;
+        boolean introduced = s.conversation != null && s.conversation.equals(s.data.get(INTRODUCED));
+        String full = introduced ? prompt.strip() : run.host().brief(run.task(), first) + "\n\n" + prompt;
+        HarnessHost.Turn t = run.turn(full, s.conversation, first, label);
+        s.conversationStarted = true;
+        if (s.conversation != null) {
+            s.data.put(INTRODUCED, s.conversation);
+        }
+        run.save();
+        return t;
+    }
+
+    /** The agent stopped to ask: the task waits on the user, unless it runs on its own (then its question is its answer). */
+    private static boolean asked(HarnessRun run, HarnessState.Step step, HarnessHost.Turn turn) {
+        if (!GeneralPrompts.asks(turn.text()) || run.host().onItsOwn(run.task())) {
+            return false;
+        }
+        run.waitFor(step, GeneralPrompts.question(turn.text()));
+        return true;
+    }
+
+    /** Another round: from the writing step (or, without one, the last working step) on, everything runs again. */
+    static void redo(HarnessState s, WorkType w) {
+        String from = w.steps().stream().filter(st -> st.action() == WorkType.Action.WRITE).map(WorkType.Step::key).findFirst()
+                .orElseGet(() -> w.steps().stream().filter(st -> st.action() == WorkType.Action.WORK).map(WorkType.Step::key)
+                        .reduce((a, b) -> b).orElse(w.steps().get(0).key()));
+        boolean after = false;
+        for (HarnessState.Step st : s.steps) {
+            after |= st.key.equals(from);
+            if (after) {
+                st.status = Status.PENDING;
+                st.startedAt = null;
+                st.finishedAt = null;
+                st.note = null;
+            }
+        }
+        s.round++;
+        s.waitingOn = null;
+    }
+}

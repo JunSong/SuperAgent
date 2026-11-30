@@ -21,7 +21,12 @@ public enum TaskKind {
      * confirms) → draft → platform checks → independent review → revise → deliver. Not {@code writing}: that name
      * belonged to a retired kind whose old rows must not be picked up by this flow.
      */
-    ARTICLE;
+    ARTICLE,
+    /**
+     * Runs a work type: a company's (or a person's) written way of doing one kind of work — its steps, the standards
+     * each step follows and how each counts as done. Which work type is kept in the task's harness state.
+     */
+    WORKTYPE;
 
     public String storageName() {
         return name().toLowerCase();

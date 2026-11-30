@@ -1,6 +1,7 @@
 package com.superagent.core.project;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -16,10 +17,8 @@ public interface ProjectAccess {
     /** Whether the user is a member of the project this agent is in. */
     boolean sharesProject(String agentId, String user);
 
-    /** The project the agent is in, if any. */
+    /** The project this agent is the lead of, if any (a project has one agent: its lead). */
     Optional<String> projectOfAgent(String agentId);
-    /** Puts the user's own agent into a project they are in (as the project page does); refused for an archived one. */
-    void placeAgent(String agentId, String user, String projectId);
 
     /** Whether the agent is in an archived project (then it is read-only). */
     boolean archived(String agentId);
@@ -53,6 +52,9 @@ public interface ProjectAccess {
 
     /** The project a task was made in. */
     Optional<String> projectOfTask(String taskId);
+
+    /** itemId → projectId for every item of this kind in a project (for bulk analytics; empty when none). */
+    Map<String, String> projectsOfKind(ProjectItemKind kind);
 
     /** Repositories of the project the agent is in (empty when it's in none). */
     List<ProjectRepo> reposOfAgent(String agentId);

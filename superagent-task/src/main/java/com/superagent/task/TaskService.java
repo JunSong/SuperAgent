@@ -479,6 +479,9 @@ public class TaskService implements TaskRecovery {
                 .sorted(Comparator.comparing(Task::createdAt).reversed());
     }
 
+    /** The source filter for the Work list: everything the user started, but not what their automations started. */
+    public static final String NOT_AUTOMATION = "!automation";
+
     /**
      * One page of the user's list, newest first; a page past the end is clamped to the last one.
      * {@code status}: null/all, "active" (pending or running), or one task status (e.g. needs_confirmation).
@@ -507,7 +510,7 @@ public class TaskService implements TaskRecovery {
         List<Task> live = base.filter(t -> !v.isChild(t.id()) && matches(t, status))
                 .filter(t -> tag == null || tag.isBlank() || v.tags(t.id()).contains(tag))
                 .filter(t -> agentId == null || agentId.isBlank() || agentId.equals(v.agentOf(t.id())))
-                .filter(t -> source == null || source.isBlank() || t.source().name().equalsIgnoreCase(source))
+                .filter(t -> sourceMatches(t, source))
                 .toList();
         int pages = Math.max(1, (live.size() + pageSize - 1) / pageSize);
         int current = Math.min(Math.max(1, page), pages);
@@ -517,10 +520,22 @@ public class TaskService implements TaskRecovery {
         return new TaskPageDto(items, live.size(), current, pageSize, spend);
     }
 
-    /** What the user's tasks can be filtered by, with how many tasks each holds and what they cost. */
+    /** Narrows to where tasks came from: null/blank = any, "automation" = only that, "!automation" = all but that. */
+    private static boolean sourceMatches(Task t, String source) {
+        if (source == null || source.isBlank()) {
+            return true;
+        }
+        boolean not = source.startsWith("!");
+        return t.source().name().equalsIgnoreCase(not ? source.substring(1) : source) != not;
+    }
+
+    /**
+     * What the user's tasks can be filtered by, with how many tasks each holds and what they cost. Tasks started by
+     * automations are left out: they're listed in their automation's runs, not among the user's work.
+     */
     public com.superagent.api.task.TaskFacetsDto facets(String owner) {
         Views v = views();
-        List<Task> mine = owned(owner).filter(t -> !v.isChild(t.id())).toList();
+        List<Task> mine = owned(owner).filter(t -> !v.isChild(t.id()) && sourceMatches(t, NOT_AUTOMATION)).toList();
         Map<String, Facet> tags = new java.util.TreeMap<>();
         Map<String, Facet> agents = new java.util.LinkedHashMap<>();
         Map<String, Facet> sources = new java.util.LinkedHashMap<>();
@@ -752,13 +767,30 @@ public class TaskService implements TaskRecovery {
                           List<String> materials) {
         String who = owner == null || owner.isBlank() ? defaultOwner : owner;
         return create(withMaterials(request, materials, who, agentId, sessionId, messageId), owner, agentId, sessionId,
-                messageId, (String) null);
+                messageId, null, null);
+    }
+
+    /**
+     * A task one agent hands to another of the user's agents from a chat: {@code toAgentId} does it (its character,
+     * memory and skills), the result comes back to the chat it was handed off from ({@code sessionId}). Made in a
+     * project's lead chat, it belongs to that project and gets its context, though the doer is the member's own agent.
+     */
+    public TaskDto handOff(CreateTaskRequest request, String owner, String toAgentId, String fromAgentId, String sessionId,
+                           String messageId, List<String> materials) {
+        String who = owner == null || owner.isBlank() ? defaultOwner : owner;
+        return create(withMaterials(request, materials, who, toAgentId, sessionId, messageId), owner, toAgentId, sessionId,
+                messageId, null, fromAgentId);
     }
 
     /**
      * Reads a new task's material links. What was read goes into Files and is named in the brief, so the run starts
      * from it instead of fetching again; anything unreadable stops the task from being created.
      */
+    private static CreateTaskRequest withGenre(CreateTaskRequest r, String genre) {
+        return new CreateTaskRequest(r.title(), r.brief(), r.source(), r.repo(), r.branch(), r.flow(), r.model(), r.agentType(),
+                TaskKind.WORKTYPE.storageName(), r.tier(), r.continuesFrom(), r.delivery(), r.after(), genre);
+    }
+
     private CreateTaskRequest withMaterials(CreateTaskRequest request, List<String> materials, String owner, String agentId,
                                             String sessionId, String messageId) {
         List<String> urls = materials != null
@@ -847,7 +879,7 @@ public class TaskService implements TaskRecovery {
         }
         String agentId = taskAgents == null ? null : taskAgents.agentOf(parentId).orElse(null);
         return create(new CreateTaskRequest(title, brief, parent.source().name(), null, null, null, null,
-                parent.agentType().cliName(), TaskKind.GENERAL.storageName()), owner, agentId, null, null, parentId);
+                parent.agentType().cliName(), TaskKind.GENERAL.storageName()), owner, agentId, null, null, parentId, null);
     }
 
     /** How many more subtasks this complex task may hand out: a failed one may be replaced without using up the limit. */
@@ -857,8 +889,9 @@ public class TaskService implements TaskRecovery {
         return (int) Math.max(0, maxSubtasks() + failed - kids.size());
     }
 
+    /** {@code handedFrom}: the agent that handed this task to {@code agentId} (null: it set the task off itself). */
     private TaskDto create(CreateTaskRequest request, String owner, String agentId, String sessionId, String messageId,
-                           String parentId) {
+                           String parentId, String handedFrom) {
         if (quotas != null) {
             quotas.checkTokens();
         }
@@ -881,6 +914,16 @@ public class TaskService implements TaskRecovery {
         }
         TaskSource source = parseSource(request.source());
         TaskKind kind = parentId != null ? TaskKind.GENERAL : resolveKind(request); // one level: a subtask doesn't split
+        // Writing is done by work types now: a writing task (from an older prompt, an automation, the SuperAgent) runs as
+        // the work type its genre became. A genre the company made itself keeps the writing flow.
+        if (kind == TaskKind.ARTICLE && harnesses.containsKey(TaskKind.WORKTYPE.storageName())) {
+            String workType = com.superagent.skills.WorkTypeSeeds.forGenre(request.genre() == null ? com.superagent.skills.GenreSeeds.GENERAL
+                    : request.genre());
+            if (workType != null) {
+                kind = TaskKind.WORKTYPE;
+                request = withGenre(request, workType);
+            }
+        }
         com.superagent.task.harness.TaskHarness harness = harnesses.get(kind.storageName());
         if (harness != null) {
             harness.precheck(blankToNull(request.repo()), blankToNull(request.branch()), request.delivery(), who, harnessHost);
@@ -929,7 +972,8 @@ public class TaskService implements TaskRecovery {
         if (projects != null) {
             // A task belongs to the project of the agent that set it off; a subtask or follow-on, to its origin's.
             String from = parentId != null ? parentId : continuesFrom;
-            String via = agentId != null ? agentId
+            String via = handedFrom != null && projects.projectOfAgent(handedFrom).isPresent() ? handedFrom
+                    : agentId != null ? agentId
                     : from == null || taskAgents == null ? null : taskAgents.agentOf(from).orElse(null);
             projects.recordTask(id, via);
         }
@@ -1652,8 +1696,8 @@ public class TaskService implements TaskRecovery {
                         "retry budget exhausted after " + MAX_ATTEMPTS + " attempts");
                 tasks.save(failed);
                 publish(failed, null);
-            }
-            log.warn("task {} given up after {} attempts", id, state.attemptCount());
+                log.warn("task {} given up after {} attempts", id, state.attemptCount());
+            } // already failed for good: said once when it was given up, not on every sweep
             return;
         }
 
@@ -1871,18 +1915,22 @@ public class TaskService implements TaskRecovery {
     /** {@code label}: what the turn is, for its timing (a coding phase's key), or null. */
     private TurnResult executeTurn(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn,
                                    boolean wrapBriefPrompt, Runnable onToolUse, Cancellation cancellation, String label) {
-        return executeTurn(task, prompt, agentSessionId, sessionFirstTurn, wrapBriefPrompt, onToolUse, cancellation, label, false);
+        return executeTurn(task, prompt, agentSessionId, sessionFirstTurn, wrapBriefPrompt, onToolUse, cancellation, label,
+                false, false);
     }
 
-    /** {@code readOnly}: a turn that only judges (an independent check): read-only tools, no file, MCP or connector tools. */
+    /**
+     * {@code readOnly}: read-only tools, no file, MCP or connector tools. {@code independentCheck}: a turn that judges
+     * the work (review, acceptance, checks): it runs without the doer's identity and memory, so it doesn't speak for the doer.
+     */
     private TurnResult executeTurn(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn,
                                    boolean wrapBriefPrompt, Runnable onToolUse, Cancellation cancellation, String label,
-                                   boolean readOnly) {
+                                   boolean readOnly, boolean independentCheck) {
         com.superagent.core.timing.TurnTimer timer = new com.superagent.core.timing.TurnTimer();
         String turnId = UUID.randomUUID().toString();
         try {
             return timedTurn(task, prompt, agentSessionId, sessionFirstTurn, wrapBriefPrompt, onToolUse, cancellation,
-                    timer, turnId, readOnly);
+                    timer, turnId, readOnly, label, independentCheck);
         } finally {
             if (timings != null) {
                 try {
@@ -1896,7 +1944,8 @@ public class TaskService implements TaskRecovery {
 
     private TurnResult timedTurn(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn,
                                  boolean wrapBriefPrompt, Runnable onToolUse, Cancellation cancellation,
-                                 com.superagent.core.timing.TurnTimer timer, String messageId, boolean readOnly) {
+                                 com.superagent.core.timing.TurnTimer timer, String messageId, boolean readOnly,
+                                 String step, boolean independentCheck) {
         AgentRunner runner = runners.get(task.agentType());
         if (runner == null) {
             throw new IllegalStateException("No runner for agent type " + task.agentType());
@@ -1923,10 +1972,12 @@ public class TaskService implements TaskRecovery {
         String managedRunId = managedRun != null ? managedRun.credential().id() : null;
         com.superagent.core.usage.UsageContext paying = new com.superagent.core.usage.UsageContext(task.createdBy(),
                 com.superagent.core.usage.UsageContext.SOURCE_TASK,
-                taskAgents == null ? null : taskAgents.agentOf(task.id()).orElse(null), task.id(), null, cli, managedRunId);
+                taskAgents == null ? null : taskAgents.agentOf(task.id()).orElse(null), task.id(), null, cli,
+                messageId, step, managedRunId);
+        com.superagent.core.usage.RunMeter meter = new com.superagent.core.usage.RunMeter(cancellation);
         AgentEventSink sink = timer.tapTools(event -> {
             if (event.type() == AgentEventType.TOKENS) {
-                Double usd = usage == null ? null : usage.record(paying, event.payload());
+                Double usd = usage == null ? null : usage.record(paying, event.payload(), meter.stats());
                 if (usd != null) {
                     estimated.accumulateAndGet(BigDecimal.valueOf(usd), (a, b) -> a == null ? b : a.add(b));
                 }
@@ -1936,6 +1987,7 @@ public class TaskService implements TaskRecovery {
                 try { turnCost.set(new BigDecimal(event.payload())); } catch (RuntimeException ignore) { /* keep 0 */ }
                 return; // cost metadata, not part of the visible output stream
             }
+            meter.see(event);
             runStore.appendEvent(new AgentEvent(task.id(), messageId, event.seq(),
                     event.type(), event.payload(), event.createdAt()));
             switch (event.type()) {
@@ -1973,7 +2025,7 @@ public class TaskService implements TaskRecovery {
                         : sessionFirstTurn ? wrapBrief(task, prompt) : NEW_TASK_NOTE + "\n\n" + wrapBrief(task, prompt),
                 model,
                 tools, skipPermissions && !readOnly, McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
-                taskSystemPrompt(task, grant != null),
+                taskSystemPrompt(task, grant != null, independentCheck),
                 nextTurnImages.remove(task.id()), null, runCredential);
         try {
             timer.attemptStarted();
@@ -2209,7 +2261,7 @@ public class TaskService implements TaskRecovery {
         harness.drive(new com.superagent.task.harness.HarnessRun(harnessHost, working, state, reply, cancellation));
     }
 
-    private final com.superagent.task.harness.HarnessHost harnessHost = new com.superagent.task.harness.HarnessHost() {
+    final com.superagent.task.harness.HarnessHost harnessHost = new com.superagent.task.harness.HarnessHost() {
         @Override
         public Turn turn(Task task, String prompt, String conversation, boolean first, String label, Cancellation c) {
             if (shuttingDown) {
@@ -2226,7 +2278,7 @@ public class TaskService implements TaskRecovery {
             Task on = model == null || !runners.containsKey(AgentType.fromString(model.cli())) ? task
                     : task.withModel(model.model(), AgentType.fromString(model.cli()), task.tier());
             // It judges what it's shown: it may read, never change the work or reach out (files, MCP, connectors).
-            TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, true);
+            TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, true, true);
             addSpend(task.id(), r.cost());
             return new Turn(r.finalText(), r.cost(), r.cancelled());
         }
@@ -2387,7 +2439,14 @@ public class TaskService implements TaskRecovery {
         public Turn reviewTurn(Task task, Model model, String prompt, String conversation, String label, Cancellation c) {
             AgentType type = model == null || model.cli() == null ? null : AgentType.fromString(model.cli());
             Task on = type == null || !runners.containsKey(type) ? task : task.withModel(model.model(), type, task.tier());
-            return turn(on, prompt, conversation, true, label, c);
+            if (shuttingDown) {
+                markInterrupted(task.id());
+                return new Turn(null, BigDecimal.ZERO, true);
+            }
+            // Same tools as a working turn (it may run the checks); only the doer's identity and memory are left out.
+            TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, false, true);
+            addSpend(on.id(), r.cost());
+            return new Turn(r.finalText(), r.cost(), r.cancelled());
         }
 
         @Override
@@ -2662,19 +2721,24 @@ public class TaskService implements TaskRecovery {
     }
 
     /** The task's skills index, plus how to hand over files when the run has the file tools. */
-    private String taskSystemPrompt(Task task, boolean withTools) {
+    private String taskSystemPrompt(Task task, boolean withTools, boolean independentCheck) {
         String index = skills == null ? null : skills.install(task.workspaceDir(), skills.forTask(task.id(), task.createdBy()), withTools);
-        String prompt = join(join(doerPrompt(task), projectPrompt(task)), index);
+        String doer = independentCheck ? null : doerPrompt(task); // a checker judges as itself, not as the doer
+        String prompt = join(join(doer, projectPrompt(task)), index);
         return withToolRules(join(prompt, styleGuidePrompt(task)), withTools);
     }
 
-    /** The company's document standard, for every kind but writing (whose flow already carries its standards). */
+    /**
+     * The company's document standard, for the kinds that write for people: not writing (its flow carries its own
+     * standards), not coding (it writes code; the standard would only add its tokens to every turn).
+     */
     String styleGuidePrompt(Task task) {
         return styleGuide(styleGuide, task.flow(), task.title(), task.brief());
     }
 
     static String styleGuide(com.superagent.core.writing.StyleGuideSource source, String flow, String title, String brief) {
-        if (source == null || TaskKind.fromStorage(flow) == TaskKind.ARTICLE) {
+        TaskKind kind = TaskKind.fromStorage(flow);
+        if (source == null || kind == TaskKind.ARTICLE || kind == TaskKind.CODING) {
             return null;
         }
         boolean technical = com.superagent.core.writing.StyleGuideSource.looksTechnical(title + " " + brief);
@@ -2683,7 +2747,7 @@ public class TaskService implements TaskRecovery {
 
     /** With the platform tools a run also learns how to hand results over and to settle what it learns. */
     static String withToolRules(String prompt, boolean withTools) {
-        return withTools ? join(join(prompt, McpGrants.FILES_HINT), McpGrants.SETTLE_HINT) : prompt;
+        return withTools ? join(join(join(prompt, McpGrants.FILES_HINT), McpGrants.SETTLE_HINT), McpGrants.WORK_HINT) : prompt;
     }
 
     /**
@@ -2850,7 +2914,16 @@ public class TaskService implements TaskRecovery {
                 originMessageId, link == null ? null : link.parentId(), link == null ? null : link.continuesFrom(),
                 v.tags(t.id()), agentId, agentId == null ? null : v.agentName(agentId),
                 kids.size(), (int) kids.stream().filter(this::finished).count(), v.totalSpend(t), v.number(t.id()),
-                wait == null ? List.of() : TaskDependencies.refs(wait), wait == null ? null : TaskDependencies.blocked(wait));
+                wait == null ? List.of() : TaskDependencies.refs(wait), wait == null ? null : TaskDependencies.blocked(wait),
+                workTypeOf(t));
+    }
+
+    /** A work type task's work type, from its run's record (only these tasks are read: few, and only their row). */
+    private String workTypeOf(Task t) {
+        if (!com.superagent.task.harness.worktype.WorkTypeHarness.KIND.equals(t.flow())) {
+            return null;
+        }
+        return harnessState(t.id()).map(s -> s.data.get(com.superagent.task.harness.worktype.WorkTypeHarness.NAME_KEY)).orElse(null);
     }
 
     /** What a task that hasn't started yet waits for; null for one that has, or that waits for nothing. */

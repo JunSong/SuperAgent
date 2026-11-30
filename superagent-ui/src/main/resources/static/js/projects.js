@@ -16,9 +16,6 @@ Object.assign(api, {
   addProjectMembers: (id, usernames) => kbPost("/api/v1/projects/" + id + "/members", { usernames }),
   removeProjectMember: (id, username) => fetch("/api/v1/projects/" + id + "/members/" + encodeURIComponent(username),
     { method: "DELETE" }).then(kbJson),
-  setAgentProject: (agentId, projectId) => fetch("/api/v1/agents/" + agentId + "/project", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId }),
-  }).then(kbJson),
   projectTasks: id => fetch("/api/v1/tasks?page=1&size=100&project=" + encodeURIComponent(id)).then(kbJson),
   projectFiles: id => fetch("/api/v1/files?project=" + encodeURIComponent(id)).then(kbJson),
   projectRepos: id => fetch("/api/v1/projects/" + id + "/repos").then(kbJson),
@@ -41,22 +38,31 @@ Object.assign(api, {
   deleteProjectMemory: (id, memoryId) => fetch("/api/v1/projects/" + id + "/memory/" + memoryId, { method: "DELETE" }).then(kbJson),
 });
 
-const projPane = document.querySelector('[data-pane="projects"]');
+const projPanes = Array.from(document.querySelectorAll('[data-pane="projects"]'));
 const pjel = {
-  listView: document.getElementById("projListView"),
-  detailView: document.getElementById("projDetailView"),
-  tabs: document.getElementById("projTabs"),
-  grid: document.getElementById("projGrid"),
-  empty: document.getElementById("projEmpty"),
+  list: document.getElementById("pjList"),
+  archivedList: document.getElementById("pjArchivedList"),
+  archivedToggle: document.getElementById("pjArchivedToggle"),
+  sideEmpty: document.getElementById("pjSideEmpty"),
   newBtn: document.getElementById("projNewBtn"),
-  back: document.getElementById("projBack"),
+  chatHead: document.getElementById("pjChatHead"),
+  headDot: document.getElementById("pjHeadDot"),
+  headName: document.getElementById("pjHeadName"),
+  headState: document.getElementById("pjHeadState"),
+  headWithWrap: document.getElementById("pjHeadWithWrap"),
+  headAgent: document.getElementById("pjHeadAgent"),
+  headFaces: document.getElementById("pjHeadFaces"),
+  settingsBtn: document.getElementById("pjSettingsBtn"),
+  panelTabs: document.getElementById("pjTabs"),
+  panelBody: document.getElementById("pjPanelBody"),
+  settings: document.getElementById("pjSettings"),
+  detailView: document.getElementById("projDetailView"),
   name: document.getElementById("projName"),
   state: document.getElementById("projState"),
   desc: document.getElementById("projDesc"),
   editBtn: document.getElementById("projEditBtn"),
   archiveBtn: document.getElementById("projArchiveBtn"),
   inviteBtn: document.getElementById("projInviteBtn"),
-  addAgentBtn: document.getElementById("projAddAgentBtn"),
   formArchive: document.getElementById("projFormArchive"),
   detailTabs: document.getElementById("projDetailTabs"),
   rows: document.getElementById("projRows"),
@@ -86,97 +92,556 @@ const pjel = {
 
 /** The user's projects, kept for the agent sidebar and the task filter as well as this page. */
 let projectList = [];
-let projState = "active";
-let projOpen = null;      // the project shown in the detail view
+let pjCurrent = null;     // the project the page shows
+let pjTasks = [];         // its tasks (the panel, the sidebar and the search use them)
+let pjAutoTaskIds = new Set(); // its tasks that automations started (they place an automation in the project)
+let pjPanelTab = "tasks";
+let pjArchivedOpen = false;
+let pjAgentBeforeProjects = null; // the agent open on the Chat page, given back when leaving this page
+let projOpen = null;      // the project in the settings dialog
 let projTab = "agents";
 let projEditing = null;   // null = creating
 let projPickItems = [];   // [{ id, label, sub }]
 let projPickAction = null;
 const projPicked = new Set();
+const PJ_LAST_KEY = () => "superagent.lastProject." + (currentUserId || "");
+const PJ_AGENT_KEY = id => "superagent.projectAgent." + id;
 
-/** Reloads the user's projects; the sidebar groups agents by them. */
+/** Reloads the user's projects; their agents are kept out of the chat sidebar (each is talked to on its project). */
 async function refreshProjects() {
   try { projectList = (await api.listProjects()) || []; } catch (e) { projectList = []; }
   return projectList;
 }
 
-/** The project an agent is in, among the user's projects (null when none). */
+/** The project this agent is the lead of, among the user's projects (null when none): a project has one agent, its lead. */
 function projectOfAgentId(agentId) {
-  return projectList.find(p => (p.agentIds || []).includes(agentId)) || null;
+  return projectList.find(p => p.leadAgentId === agentId) || null;
+}
+
+const projArchived = p => p.status === "archived";
+
+/** Called by setView: the Projects page borrows the chat (the middle column) and lends it back on the way out. */
+function syncProjectChrome(isProjects, from) {
+  projPanes.forEach(x => { x.hidden = !isProjects; });
+  document.querySelector(".layout").classList.toggle("layout--project", isProjects);
+  pjel.chatHead.hidden = !isProjects;
+  if (isProjects) {
+    el.composer.closest(".chat").hidden = false;
+    if (from !== "projects") pjAgentBeforeProjects = activeAgentId;
+    return;
+  }
+  el.composer.hidden = false;
+  if (from === "projects" && pjAgentBeforeProjects && pjAgentBeforeProjects !== activeAgentId) {
+    const back = agents.find(a => a.id === pjAgentBeforeProjects);
+    if (back) selectAgent(back);
+  }
 }
 
 async function loadProjects() {
-  await refreshProjects();
-  if (projOpen) {
-    const fresh = projectList.find(p => p.id === projOpen.id);
-    if (fresh) { openProject(fresh); return; }
-    projOpen = null;
+  await Promise.all([refreshProjects(), loadAgents()]);
+  let pick = pjCurrent && projectList.find(p => p.id === pjCurrent.id);
+  if (!pick) {
+    let last = null;
+    try { last = localStorage.getItem(PJ_LAST_KEY()); } catch (e) { /* no storage */ }
+    pick = projectList.find(p => p.id === last) || projectList.find(p => !projArchived(p)) || null;
   }
-  showProjectList();
+  if (pick) openProject(pick); else showNoProject();
 }
 
-function showProjectList() {
-  projOpen = null;
-  pjel.detailView.hidden = true;
-  pjel.listView.hidden = false;
-  pjel.tabs.querySelectorAll(".model-tab").forEach(t => {
-    const s = t.dataset.state;
-    t.classList.toggle("is-active", s === projState);
-    t.querySelector("b").textContent = projectList.filter(p => p.status === s).length || "";
+// ---------- the list on the left ----------
+
+const pjByRecent = (x, y) => String(y.updatedAt || "").localeCompare(String(x.updatedAt || "")) || x.id.localeCompare(y.id);
+const PJ_TASK_ORDER = ["needs_confirmation", "error", "running", "waiting", "pending", "stopped", "done"];
+const pjNeedsYou = t => t.status === "needs_confirmation" || t.status === "error";
+
+function renderProjectSide() {
+  const active = projectList.filter(p => !projArchived(p)).sort(pjByRecent);
+  const archived = projectList.filter(projArchived).sort(pjByRecent);
+  pjel.list.replaceChildren(...active.map(pjSideItem));
+  pjel.archivedList.replaceChildren(...archived.map(pjSideItem));
+  pjel.archivedToggle.hidden = !archived.length;
+  pjel.archivedToggle.textContent = (pjArchivedOpen ? "▾ " : "▸ ") + L("proj.archivedGroup", { n: archived.length });
+  pjel.archivedList.hidden = !pjArchivedOpen;
+  pjel.sideEmpty.hidden = active.length + archived.length > 0;
+  pjel.sideEmpty.textContent = L("proj.empty");
+}
+
+// A project's badge: its first letter on a colour picked from its id, so it keeps the same colour everywhere.
+const PJ_COLORS = ["#c2410c", "#1d4ed8", "#047857", "#7c3aed", "#be123c", "#0e7490", "#a16207", "#4338ca"];
+function pjBadge(p, className) {
+  const b = document.createElement("span");
+  b.className = className || "pj-badge";
+  let h = 0;
+  for (const ch of String(p.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  b.style.background = projArchived(p) ? "var(--muted-2)" : PJ_COLORS[h % PJ_COLORS.length];
+  const first = [...(p.name || "?").trim()][0] || "?";
+  b.textContent = first.toUpperCase();
+  b.setAttribute("aria-hidden", "true");
+  return b;
+}
+
+function pjSideItem(p) {
+  const li = document.createElement("li");
+  const open = pjCurrent && pjCurrent.id === p.id;
+  li.className = "pj-item" + (open ? " is-open" : "") + (projArchived(p) ? " is-archived" : "");
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "pj-item__row";
+  const icon = pjBadge(p);
+  const name = document.createElement("span");
+  name.className = "pj-item__name";
+  name.textContent = p.name;
+  row.title = p.name;
+  row.append(icon, name);
+  const waiting = open ? pjTasks.filter(pjNeedsYou).length : 0;
+  if (waiting) {
+    const b = document.createElement("span");
+    b.className = "pj-count";
+    b.textContent = waiting;
+    row.appendChild(b);
+  }
+  row.addEventListener("click", () => openProject(p));
+  li.appendChild(row);
+  return li;
+}
+
+pjel.archivedToggle.addEventListener("click", () => { pjArchivedOpen = !pjArchivedOpen; renderProjectSide(); });
+
+function pjSortTasks(list) {
+  const rank = s => { const i = PJ_TASK_ORDER.indexOf(s); return i < 0 ? 99 : i; };
+  return [...list].sort((a, b) => rank(a.status) - rank(b.status)
+    || String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+}
+
+function openTaskFromProject(t) {
+  setView("tasks");
+  openTask(t.id);
+}
+
+// ---------- one project: the header, the conversation and the panel ----------
+
+function showNoProject() {
+  pjCurrent = null;
+  pjTasks = [];
+  renderProjectSide();
+  pjel.headName.textContent = L("proj.title");
+  pjel.headDot.hidden = true;
+  pjel.headState.hidden = true;
+  pjel.headWithWrap.hidden = true;
+  pjel.headFaces.replaceChildren();
+  pjel.settingsBtn.hidden = true;
+  pjEmptyChat(L("proj.emptyIntro"), L("proj.new"), () => openProjectModal(null));
+  pjel.panelBody.replaceChildren(pjNote(L("proj.panelNone")));
+  pjPaintTabCounts({});
+}
+
+async function openProject(p) {
+  const switching = !pjCurrent || pjCurrent.id !== p.id;
+  pjCurrent = p;
+  try { localStorage.setItem(PJ_LAST_KEY(), p.id); } catch (e) { /* no storage */ }
+  if (switching) pjTasks = [];
+  renderProjectHead(p);
+  renderProjectSide();
+  pjBindChat(p);
+  const page = await api.projectTasks(p.id).catch(() => null);
+  if (!pjCurrent || pjCurrent.id !== p.id) return;
+  const all = (page && page.items) || [];
+  pjTasks = all.filter(t => t.source !== "automation"); // an automation's tasks are in its runs, not in the project's work
+  pjAutoTaskIds = new Set(all.filter(t => t.source === "automation").map(t => t.id));
+  renderProjectSide();
+  renderProjectPanel();
+  if (projOpen && projOpen.id === p.id && !pjel.settings.hidden) renderProjectSettings(p);
+}
+
+function renderProjectHead(p) {
+  const archived = projArchived(p);
+  pjel.headDot.replaceWith(pjel.headDot = pjBadge(p, "pj-badge pj-badge--head"));
+  pjel.headDot.id = "pjHeadDot";
+  pjel.headName.textContent = p.name;
+  pjel.headState.hidden = false;
+  pjel.headState.textContent = L(archived ? "proj.archived" : "proj.active");
+  pjel.headState.classList.toggle("is-archived", archived);
+  pjel.settingsBtn.hidden = false;
+  pjel.headFaces.replaceChildren(...(p.members || []).slice(0, 5).map(m => {
+    const f = document.createElement("span");
+    f.className = "pj-face" + (m.owner ? " is-owner" : "");
+    f.textContent = (m.displayName || "?").trim().slice(0, 1).toUpperCase();
+    f.title = m.displayName + (m.owner ? " · " + L("proj.ownerTag") : "");
+    return f;
+  }));
+  if ((p.members || []).length > 5) {
+    const more = document.createElement("span");
+    more.className = "pj-face pj-face--more";
+    more.textContent = "+" + (p.members.length - 5);
+    pjel.headFaces.appendChild(more);
+  }
+}
+
+/** The project's agent the user talks to: its lead, the one agent a project has. */
+function pjAgents(p) {
+  return agents.filter(a => a.id === p.leadAgentId);
+}
+
+function pjDefaultAgent(p, list) {
+  let picked = null;
+  try { picked = localStorage.getItem(PJ_AGENT_KEY(p.id)); } catch (e) { /* no storage */ }
+  return list.find(a => a.id === picked) || list.find(a => /协调|coordinator/i.test(a.name)) || list[0] || null;
+}
+
+function pjBindChat(p) {
+  if (currentView !== "projects") return;
+  const list = pjAgents(p);
+  const agent = pjDefaultAgent(p, list);
+  pjel.headAgent.replaceChildren(...list.map(a => new Option((a.avatar || "🙂") + " " + a.name, a.id)));
+  pjel.headWithWrap.hidden = list.length < 2;
+  if (!agent) {
+    pjEmptyChat(L(projArchived(p) ? "proj.archivedNoChat" : "proj.noCoordinator"), null, null);
+    return;
+  }
+  pjel.headAgent.value = agent.id;
+  el.composer.hidden = false;
+  selectAgent(agent).then(() => {
+    if (!agent.sessionId && activeAgentId === agent.id) {
+      el.messages.replaceChildren(pjNote(L("proj.chatStart", { name: agent.name })));
+      el.messages.firstChild.className = "empty-state pj-empty";
+    }
   });
-  const shown = projectList.filter(p => p.status === projState);
-  pjel.grid.replaceChildren(...shown.map(projectCard));
-  pjel.empty.hidden = shown.length > 0;
-  pjel.empty.textContent = L(projState === "archived" ? "proj.emptyArchived" : "proj.empty");
 }
 
-function projectCard(p) {
-  const card = document.createElement("button");
-  card.type = "button";
-  card.className = "proj-card" + (p.status === "archived" ? " is-archived" : "");
-  const title = document.createElement("div");
-  title.className = "proj-card__title";
-  title.textContent = p.name;
-  const desc = document.createElement("div");
-  desc.className = "proj-card__desc";
-  desc.textContent = p.description || "";
-  const meta = document.createElement("div");
-  meta.className = "proj-card__meta";
-  meta.textContent = projectCounts(p);
-  const owner = document.createElement("div");
-  owner.className = "proj-card__owner";
-  owner.textContent = p.mine ? L("proj.youOwn") : L("proj.ownedBy", { name: p.ownerName });
-  card.append(title, desc, meta, owner);
-  if (p.mine) {
-    const edit = document.createElement("span");
-    edit.className = "proj-card__edit";
-    edit.setAttribute("role", "button");
-    edit.tabIndex = 0;
-    edit.textContent = L("common.edit");
-    const go = e => { e.stopPropagation(); openProjectModal(p); };
-    edit.addEventListener("click", go);
-    edit.addEventListener("keydown", e => { if (e.key === "Enter") go(e); });
-    card.appendChild(edit);
+pjel.headAgent.addEventListener("change", () => {
+  if (!pjCurrent) return;
+  const a = agents.find(x => x.id === pjel.headAgent.value);
+  if (!a) return;
+  try { localStorage.setItem(PJ_AGENT_KEY(pjCurrent.id), a.id); } catch (e) { /* no storage */ }
+  selectAgent(a);
+});
+
+/** No one to talk to yet: an explanation in the conversation and, when it can be done, the one button that fixes it. */
+function pjEmptyChat(text, actionLabel, action) {
+  activeAgentId = null;
+  activeAgent = null;
+  el.composer.hidden = true;
+  const box = document.createElement("div");
+  box.className = "empty-state pj-empty";
+  const t = document.createElement("p");
+  t.textContent = text;
+  box.appendChild(t);
+  if (actionLabel) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn--primary";
+    b.textContent = actionLabel;
+    b.addEventListener("click", action);
+    box.appendChild(b);
   }
-  card.addEventListener("click", () => openProject(p));
-  return card;
+  el.messages.replaceChildren(box);
 }
 
-const projectCounts = p => L("proj.counts", {
-  agents: (p.agentIds || []).length, tasks: p.taskCount, files: p.fileCount, people: (p.members || []).length,
+// ---------- the panel on the right ----------
+
+pjel.panelTabs.addEventListener("click", e => {
+  const t = e.target.closest(".pj-tab");
+  if (t) showPanelTab(t.dataset.pjtab);
 });
 
-pjel.tabs.addEventListener("click", e => {
-  const t = e.target.closest(".model-tab");
-  if (t) { projState = t.dataset.state; showProjectList(); }
-});
+function showPanelTab(tab) {
+  pjPanelTab = tab;
+  pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === tab));
+  renderProjectPanel();
+}
 
-// ---------- one project ----------
+function pjPaintTabCounts(counts) {
+  pjel.panelTabs.querySelectorAll(".pj-tab").forEach(t => {
+    const n = counts[t.dataset.pjtab];
+    const b = t.querySelector("b");
+    b.textContent = n || "";
+    b.classList.toggle("is-alert", t.dataset.pjtab === "tasks" && !!counts.waiting);
+  });
+}
 
-function openProject(p) {
+function pjNote(text) {
+  const p = document.createElement("p");
+  p.className = "pj-note";
+  p.textContent = text;
+  return p;
+}
+
+async function renderProjectPanel() {
+  const p = pjCurrent;
+  if (!p) return;
+  pjPaintTabCounts({ tasks: pjTasks.filter(pjNeedsYou).length || pjTasks.length, waiting: pjTasks.filter(pjNeedsYou).length,
+    materials: p.fileCount });
+  pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === pjPanelTab));
+  if (pjPanelTab === "tasks") renderPanelTasks(p);
+  else if (pjPanelTab === "outputs") await renderPanelOutputs(p);
+  else if (pjPanelTab === "materials") await renderPanelMaterials(p);
+  else await renderPanelAutomations(p);
+}
+
+let pjTaskFilter = "";
+const pjFoldedGroups = new Set(["stopped", "done"]);
+
+function renderPanelTasks(p) {
+  const body = pjel.panelBody;
+  const waiting = pjTasks.filter(pjNeedsYou).length;
+  const running = pjTasks.filter(t => t.status === "running").length;
+  const summary = document.createElement("div");
+  summary.className = "pj-summary";
+  const h = document.createElement("h3");
+  h.textContent = waiting ? L("proj.waitingOnYou", { n: waiting }) : L(pjTasks.length ? "proj.nothingWaiting" : "proj.noTasksYet");
+  const sub = document.createElement("p");
+  sub.textContent = L("proj.taskSummary", { running, total: pjTasks.length });
+  summary.append(h, sub);
+
+  const tools = document.createElement("div");
+  tools.className = "pj-tools";
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.className = "pj-search";
+  filter.placeholder = L("proj.filterTasks");
+  filter.value = pjTaskFilter;
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "btn btn--sm";
+  add.textContent = L("proj.newTask");
+  add.disabled = projArchived(p) || !activeAgentId;
+  add.title = activeAgentId ? "" : L("proj.newTaskNeedsAgent");
+  add.addEventListener("click", () => {
+    el.input.value = L("proj.newTaskPrefill");
+    el.input.focus();
+    el.input.setSelectionRange(el.input.value.length, el.input.value.length);
+    el.input.dispatchEvent(new Event("input"));
+  });
+  tools.append(filter, add);
+
+  const groups = document.createElement("div");
+  groups.className = "pj-groups";
+  const paint = () => {
+    const q = pjTaskFilter.trim().toLowerCase();
+    const shown = pjTasks.filter(t => !q || (t.title || "").toLowerCase().includes(q) || (t.agentName || "").toLowerCase().includes(q));
+    groups.replaceChildren();
+    PJ_TASK_ORDER.forEach(status => {
+      const items = pjSortTasks(shown.filter(t => t.status === status));
+      if (!items.length) return;
+      groups.appendChild(pjTaskGroup(status, items));
+    });
+    if (!groups.children.length) groups.appendChild(pjNote(L(q ? "sk.noMatch" : "proj.noTasksHint")));
+  };
+  filter.addEventListener("input", () => { pjTaskFilter = filter.value; paint(); });
+  paint();
+  body.replaceChildren(summary, tools, groups);
+}
+
+function pjTaskGroup(status, items) {
+  const box = document.createElement("section");
+  box.className = "pj-group";
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "pj-group__head";
+  const folded = pjFoldedGroups.has(status) && items.length > 0;
+  head.innerHTML = '<span class="pj-group__caret"></span><span class="pj-group__label"></span><span class="pj-group__n"></span>';
+  head.querySelector(".pj-group__caret").textContent = folded ? "▸" : "▾";
+  head.querySelector(".pj-group__label").textContent = L("proj.group_" + status);
+  head.querySelector(".pj-group__n").textContent = items.length;
+  head.addEventListener("click", () => {
+    if (pjFoldedGroups.has(status)) pjFoldedGroups.delete(status); else pjFoldedGroups.add(status);
+    renderProjectPanel();
+  });
+  box.appendChild(head);
+  if (!folded) {
+    const ul = document.createElement("ul");
+    ul.className = "pj-tasks";
+    items.forEach(t => ul.appendChild(pjTaskRow(t)));
+    box.appendChild(ul);
+  }
+  return box;
+}
+
+function pjTaskRow(t) {
+  const li = document.createElement("li");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "pj-task";
+  const dot = document.createElement("span");
+  dot.className = "pj-sdot is-" + t.status;
+  const main = document.createElement("span");
+  main.className = "pj-task__main";
+  const title = document.createElement("span");
+  title.className = "pj-task__title";
+  title.textContent = t.title;
+  const sub = document.createElement("span");
+  sub.className = "pj-task__sub";
+  const st = document.createElement("span");
+  st.className = "pj-task__status is-" + t.status;
+  st.textContent = TASK_STATUS_LABEL[t.status] || t.status;
+  const rest = [t.agentName, t.status === "error" && t.error ? t.error : null,
+    t.subtasks ? L("proj.subtaskProgress", { done: t.subtasksFinished, n: t.subtasks }) : null].filter(Boolean).join(" · ");
+  sub.append(st, document.createTextNode(rest ? " · " + rest : ""));
+  main.append(title, sub);
+  const when = document.createElement("span");
+  when.className = "pj-task__when";
+  when.textContent = pjAgo(t.updatedAt || t.createdAt);
+  b.append(dot, main, when);
+  b.title = t.title;
+  b.addEventListener("click", () => openTaskFromProject(t));
+  li.appendChild(b);
+  return li;
+}
+
+function pjAgo(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return L("proj.agoNow");
+  if (s < 3600) return L("proj.agoMin", { n: Math.floor(s / 60) });
+  if (s < 86400) return L("proj.agoHour", { n: Math.floor(s / 3600) });
+  if (s < 86400 * 30) return L("proj.agoDay", { n: Math.floor(s / 86400) });
+  return formatDateTime(iso).slice(0, 10);
+}
+
+function pjFileRow(f, extra) {
+  const li = document.createElement("li");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "pj-file";
+  const icon = document.createElement("span");
+  icon.className = "pj-file__icon";
+  icon.textContent = fileIcon(f);
+  const main = document.createElement("span");
+  main.className = "pj-task__main";
+  const name = document.createElement("span");
+  name.className = "pj-task__title";
+  name.textContent = f.name;
+  const sub = document.createElement("span");
+  sub.className = "pj-task__sub";
+  sub.textContent = [extra, f.taskTitle, f.agentName || f.ownerName].filter(Boolean).join(" · ");
+  main.append(name, sub);
+  const when = document.createElement("span");
+  when.className = "pj-task__when";
+  when.textContent = pjAgo(f.updatedAt);
+  b.append(icon, main, when);
+  b.addEventListener("click", () => openFile(f));
+  li.appendChild(b);
+  return li;
+}
+
+async function renderPanelOutputs(p) {
+  const files = await api.projectFiles(p.id).catch(() => []);
+  if (pjCurrent !== p || pjPanelTab !== "outputs") return;
+  const made = (files || []).filter(f => f.taskId || f.agentId)
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  const head = document.createElement("p");
+  head.className = "pj-hint";
+  head.textContent = L("proj.outputsHint");
+  const ul = document.createElement("ul");
+  ul.className = "pj-files";
+  made.forEach(f => ul.appendChild(pjFileRow(f, "")));
+  pjel.panelBody.replaceChildren(head, made.length ? ul : pjNote(L("proj.noOutputs")));
+}
+
+async function renderPanelMaterials(p) {
+  const [files, trees, repos] = await Promise.all([
+    api.projectFiles(p.id).catch(() => []),
+    api.pfList().catch(() => []),
+    api.projectRepos(p.id).catch(() => []),
+  ]);
+  if (pjCurrent !== p || pjPanelTab !== "materials") return;
+  const tree = (trees || []).find(t => t.projectId === p.id);
+  const folderOf = f => {
+    const at = tree ? tree.placements[f.id] : undefined;
+    return at ? ((tree.folders.find(x => x.id === at) || {}).path || "") : "";
+  };
+  const bar = document.createElement("div");
+  bar.className = "pj-tools";
+  const hint = document.createElement("span");
+  hint.className = "pj-hint";
+  hint.textContent = L("proj.materialsHint");
+  const manage = document.createElement("button");
+  manage.type = "button";
+  manage.className = "btn btn--sm";
+  manage.textContent = L("proj.manageFiles");
+  manage.addEventListener("click", () => openProjectInFiles(p.id));
+  bar.append(hint, manage);
+
+  const out = [bar];
+  const byFolder = new Map();
+  (files || []).forEach(f => {
+    const k = folderOf(f);
+    if (!byFolder.has(k)) byFolder.set(k, []);
+    byFolder.get(k).push(f);
+  });
+  [...byFolder.keys()].sort().forEach(k => {
+    const sec = document.createElement("section");
+    sec.className = "pj-group";
+    const h = document.createElement("div");
+    h.className = "pj-group__head pj-group__head--static";
+    h.textContent = "📁 " + (k || L("proj.rootFolder"));
+    const ul = document.createElement("ul");
+    ul.className = "pj-files";
+    byFolder.get(k).sort((a, b) => a.name.localeCompare(b.name)).forEach(f => ul.appendChild(pjFileRow(f, "")));
+    sec.append(h, ul);
+    out.push(sec);
+  });
+  if (!(files || []).length) out.push(pjNote(L("proj.noFiles")));
+
+  const rh = document.createElement("div");
+  rh.className = "pj-subhead";
+  rh.textContent = L("proj.tabRepos");
+  out.push(rh);
+  if ((repos || []).length) {
+    const ul = document.createElement("ul");
+    ul.className = "pj-files";
+    repos.forEach(r => {
+      const li = document.createElement("li");
+      const row = document.createElement("div");
+      row.className = "pj-file pj-file--static";
+      row.innerHTML = '<span class="pj-file__icon">⑂</span><span class="pj-task__main"><span class="pj-task__title"></span><span class="pj-task__sub"></span></span>';
+      row.querySelector(".pj-task__title").textContent = r.name;
+      row.querySelector(".pj-task__sub").textContent = [r.location, r.defaultBranch, r.purpose].filter(Boolean).join(" · ");
+      li.appendChild(row);
+      ul.appendChild(li);
+    });
+    out.push(ul);
+  } else {
+    out.push(pjNote(L("proj.noReposShort")));
+  }
+  pjel.panelBody.replaceChildren(...out);
+}
+
+// Automations don't belong to a project yet; the ones whose last run made a task here are shown.
+async function renderPanelAutomations(p) {
+  let list = [];
+  try { list = ((await api.listAutomations()) || {}).data || []; } catch (e) { list = []; }
+  if (pjCurrent !== p || pjPanelTab !== "automations") return;
+  const mine = list.filter(a => a.lastTaskId && pjAutoTaskIds.has(a.lastTaskId));
+  const hint = document.createElement("p");
+  hint.className = "pj-hint";
+  hint.textContent = L("proj.automationsHint");
+  const ul = document.createElement("ul");
+  ul.className = "pj-files";
+  mine.forEach(a => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pj-file";
+    b.innerHTML = '<span class="pj-file__icon">⏱</span><span class="pj-task__main"><span class="pj-task__title"></span><span class="pj-task__sub"></span></span>';
+    b.querySelector(".pj-task__title").textContent = a.name;
+    b.querySelector(".pj-task__sub").textContent = [a.cron || a.type, a.enabled ? "" : L("proj.paused")].filter(Boolean).join(" · ");
+    b.addEventListener("click", () => setView("automation"));
+    li.appendChild(b);
+    ul.appendChild(li);
+  });
+  pjel.panelBody.replaceChildren(hint, mine.length ? ul : pjNote(L("proj.noAutomations")));
+  pjPaintTabCounts({ tasks: pjTasks.filter(pjNeedsYou).length || pjTasks.length, waiting: pjTasks.filter(pjNeedsYou).length,
+    materials: p.fileCount, automations: mine.length });
+}
+
+// ---------- settings (who and which agents, repositories, brief and memory) ----------
+
+pjel.settingsBtn.addEventListener("click", () => { if (pjCurrent) { projTab = "agents"; renderProjectSettings(pjCurrent); pjel.settings.hidden = false; } });
+pjel.settings.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { pjel.settings.hidden = true; }));
+
+function renderProjectSettings(p) {
   projOpen = p;
-  pjel.listView.hidden = true;
-  pjel.detailView.hidden = false;
   pjel.name.textContent = p.name;
   const archived = p.status === "archived";
   pjel.state.textContent = L(archived ? "proj.archived" : "proj.active");
@@ -185,9 +650,8 @@ function openProject(p) {
   pjel.desc.hidden = !p.description;
   pjel.editBtn.hidden = !p.mine;
   pjel.inviteBtn.hidden = !p.mine || archived;
-  pjel.addAgentBtn.hidden = archived; // members put their own agents in too
   pjel.archiveBtn.hidden = !p.mine || !archived; // archiving is in the edit dialog; reopening is right here
-  const counts = { agents: (p.agentIds || []).length, tasks: p.taskCount, files: p.fileCount, members: (p.members || []).length };
+  const counts = { agents: p.leadAgentId ? 1 : 0, members: (p.members || []).length };
   pjel.detailTabs.querySelectorAll(".model-tab").forEach(t => {
     t.classList.toggle("is-active", t.dataset.tab === projTab);
     t.querySelector("b").textContent = counts[t.dataset.tab] || "";
@@ -195,7 +659,6 @@ function openProject(p) {
   renderProjectTab();
 }
 
-pjel.back.addEventListener("click", showProjectList);
 pjel.detailTabs.addEventListener("click", e => {
   const t = e.target.closest(".model-tab");
   if (!t || !projOpen) return;
@@ -216,21 +679,8 @@ async function renderProjectTab() {
   let rows = [];
   if (projTab === "agents") {
     const all = await api.listAgents().then(r => (r && r.data) || []).catch(() => []);
-    rows = all.filter(a => (p.agentIds || []).includes(a.id)).map(projectAgentRow);
+    rows = all.filter(a => a.id === p.leadAgentId).map(projectAgentRow);
     pjel.rowsEmpty.textContent = L("proj.noAgents");
-  } else if (projTab === "tasks") {
-    const page = await api.projectTasks(p.id).catch(e => { showToast(e.message, true); return null; });
-    rows = ((page && page.items) || []).map(projectTaskRow);
-    pjel.rowsEmpty.textContent = L("proj.noTasks");
-  } else if (projTab === "files") {
-    const [files, trees] = await Promise.all([
-      api.projectFiles(p.id).catch(e => { showToast(e.message, true); return []; }),
-      api.pfList().catch(() => []),
-    ]);
-    const tree = (trees || []).find(t => t.projectId === p.id);
-    projTabButtons([[L("proj.manageFiles"), () => openProjectInFiles(p.id)]]);
-    rows = (files || []).map(f => projectFileRow(f, tree));
-    pjel.rowsEmpty.textContent = L("proj.noFiles");
   } else if (projTab === "repos") {
     const repos = await api.projectRepos(p.id).catch(e => { showToast(e.message, true); return []; });
     if (p.mine && !projArchived(p)) projTabButtons([[L("proj.addRepo"), () => editProjectRepo(null)]]);
@@ -298,7 +748,6 @@ function projRow(title, sub, meta, actions, onOpen) {
 function projectAgentRow(a) {
   const mineAgent = isOwner(a);
   const actions = [[L("proj.openChat"), () => openAgentFromProject(a)]];
-  if (mineAgent) actions.push([L("proj.removeAgent"), () => moveAgent(a.id, null), "link-btn--muted"]);
   return projRow([(a.avatar || "🙂") + " " + a.name], a.persona ? a.persona.split("\n")[0] : "",
     mineAgent ? L("proj.yourAgent") : L("proj.ownedBy", { name: agentOwnerName(a) }), actions,
     () => openAgentFromProject(a));
@@ -307,10 +756,12 @@ function projectAgentRow(a) {
 const agentOwnerName = a => ((a.members || []).find(m => m.username === a.owner) || {}).displayName || personName(a.owner);
 
 async function openAgentFromProject(a) {
-  setView("chat");
+  pjel.settings.hidden = true;
   await loadAgents();
   const fresh = agents.find(x => x.id === a.id);
-  if (fresh) selectAgent(fresh);
+  if (!fresh || !pjCurrent) return;
+  try { localStorage.setItem(PJ_AGENT_KEY(pjCurrent.id), fresh.id); } catch (e) { /* no storage */ }
+  pjBindChat(pjCurrent);
 }
 
 function projectTaskRow(t) {
@@ -338,8 +789,6 @@ function openProjectInFiles(projectId) {
   ffChosen = FF_PROJECT + projectId;
   loadFiles();
 }
-
-const projArchived = p => p.status === "archived";
 
 /** Buttons above the table for what the current tab can add. */
 function projTabButtons(buttons) {
@@ -522,23 +971,15 @@ function projectMemberRow(m) {
   return projRow(m.displayName, "", m.owner ? L("proj.ownerTag") : "", actions); // m.username is the user id
 }
 
-async function moveAgent(agentId, projectId) {
-  try {
-    await api.setAgentProject(agentId, projectId);
-  } catch (e) { showToast(e.message, true); return; }
-  await reloadOpenProject();
-  loadAgents();
-}
-
 async function removeProjectMember(username) {
   try { await api.removeProjectMember(projOpen.id, username); } catch (e) { showToast(e.message, true); return; }
   await reloadOpenProject();
 }
 
 async function reloadOpenProject() {
-  await refreshProjects();
+  await Promise.all([refreshProjects(), loadAgents()]);
   const fresh = projectList.find(p => p.id === projOpen.id);
-  if (fresh) openProject(fresh); else showProjectList();
+  if (fresh) { renderProjectSettings(fresh); openProject(fresh); } else { pjel.settings.hidden = true; loadProjects(); }
 }
 
 async function setProjectArchived(p, archiving) {
@@ -546,15 +987,16 @@ async function setProjectArchived(p, archiving) {
   try {
     await (archiving ? api.archiveProject(p.id) : api.reopenProject(p.id));
   } catch (e) { showToast(e.message, true); return false; }
-  await refreshProjects();
+  await Promise.all([refreshProjects(), loadAgents()]);
   const fresh = projectList.find(x => x.id === p.id);
-  if (projOpen && projOpen.id === p.id && fresh) openProject(fresh); else showProjectList();
-  loadAgents();
+  if (fresh) {
+    if (projOpen && projOpen.id === p.id) renderProjectSettings(fresh);
+    openProject(fresh);
+  }
   return true;
 }
 pjel.archiveBtn.addEventListener("click", () => { if (projOpen) setProjectArchived(projOpen, false); });
 pjel.inviteBtn.addEventListener("click", () => { if (projOpen) pickMembersForProject(); });
-pjel.addAgentBtn.addEventListener("click", () => { if (projOpen) pickAgentsForProject(); });
 pjel.formArchive.addEventListener("click", async () => {
   const p = projEditing;
   if (!p) return;
@@ -585,8 +1027,9 @@ pjel.form.addEventListener("submit", async e => {
     const saved = projEditing ? await api.updateProject(projEditing.id, body) : await api.createProject(body);
     pjel.modal.hidden = true;
     await refreshProjects();
-    projState = "active";
-    openProject(projectList.find(p => p.id === saved.id) || saved);
+    const fresh = projectList.find(p => p.id === saved.id) || saved;
+    if (projEditing && projOpen && projOpen.id === fresh.id) renderProjectSettings(fresh);
+    openProject(fresh);
   } catch (err) {
     pjel.formError.textContent = err.message;
     pjel.formError.hidden = false;
@@ -594,15 +1037,6 @@ pjel.form.addEventListener("submit", async e => {
 });
 
 // ---------- picking agents or people to add ----------
-
-async function pickAgentsForProject() {
-  const all = await api.listAgents().then(r => (r && r.data) || []).catch(() => []);
-  // The user's own agents that aren't in a project yet; the SuperAgent is never in one.
-  const free = all.filter(a => a.kind !== "super" && isOwner(a) && !projectOfAgentId(a.id));
-  openProjectPick(L("proj.addAgentTitle", { name: projOpen.name }), L("proj.addAgentHint"),
-    free.map(a => ({ id: a.id, label: (a.avatar || "🙂") + " " + a.name, sub: "" })), L("proj.noAgentsToAdd"),
-    async ids => { for (const id of ids) await api.setAgentProject(id, projOpen.id); loadAgents(); });
-}
 
 async function pickMembersForProject() {
   let people = [];

@@ -125,8 +125,15 @@ public class McpGrants {
     public static final List<String> SETTLE_TOOLS = List.of("mcp__superagent__project_context_read",
             "mcp__superagent__project_memory_write", "mcp__superagent__project_update", "mcp__superagent__agent_memory_write");
 
+    /** Agents handing work to one another (orchestrator.AgentHandoffMcpTools): chats only, never tasks. */
+    public static final List<String> HANDOFF_TOOLS = List.of("mcp__superagent__agent_list", "mcp__superagent__agent_handoff");
+
+    /** Work types (worktypes.WorkTypeMcpTools): seeing, making and changing them in a chat. */
+    public static final List<String> WORKTYPE_TOOLS = List.of("mcp__superagent__worktype_list", "mcp__superagent__worktype_get",
+            "mcp__superagent__worktype_save");
+
     public static final List<String> WORK_TOOLS = java.util.stream.Stream.of(FILE_TOOLS, SKILL_TOOLS, DOC_TOOLS, HISTORY_TOOLS,
-                    MEDIA_TOOLS, SETTLE_TOOLS)
+                    MEDIA_TOOLS, SETTLE_TOOLS, WORKTYPE_TOOLS)
             .flatMap(List::stream).toList();
 
     /**
@@ -150,6 +157,16 @@ public class McpGrants {
             + "以后对你有用的（项目理解、用户偏好、工作约定、踩过的坑）用 agent_memory_write 记进你自己的记忆；"
             + "在对话里，用户对你的职责或做事方式有了明确的新要求，用 agent_update 更新你的人设。"
             + "写完在回复里用一两句话说明改了什么。闲聊和一次性的问答不用沉淀。";
+
+    /**
+     * Told to every chat and task run with tools: each tool call re-reads the whole conversation, so the number of
+     * calls and the size of what they bring back are what a run costs.
+     */
+    public static final String WORK_HINT = "【省调用规则】每调用一次工具，模型都要把整段对话重读一遍，调用次数和工具输出的长度就是花费：\n"
+            + "- 要等的命令（构建、全量测试、启动服务）跑一次、等它结束再看结果；不要用 sleep 再反复 tail、ps、curl 去轮询；\n"
+            + "- 只跑和这次改动相关的测试，不要反复跑全量构建或全量测试；\n"
+            + "- 找代码先用 grep 定位，只读需要的那几段；读过、没改过的文件不要重读；命令输出用 tail、grep 过滤后再看；\n"
+            + "- 活儿很大（要改很多文件、要跑很久）时，在对话里先停下，建议用户建成任务来做。";
 
     /** Whether agents can reach {@link #selfUrl()}: unchecked until startup's self-check, then ok or error. */
     public record SelfStatus(String state, String error, Instant checkedAt) {

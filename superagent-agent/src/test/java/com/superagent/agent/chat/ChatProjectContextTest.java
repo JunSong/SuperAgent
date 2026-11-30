@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 class ChatProjectContextTest {
 
     private static Agent agent(String id) {
-        return new Agent(id, id, null, null, "你是数据分析师", null, AgentStatus.ACTIVE, "ada", AgentKind.STANDARD, null,
+        return new Agent(id, id, null, null, "你是数据分析师", null, AgentStatus.ACTIVE, "ada", AgentKind.STANDARD,
                 Instant.now(), Instant.now());
     }
 
@@ -34,7 +34,7 @@ class ChatProjectContextTest {
 
     @Test
     void chatsWithThePlatformToolsAreToldToSettleWhatTheyLearn() {
-        assertThat(ChatService.toolRules(true)).contains("【沉淀规则】", "agent_memory_write", "agent_update", "一两句话说明")
+        assertThat(ChatService.toolRules(true)).contains("【沉淀规则】", "【省调用规则】", "agent_memory_write", "agent_update", "一两句话说明")
                 .doesNotContain("project_update"); // the project half comes with the project's context
         assertThat(ChatService.toolRules(false)).isNull();
         assertThat(com.superagent.runtime.mcp.McpGrants.WORK_TOOLS).contains("mcp__superagent__agent_memory_write",

@@ -21,8 +21,6 @@ public record AgentDto(
         String status,
         /** standard | super — the user's built-in SuperAgent (pinned first, not deletable). */
         String kind,
-        /** Id of the SuperAgent that hired this agent as a team member, or null if the user made it. */
-        String managedBy,
         String sessionId,
         Instant createdAt,
         Instant updatedAt,
@@ -32,11 +30,10 @@ public record AgentDto(
         String role,
         /** Everyone on the agent, owner first; just the owner for a private agent. */
         List<AgentMemberDto> members,
-        /** Whether others can be invited (not the SuperAgent, its hired members, or the inbox secretary). */
+        /** Whether others can be invited (not the SuperAgent or the inbox secretary). */
         boolean shareable,
         /** The chosen tier (when tiers are on), or null for the system's default tier. */
         String tier,
-        /** The agent it reports to (its parent agent), or null. */
-        String parentId,
-        String parentName) {
+        /** The caller's sidebar group this agent is in, or null (ungrouped). Each person groups agents their own way. */
+        String groupId) {
 }

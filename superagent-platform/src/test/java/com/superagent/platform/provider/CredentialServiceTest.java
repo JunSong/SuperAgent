@@ -78,7 +78,7 @@ class CredentialServiceTest {
     Path tmp;
 
     @Test
-    void codexMachineLoginIsOptInAndCompanyKeyTakesPriority() {
+    void machineLoginsAreOptInPerCliAndCompanyKeyTakesPriority() {
         InMemoryPool pool = new InMemoryPool();
         ModelProviderStore providers = mock(ModelProviderStore.class);
         when(providers.findByKey(anyString())).thenReturn(Optional.empty());
@@ -92,6 +92,12 @@ class CredentialServiceTest {
         assertThatThrownBy(() -> svc.current("claude")).isInstanceOf(CredentialService.NoCompanyKeyException.class);
         svc.add("codex", new CredentialRequests.Save("company", "", "test-company-key", false, null));
         assertThat(svc.current("codex").credential().apiKey()).isEqualTo("test-company-key");
+
+        // Claude Code's subscription login has its own switch, off unless turned on.
+        assertThat(svc.canChoose("claude")).isFalse();
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "claudeCliLogin", true);
+        assertThat(svc.canChoose("claude")).isTrue();
+        assertThat(svc.current("claude").credential()).isNull();
     }
 
     @Test
@@ -111,6 +117,7 @@ class CredentialServiceTest {
         assertThat(svc.list("claude")).isEmpty(); // the key page still opens, to add the first one
         String main = svc.add("claude", new CredentialRequests.Save("官方", "", "sk-ant-main-0000000001", false, null)).id();
         String relay = svc.add("claude", new CredentialRequests.Save("中转", "https://relay.example/", "relay-token-000000002", true, null)).id();
+        svc.awaitChecks(); // the checks add() queued: otherwise one could write "ok" over the failures marked below
         assertThat(svc.current("claude").credential().apiKey()).isEqualTo("sk-ant-main-0000000001");
         // No endpoint of its own: sent to the official address explicitly, never left to the server's CLI config.
         assertThat(svc.current("claude").credential().baseUrl()).isEqualTo("https://api.anthropic.com");
@@ -215,5 +222,40 @@ class CredentialServiceTest {
                 new CredentialRequests.Save("ds", "", "sk-deepseek-test-000001", true, null));
         ProviderCredential checked = svc.check(pool.find(added.id()).orElseThrow());
         assertThat(checked.status()).isEqualTo(ProviderCredential.OK);
+    }
+
+    @Test
+    void aRejectedTokenIsMarkedFailingBeforeAnyModelIsListedAndRunsAndModelsMoveToTheNextToken() {
+        InMemoryPool pool = new InMemoryPool();
+        ModelProviderStore providers = mock(ModelProviderStore.class);
+        when(providers.findByKey(anyString())).thenReturn(Optional.empty()); // no model list yet
+        Set<String> rejected = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        rejected.add("pt-rejected-000001");
+        FakeProbe probe = new FakeProbe(tmp) {
+            @Override public void checkKey(String key, String model, RunCredential c) throws IOException {
+                if (rejected.contains(c.apiKey())) {
+                    throw new IOException("Failed to authenticate: the token was rejected");
+                }
+            }
+        };
+        CredentialService svc = new CredentialService(pool, providers,
+                new SecretCipher("", tmp.resolve("secret.key").toString()), probe, null);
+
+        // Saving: the check that follows marks the refused token, and runs move on to the next one.
+        CredentialDto bad = svc.add("qoder", new CredentialRequests.Save("bad", "", "pt-rejected-000001", false, null));
+        CredentialDto mine = svc.add("qoder", new CredentialRequests.Save("mine", "", "pt-valid-0000000002", false, null));
+        CredentialDto spare = svc.add("qoder", new CredentialRequests.Save("spare", "", "pt-valid-0000000003", false, null));
+        svc.awaitChecks();
+        assertThat(pool.find(bad.id()).orElseThrow().status()).isEqualTo(ProviderCredential.ERROR);
+        assertThat(pool.find(bad.id()).orElseThrow().lastError()).contains("rejected");
+        assertThat(svc.current("qoder").id()).isEqualTo(mine.id());
+
+        // Revoked later and checked by hand: the model list follows the token now in use.
+        List<String> switched = new java.util.concurrent.CopyOnWriteArrayList<>();
+        svc.onSwitch("test", switched::add);
+        rejected.add("pt-valid-0000000002");
+        assertThat(svc.checkNow("qoder", mine.id()).status()).isEqualTo(ProviderCredential.ERROR);
+        assertThat(svc.current("qoder").id()).isEqualTo(spare.id());
+        assertThat(switched).containsExactly("qoder");
     }
 }

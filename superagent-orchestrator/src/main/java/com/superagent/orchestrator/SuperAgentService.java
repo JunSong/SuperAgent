@@ -114,7 +114,7 @@ public class SuperAgentService {
             .filter(t -> !t.equals("mcp__superagent__" + SuperAgentTools.TELL_USER)),
             Stream.of(SuperAgentCollabTools.TOOLS, SuperAgentTaskTools.TOOLS, McpGrants.SUPER_FILE_TOOLS, McpGrants.SKILL_TOOLS,
                     McpGrants.SKILL_CHAT_TOOLS, McpGrants.DOC_READ_TOOLS, com.superagent.agent.AgentSkillMcpTools.TOOLS,
-                    SuperAgentAutomationTools.TOOLS).flatMap(List::stream)).toList();
+                    SuperAgentAutomationTools.TOOLS, McpGrants.WORKTYPE_TOOLS).flatMap(List::stream)).toList();
 
     /** Marks a delivery of received messages; such rounds can't touch the team or its tasks. */
     static final String EXTERNAL = "【外部消息】";
@@ -131,12 +131,19 @@ public class SuperAgentService {
     private static final int SUMMARY_CHARS = 300;
 
     /** A member as the tools describe it. */
-    record TeamMember(String id, String name, String persona, String model, List<String> skillIds, boolean hired,
-                      String project, String parent) {
+    record TeamMember(String id, String name, String persona, String model, List<String> skillIds,
+                      String group, String leadOf) {
     }
 
-    /** Clears a member's project or parent when given as its value. */
+    /** Takes a member out of its group when given as the group. */
     static final String NONE = "none";
+
+    private com.superagent.agent.AgentGroupService groups; // null in tests: no sidebar groups
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setGroups(com.superagent.agent.AgentGroupService groups) {
+        this.groups = groups;
+    }
 
     private com.superagent.project.ProjectService projects; // null in tests: no projects
 
@@ -578,17 +585,18 @@ public class SuperAgentService {
         return team(owner, agents.ensureSuperAgent(owner));
     }
 
-    /** The user's agents other than the SuperAgent itself: its own hires and the user's own agents alike. */
+    /** The user's agents other than the SuperAgent itself, whoever made them: all colleagues, none special. */
     private List<TeamMember> team(String owner, Agent sa) {
-        Map<String, String> projectOf = new HashMap<>();
-        projects(owner).forEach(p -> p.agentIds().forEach(id -> projectOf.put(id, p.name())));
+        Map<String, String> leadOf = new HashMap<>();
+        projects(owner).forEach(p -> {
+            if (p.leadAgentId() != null) {
+                leadOf.put(p.leadAgentId(), p.name());
+            }
+        });
+        Map<String, String> groupOf = groups == null ? Map.of() : groups.groupNames(owner);
         return agents.owned(owner).stream().filter(a -> !a.isSuper())
-                .map(a -> {
-                    String parent = agents.parentOf(a.id());
-                    return new TeamMember(a.id(), a.name(), AgentCharacters.systemPrompt(a), a.model(),
-                            skills.agentSkillIds(a.id()), sa.id().equals(a.managedBy()), projectOf.get(a.id()),
-                            parent == null ? null : agents.findName(parent));
-                })
+                .map(a -> new TeamMember(a.id(), a.name(), AgentCharacters.systemPrompt(a), a.model(),
+                        skills.agentSkillIds(a.id()), groupOf.get(a.id()), leadOf.get(a.id())))
                 .toList();
     }
 
@@ -597,55 +605,29 @@ public class SuperAgentService {
         return projects == null ? List.of() : projects.list(owner);
     }
 
-    /**
-     * Puts a member into a project and under a parent agent, as the user asked: {@code projectId} / {@code parentId}
-     * null leaves that as it is, {@value #NONE} takes it away. Checked before anything changes.
-     */
-    Agent place(String owner, String memberId, String projectId, String parentId) {
+    /** Moves a member into the user's sidebar group by name (made if new), as the user asked; {@value #NONE}: out of any. */
+    Agent place(String owner, String memberId, String group) {
         Agent a = member(owner, memberId);
-        checkPlace(owner, a.id(), projectId, parentId);
-        applyPlace(owner, a.id(), projectId, parentId);
-        String where = describePlace(owner, a.id());
-        logSuper(owner, "info", "调整成员「" + a.name() + "」的归属", where);
+        String where = applyPlace(owner, a.id(), group);
+        logSuper(owner, "info", "调整成员「" + a.name() + "」的分组", where);
         return a;
     }
 
-    private void checkPlace(String owner, String agentId, String projectId, String parentId) {
-        if (projectId != null && !NONE.equals(projectId)) {
-            if (projects == null) {
-                throw new IllegalArgumentException("项目功能不可用");
-            }
-            var p = projects.get(projectId, owner); // not a member: not found
-            if (!"active".equals(p.status())) {
-                throw new IllegalArgumentException("项目「" + p.name() + "」已归档，不能再放入 Agent");
-            }
+    private String applyPlace(String owner, String agentId, String group) {
+        if (groups == null) {
+            throw new IllegalArgumentException("分组功能不可用");
         }
-        if (parentId != null && !NONE.equals(parentId)) {
-            Agent above = agents.require(parentId, owner);
-            if (above.isSuper()) {
-                throw new IllegalArgumentException("你本来就带领所有成员，不用把自己设为上级；不设上级即可（传 none）");
-            }
-            if (above.id().equals(agentId)) {
-                throw new IllegalArgumentException("成员不能做自己的上级");
-            }
-        }
+        String name = groups.placeByName(owner, agentId, NONE.equalsIgnoreCase(group == null ? "" : group.strip()) ? null : group);
+        return describeGroup(name);
     }
 
-    private void applyPlace(String owner, String agentId, String projectId, String parentId) {
-        if (projectId != null && projects != null) {
-            projects.setAgentProject(agentId, owner, NONE.equals(projectId) ? null : projectId);
-        }
-        if (parentId != null) {
-            agents.setParent(agentId, owner, NONE.equals(parentId) ? null : parentId);
-        }
-    }
-
-    /** "项目 X · 上级 Y" for a member, for the run log and tool replies. */
+    /** "分组：X" for a member, for the run log and tool replies. */
     String describePlace(String owner, String agentId) {
-        String project = projects(owner).stream().filter(p -> p.agentIds().contains(agentId))
-                .map(com.superagent.api.project.ProjectDto::name).findFirst().orElse(null);
-        String parent = agents.parentOf(agentId);
-        return "项目：" + (project == null ? "无" : project) + "；上级：" + (parent == null ? "无（直接由你带领）" : agents.findName(parent));
+        return describeGroup(groups == null ? null : groups.groupNames(owner).get(agentId));
+    }
+
+    private static String describeGroup(String name) {
+        return "分组：" + (name == null ? "未分组" : name);
     }
 
     /** Records a new plan for the user to approve; any earlier plan is replaced. */
@@ -674,12 +656,12 @@ public class SuperAgentService {
     }
 
     Agent hire(String owner, String name, String persona, String avatar, String model, List<String> skillIds) {
-        return hire(owner, name, persona, avatar, model, skillIds, null, null);
+        return hire(owner, name, persona, avatar, model, skillIds, null);
     }
 
-    /** As above, straight into {@code projectId} and under {@code parentId} (either null: none). */
+    /** As above, straight into the user's group named {@code group} (null: ungrouped). */
     Agent hire(String owner, String name, String persona, String avatar, String model, List<String> skillIds,
-               String projectId, String parentId) {
+               String group) {
         requireApproved(owner);
         Agent sa = agents.ensureSuperAgent(owner);
         if (team(owner, sa).size() >= teamLimit) {
@@ -689,9 +671,10 @@ public class SuperAgentService {
         if (team(owner, sa).stream().anyMatch(m -> m.name().equalsIgnoreCase(name == null ? "" : name.strip()))) {
             throw new IllegalArgumentException("A member named " + name + " already exists; re-brief them instead");
         }
-        checkPlace(owner, null, projectId, parentId); // before hiring, so a wrong project or parent hires no one
-        Agent hired = agents.createTeamMember(owner, sa.id(), name, avatar, persona, model, skillIds);
-        applyPlace(owner, hired.id(), projectId, parentId);
+        Agent hired = agents.createTeamMember(owner, name, avatar, persona, model, skillIds);
+        if (group != null && !group.isBlank() && groups != null) {
+            applyPlace(owner, hired.id(), group);
+        }
         logSuper(owner, "info", "招入成员「" + hired.name() + "」", persona);
         return hired;
     }
@@ -701,9 +684,9 @@ public class SuperAgentService {
         requireApproved(owner);
         Agent a = member(owner, memberId);
         requireHealthyModel(model);
-        agents.update(a.id(), new UpdateAgentRequest(
-                name != null ? name : a.name(), persona != null ? persona : a.persona(),
-                model != null ? model : a.model(), null, persona != null ? null : a.character(), skillIds), owner);
+        // A new persona replaces the preset character too: "" switches the member to a custom one.
+        agents.update(a.id(), new UpdateAgentRequest(name, persona, model, null, persona != null ? "" : null, skillIds),
+                owner);
         logSuper(owner, "info", "调整成员「" + a.name() + "」", persona);
         return member(owner, memberId);
     }
@@ -718,7 +701,7 @@ public class SuperAgentService {
     String assign(String owner, String memberId, String title, String brief, String messageId, String kind,
                   List<String> after) {
         requireApproved(owner);
-        return dispatch(owner, member(owner, memberId), title, brief, messageId, kind, after);
+        return dispatch(owner, member(owner, memberId), title, brief, messageId, kind, after, null);
     }
 
     /** Starts what the user just agreed to in the chat: by a member if one was named, else on its own. */
@@ -729,8 +712,14 @@ public class SuperAgentService {
     /** {@code kind}: coding or general (null = general unless it names a repository, see TaskService). */
     String startTask(String owner, String memberId, String title, String brief, String messageId, String kind,
                      List<String> after) {
+        return startTask(owner, memberId, title, brief, messageId, kind, after, null);
+    }
+
+    /** {@code workType}: for kind worktype, the work type it runs by. */
+    String startTask(String owner, String memberId, String title, String brief, String messageId, String kind,
+                     List<String> after, String workType) {
         return dispatch(owner, memberId == null || memberId.isBlank() ? null : member(owner, memberId), title, brief,
-                messageId, kind, after);
+                messageId, kind, after, workType);
     }
 
     /** The user's tasks as the task list shows them, with what each waits for. */
@@ -743,7 +732,7 @@ public class SuperAgentService {
     }
 
     private String dispatch(String owner, Agent m, String title, String brief, String messageId, String kind,
-                            List<String> after) {
+                            List<String> after, String workType) {
         if (title == null || title.isBlank() || brief == null || brief.isBlank()) {
             throw new IllegalArgumentException("A task needs a title and a brief");
         }
@@ -757,7 +746,7 @@ public class SuperAgentService {
         String memberSession = m == null ? null : chatService.currentSessionId(m.id());
         String noteId = memberSession == null ? null : UUID.randomUUID().toString();
         String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", null, null, null,
-                model, providers.cliFor(model).orElse(null), kind, null, null, null, after), owner, m == null ? null : m.id(),
+                model, providers.cliFor(model).orElse(null), kind, null, null, null, after, workType), owner, m == null ? null : m.id(),
                 memberSession, noteId).id();
         if (noteId != null) {
             chats.appendMessage(new ChatMessage(noteId, memberSession, MessageRole.ASSISTANT,

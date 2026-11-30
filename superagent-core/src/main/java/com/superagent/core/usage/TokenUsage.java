@@ -14,13 +14,19 @@ package com.superagent.core.usage;
  * @param contextTokens the largest context a single request of the run read (input + cache read + cache write), 0 when
  *                      the CLI doesn't say; a turn that calls tools re-reads its whole context each time, so summing
  *                      the requests would overstate it many times over
+ * @param requests      how many API requests the run made on this model, 0 when the CLI doesn't say
  */
 public record TokenUsage(String model, long input, long cacheRead, long cacheWrite, long cacheWrite1h, long output,
-                         long reasoning, Double cliCostUsd, long contextTokens) {
+                         long reasoning, Double cliCostUsd, long contextTokens, int requests) {
+
+    public TokenUsage(String model, long input, long cacheRead, long cacheWrite, long cacheWrite1h, long output,
+                      long reasoning, Double cliCostUsd, long contextTokens) {
+        this(model, input, cacheRead, cacheWrite, cacheWrite1h, output, reasoning, cliCostUsd, contextTokens, 0);
+    }
 
     public TokenUsage(String model, long input, long cacheRead, long cacheWrite, long cacheWrite1h, long output,
                       long reasoning, Double cliCostUsd) {
-        this(model, input, cacheRead, cacheWrite, cacheWrite1h, output, reasoning, cliCostUsd, 0);
+        this(model, input, cacheRead, cacheWrite, cacheWrite1h, output, reasoning, cliCostUsd, 0, 0);
     }
 
     public long total() {

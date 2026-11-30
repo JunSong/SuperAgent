@@ -8,7 +8,7 @@ import java.util.Map;
  * Who makes a model, told from its id (a reseller's "vendor/" prefix aside). A second opinion is worth most from a
  * model trained elsewhere, so a reviewer is picked from another vendor first. Unknown ids fall back to their CLI.
  */
-final class ModelVendors {
+public final class ModelVendors {
 
     private ModelVendors() {
     }
@@ -27,7 +27,7 @@ final class ModelVendors {
     private static final Map<String, String> CLIS = Map.of("claude", "anthropic", "codex", "openai", "glm", "zhipu",
             "kimi", "moonshot", "qwen", "alibaba", "deepseek", "deepseek", "grok", "xai", "gemini", "google");
 
-    static String of(String modelId, String cli) {
+    public static String of(String modelId, String cli) {
         String id = modelId == null ? "" : modelId.toLowerCase(Locale.ROOT);
         id = id.substring(id.lastIndexOf('/') + 1);
         for (Map.Entry<String, String> p : PREFIXES) {

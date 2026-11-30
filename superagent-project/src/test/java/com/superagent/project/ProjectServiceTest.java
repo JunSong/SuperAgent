@@ -64,6 +64,10 @@ class ProjectServiceTest {
         items = new MysqlProjectItemStore(jdbc);
         service = new ProjectService(new MysqlProjectStore(jdbc), items, new MysqlProjectContextStore(jdbc), folders,
                 files, agents, users);
+        // Every project made here gets a1 (ada's agent) as its lead.
+        org.springframework.beans.factory.support.StaticListableBeanFactory beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("leads", (com.superagent.core.project.ProjectLeads) (owner, name) -> "a1");
+        service.setLeads(beans.getBeanProvider(com.superagent.core.project.ProjectLeads.class));
     }
 
     @AfterEach
@@ -74,7 +78,7 @@ class ProjectServiceTest {
     private void agent(String id, String owner, AgentKind kind) {
         Instant now = Instant.now();
         when(agents.find(id)).thenReturn(Optional.of(new Agent(id, id, null, null, null, null, AgentStatus.ACTIVE, owner,
-                kind, null, now, now, null)));
+                kind, now, now, null)));
     }
 
     @Test
@@ -85,7 +89,7 @@ class ProjectServiceTest {
         assertThatThrownBy(() -> service.get(pid, "cat")).isInstanceOf(NotFoundException.class); // not a member
         assertThatThrownBy(() -> service.addMembers(pid, "bob", List.of("cat"))).isInstanceOf(ForbiddenException.class);
 
-        service.setAgentProject("a1", "ada", pid);
+        assertThat(service.get(pid, "bob").leadAgentId()).isEqualTo("a1");
         assertThat(service.sharesProject("a1", "bob")).isTrue();
         assertThat(service.agentsThroughProjects("bob")).containsExactly("a1");
         assertThat(service.sharesProject("a1", "cat")).isFalse();
@@ -106,22 +110,17 @@ class ProjectServiceTest {
     }
 
     @Test
-    void onlyAnAgentsOwnerMovesItAndArchivingFreezesTheProject() {
+    void archivingFreezesTheProjectAndItsLead() {
         String pid = service.create("ada", "看板", null).id();
-        service.addMembers(pid, "ada", List.of("bob"));
-        assertThatThrownBy(() -> service.setAgentProject("a1", "bob", pid)).isInstanceOf(ForbiddenException.class);
-        assertThatThrownBy(() -> service.setAgentProject("sa", "ada", pid)).isInstanceOf(IllegalArgumentException.class);
-        service.setAgentProject("a2", "bob", pid); // a member puts their own agent in
+        assertThat(service.projectOfAgent("a1")).contains(pid);
+        assertThat(service.projectOfAgent("a2")).isEmpty(); // anyone else's agent stays out of projects
 
         service.archive(pid, "ada");
-        assertThat(service.archived("a2")).isTrue();
-        assertThatThrownBy(() -> service.setAgentProject("a1", "ada", pid)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.archived("a1")).isTrue();
         assertThat(service.list("ada").get(0).status()).isEqualTo("archived");
 
         service.reopen(pid, "ada");
-        assertThat(service.archived("a2")).isFalse();
-        service.setAgentProject("a2", "bob", null);
-        assertThat(service.projectOfAgent("a2")).isEmpty();
+        assertThat(service.archived("a1")).isFalse();
     }
 
     private void file(String id, String name) {
@@ -140,8 +139,7 @@ class ProjectServiceTest {
                 r -> assertThat(r).extracting("name", "location", "defaultBranch", "delivery", "purpose")
                         .containsExactly("api", "/code/api", "main", "merge", "后端服务"),
                 r -> assertThat(r).extracting("name", "delivery").containsExactly("web", "pr"));
-        assertThat(service.reposOfAgent("a1")).isEmpty(); // not in the project yet
-        service.setAgentProject("a1", "ada", pid);
+        assertThat(service.reposOfAgent("a2")).isEmpty(); // not the project's lead
         assertThat(service.reposOfAgent("a1")).hasSize(2);
 
         assertThatThrownBy(() -> service.saveRepo(pid, "bob", null, new ProjectRequests.Repo("x", "/x", null, null, null)))
@@ -168,7 +166,6 @@ class ProjectServiceTest {
     @Test
     void agentsInTheProjectGetItsContextAndWriteItsMemory() {
         String pid = service.create("ada", "看板", null).id();
-        service.setAgentProject("a1", "ada", pid);
         service.saveBrief(pid, "ada", new ProjectRequests.Brief("十二月上线看板", "给 A 客户", "金额保留两位", "GMV：成交额"));
         service.saveRepo(pid, "ada", null, new ProjectRequests.Repo("api", "/code/api", "main", "merge", "后端服务"));
         file("f1", "需求.md");
@@ -200,7 +197,6 @@ class ProjectServiceTest {
     @Test
     void archivedProjectsAreReadOnlyAndEarlierFilesMoveIntoTheirFolders() {
         String pid = service.create("ada", "看板", null).id();
-        service.setAgentProject("a1", "ada", pid);
         items.assign(ProjectItemKind.FILE, "old1", pid); // recorded before shared folders existed
         file("old1", "旧方案.md");
         items.assign(ProjectItemKind.FILE, "gone", pid); // deleted since: not mounted

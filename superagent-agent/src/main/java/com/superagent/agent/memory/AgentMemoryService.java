@@ -114,7 +114,7 @@ public class AgentMemoryService {
 
     /** How many of the agent's files a new session is told about, and how much of the newest text ones it reads. */
     private static final int CARRIED_FILES = 20;
-    private static final int EXCERPTED_FILES = 3;
+    private static final int EXCERPTED_FILES = 1; // the rest are listed by path: the agent reads what it needs
     private static final int EXCERPT_CHARS = 6_000;
 
     public AgentMemoryService(AgentStore agents, ChatStore chats, AgentMemoryStateStore states,
@@ -125,7 +125,7 @@ public class AgentMemoryService {
                               @Value("${superagent.memory.agents-per-tick:3}") int perTick,
                               @Value("${superagent.memory.timezone:Asia/Shanghai}") String timezone,
                               @Value("${superagent.agent.session-failure-limit:10}") int failureLimit,
-                              @Value("${superagent.memory.carry-chars:60000}") int recentMessages,
+                              @Value("${superagent.memory.carry-chars:20000}") int recentMessages,
                               AgentLogService runLog) {
         this.agents = agents;
         this.chats = chats;

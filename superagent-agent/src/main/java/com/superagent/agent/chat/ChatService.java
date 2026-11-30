@@ -203,6 +203,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             tools.addAll(McpGrants.WORK_TOOLS);
             tools.addAll(AgentCollabMcpTools.TOOLS);
             tools.addAll(com.superagent.agent.AgentCreateMcpTools.TOOLS);
+            tools.addAll(McpGrants.HANDOFF_TOOLS);
             tools.addAll(com.superagent.agent.AgentUpdateMcpTools.TOOLS);
             tools.addAll(McpGrants.SKILL_CHAT_TOOLS);
             tools.addAll(com.superagent.agent.AgentSkillMcpTools.TOOLS);
@@ -602,6 +603,25 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** {@code fileIds}: files the user uploaded for this message (see FileService#upload); they go into the workspace. */
     public SseEmitter sendMessage(String requestedSessionId, String content, List<ImageUploadDto> uploads,
                                   List<String> fileIds, String user) {
+        return sendMessage(requestedSessionId, content, uploads, fileIds, user, null);
+    }
+
+    /**
+     * As above, on {@code pickedModel} when the sender chose one in the composer (null: the default model). It must be
+     * a model chats can run on now; another model than the session's starts a new session, from memory and the
+     * recent messages, as any change of model does.
+     */
+    public SseEmitter sendMessage(String requestedSessionId, String content, List<ImageUploadDto> uploads,
+                                  List<String> fileIds, String user, String pickedModel) {
+        if (pickedModel != null && providerService.cliFor(pickedModel).map(AgentType::fromString)
+                .filter(runners::containsKey).isEmpty()) {
+            throw new IllegalArgumentException("模型 " + pickedModel + " 现在不能用于对话（最近一次检查没能调通），请换一个模型");
+        }
+        return send(requestedSessionId, content, uploads, fileIds, user, pickedModel);
+    }
+
+    private SseEmitter send(String requestedSessionId, String content, List<ImageUploadDto> uploads,
+                            List<String> fileIds, String user, String pickedModel) {
         com.superagent.core.timing.TurnTimer timer = new com.superagent.core.timing.TurnTimer(); // from the request on
         if (quotas != null) {
             quotas.checkTokens();
@@ -635,7 +655,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 throw new ChatBusyException(running.byName() + " 触发的回复正在进行中，请稍候");
             }
         }
-        String model = resolveModel(agent, user);
+        String model = pickedModel != null ? pickedModel : resolveModel(agent, user);
         // #34: mint the turn id before sessionForTurn so a length handoff summary shares this turn with the reply.
         String userMessageId = UUID.randomUUID().toString();
         try {
@@ -733,7 +753,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
     /** How to use the platform tools, for a chat that has them: hand results over as files, settle what's learnt. */
     static String toolRules(boolean withTools) {
-        return withTools ? McpGrants.FILES_HINT + "\n\n" + McpGrants.SETTLE_HINT : null;
+        return withTools ? McpGrants.FILES_HINT + "\n\n" + McpGrants.SETTLE_HINT + "\n\n" + McpGrants.WORK_HINT : null;
     }
 
     /** Who the agent is, then the shared context of its project (none outside a project). */
@@ -864,6 +884,13 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      */
     public static final String STOPPED_MARK = "⏸ 回复被中断";
 
+    /** Said when a reply hits the company's tool-call cap: why it stopped, and the two ways on. */
+    static String toolCapNote(int calls) {
+        return "\n\n⚠️ 这一轮已经调用了 " + calls + " 次工具，先停在这里：每次调用都要把整段对话重读一遍，"
+                + "继续在对话里做会很费 token。这件事更适合建成任务来做——回复「建成任务」我来整理任务参数；"
+                + "也可以回复「继续」接着做。";
+    }
+
     /** The reply as stored: what was said, then the error if the turn failed, or that it was stopped. */
     static String storedReply(String text, String error, boolean cancelled) {
         String said = text == null ? "" : text;
@@ -987,6 +1014,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         AtomicReference<String> error = new AtomicReference<>();
         String agentSessionId = agentSessionIdFor(session, agentType);
         AtomicReference<String> capturedAgentSessionId = new AtomicReference<>(agentSessionId);
+        // Every tool call re-reads the whole conversation: past the company's cap the reply stops and suggests a task.
+        int maxToolCalls = settingsService == null ? 0 : settingsService.chatTurnMaxToolCalls();
+        java.util.concurrent.atomic.AtomicInteger toolCalls = new java.util.concurrent.atomic.AtomicInteger();
 
         String cli = agentType.cliName();
         CredentialService.Choice choice = credentials == null ? new CredentialService.Choice(null) : credentials.current(cli);
@@ -1011,7 +1041,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         com.superagent.core.usage.UsageContext paying = new com.superagent.core.usage.UsageContext(user,
                 emitter.agent() != null && emitter.agent().isSuper() ? com.superagent.core.usage.UsageContext.SOURCE_SUPERAGENT
                         : com.superagent.core.usage.UsageContext.SOURCE_CHAT,
-                session.agentId(), null, session.id(), cli, managedRunId);
+                session.agentId(), null, session.id(), cli, assistantMessageId, null, managedRunId);
         AgentEventSink sink = emitter.timer().tapTools(com.superagent.core.usage.UsageRecorder.tap(usage, paying, event -> {
             store.appendEvent(new AgentEvent(session.id(), assistantMessageId, event.seq(),
                     event.type(), event.payload(), event.createdAt()));
@@ -1029,7 +1059,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             if (event.type() != AgentEventType.ERROR) {
                 send(emitter, new StreamEventDto(event.type().name().toLowerCase(), event.seq(), event.payload()));
             }
-        }));
+            if (event.type() == AgentEventType.TOOL_USE && maxToolCalls > 0 && toolCalls.incrementAndGet() == maxToolCalls
+                    && !cancellation.isCancelled()) {
+                String note = toolCapNote(maxToolCalls);
+                textAccumulator.append(note);
+                send(emitter, new StreamEventDto("text", event.seq(), note));
+                log.info("session {}: reply stopped after {} tool calls", session.id(), maxToolCalls);
+                cancellation.cancel();
+            }
+        }, cancellation));
 
         AgentTurnCustomizer special = emitter.special();
         McpGrants.Grant grant = special != null ? special.openGrant(emitter.agent(), user, session, assistantMessageId)

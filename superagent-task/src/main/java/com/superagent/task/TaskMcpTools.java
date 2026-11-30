@@ -54,7 +54,7 @@ public class TaskMcpTools implements McpToolProvider {
                                 opt("branch", "string", "从哪个分支开始：本地仓库不填就用它当前所在的分支；远程仓库不填就用默认分支"),
                                 opt("delivery", "string", "编码任务做完怎么交付：merge = 合并回本地分支（本地仓库默认）；pr = 推送新分支并开 PR/MR（远程仓库默认）"),
                                 req("kind", "string", TaskKinds.DESCRIPTION),
-                                opt("genre", "string", TaskKinds.GENRE_DESCRIPTION),
+                                opt("work_type", "string", TaskKinds.WORK_TYPE_DESCRIPTION),
                                 opt("proxy_confirm_id", "string", "proxy_confirm_params 返回已代确认时给的记录 id；其他情况不填"),
                         opt("continues_from", "string", "接着哪个任务做（任务 id，用 list_tasks 查）：新任务会等它完成，拿到它的结论，在它的基础上继续，而不是从头来"),
                                 opt("after", "string", TaskWaits.DESCRIPTION),
@@ -63,8 +63,6 @@ public class TaskMcpTools implements McpToolProvider {
                         "title", "brief", "kind"),
                 tool("coding_targets", "编码任务能在哪里做：你所在项目配置的仓库（优先用）、允许的本地代码目录和其中的 git 仓库、用户最近用过的代码位置、是否授权了 GitHub/GitLab。"
                         + "列编码任务的参数表之前先调用，用它填「代码位置」并给出可选项。", props(), (String[]) null),
-                tool("article_genres", "写作任务有哪些文体可选：公司的文体包（名字、适用场景、是否要读代码仓库）。"
-                        + "列写作任务的参数表之前先调用，按内容选一个填进「文体」一行；没有合适的就选「通用长文」。", props(), (String[]) null),
                 tool("subtitle_models", "字幕任务这次会用哪些模型：听写模型（几个、哪些、哪个带时间轴）和校准模型（几个、哪些），以及服务器有没有 ffmpeg（没有时音频的大小和格式限制）。"
                         + "列字幕任务的参数表之前先调用，把结果填进「听写模型」「校准模型」「ffmpeg」三行；没有可用的听写模型时如实告诉用户要管理员先配置。",
                         props(), (String[]) null),
@@ -135,11 +133,6 @@ public class TaskMcpTools implements McpToolProvider {
                         : "没有代确认：照常把参数表给用户，等用户确认。";
             }
             case "coding_targets" -> tasks.codingTargets(grant.owner(), grant.agentId());
-            case "article_genres" -> {
-                List<String> list = genres.describe();
-                yield list.isEmpty() ? "公司还没有文体包，写作任务按通用写法执行。" : "可选的文体：\n- " + String.join("\n- ", list)
-                        + "\n没有合适的就选「" + GenrePacks.FALLBACK + "」。";
-            }
             case "subtitle_models" -> tasks.subtitleModels();
             case "list_tasks" -> {
                 List<TaskDto> list = tasks.list(grant.owner());

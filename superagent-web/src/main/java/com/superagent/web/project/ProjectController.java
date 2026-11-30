@@ -70,13 +70,6 @@ public class ProjectController {
         return ApiResponse.ok(projects.removeMember(id, auth.getName(), username));
     }
 
-    @PutMapping(ApiPaths.AGENTS + "/{agentId}/project")
-    public ApiResponse<Void> setAgentProject(@PathVariable String agentId, @RequestBody ProjectRequests.AgentProject request,
-                                             Authentication auth) {
-        projects.setAgentProject(agentId, auth.getName(), request.projectId());
-        return ApiResponse.ok(null);
-    }
-
     // --- repositories, brief, memory ---
 
     @GetMapping(ApiPaths.PROJECTS + "/{id}/repos")

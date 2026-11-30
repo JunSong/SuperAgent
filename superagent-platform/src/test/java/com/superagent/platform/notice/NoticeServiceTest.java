@@ -50,7 +50,7 @@ class NoticeServiceTest {
         AgentStore agents = Mockito.mock(AgentStore.class);
         Instant t = Instant.now();
         Mockito.when(agents.find("ag1")).thenReturn(Optional.of(new Agent("ag1", "写手", null, null, null, null,
-                AgentStatus.ACTIVE, "ada", AgentKind.STANDARD, null, t, t)));
+                AgentStatus.ACTIVE, "ada", AgentKind.STANDARD, t, t)));
         service = new NoticeService(store, agents, Mockito.mock(AutomationStore.class), tasks,
                 Mockito.mock(InboxTodoStore.class), Mockito.mock(EventSourceStore.class),
                 Mockito.mock(SystemSettingStore.class), published::add, "Asia/Shanghai");

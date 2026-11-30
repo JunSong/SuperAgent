@@ -11,10 +11,6 @@ public final class ProjectRequests {
     public record Members(List<String> usernames) {
     }
 
-    /** Moves an agent into a project, or out of any ({@code projectId} null). */
-    public record AgentProject(String projectId) {
-    }
-
     /** A repository; {@code delivery} merge or pr (blank = merge). */
     public record Repo(String name, String location, String defaultBranch, String delivery, String purpose) {
     }

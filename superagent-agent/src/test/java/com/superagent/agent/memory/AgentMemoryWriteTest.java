@@ -42,7 +42,7 @@ class AgentMemoryWriteTest {
         }
     };
     private final Agent agent = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
-            AgentKind.STANDARD, null, Instant.now(), Instant.now());
+            AgentKind.STANDARD, Instant.now(), Instant.now());
 
     private void distill(String answer) {
         modelAnswer = answer;

@@ -1,4 +1,4 @@
-// SuperAgent UI — "Confirm for me": the user's rules (global on the to-do page, per project on the project page)
+// SuperAgent UI — "Confirm for me": the user's rules (global in personal settings, per project in project settings)
 // and the admin's read-only audit list. Classic script sharing one global scope; loaded after todo.js.
 "use strict";
 
@@ -30,7 +30,7 @@ async function renderProxyConfirmPanel(box, projectId) {
   master.checked = rule.enabled;
   master.addEventListener("change", save);
   const head = document.createElement("label");
-  head.className = "field field--inline";
+  head.className = "pc-row pc-row--master";
   const title = document.createElement("span");
   title.textContent = L(projectId ? "pc.projectOn" : "pc.on");
   head.append(master, title);
@@ -59,7 +59,7 @@ async function renderProxyConfirmPanel(box, projectId) {
     group.append(h);
     rule.types.filter(t => t.tier === tier).forEach(t => {
       const row = document.createElement("label");
-      row.className = "field field--inline";
+      row.className = "pc-row" + (tier === 3 ? " is-locked" : "");
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.dataset.type = t.type;
@@ -85,21 +85,27 @@ async function renderProxyConfirmPanel(box, projectId) {
 async function renderProxyAudit(box) {
   box.replaceChildren();
   const user = document.createElement("input");
-  user.type = "text";
+  user.type = "search";
   user.placeholder = L("pc.auditUser");
+  user.setAttribute("aria-label", L("pc.auditUser"));
   const type = document.createElement("select");
   type.append(new Option(L("pc.auditAllTypes"), ""));
   ["TASK_PARAMS", "CODING_SPEC", "WRITING_OUTLINE", "MERGE_LOCAL", "CONTINUATION", "SUBTASK_SPLIT"].forEach(k => type.append(new Option(L("pc.type." + k), k)));
   const from = document.createElement("input");
   from.type = "date";
+  from.setAttribute("aria-label", L("pc.auditFrom"));
   const to = document.createElement("input");
   to.type = "date";
+  to.setAttribute("aria-label", L("pc.auditTo"));
   const go = document.createElement("button");
   go.type = "button";
-  go.className = "link-btn";
+  go.className = "btn btn--sm";
   go.textContent = L("pc.auditSearch");
   const table = document.createElement("table");
-  table.className = "ctable";
+  table.className = "ctable audit-table";
+  const empty = document.createElement("p");
+  empty.className = "admin__empty";
+  empty.textContent = L("pc.auditEmpty");
   const load = async () => {
     const q = {};
     if (user.value.trim()) q.user = user.value.trim();
@@ -108,6 +114,8 @@ async function renderProxyAudit(box) {
     if (to.value) q.to = new Date(new Date(to.value + "T00:00:00").getTime() + 86400000).toISOString(); // the day itself is included
     let rows = [];
     try { rows = await api.proxyAudit(q); } catch (e) { showToast(e.message, true); }
+    empty.hidden = rows.length > 0;
+    table.hidden = rows.length === 0;
     table.replaceChildren(...rows.map(r => {
       const tr = document.createElement("tr");
       [r.owner, L("pc.type." + r.type) + " (T" + r.tier + ")", r.objectType + " " + r.objectId, r.reason,
@@ -120,11 +128,17 @@ async function renderProxyAudit(box) {
     }));
   };
   go.addEventListener("click", load);
-  box.append(user, type, from, to, go, table);
+  const dash = document.createElement("span");
+  dash.className = "audit-filter__dash";
+  dash.textContent = "–";
+  const filters = document.createElement("div");
+  filters.className = "audit-filter";
+  filters.append(user, type, from, dash, to, go);
+  const wrap = document.createElement("div");
+  wrap.className = "table-scroll";
+  wrap.append(table);
+  box.append(filters, wrap, empty);
   await load();
 }
 
-(function bootProxyConfirm() {
-  const audit = document.getElementById("proxyAuditPanel");
-  if (audit) audit.addEventListener("toggle", () => { if (audit.open) renderProxyAudit(document.getElementById("proxyAuditBody")); });
-})();
+// The audit lives in its own System Settings tab now (settings.js opens it).

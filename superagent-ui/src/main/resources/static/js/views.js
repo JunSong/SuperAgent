@@ -28,10 +28,12 @@ let modelDetailId = null;
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "connectors", "models",
-  "users", "settings", "integrations", "file-storage", "analytics", "usage", "company-usage", "model-prices", "model-quota", "proxy-confirm"]);
+  "users", "settings", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage",
+  "model-prices", "model-quota", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
-const WORKSPACE_VIEWS = new Set(["files", "skills", "projects", "connectors", "usage", "proxy-confirm"]);
-const ADMIN_VIEWS = new Set(["settings", "integrations", "file-storage", "analytics", "company-usage", "models", "model-prices", "model-quota", "users"]);
+const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
+const ADMIN_VIEWS = new Set(["settings", "environment-software", "integrations", "file-storage", "analytics",
+  "company-usage", "models", "model-prices", "model-quota", "users"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -47,6 +49,10 @@ let currentView = null;
 let enteredTasksFrom = null;
 
 function setView(view) {
+  if (view === "proxy-confirm") { // now in personal settings; old links open it there
+    openAccount(false, "proxy");
+    view = currentView && currentView !== "proxy-confirm" ? currentView : "todo";
+  }
   if (view === "messages") { // the message stream is a tab of the to-do page (old links still land on it)
     todoFilter = "messages";
     view = "todo";
@@ -57,6 +63,7 @@ function setView(view) {
     history.replaceState(history.state, document.title, window.location.pathname + window.location.search + "#" + view);
   }
   navItems.forEach(a => a.classList.toggle("is-active", a.dataset.view === view));
+  document.getElementById("myUsageLink").classList.toggle("is-active", view === "usage");
   // Top menu: the dropdown and "Admin" light up for any of their pages; the dropdown also says which one.
   const inWorkspace = WORKSPACE_VIEWS.has(view);
   const inAdmin = ADMIN_VIEWS.has(view);
@@ -77,6 +84,7 @@ function setView(view) {
   const isModelPrices = view === "model-prices";
   const isModelQuota = view === "model-quota";
   const isSettings = view === "settings";
+  const isEnvironmentSoftware = view === "environment-software";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
   const isAutomation = view === "automation";
@@ -92,9 +100,6 @@ function setView(view) {
   chatPanes.forEach(p => { p.hidden = !isChat; });
   analyticsPane.hidden = !isAnalytics;
   document.querySelector('[data-pane="usage"]').hidden = !isUsage;
-  const isProxy = view === "proxy-confirm";
-  document.querySelector('[data-pane="proxy-confirm"]').hidden = !isProxy;
-  if (isProxy) renderProxyConfirmPanel(document.getElementById("proxyConfirmBody"), "");
   automationPane.hidden = !isAutomation;
   connectorsPane.hidden = !isConnectors;
   tasksPane.hidden = !isTasks;
@@ -103,18 +108,20 @@ function setView(view) {
   document.querySelector('[data-pane="model-prices"]').hidden = !isModelPrices;
   document.querySelector('[data-pane="model-quota"]').hidden = !isModelQuota;
   settingsPane.hidden = !isSettings;
+  document.querySelector('[data-pane="environment-software"]').hidden = !isEnvironmentSoftware;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
   skPane.hidden = !isSkills;
-  projPane.hidden = !isProjects;
+  syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices || isModelQuota
     || isSettings || isIntegrations || isFileStorage || isAutomation || isSkills || isProjects || isAnalytics
-    || isTodo || isFiles || isUsage || isProxy;
+    || isTodo || isFiles || isUsage || isEnvironmentSoftware;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   if (isConnectors) loadConnectors();
   if (isUsers) loadUsers();
   if (isSettings) loadSettingsForm();
+  if (isEnvironmentSoftware) loadEnvironmentSoftware();
   if (isIntegrations) loadIntegrations();
   if (isFileStorage) loadFileStorage();
   if (isSkills) loadSkills();

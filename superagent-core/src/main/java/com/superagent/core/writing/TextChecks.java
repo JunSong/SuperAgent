@@ -22,7 +22,9 @@ public final class TextChecks {
     private static final Pattern FENCE = Pattern.compile("(?s)```.*?```");
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[。！？!?；;])");
     private static final Pattern CONCRETE = Pattern.compile("`[^`\\n]+`|(?<![\\w.])\\d{2,}|\\d+\\.\\d+|\\d+\\s*(?:ms|%|个|条|行|次|倍|秒|天|MB|GB|KB)"
-            + "|[\\w.\\-]+/[\\w./\\-]+|\\bv\\d+\\b|\\[E\\d+\\]|\\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\\b|\\b[a-z]+_[a-z_]+\\b");
+            + "|[\\w.\\-]+/[\\w./\\-]+|\\bv\\d+\\b|\\[E\\d+\\]|\\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\\b|\\b[a-z]+_[a-z_]+\\b"
+            // A count written out in Chinese (「两成」「二十次」「三个方案」) is as checkable as one in digits.
+            + "|[一二两三四五六七八九十百千万]+\\s*(?:个|条|次|成|倍|天|周|月|年|分钟|秒|小时|人|台|步|轮|类|种|级|档|项)");
 
     private TextChecks() {
     }

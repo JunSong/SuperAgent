@@ -67,7 +67,8 @@ public class TaskController {
 
     /**
      * The signed-in user's own tasks; {@code status}: all | active | a task status; {@code tag}, {@code agent} and
-     * {@code source} narrow it further. Subtasks are listed under their complex task, not here.
+     * {@code source} narrow it further. Subtasks are listed under their complex task, and automation tasks under their
+     * automation, not here.
      */
     @GetMapping(ApiPaths.TASKS)
     public ApiResponse<TaskPageDto> list(@RequestParam(defaultValue = "1") int page,
@@ -78,7 +79,9 @@ public class TaskController {
                                          @RequestParam(required = false) String source,
                                          @RequestParam(required = false) String project,
                                          Authentication auth) {
-        return ApiResponse.ok(taskService.page(auth.getName(), status, tag, agent, source, project, page, size));
+        // An automation's tasks show in its runs; the Work list leaves them out unless asked for (a project lists all of its own).
+        String from = (source == null || source.isBlank()) && (project == null || project.isBlank()) ? TaskService.NOT_AUTOMATION : source;
+        return ApiResponse.ok(taskService.page(auth.getName(), status, tag, agent, from, project, page, size));
     }
 
     /** What the user's tasks can be filtered by (tags, agents, sources), each with its count and cost. */

@@ -58,6 +58,14 @@ public class TokenUsageService implements UsageRecorder {
     private com.superagent.core.task.TaskLinkStore links; // null in tests: no subtasks
     private GatewayReportPolicy reportPolicy; // null in tests / no gateway: LEGACY
     private GatewaySettlementUsage gatewaySettlements; // null → cannot serve GATEWAY_PRIMARY
+    private com.superagent.core.project.ProjectAccess projects; // null in tests: no project on the records
+    private com.superagent.core.project.ProjectStore projectStore; // null in tests: projects show by id
+    private com.superagent.platform.provider.ProviderService providers; // null in tests: no model status to keep
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProviders(com.superagent.platform.provider.ProviderService providers) {
+        this.providers = providers;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLinks(com.superagent.core.task.TaskLinkStore links) {
@@ -75,6 +83,44 @@ public class TokenUsageService implements UsageRecorder {
     void setGatewayReportForTest(GatewayReportPolicy policy, GatewaySettlementUsage settlements) {
         this.reportPolicy = policy;
         this.gatewaySettlements = settlements;
+    }
+
+    void setProjectStore(com.superagent.core.project.ProjectStore projectStore) {
+        this.projectStore = projectStore;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjects(com.superagent.core.project.ProjectAccess projects) {
+        this.projects = projects;
+    }
+
+    /**
+     * Project at record time: task's project first, else the agent's.
+     * Lookup failures must not drop the usage row (projects may live on MySQL while usage is on ClickHouse);
+     * missing {@link com.superagent.core.tenant.TenantContext} still fails fast.
+     */
+    private String projectOf(UsageContext context) {
+        if (projects == null || context == null) {
+            return null;
+        }
+        try {
+            if (context.taskId() != null) {
+                var fromTask = projects.projectOfTask(context.taskId());
+                if (fromTask.isPresent()) {
+                    return fromTask.get();
+                }
+            }
+            if (context.agentId() != null) {
+                return projects.projectOfAgent(context.agentId()).orElse(null);
+            }
+            return null;
+        } catch (IllegalStateException e) {
+            throw e; // no company context, etc. — do not record under the wrong tenant
+        } catch (RuntimeException e) {
+            log.warn("project lookup failed while recording {} usage; saving without projectId: {}",
+                    context.source(), e.toString());
+            return null;
+        }
     }
 
     /** The task a run counts toward: a subtask's runs count toward its complex task. */
@@ -100,6 +146,11 @@ public class TokenUsageService implements UsageRecorder {
 
     @Override
     public Double record(UsageContext context, String tokensJson) {
+        return record(context, tokensJson, com.superagent.core.usage.RunMeter.Stats.NONE);
+    }
+
+    @Override
+    public Double record(UsageContext context, String tokensJson, com.superagent.core.usage.RunMeter.Stats stats) {
         List<TokenUsage> used;
         try {
             used = List.of(json.readValue(tokensJson, TokenUsage[].class));
@@ -109,17 +160,26 @@ public class TokenUsageService implements UsageRecorder {
         }
         Instant now = Instant.now();
         Double total = null;
+        String project = projectOf(context);
+        boolean first = true;
         for (TokenUsage u : used) {
             if (u.nothingUsed()) {
                 continue;
             }
             Double usd = cost(u);
+            // The run's tools and time go on its first model only, so adding records up counts them once.
             store.save(new UsageRecord(UUID.randomUUID().toString(), now, context.user(), context.source(),
                     context.agentId(), context.taskId(), context.sessionId(), context.cli(), u.model(), u.input(),
                     u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.contextTokens(), usd,
-                    u.cliCostUsd(), context.runId()));
+                    u.cliCostUsd(), context.messageId(), project, context.step(), u.requests(),
+                    first ? stats.toolCalls() : 0, first ? stats.durationMs() : 0, stats.outcome(), context.runId()));
+            first = false;
             if (usd != null) {
                 total = (total == null ? 0 : total) + usd;
+            }
+            // A real run's answer is the model check, for free (the background's own checks record their result).
+            if (providers != null && !SYSTEM.equals(context.user())) {
+                providers.answered(context.cli(), u.model());
             }
         }
         return total;
@@ -129,7 +189,7 @@ public class TokenUsageService implements UsageRecorder {
     public void recordCost(UsageContext context, String model, double usd) {
         store.save(new UsageRecord(UUID.randomUUID().toString(), Instant.now(), context.user(), context.source(),
                 context.agentId(), context.taskId(), context.sessionId(), context.cli(), model, 0, 0, 0, 0, 0, 0, 0, usd,
-                null, context.runId()));
+                null, null, projectOf(context), null, 0, 0, 0, null, context.runId()));
     }
 
     /** USD by list price; null when the model has none. */
@@ -149,6 +209,25 @@ public class TokenUsageService implements UsageRecorder {
 
     // --- reading ---
 
+    /** What each of these replies of {@code agentId}'s chat cost; replies with no record are left out. */
+    public List<UsageDtos.Turn> forReplies(String agentId, java.util.Collection<String> messageIds) {
+        Map<String, List<UsageRecord>> byMessage = new java.util.LinkedHashMap<>();
+        store.forMessages(messageIds).stream().filter(r -> agentId.equals(r.agentId()))
+                .forEach(r -> byMessage.computeIfAbsent(r.messageId(), k -> new ArrayList<>()).add(r));
+        List<UsageDtos.Turn> out = new ArrayList<>();
+        byMessage.forEach((id, rows) -> {
+            boolean partial = rows.stream().anyMatch(r -> r.costUsd() == null && r.total() > 0);
+            Double usd = rows.stream().allMatch(r -> r.costUsd() == null) ? null
+                    : rows.stream().map(UsageRecord::costUsd).filter(java.util.Objects::nonNull).mapToDouble(Double::doubleValue).sum();
+            out.add(new UsageDtos.Turn(id, usd, partial, rows.stream().mapToLong(UsageRecord::total).sum(),
+                    rows.stream().mapToLong(UsageRecord::contextTokens).max().orElse(0),
+                    rows.stream().mapToInt(UsageRecord::requests).sum(), rows.stream().mapToInt(UsageRecord::toolCalls).sum(),
+                    rows.stream().mapToLong(UsageRecord::durationMs).sum(), rows.get(rows.size() - 1).outcome(),
+                    rows.stream().map(UsageRecord::model).filter(java.util.Objects::nonNull).distinct().toList()));
+        });
+        return out;
+    }
+
     public UsageDtos.Task forTask(String taskId) {
         // A complex task's cost is its own runs plus every subtask's.
         List<String> kids = links == null ? List.of() : links.children(taskId);
@@ -158,8 +237,48 @@ public class TokenUsageService implements UsageRecorder {
         Map<String, String> agentNames = agentNames();
         List<UsageDtos.Total> byTask = kids.isEmpty() ? List.of() : group(records, UsageRecord::taskId,
                 id -> id.equals(taskId) ? "" : tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(id));
+        List<UsageDtos.Total> byStep = records.stream().allMatch(r -> r.step() == null) ? List.of()
+                : group(records, r -> r.step() == null ? "" : r.step(), s -> s);
         return new UsageDtos.Task(records.stream().map(r -> row(r, agentNames)).toList(),
-                group(records, UsageRecord::model, m -> m), total(records), byTask);
+                group(records, UsageRecord::model, m -> m), total(records), byTask, byStep);
+    }
+
+    /**
+     * Every record from {@code from} to {@code to} as CSV (UTF-8 with a BOM, so spreadsheets read the Chinese):
+     * {@code user}'s own, or everyone's (null). For checking against a provider's bill.
+     */
+    public String exportCsv(String user, Instant from, Instant to, ZoneId zone) {
+        Map<String, String> agentNames = agentNames();
+        Map<String, String> people = new java.util.HashMap<>();
+        users.listUsers().forEach(u -> people.put(u.id(), u.displayName() == null ? u.username() : u.displayName()));
+        Map<String, String> titles = new java.util.HashMap<>();
+        java.time.format.DateTimeFormatter at = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(zone);
+        StringBuilder csv = new StringBuilder("\uFEFFtime,person,use,agent,task,project,step,cli,model,input,cache_read,"
+                + "cache_write,output,reasoning,total,cost_usd,cli_cost_usd,model_calls,tool_calls,peak_context,duration_s,"
+                + "outcome,message_id,task_id\n");
+        for (UsageRecord r : store.between(user, from, to)) {
+            String title = r.taskId() == null ? "" : titles.computeIfAbsent(r.taskId(),
+                    id -> tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(""));
+            String project = r.projectId() == null ? "" : projectStore == null ? r.projectId()
+                    : projectStore.find(r.projectId()).map(com.superagent.core.project.Project::name).orElse(r.projectId());
+            List<Object> cells = List.of(at.format(r.at()), people.getOrDefault(r.user(), String.valueOf(r.user())), r.source(),
+                    r.agentId() == null ? "" : agentNames.getOrDefault(r.agentId(), r.agentId()), title, project,
+                    nz(r.step()), nz(r.cli()), nz(r.model()), r.input(), r.cacheRead(), r.cacheWrite(), r.output(), r.reasoning(),
+                    r.total(), r.costUsd() == null ? "" : r.costUsd(), r.cliCostUsd() == null ? "" : r.cliCostUsd(), r.requests(),
+                    r.toolCalls(), r.contextTokens(), r.durationMs() / 1000, nz(r.outcome()), nz(r.messageId()), nz(r.taskId()));
+            csv.append(cells.stream().map(c -> csvCell(String.valueOf(c))).collect(java.util.stream.Collectors.joining(","))).append('\n');
+        }
+        return csv.toString();
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    /** Quoted when it must be; a leading = + - @ is defused so a spreadsheet doesn't run it as a formula. */
+    static String csvCell(String v) {
+        String s = !v.isEmpty() && "=+-@".indexOf(v.charAt(0)) >= 0 && !v.matches("-?[0-9.]+") ? "'" + v : v;
+        return s.contains(",") || s.contains("\"") || s.contains("\n") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
     }
 
     /** Usage from {@code from} to {@code to}: {@code user}'s own, or everyone's (null) with a breakdown by person. */
@@ -187,11 +306,30 @@ public class TokenUsageService implements UsageRecorder {
         List<UsageDtos.Total> byAgent = group(forAgents, r -> r.agentId() == null ? "" : r.agentId(),
                 a -> a.isEmpty() ? "" : agentNames.getOrDefault(a, ""));
         // Gateway settlements lack task/agent ids: they land in agentTotal (taskId null) under the payer.
+        Map<String, String> projectNames = projectNames(user);
+        boolean adminView = user == null;
+        List<UsageDtos.Total> byProject = group(people, r -> r.projectId() == null ? "" : r.projectId(),
+                id -> {
+                    if (id.isEmpty()) {
+                        return "";
+                    }
+                    String name = projectNames.get(id);
+                    if (name != null) {
+                        return name;
+                    }
+                    // Personal view: hide live names for projects the viewer is no longer in.
+                    return adminView ? id : "";
+                });
+        java.time.Duration span = java.time.Duration.between(from, to);
+        List<UsageRecord> before = loadForReport(mode, user, from.minus(span), from).stream()
+                .filter(r -> !SYSTEM.equals(r.user())).toList();
+        UsageDtos.Total system = total(forSystem);
+        UsageDtos.Analysis analysis = UsageAnalysis.analyze(people, before,
+                user == null && system.costUsd() != null ? system.costUsd() : 0, lookup(agentNames, titles, names), user == null);
         return new UsageDtos.Summary(from, to, total(records), total(forTasks), total(forAgents), byDay,
                 latestFirst(byTask), byAgent, group(records, UsageRecord::model, m -> m),
                 user == null ? group(people, r -> r.user() == null ? "" : r.user(), u -> names.getOrDefault(u, u)) : List.of(),
-                total(forSystem), group(forSystem, r -> r.source() + "|" + r.model(), k -> k),
-                mode.name());
+                byProject, system, group(forSystem, r -> r.source() + "|" + r.model(), k -> k), analysis, mode.name());
     }
 
     private GatewayReportMode activeReportMode() {
@@ -302,6 +440,66 @@ public class TokenUsageService implements UsageRecorder {
         return false;
     }
 
+    /**
+     * Admin ({@code viewer == null}): all company project names via {@link com.superagent.core.project.ProjectStore}.
+     * Personal: only membership via {@link com.superagent.core.project.ProjectAccess}; if that bean is absent,
+     * return no names (do not fall back to the company-wide store).
+     */
+    private Map<String, String> projectNames(String viewer) {
+        Map<String, String> names = new java.util.HashMap<>();
+        if (viewer != null) {
+            if (projects != null) {
+                projects.projectsOf(viewer).forEach(p -> names.put(p.id(), p.name()));
+            }
+            return names;
+        }
+        if (projectStore != null) {
+            projectStore.list().forEach(p -> names.put(p.id(), p.name()));
+        }
+        return names;
+    }
+
+    /** Names, tiers and the standard model's price, as the analysis reads them. */
+    private UsageAnalysis.Lookup lookup(Map<String, String> agentNames, Map<String, String> titles, Map<String, String> names) {
+        List<ModelPriceService.Candidate> offered = prices.candidates();
+        Map<String, String> tiers = new java.util.HashMap<>();
+        offered.forEach(c -> tiers.put(c.id(), ModelPriceService.TIERS.get(c.rank())));
+        String standard = ModelPriceService.fallbackOrder(offered).stream().filter(id -> "standard".equals(tiers.get(id)))
+                .findFirst().orElse(null);
+        Map<String, String> people = new java.util.HashMap<>(names);
+        if (people.isEmpty()) {
+            users.listUsers().forEach(u -> people.put(u.id(), u.displayName() == null ? u.username() : u.displayName()));
+        }
+        return new UsageAnalysis.Lookup() {
+            @Override public String agentName(String agentId) { return agentNames.getOrDefault(agentId, ""); }
+            @Override public String taskTitle(String taskId) {
+                return titles.computeIfAbsent(taskId, id -> tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(""));
+            }
+            @Override public String taskKind(String taskId) {
+                return tasks.findTask(taskId).map(com.superagent.core.task.Task::flow).orElse("");
+            }
+            @Override public String userName(String user) { return user == null ? "" : people.getOrDefault(user, user); }
+            @Override public String projectName(String projectId) {
+                return projectStore == null ? projectId
+                        : projectStore.find(projectId).map(com.superagent.core.project.Project::name).orElse(projectId);
+            }
+            @Override public String tier(String model) { return model == null ? null : tiers.get(model); }
+            @Override public String standardModel() { return standard; }
+            @Override public Double onStandard(UsageRecord r) {
+                return standard == null ? null : cost(new TokenUsage(standard, r.input(), r.cacheRead(), r.cacheWrite(),
+                        r.cacheWrite1h(), r.output(), r.reasoning(), null));
+            }
+        };
+    }
+
+    static UsageDtos.Total totalOf(List<UsageRecord> records) {
+        return total(records);
+    }
+
+    static UsageDtos.Total sumOf(String key, String label, List<UsageRecord> records) {
+        return sum(key, label, records);
+    }
+
     private static List<UsageDtos.Total> latestFirst(List<UsageDtos.Total> rows) {
         return rows.stream().sorted(Comparator.comparing(UsageDtos.Total::lastAt, Comparator.nullsLast(Comparator.reverseOrder()))).toList();
     }
@@ -317,7 +515,8 @@ public class TokenUsageService implements UsageRecorder {
     private static UsageDtos.Row row(UsageRecord r, Map<String, String> agentNames) {
         return new UsageDtos.Row(r.at(), r.source(), r.user(), r.agentId(),
                 r.agentId() == null ? null : agentNames.get(r.agentId()), r.cli(), r.model(), r.input(), r.cacheRead(),
-                r.cacheWrite(), r.output(), r.reasoning(), r.total(), r.costUsd(), r.cliCostUsd(), r.taskId());
+                r.cacheWrite(), r.output(), r.reasoning(), r.total(), r.costUsd(), r.cliCostUsd(), r.taskId(), r.messageId(),
+                r.projectId(), r.step(), r.requests(), r.toolCalls(), r.durationMs(), r.contextTokens(), r.outcome());
     }
 
     /** Totals per key, the most tokens first. */

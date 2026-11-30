@@ -137,7 +137,7 @@ public class ProviderStatusChecker {
         try {
             credentials.checkAll();
         } catch (RuntimeException e) {
-            log.warn("credential check failed (will retry): {}", e.getMessage());
+            log.warn("credential check failed (will retry)", e); // the stack: a bare message is often null
         }
     }
 

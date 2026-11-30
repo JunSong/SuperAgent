@@ -26,11 +26,13 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
+import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -52,6 +54,8 @@ public class AutomationService {
     private static final Logger log = LoggerFactory.getLogger(AutomationService.class);
     private static final int RECENT_RUNS = 20;
     private static final int UPCOMING = 3;
+    private static final int UNFINISHED_SCAN = 200;
+    private static final Set<TaskStatus> UNFINISHED = EnumSet.of(TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.WAITING);
     /** Automation runs have nobody to answer a confirmation, so the brief says so. */
     private static final String UNATTENDED_NOTE = "（这是由自动化触发的任务，执行时无人值守：不要停下来等待确认，"
             + "遇到不确定的地方请做出合理假设，并在最终总结中说明。）";
@@ -127,6 +131,9 @@ public class AutomationService {
                     null, cur.lastRunAt(), cur.lastTaskId(), cur.createdAt(), now, spec.tier);
             a = a.withNextRun(nextRun(a, now));
             store.save(a);
+            if (cur.enabled() && !a.enabled()) {
+                stopUnfinishedRuns(a);
+            }
             return toDto(a, token);
         }
     }
@@ -141,6 +148,9 @@ public class AutomationService {
             Automation on = cur.withEnabled(enabled, null);
             Automation a = on.withNextRun(nextRun(on, now));
             store.save(a);
+            if (!enabled) {
+                stopUnfinishedRuns(a);
+            }
             return toDto(a, null);
         }
     }
@@ -261,6 +271,18 @@ public class AutomationService {
                 + "\n\n" + UNATTENDED_NOTE;
         // The model is a stand-in: each run's task gets its model chosen for the job.
         return new CreateTaskRequest(title, brief, "automation", null, null, null, model, agentType, null, null);
+    }
+
+    /**
+     * Pausing means nothing more of it runs: runs it already started that are still queued or executing stop too,
+     * or a backlog of queued runs keeps going for hours after the switch is off.
+     */
+    private void stopUnfinishedRuns(Automation a) {
+        for (AutomationRun run : store.listRuns(a.id(), UNFINISHED_SCAN)) {
+            if (run.taskId() != null && tasks.status(run.taskId()).filter(UNFINISHED::contains).isPresent()) {
+                tasks.stop(run.taskId(), a.owner());
+            }
+        }
     }
 
     private boolean stillRunning(String taskId) {
