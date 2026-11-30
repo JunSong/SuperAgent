@@ -4,10 +4,10 @@
 | --- | --- |
 | Date | 2026-11-30 |
 | Branch | `feat/model-gateway` |
-| HEAD | `cf4edd6` (round-11 M01/M02/M03 atop `c804874`) |
+| HEAD | local round-12 N01/N02 remediation atop `f4cc024` (update after commit) |
 | Server | `scripts/run-local.sh` on `:18080` against MySQL `127.0.0.1:3306/superagent` |
 | Org | `demo` / `demo` (password `SuperAgent2026!`) |
-| Scope | Round-10/14 residuals + round-11 acceptance gates (SSE done payload, ledger conservation, CH read dedup) |
+| Scope | Round-11 gates + round-12 per-turn attempt attribution and attempt-scoped ledger |
 | Report | [`g0-evidence/gateway-long-soak-report.json`](g0-evidence/gateway-long-soak-report.json) · live companion [`gateway-long-soak-report.live-ok-2026-11-30.json`](g0-evidence/gateway-long-soak-report.live-ok-2026-11-30.json) |
 | Notes | [`g0-evidence/gateway-long-soak-notes.md`](g0-evidence/gateway-long-soak-notes.md) · [`g0-evidence/gateway-acceptance-it-evidence.md`](g0-evidence/gateway-acceptance-it-evidence.md) |
 
@@ -23,7 +23,7 @@
 - Concurrent abort/settle under load conserves ledger (H2 default + MySQL gated); tight-budget reserve ≤1 outbound.
 - Analytics schema upgrade adds missing columns idempotently.
 - ClickHouse MergeTree replays: store `between` / `forTask` count each business id once.
-- Long soak: script-written report; live success requires `done` payload == token; all requested turns must pass.
+- Long soak: script-written report; each ok turn must have a SETTLED attempt for its `turnId`; balance delta matches attempt/operation-scoped ledger only.
 
 ## Checklist
 
@@ -38,7 +38,7 @@
 | A15 | Analytics schema upgrade | `MysqlAnalyticsSchemaUpgradeAcceptanceIT` | ✅ | legacy table → ALTER; 2nd boot no-op |
 | A16 | ClickHouse DDL contract | `ClickHouseUsageDdlContractTest` | ✅ | MergeTree + columns |
 | A17 | ClickHouse live upgrade + store dedup | `ClickHouseUsageUpgradeAcceptanceIT` | ✅ | 2026-11-30 re-run; asserts `between`/`forTask` not ad-hoc GROUP BY |
-| A18 | Long soak gates | `scripts/gateway-long-soak.py` + `test_gateway_long_soak_gates.py` | ✅ | M01 done-payload exact match; M02 ledger conservation; offline 12 negatives |
+| A18 | Long soak gates | `scripts/gateway-long-soak.py` + `test_gateway_long_soak_gates.py` | ✅ | done-payload; per-turn SETTLED attempt; attempt-scoped ledger (N01/N02); offline 15 negatives |
 
 ## Environment notes
 
@@ -71,5 +71,4 @@ python3 scripts/gateway-long-soak.py --minutes 5 --live-turns 3
 ## Residual
 
 - Multi-hour soak (`--minutes 180+`) and paid multi-vendor G0 re-probe.
-- Re-run live soak after clearing in-JVM model hop to refresh the live companion with HEAD script.
 - Optional cleanup: `docker stop/rm sa-clickhouse-drill`.

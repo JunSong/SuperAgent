@@ -3,6 +3,7 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.gateway.GatewayAccountType;
 import com.superagent.core.gateway.GatewayAttempt;
 import com.superagent.core.gateway.GatewayAttemptStatus;
+import com.superagent.core.gateway.GatewayLedgerEntry;
 import com.superagent.core.gateway.GatewayMetering;
 import com.superagent.core.gateway.GatewayQuotaExhaustedException;
 import com.superagent.core.gateway.GatewayQuotaInsufficientException;
@@ -572,6 +573,43 @@ class GatewayMeteringTest {
      * R14 I-3: default-suite concurrency conservation (H2). Real-MySQL soak stays gated in
      * {@code MysqlGatewayLedgerConcurrencyIT}.
      */
+    @Test
+    void listAttemptsForTurnAndLedgerForAttemptsAreComplete() {
+        JdbcGatewayMetering ledger = newLedger();
+        String period = "2026-11";
+        ledger.putEmployee(period, "alice", 500);
+        // Crowd the company ledger with another payer so owner/homepage LIMIT cannot be trusted.
+        ledger.putEmployee(period, "bob", 500);
+        for (int i = 0; i < 30; i++) {
+            GatewayAttempt noise = ledger.reserve(new GatewayMetering.ReserveRequest(
+                    "req-noise-" + i, "turn-noise-" + i, "run-noise-" + i,
+                    "bob", "deepseek", "m", period, 5));
+            assertThat(ledger.beginSend(noise.id())).isTrue();
+            ledger.settle(noise.id(), 3);
+        }
+        GatewayAttempt a = ledger.reserve(new GatewayMetering.ReserveRequest(
+                "req-turn", "turn-keep", "run-keep", "alice", "deepseek", "m", period, 40));
+        assertThat(ledger.beginSend(a.id())).isTrue();
+        assertThat(ledger.settle(a.id(), 25).status()).isEqualTo(GatewayAttemptStatus.SETTLED);
+
+        assertThat(ledger.listAttemptsForTurn(period, "alice", "turn-keep"))
+                .singleElement()
+                .satisfies(x -> {
+                    assertThat(x.id()).isEqualTo(a.id());
+                    assertThat(x.status()).isEqualTo(GatewayAttemptStatus.SETTLED);
+                });
+        assertThat(ledger.listAttemptsForTurn(period, "bob", "turn-keep")).isEmpty();
+
+        List<GatewayLedgerEntry> forAttempt = ledger.listLedgerForAttempts(period, List.of(a.id()));
+        assertThat(forAttempt).extracting(GatewayLedgerEntry::reason)
+                .containsExactlyInAnyOrder("RESERVE", "SETTLE");
+        assertThat(forAttempt).allSatisfy(e -> assertThat(e.attemptId()).isEqualTo(a.id()));
+
+        // Owner-scoped page must still see alice's settle even when bob flooded the company ledger.
+        assertThat(ledger.listLedgerForOwner(period, "alice", 10))
+                .anySatisfy(e -> assertThat(e.attemptId()).isEqualTo(a.id()));
+    }
+
     @Test
     void concurrentAbortVersusSettleConservesBalance() throws Exception {
         JdbcGatewayMetering ledger = newLedger();

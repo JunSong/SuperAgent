@@ -817,6 +817,84 @@ public class JdbcGatewayMetering implements GatewayMetering, GatewaySettlementUs
     }
 
     @Override
+    public List<GatewayLedgerEntry> listLedgerForOwner(String period, String ownerId, int limit) {
+        if (ownerId == null || ownerId.isBlank()) {
+            throw new IllegalArgumentException("ownerId is required");
+        }
+        int n = Math.min(Math.max(limit, 1), 500);
+        return jdbc.query("""
+                        SELECT operation_id, entry_no, period, account_type, owner_id,
+                          delta_available, delta_reserved, delta_settled, reason, attempt_id
+                        FROM gateway_ledger
+                        WHERE company_id = ? AND period = ? AND owner_id = ?
+                        ORDER BY operation_id DESC, entry_no ASC
+                        LIMIT ?
+                        """,
+                LEDGER, TenantSchema.company(), period, ownerId, n);
+    }
+
+    @Override
+    public List<GatewayLedgerEntry> listLedgerForAttempts(String period, java.util.Collection<String> attemptIds) {
+        if (period == null || period.isBlank()) {
+            throw new IllegalArgumentException("period is required");
+        }
+        if (attemptIds == null || attemptIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = attemptIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(TenantSchema.company());
+        args.add(period);
+        args.addAll(ids);
+        return jdbc.query("""
+                        SELECT operation_id, entry_no, period, account_type, owner_id,
+                          delta_available, delta_reserved, delta_settled, reason, attempt_id
+                        FROM gateway_ledger
+                        WHERE company_id = ? AND period = ? AND attempt_id IN (%s)
+                        ORDER BY operation_id ASC, entry_no ASC
+                        """.formatted(placeholders),
+                LEDGER, args.toArray());
+    }
+
+    @Override
+    public List<GatewayLedgerEntry> listLedgerForOperationIds(
+            String period, java.util.Collection<String> operationIds) {
+        if (period == null || period.isBlank()) {
+            throw new IllegalArgumentException("period is required");
+        }
+        if (operationIds == null || operationIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = operationIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(TenantSchema.company());
+        args.add(period);
+        args.addAll(ids);
+        return jdbc.query("""
+                        SELECT operation_id, entry_no, period, account_type, owner_id,
+                          delta_available, delta_reserved, delta_settled, reason, attempt_id
+                        FROM gateway_ledger
+                        WHERE company_id = ? AND period = ? AND operation_id IN (%s)
+                        ORDER BY operation_id ASC, entry_no ASC
+                        """.formatted(placeholders),
+                LEDGER, args.toArray());
+    }
+
+    @Override
     public List<GatewayAttempt> listAttempts(GatewayAttemptStatus status, String period, int limit) {
         if (status == null || period == null || period.isBlank()) {
             throw new IllegalArgumentException("status and period are required");
@@ -831,6 +909,22 @@ public class JdbcGatewayMetering implements GatewayMetering, GatewaySettlementUs
                         LIMIT ?
                         """,
                 ATTEMPT, TenantSchema.company(), period, status.name(), n);
+    }
+
+    @Override
+    public List<GatewayAttempt> listAttemptsForTurn(String period, String payerUserId, String turnId) {
+        if (period == null || period.isBlank() || payerUserId == null || payerUserId.isBlank()
+                || turnId == null || turnId.isBlank()) {
+            throw new IllegalArgumentException("period, payerUserId and turnId are required");
+        }
+        return jdbc.query("""
+                        SELECT id, request_id, attempt_no, turn_id, run_id, payer_user_id, cli, model, period,
+                          reserved_tokens, actual_tokens, status
+                        FROM gateway_attempt
+                        WHERE company_id = ? AND period = ? AND payer_user_id = ? AND turn_id = ?
+                        ORDER BY attempt_no ASC, id ASC
+                        """,
+                ATTEMPT, TenantSchema.company(), period, payerUserId, turnId);
     }
 
     @Override

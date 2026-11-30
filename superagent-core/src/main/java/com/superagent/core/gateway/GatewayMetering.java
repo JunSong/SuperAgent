@@ -123,6 +123,41 @@ public interface GatewayMetering {
     List<GatewayLedgerEntry> listLedger(String period, int limit);
 
     /**
+     * Recent ledger lines for one owner. Filter runs in SQL before LIMIT so other employees'
+     * rows cannot crowd the page out (soak / me-ledger). Default: filter {@link #listLedger} in memory.
+     */
+    default List<GatewayLedgerEntry> listLedgerForOwner(String period, String ownerId, int limit) {
+        if (ownerId == null || ownerId.isBlank()) {
+            return List.of();
+        }
+        return listLedger(period, limit).stream().filter(e -> ownerId.equals(e.ownerId())).toList();
+    }
+
+    /**
+     * Ledger lines whose {@code attempt_id} is in {@code attemptIds} (complete for those attempts;
+     * not a fixed homepage). Empty input → empty list. Default empty for stubs.
+     */
+    default List<GatewayLedgerEntry> listLedgerForAttempts(String period, java.util.Collection<String> attemptIds) {
+        return List.of();
+    }
+
+    /**
+     * Ledger lines for exact {@code operation_id} values (e.g. {@code float-claim:<turnId>}).
+     * Empty input → empty list. Default empty for stubs.
+     */
+    default List<GatewayLedgerEntry> listLedgerForOperationIds(
+            String period, java.util.Collection<String> operationIds) {
+        return List.of();
+    }
+
+    /**
+     * Attempts for one payer turn (any status). Used by soak attribution. Default empty.
+     */
+    default List<GatewayAttempt> listAttemptsForTurn(String period, String payerUserId, String turnId) {
+        return List.of();
+    }
+
+    /**
      * Read-only: whether this turn already has a live attempt (SETTLED / SENDING / PENDING_RECON).
      * Used by the proxy pre-count gate so same-turn float continuation is not blocked when
      * {@code available=0 && reserved=0} after base is exactly spent. Default false (test stubs).

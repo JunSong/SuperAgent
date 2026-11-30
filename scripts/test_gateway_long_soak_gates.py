@@ -88,17 +88,88 @@ class LiveBalanceConservedTest(unittest.TestCase):
             "baseQuota": 1000,
         }
 
+    def _turn(self, index, turn_id, attempt_id, status="SETTLED", ok=True):
+        attempts = [{"id": attempt_id, "status": status, "turnId": turn_id}] if attempt_id else []
+        return {"index": index, "ok": ok, "turnId": turn_id, "attempts": attempts}
+
+    def _rs(self, attempt_id, reserve=30, settle=20):
+        return [
+            {
+                "operationId": f"reserve:{attempt_id}",
+                "entryNo": 1,
+                "ownerId": "u1",
+                "accountType": "EMPLOYEE",
+                "deltaAvailable": -reserve,
+                "deltaReserved": reserve,
+                "deltaSettled": 0,
+                "reason": "RESERVE",
+                "attemptId": attempt_id,
+            },
+            {
+                "operationId": f"settle:{attempt_id}",
+                "entryNo": 1,
+                "ownerId": "u1",
+                "accountType": "EMPLOYEE",
+                "deltaAvailable": reserve - settle,
+                "deltaReserved": -reserve,
+                "deltaSettled": settle,
+                "reason": "SETTLE",
+                "attemptId": attempt_id,
+            },
+        ]
+
     def test_unchanged_balance_with_ok_turns_fails(self):
         before = self._bal()
         after = self._bal()
-        ok, detail = mod.live_balance_conserved(before, after, [], ok_turns=1)
+        turns = [self._turn(0, "t0", "a0")]
+        ok, detail = mod.live_balance_conserved(before, after, self._rs("a0"), turns)
         self.assertFalse(ok)
-        self.assertIn("settled", detail["reason"])
+        self.assertIn("ledger", detail["reason"])
+
+    def test_n01_three_ok_turns_one_settle_fails(self):
+        """Round-12 N01: 3 SSE successes but only turn0 metered must not pass."""
+        before = self._bal(available=100, settled=0)
+        after = self._bal(available=80, settled=20)
+        turns = [
+            self._turn(0, "t0", "a0"),
+            self._turn(1, "t1", None),  # ok SSE but no attempt
+            self._turn(2, "t2", None),
+        ]
+        # Mark turns 1/2 as ok without settlements (simulates old bug accepting them).
+        turns[1]["ok"] = True
+        turns[2]["ok"] = True
+        ok, detail = mod.live_balance_conserved(before, after, self._rs("a0"), turns)
+        self.assertFalse(ok, detail)
+        self.assertTrue(
+            "settled attempts" in detail["reason"] or "not gateway-settled" in detail["reason"],
+            detail,
+        )
+
+    def test_n01_other_session_settle_does_not_count(self):
+        before = self._bal(available=100, settled=0)
+        after = self._bal(available=80, settled=20)
+        # Our soak turn claims success but attempts list is empty; ledger is from another session.
+        turns = [self._turn(0, "t-ours", None)]
+        turns[0]["ok"] = True
+        ok, detail = mod.live_balance_conserved(before, after, self._rs("other-session"), turns)
+        self.assertFalse(ok, detail)
+
+    def test_n02_truncated_ledger_page_must_not_be_required(self):
+        """Attributed ledger for our attempts still matches even if a homepage would truncate."""
+        before = self._bal(available=100, settled=0)
+        after = self._bal(available=80, settled=20)
+        turns = [self._turn(0, "t0", "a0")]
+        full = self._rs("a0")
+        ok_full, _ = mod.live_balance_conserved(before, after, full, turns)
+        self.assertTrue(ok_full)
+        # Truncated homepage (empty new rows) must fail — caller must use attempt-scoped ledger.
+        ok_trunc, detail = mod.live_balance_conserved(before, after, [], turns)
+        self.assertFalse(ok_trunc)
+        self.assertIn("ledger", detail["reason"])
 
     def test_unattributed_available_increase_fails(self):
         before = self._bal(available=100, settled=0)
         after = self._bal(available=150, settled=20)
-        # ledger only explains settle, not the +50 available mint
         ledger = [
             {
                 "operationId": "settle:a",
@@ -109,51 +180,29 @@ class LiveBalanceConservedTest(unittest.TestCase):
                 "deltaReserved": 0,
                 "deltaSettled": 20,
                 "reason": "SETTLE",
+                "attemptId": "a",
             }
         ]
-        ok, detail = mod.live_balance_conserved(before, after, ledger, ok_turns=1)
+        turns = [self._turn(0, "t0", "a")]
+        ok, detail = mod.live_balance_conserved(before, after, ledger, turns)
         self.assertFalse(ok)
         self.assertIn("ledger", detail["reason"])
 
     def test_leftover_reserved_fails(self):
         before = self._bal(available=100, settled=0)
         after = self._bal(available=80, reserved=20, settled=0)
-        ok, _ = mod.live_balance_conserved(before, after, [], ok_turns=0)
+        ok, _ = mod.live_balance_conserved(before, after, [], [])
         self.assertFalse(ok)
 
     def test_settle_and_matching_ledger_passes(self):
         before = self._bal(available=100, settled=0)
         after = self._bal(available=80, settled=20)
-        ledger = [
-            {
-                "operationId": "reserve:a",
-                "entryNo": 1,
-                "ownerId": "u1",
-                "accountType": "EMPLOYEE",
-                "deltaAvailable": -30,
-                "deltaReserved": 30,
-                "deltaSettled": 0,
-                "reason": "RESERVE",
-            },
-            {
-                "operationId": "settle:a",
-                "entryNo": 1,
-                "ownerId": "u1",
-                "accountType": "EMPLOYEE",
-                "deltaAvailable": 10,
-                "deltaReserved": -30,
-                "deltaSettled": 20,
-                "reason": "SETTLE",
-            },
-        ]
-        ok, detail = mod.live_balance_conserved(before, after, ledger, ok_turns=1)
+        turns = [self._turn(0, "t0", "a")]
+        ok, detail = mod.live_balance_conserved(before, after, self._rs("a"), turns)
         self.assertTrue(ok, detail)
 
     def test_float_claim_explained_by_ledger_passes(self):
         before = self._bal(available=0, settled=100)
-        after = self._bal(available=40, settled=120)  # +50 float, then settle 20 net -10 avail? 
-        # Float +50 avail; reserve/settle: avail 50-30+10=30? Let's set exact:
-        # before 0/0/100; float +50 → 50/0/100; reserve 30 → 20/30/100; settle charge 20 refund 10 → 30/0/120
         after = self._bal(available=30, settled=120)
         ledger = [
             {
@@ -165,29 +214,12 @@ class LiveBalanceConservedTest(unittest.TestCase):
                 "deltaReserved": 0,
                 "deltaSettled": 0,
                 "reason": "FLOAT_CLAIM",
+                "attemptId": None,
             },
-            {
-                "operationId": "reserve:a",
-                "entryNo": 1,
-                "ownerId": "u1",
-                "accountType": "EMPLOYEE",
-                "deltaAvailable": -30,
-                "deltaReserved": 30,
-                "deltaSettled": 0,
-                "reason": "RESERVE",
-            },
-            {
-                "operationId": "settle:a",
-                "entryNo": 1,
-                "ownerId": "u1",
-                "accountType": "EMPLOYEE",
-                "deltaAvailable": 10,
-                "deltaReserved": -30,
-                "deltaSettled": 20,
-                "reason": "SETTLE",
-            },
+            *self._rs("a"),
         ]
-        ok, detail = mod.live_balance_conserved(before, after, ledger, ok_turns=1)
+        turns = [self._turn(0, "t", "a")]
+        ok, detail = mod.live_balance_conserved(before, after, ledger, turns)
         self.assertTrue(ok, detail)
 
 

@@ -58,13 +58,54 @@ public class GatewayBudgetController {
     public ApiResponse<GatewayBudgetDtos.LedgerPage> myLedger(
             @RequestParam(required = false) String period,
             @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(required = false) List<String> attemptId,
+            @RequestParam(required = false) List<String> operationId,
             Authentication auth) {
         String p = periodOrCurrent(period);
-        List<GatewayBudgetDtos.LedgerLine> lines = metering.listLedger(p, limit).stream()
-                .filter(e -> auth.getName().equals(e.ownerId()))
-                .map(GatewayBudgetController::toLine)
-                .toList();
+        String owner = auth.getName();
+        List<GatewayBudgetDtos.LedgerLine> lines;
+        if ((attemptId != null && !attemptId.isEmpty()) || (operationId != null && !operationId.isEmpty())) {
+            // Complete lines for the caller's attempts / ops — not a truncated company homepage (N02).
+            java.util.LinkedHashMap<String, GatewayBudgetDtos.LedgerLine> byKey = new java.util.LinkedHashMap<>();
+            if (attemptId != null && !attemptId.isEmpty()) {
+                for (GatewayBudgetDtos.LedgerLine line : metering.listLedgerForAttempts(p, attemptId).stream()
+                        .filter(e -> owner.equals(e.ownerId()))
+                        .map(GatewayBudgetController::toLine)
+                        .toList()) {
+                    byKey.put(line.operationId() + "#" + line.entryNo(), line);
+                }
+            }
+            if (operationId != null && !operationId.isEmpty()) {
+                for (GatewayBudgetDtos.LedgerLine line : metering.listLedgerForOperationIds(p, operationId).stream()
+                        .filter(e -> owner.equals(e.ownerId()))
+                        .map(GatewayBudgetController::toLine)
+                        .toList()) {
+                    byKey.put(line.operationId() + "#" + line.entryNo(), line);
+                }
+            }
+            lines = List.copyOf(byKey.values());
+        } else {
+            lines = metering.listLedgerForOwner(p, owner, limit).stream()
+                    .map(GatewayBudgetController::toLine)
+                    .toList();
+        }
         return ApiResponse.ok(new GatewayBudgetDtos.LedgerPage(lines));
+    }
+
+    /** Attempts for one of the caller's turns (soak / audit attribution). */
+    @GetMapping(ApiPaths.GATEWAY_ME + "/attempts")
+    public ApiResponse<GatewayBudgetDtos.AttemptPage> myAttemptsForTurn(
+            @RequestParam String turnId,
+            @RequestParam(required = false) String period,
+            Authentication auth) {
+        if (turnId == null || turnId.isBlank()) {
+            throw new IllegalArgumentException("turnId is required");
+        }
+        String p = periodOrCurrent(period);
+        return ApiResponse.ok(new GatewayBudgetDtos.AttemptPage(
+                metering.listAttemptsForTurn(p, auth.getName(), turnId).stream()
+                        .map(GatewayBudgetController::toAttempt)
+                        .toList()));
     }
 
     @PostMapping(ApiPaths.GATEWAY_ME + "/transfers")
@@ -191,10 +232,24 @@ public class GatewayBudgetController {
 
     @GetMapping(ApiPaths.GATEWAY_ADMIN + "/attempts")
     public ApiResponse<GatewayBudgetDtos.AttemptPage> adminAttempts(
-            @RequestParam(defaultValue = "PENDING_RECONCILIATION") String status,
+            @RequestParam(required = false) String status,
             @RequestParam(required = false) String period,
+            @RequestParam(required = false) String turnId,
+            @RequestParam(required = false) String payerUserId,
             @RequestParam(defaultValue = "50") int limit) {
         String p = periodOrCurrent(period);
+        if (turnId != null && !turnId.isBlank()) {
+            if (payerUserId == null || payerUserId.isBlank()) {
+                throw new IllegalArgumentException("payerUserId is required when turnId is set");
+            }
+            return ApiResponse.ok(new GatewayBudgetDtos.AttemptPage(
+                    metering.listAttemptsForTurn(p, payerUserId, turnId).stream()
+                            .map(GatewayBudgetController::toAttempt)
+                            .toList()));
+        }
+        if (status == null || status.isBlank()) {
+            throw new IllegalArgumentException("status is required when turnId is omitted");
+        }
         GatewayAttemptStatus st;
         try {
             st = GatewayAttemptStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
@@ -325,7 +380,7 @@ public class GatewayBudgetController {
 
     private static GatewayBudgetDtos.LedgerLine toLine(GatewayLedgerEntry e) {
         return new GatewayBudgetDtos.LedgerLine(e.operationId(), e.entryNo(), e.period(), e.accountType().name(),
-                e.ownerId(), e.deltaAvailable(), e.deltaReserved(), e.deltaSettled(), e.reason());
+                e.ownerId(), e.deltaAvailable(), e.deltaReserved(), e.deltaSettled(), e.reason(), e.attemptId());
     }
 
     private static GatewayBudgetDtos.AttemptLine toAttempt(GatewayAttempt a) {

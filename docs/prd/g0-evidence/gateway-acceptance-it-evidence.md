@@ -7,7 +7,7 @@ from runs with env gates enabled. Source XMLs: `superagent-storage/target/surefi
 
 | Suite | Tests | Failures | Errors | Skipped |
 | --- | --- | --- | --- | --- |
-| `GatewayMeteringTest` | 20 | 0 | 0 | 0 |
+| `GatewayMeteringTest` | 21 | 0 | 0 | 0 |
 | `GatewayFloatMeteringTest` | 4 | 0 | 0 | 0 |
 | `UsageStoreTest` | 4 | 0 | 0 | 0 |
 

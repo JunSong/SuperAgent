@@ -1,16 +1,102 @@
 {
   "produced_by": "scripts/gateway-long-soak.py",
-  "started": "2026-11-30T04:13:37Z",
-  "threads": 24,
-  "minutes": 2.0,
-  "live_turns_requested": 0,
-  "concurrency_waves": 81,
+  "started": "2026-11-30T08:10:56Z",
+  "threads": 8,
+  "minutes": 1.0,
+  "live_turns_requested": 3,
+  "concurrency_waves": 2,
   "concurrency": {
-    "waves": 81,
-    "threads": 24,
-    "elapsed_sec": 120.9
+    "waves": 2,
+    "threads": 8,
+    "elapsed_sec": 3.2
   },
-  "finished": "2026-11-30T04:15:38Z",
-  "elapsed_sec": 120.9,
+  "live": {
+    "before": {
+      "period": "2026-11",
+      "owner": "92fc19af-5804-43dc-83ea-b2050be5eec6",
+      "type": "EMPLOYEE",
+      "available": 917063,
+      "reserved": 0,
+      "settled": 589917,
+      "baseQuota": 1500000,
+      "floatAllowance": 50000,
+      "floatTurnId": null
+    },
+    "after": {
+      "period": "2026-11",
+      "owner": "92fc19af-5804-43dc-83ea-b2050be5eec6",
+      "type": "EMPLOYEE",
+      "available": 826206,
+      "reserved": 0,
+      "settled": 680774,
+      "baseQuota": 1500000,
+      "floatAllowance": 50000,
+      "floatTurnId": null
+    },
+    "ok": 3,
+    "errors": [],
+    "agentId": "a751ee5a-f26e-4a84-a504-b0db9ffae235",
+    "turns": [
+      {
+        "index": 0,
+        "ok": true,
+        "sessionId": "38965186-f086-4655-b6fe-73d61efec251",
+        "turnId": "c084e6b8-50b1-4bbc-a940-0969aae14226",
+        "attemptIds": [
+          "52e8c9e6501a404bb87e44d6f1d744f5"
+        ],
+        "settledAttemptIds": [
+          "52e8c9e6501a404bb87e44d6f1d744f5"
+        ]
+      },
+      {
+        "index": 1,
+        "ok": true,
+        "sessionId": "a0ae8295-9e93-425d-badd-8dcd79bf4871",
+        "turnId": "4e2d20fb-5c94-4fc5-894a-3e5766e49906",
+        "attemptIds": [
+          "a79e077bced8484eb1f3d2226f111ec0"
+        ],
+        "settledAttemptIds": [
+          "a79e077bced8484eb1f3d2226f111ec0"
+        ]
+      },
+      {
+        "index": 2,
+        "ok": true,
+        "sessionId": "3a2c3fae-df17-4b02-a14a-ad2c0c6bacfe",
+        "turnId": "aaf70e69-6d60-473b-ba4e-938c195a0d23",
+        "attemptIds": [
+          "ccbdc462d78e4d1aa2152f38fa0a7e80"
+        ],
+        "settledAttemptIds": [
+          "ccbdc462d78e4d1aa2152f38fa0a7e80"
+        ]
+      }
+    ],
+    "conserved": true,
+    "conservation": {
+      "balance_delta": {
+        "available": -90857,
+        "reserved": 0,
+        "settled": 90857
+      },
+      "ledger_delta": {
+        "available": -90857,
+        "reserved": 0,
+        "settled": 90857
+      },
+      "ok_turns": 3,
+      "settled_attempt_ids": [
+        "52e8c9e6501a404bb87e44d6f1d744f5",
+        "a79e077bced8484eb1f3d2226f111ec0",
+        "ccbdc462d78e4d1aa2152f38fa0a7e80"
+      ],
+      "settle_ops": 3,
+      "float_claim_ops": 0
+    }
+  },
+  "finished": "2026-11-30T08:11:11Z",
+  "elapsed_sec": 15.3,
   "ok": true
 }

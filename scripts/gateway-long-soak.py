@@ -100,10 +100,50 @@ def balance(jar: CookieJar, base: str) -> dict:
     return json.loads(raw)["data"]
 
 
-def my_ledger(jar: CookieJar, base: str, limit: int = 200) -> list[dict]:
-    raw, _ = api(jar, "GET", f"{base}/api/v1/gateway/me/ledger?limit={limit}")
+def my_ledger(
+    jar: CookieJar,
+    base: str,
+    *,
+    limit: int = 200,
+    attempt_ids: list[str] | None = None,
+    operation_ids: list[str] | None = None,
+) -> list[dict]:
+    q = [f"limit={limit}"]
+    if attempt_ids:
+        q.extend(f"attemptId={urllib.parse.quote(a)}" for a in attempt_ids)
+    if operation_ids:
+        q.extend(f"operationId={urllib.parse.quote(o)}" for o in operation_ids)
+    raw, _ = api(jar, "GET", f"{base}/api/v1/gateway/me/ledger?" + "&".join(q))
     page = json.loads(raw)["data"]
     return list(page.get("lines") or page.get("entries") or [])
+
+
+def my_attempts_for_turn(jar: CookieJar, base: str, turn_id: str) -> list[dict]:
+    raw, _ = api(
+        jar,
+        "GET",
+        f"{base}/api/v1/gateway/me/attempts?turnId={urllib.parse.quote(turn_id)}",
+    )
+    page = json.loads(raw)["data"]
+    return list(page.get("attempts") or [])
+
+
+def session_user_turn_id(jar: CookieJar, base: str, session_id: str) -> str:
+    """User message id == gateway turnId. Retry briefly — stream end can race the first read."""
+    last_count = 0
+    for _ in range(15):
+        raw, _ = api(jar, "GET", f"{base}/api/v1/sessions/{session_id}")
+        detail = json.loads(raw)["data"]
+        messages = detail.get("messages") or []
+        last_count = len(messages)
+        users = [m for m in messages if (m.get("role") or "").lower() == "user"]
+        if users:
+            return users[-1]["id"]
+        time.sleep(0.25)
+    raise RuntimeError(
+        f"session {session_id} has no user message (turnId) after retries "
+        f"(messages={last_count})"
+    )
 
 
 def pick_deepseek_agent(jar: CookieJar, base: str) -> tuple[str, str]:
@@ -198,10 +238,6 @@ def sse_terminal_ok(sse: str, expected_token: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-def _ledger_key(line: dict) -> tuple:
-    return (line.get("operationId"), line.get("entryNo"))
-
-
 def _employee_delta(lines: list[dict], owner: str) -> tuple[int, int, int]:
     da = dr = ds = 0
     for line in lines:
@@ -215,19 +251,43 @@ def _employee_delta(lines: list[dict], owner: str) -> tuple[int, int, int]:
     return da, dr, ds
 
 
-def live_balance_conserved(before: dict, after: dict, new_ledger: list[dict], ok_turns: int) -> tuple[bool, dict]:
-    """Round-11 M02: attribute balance change to ledger; require settlement when turns succeed."""
+def turn_has_settlement(attempts: list[dict]) -> tuple[bool, str]:
+    """N01: each successful chat turn must own a SETTLED gateway attempt."""
+    settled = [a for a in attempts if (a.get("status") or "") == "SETTLED"]
+    if not settled:
+        return False, f"no SETTLED attempt (have {[a.get('status') for a in attempts]})"
+    return True, settled[0].get("id") or ""
+
+
+def live_balance_conserved(
+    before: dict,
+    after: dict,
+    attributed_ledger: list[dict],
+    turn_results: list[dict],
+) -> tuple[bool, dict]:
+    """Attribute balance change only to ledger lines of this soak's turns/attempts (N01/N02)."""
     owner = before.get("owner")
-    da, dr, ds = _employee_delta(new_ledger, owner)
+    da, dr, ds = _employee_delta(attributed_ledger, owner)
     bal_da = int(after["available"]) - int(before["available"])
     bal_dr = int(after["reserved"]) - int(before["reserved"])
     bal_ds = int(after["settled"]) - int(before["settled"])
+    ok_turns = sum(1 for t in turn_results if t.get("ok"))
+    settle_attempt_ids = {
+        a.get("id")
+        for t in turn_results
+        for a in (t.get("attempts") or [])
+        if (a.get("status") or "") == "SETTLED" and a.get("id")
+    }
     detail = {
         "balance_delta": {"available": bal_da, "reserved": bal_dr, "settled": bal_ds},
         "ledger_delta": {"available": da, "reserved": dr, "settled": ds},
-        "settle_ops": sum(1 for L in new_ledger if L.get("reason") == "SETTLE" and L.get("ownerId") == owner),
+        "ok_turns": ok_turns,
+        "settled_attempt_ids": sorted(settle_attempt_ids),
+        "settle_ops": sum(
+            1 for L in attributed_ledger if L.get("reason") == "SETTLE" and L.get("ownerId") == owner
+        ),
         "float_claim_ops": sum(
-            1 for L in new_ledger if L.get("reason") == "FLOAT_CLAIM" and L.get("ownerId") == owner
+            1 for L in attributed_ledger if L.get("reason") == "FLOAT_CLAIM" and L.get("ownerId") == owner
         ),
     }
     if after["available"] < 0 or after["reserved"] < 0 or after["settled"] < 0:
@@ -235,14 +295,28 @@ def live_balance_conserved(before: dict, after: dict, new_ledger: list[dict], ok
     if after["reserved"] != 0:
         return False, {**detail, "reason": "leftover reserved freeze"}
     if (bal_da, bal_dr, bal_ds) != (da, dr, ds):
-        return False, {**detail, "reason": "balance delta != employee ledger delta"}
+        return False, {**detail, "reason": "balance delta != attributed employee ledger delta"}
     if ok_turns > 0:
+        if len(settle_attempt_ids) < ok_turns:
+            return False, {
+                **detail,
+                "reason": f"settled attempts {len(settle_attempt_ids)} < ok turns {ok_turns}",
+            }
+        if detail["settle_ops"] < ok_turns:
+            return False, {
+                **detail,
+                "reason": f"SETTLE ledger ops {detail['settle_ops']} < ok turns {ok_turns}",
+            }
         if bal_ds <= 0:
             return False, {**detail, "reason": "ok turns but settled did not increase"}
-        if detail["settle_ops"] <= 0:
-            return False, {**detail, "reason": "ok turns but no SETTLE ledger lines"}
-        if bal_da == 0 and bal_dr == 0 and bal_ds == 0:
-            return False, {**detail, "reason": "balance unchanged despite ok turns"}
+    for t in turn_results:
+        if not t.get("ok"):
+            continue
+        if not t.get("turnId"):
+            return False, {**detail, "reason": f"turn {t.get('index')} missing turnId"}
+        ok_settle, _ = turn_has_settlement(t.get("attempts") or [])
+        if not ok_settle:
+            return False, {**detail, "reason": f"turn {t.get('turnId')} not gateway-settled"}
     return True, detail
 
 
@@ -251,11 +325,12 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
     api(jar, "PUT", f"{base}/api/v1/settings", {"agentDefaultModel": "deepseek-flash"})
     agent_id, agent_type = pick_deepseek_agent(jar, base)
     before = balance(jar, base)
-    ledger_before = {_ledger_key(L) for L in my_ledger(jar, base)}
     ok = 0
     errors = []
+    turn_results: list[dict] = []
     for i in range(turns):
         expected = f"OK{i}"
+        result: dict = {"index": i, "ok": False, "sessionId": None, "turnId": None, "attempts": []}
         raw, _ = api(
             jar,
             "POST",
@@ -263,6 +338,7 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
             {"agentId": agent_id, "agentType": agent_type, "title": f"soak-{i}"},
         )
         sid = json.loads(raw)["data"]["id"]
+        result["sessionId"] = sid
         try:
             sse, status = api(
                 jar,
@@ -275,32 +351,70 @@ def live_soft_turns(base: str, org: str, user: str, password: str, turns: int) -
             if status != 200:
                 errors.append(f"turn {i}: http status={status} snippet={sse[:200]!r}")
                 print(f"live turn {i + 1}/{turns} FAIL status={status}", flush=True)
-                continue
-            passed, reason = sse_terminal_ok(sse, expected)
-            if not passed:
-                errors.append(f"turn {i}: {reason} snippet={sse[:200]!r}")
-                print(f"live turn {i + 1}/{turns} FAIL {reason}", flush=True)
-                continue
-            mid = balance(jar, base)
-            if mid["reserved"] != 0:
-                errors.append(f"turn {i}: leftover reserved={mid['reserved']} after success")
-                print(f"live turn {i + 1}/{turns} FAIL leftover reserved", flush=True)
-                continue
-            ok += 1
-            print(f"live turn {i + 1}/{turns} ok", flush=True)
+            else:
+                passed, reason = sse_terminal_ok(sse, expected)
+                if not passed:
+                    errors.append(f"turn {i}: {reason} snippet={sse[:200]!r}")
+                    print(f"live turn {i + 1}/{turns} FAIL {reason}", flush=True)
+                else:
+                    mid = balance(jar, base)
+                    if mid["reserved"] != 0:
+                        errors.append(f"turn {i}: leftover reserved={mid['reserved']} after success")
+                        print(f"live turn {i + 1}/{turns} FAIL leftover reserved", flush=True)
+                    else:
+                        turn_id = session_user_turn_id(jar, base, sid)
+                        result["turnId"] = turn_id
+                        attempts = my_attempts_for_turn(jar, base, turn_id)
+                        result["attempts"] = attempts
+                        settled_ok, settle_id = turn_has_settlement(attempts)
+                        if not settled_ok:
+                            errors.append(f"turn {i}: {settle_id or 'not settled'} turnId={turn_id}")
+                            print(f"live turn {i + 1}/{turns} FAIL not gateway-settled", flush=True)
+                        else:
+                            result["ok"] = True
+                            ok += 1
+                            print(
+                                f"live turn {i + 1}/{turns} ok turnId={turn_id} attempt={settle_id}",
+                                flush=True,
+                            )
         except Exception as e:
             errors.append(f"turn {i}: {e}")
             print(f"live turn {i + 1}/{turns} FAIL {e}", flush=True)
+        turn_results.append(result)
         time.sleep(1)
     after = balance(jar, base)
-    new_ledger = [L for L in my_ledger(jar, base) if _ledger_key(L) not in ledger_before]
-    conserved, conservation = live_balance_conserved(before, after, new_ledger, ok)
+    attempt_ids = sorted({
+        a.get("id")
+        for t in turn_results
+        for a in (t.get("attempts") or [])
+        if a.get("id")
+    })
+    operation_ids = [f"float-claim:{t['turnId']}" for t in turn_results if t.get("turnId")]
+    attributed = my_ledger(
+        jar, base, attempt_ids=attempt_ids or None, operation_ids=operation_ids or None
+    ) if (attempt_ids or operation_ids) else []
+    conserved, conservation = live_balance_conserved(before, after, attributed, turn_results)
     return {
         "before": before,
         "after": after,
         "ok": ok,
         "errors": errors,
         "agentId": agent_id,
+        "turns": [
+            {
+                "index": t["index"],
+                "ok": t["ok"],
+                "sessionId": t.get("sessionId"),
+                "turnId": t.get("turnId"),
+                "attemptIds": [a.get("id") for a in (t.get("attempts") or []) if a.get("id")],
+                "settledAttemptIds": [
+                    a.get("id")
+                    for a in (t.get("attempts") or [])
+                    if (a.get("status") or "") == "SETTLED" and a.get("id")
+                ],
+            }
+            for t in turn_results
+        ],
         "conserved": conserved,
         "conservation": conservation,
     }

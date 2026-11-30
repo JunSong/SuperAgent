@@ -33,7 +33,8 @@ public final class GatewayBudgetDtos {
             long deltaAvailable,
             long deltaReserved,
             long deltaSettled,
-            String reason) {
+            String reason,
+            String attemptId) {
     }
 
     /**
