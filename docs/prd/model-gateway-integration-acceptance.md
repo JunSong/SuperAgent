@@ -4,7 +4,7 @@
 | --- | --- |
 | Date | 2026-11-30 |
 | Branch | `feat/model-gateway` |
-| HEAD | local round-13 O01 ledger GET batching atop `2699306` (update after commit) |
+| HEAD | `3fbaf2e` (round-13 O01 atop `2699306`) |
 | Server | `scripts/run-local.sh` on `:18080` against MySQL `127.0.0.1:3306/superagent` |
 | Org | `demo` / `demo` (password `SuperAgent2026!`) |
 | Scope | Round-12 attribution + round-13 O01 batched ledger GET (URL header budget) |
