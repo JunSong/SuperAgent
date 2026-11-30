@@ -35,6 +35,7 @@ import com.superagent.core.chat.ChatStore;
 import com.superagent.core.chat.MessageRole;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.task.Task;
+import com.superagent.core.task.TaskKind;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.core.task.TaskStore;
 import com.superagent.skills.SkillService;
@@ -671,15 +672,15 @@ public class SuperAgentService {
 
     /** Starts a task run by {@code memberId} under a confirmed plan. */
     String assign(String owner, String memberId, String title, String brief) {
-        return assign(owner, memberId, title, brief, null, null, List.of());
+        return assign(owner, memberId, title, brief, null, null, List.of(), CodeSpec.NONE);
     }
 
     /** {@code messageId}: the chat reply that hands it out, for its card there (null from a background round). */
     /** {@code after}: the tasks it waits for before it starts (ids the user can see). */
     String assign(String owner, String memberId, String title, String brief, String messageId, String kind,
-                  List<String> after) {
+                  List<String> after, CodeSpec code) {
         requireApproved(owner);
-        return dispatch(owner, member(owner, memberId), title, brief, messageId, kind, after, null);
+        return dispatch(owner, member(owner, memberId), title, brief, messageId, kind, after, null, code);
     }
 
     /** Starts what the user just agreed to in the chat: by a member if one was named, else on its own. */
@@ -690,14 +691,19 @@ public class SuperAgentService {
     /** {@code kind}: coding or general (null = general unless it names a repository, see TaskService). */
     String startTask(String owner, String memberId, String title, String brief, String messageId, String kind,
                      List<String> after) {
-        return startTask(owner, memberId, title, brief, messageId, kind, after, null);
+        return startTask(owner, memberId, title, brief, messageId, kind, after, null, CodeSpec.NONE);
     }
 
-    /** {@code workType}: for kind worktype, the work type it runs by. */
+    /** {@code workType}: for kind worktype, the work type it runs by. {@code code}: where a coding task works. */
     String startTask(String owner, String memberId, String title, String brief, String messageId, String kind,
-                     List<String> after, String workType) {
+                     List<String> after, String workType, CodeSpec code) {
         return dispatch(owner, memberId == null || memberId.isBlank() ? null : member(owner, memberId), title, brief,
-                messageId, kind, after, workType);
+                messageId, kind, after, workType, code);
+    }
+
+    /** Where coding tasks can work, for {@code memberId} (null: no member), who must be one the user commands. */
+    String codingTargets(String owner, String memberId) {
+        return taskService.codingTargets(owner, memberId == null || memberId.isBlank() ? null : member(owner, memberId).id());
     }
 
     /** The user's tasks as the task list shows them, with what each waits for. */
@@ -710,10 +716,11 @@ public class SuperAgentService {
     }
 
     private String dispatch(String owner, Agent m, String title, String brief, String messageId, String kind,
-                            List<String> after, String workType) {
+                            List<String> after, String workType, CodeSpec asked) {
         if (title == null || title.isBlank() || brief == null || brief.isBlank()) {
             throw new IllegalArgumentException("A task needs a title and a brief");
         }
+        CodeSpec code = CodeSpec.forMember(projects, owner, m == null ? null : m.id(), kind, asked);
         String model = settings.agentDefaultModel(); // a stand-in: the task's model is chosen for it before it runs
         // The member's character and memory ride along with the task itself (TaskDoers), not in the brief.
         String fullBrief = (m == null ? "" : "你是团队成员「" + m.name() + "」，由 SuperAgent 分派本任务。\n\n")
@@ -723,8 +730,8 @@ public class SuperAgentService {
         // it), and later the result, as for the tasks it sets off itself.
         String memberSession = m == null ? null : chatService.currentSessionId(m.id());
         String noteId = memberSession == null ? null : UUID.randomUUID().toString();
-        String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", null, null, null,
-                model, providers.cliFor(model).orElse(null), kind, null, null, null, after, workType), owner, m == null ? null : m.id(),
+        String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", code.repo(), code.branch(), null,
+                model, providers.cliFor(model).orElse(null), kind, null, null, code.delivery(), after, workType), owner, m == null ? null : m.id(),
                 memberSession, noteId).id();
         if (noteId != null) {
             chats.appendMessage(new ChatMessage(noteId, memberSession, MessageRole.ASSISTANT,
@@ -745,10 +752,16 @@ public class SuperAgentService {
         return taskId;
     }
 
-    /** Answers a task it assigned that is waiting for a decision. */
+    /**
+     * Answers a task it assigned that is waiting for a decision. Never a coding task: a plain reply passes its gates
+     * (the spec, a failed review, conflicts, delivery) or moves it to another repository, so those are the user's own.
+     */
     void replyToTask(String owner, String taskId, String content) {
         if (works.find(taskId).filter(w -> w.owner().equals(owner)).isEmpty()) {
             throw new IllegalArgumentException("Not a task you assigned: " + taskId);
+        }
+        if (tasks.findTask(taskId).filter(t -> TaskKind.fromStorage(t.flow()) == TaskKind.CODING).isPresent()) {
+            throw new IllegalArgumentException("编码任务的确认只能由用户本人回复：告诉他任务在等什么、你的建议，请他打开任务回复");
         }
         taskService.sendMessage(taskId, owner, content);
         works.find(taskId).ifPresent(w -> works.save(w.withStatus(SuperAgentWork.RUNNING, null, null)));

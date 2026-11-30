@@ -115,12 +115,15 @@ public class SuperAgentTools implements McpToolProvider {
                 props(field("member_id", "string", "成员 id"), field("title", "string", "任务标题"),
                         field("brief", "string", "任务说明：目标、范围、交付物与验收标准"),
                         field("kind", "string", com.superagent.task.TaskKinds.DESCRIPTION),
+                        field("repo", "string", "编码任务的代码位置（本地仓库路径或 https 地址）；派给项目的主 Agent 时只能用本项目登记的仓库，项目只有一个仓库可以不填"),
+                        field("branch", "string", "编码任务从哪个分支开始；不填用默认分支"),
+                        field("delivery", "string", "编码任务的交付方式：merge 或 pr；不填用默认方式"),
                         field("after", "string", com.superagent.task.TaskWaits.DESCRIPTION)),
                 "member_id", "title", "brief", "kind"));
         tools.add(tool("list_assigned_tasks", "列出你派出的、仍在跟进的任务及其状态。", props()));
         tools.add(tool("list_tasks", "列出用户的全部任务（不只是你派出的）：状态、进度、代码仓库，以及在等哪些任务完成。建任务前用它查有没有改同一处的任务。", props()));
         tools.add(tool("get_task", "查看一个任务的状态与进度，以及它在等哪些任务。", props(field("id", "string", "任务 id")), "id"));
-        tools.add(tool("reply_task", "回复一个正在等待确认的任务（你能自己判断的小问题）。",
+        tools.add(tool("reply_task", "回复一个正在等待确认的任务（你能自己判断的小问题）。编码任务不能用它：确认只能由用户本人回复。",
                 props(field("task_id", "string", "任务 id"), field("content", "string", "回复内容")),
                 "task_id", "content"));
         tools.add(tool("get_current_time", "返回当前时间。", props()));
@@ -189,9 +192,15 @@ public class SuperAgentTools implements McpToolProvider {
                     yield "已调整「" + a.name() + "」，" + service.describePlace(owner, a.id()) + "。";
                 }
                 case "assign_task" -> {
-                    String taskId = service.assign(owner, required(args, "member_id"), text(args, "title"),
-                            text(args, "brief"), grant.messageId(), com.superagent.task.TaskKinds.require(args),
-                            com.superagent.task.TaskWaits.parse(args));
+                    String kind = com.superagent.task.TaskKinds.require(args);
+                    String taskId;
+                    try {
+                        taskId = service.assign(owner, required(args, "member_id"), text(args, "title"),
+                                text(args, "brief"), grant.messageId(), kind,
+                                com.superagent.task.TaskWaits.parse(args), CodeSpec.of(args));
+                    } catch (IllegalArgumentException e) {
+                        throw "coding".equals(kind) ? new IllegalArgumentException(e.getMessage() + CodeSpec.NOT_AS_GENERAL, e) : e;
+                    }
                     yield "已派出任务 " + taskId + "，正在执行。结束后你会收到系统消息。";
                 }
                 case "list_assigned_tasks" -> {

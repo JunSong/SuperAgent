@@ -10,7 +10,14 @@ public final class TaskConfirmPrompt {
     private TaskConfirmPrompt() {
     }
 
-    // Only where the coding_targets tool is there (an agent's own chat).
+    // The SuperAgent's chat: it hands the task to a member, and a project's lead works for everyone in the project.
+    private static final String SUPER_CODING_TARGETS = """
+            列编码任务的表格前先定执行者，再调用 coding_targets（填上 member_id），代码位置、分支和交付方式按它给的填。改项目的代码优先交给那个项目的主 Agent（list_team 里标着），
+            只能用本项目登记的仓库；在「执行者」一行写明任务说明和结果项目成员都能看到，说明里只写和项目有关的内容。
+            创建失败就把原因告诉用户、更新表格，不要改成普通任务来绕过。
+            """;
+
+    // An agent's own chat.
     private static final String CODING_TARGETS = """
             列编码任务的表格前先调用 coding_targets，看哪些目录能用、有哪些仓库、用户最近用过什么、授权了哪些平台：代码位置只能填允许的目录下的仓库或远程地址；
             用户没说清时，推荐最近用过的或最像的那个，并在「可选项」里列出其他候选；远程仓库要开 PR 而用户没授权对应平台时，标 ❓ 并说明先去「连接」页授权。
@@ -134,7 +141,7 @@ public final class TaskConfirmPrompt {
                 再用一两句话概括这个任务会做什么。最后写：「当前已成功提交，**不代表已经完成**。结果出来后会发到这个对话里。」
                 如果创建失败，照实说明原因和用户可以怎么做，不要说已创建。
                 """.formatted(tool, extraRows == null || extraRows.isBlank() ? "" : extraRows.strip() + "\n",
-                        "create_task".equals(tool) ? CODING_TARGETS + PROXY : "", DEPENDENCIES, WORK_TYPE_TABLE,
+                        "create_task".equals(tool) ? CODING_TARGETS + PROXY : SUPER_CODING_TARGETS, DEPENDENCIES, WORK_TYPE_TABLE,
                         WORK_TYPES);
     }
 
