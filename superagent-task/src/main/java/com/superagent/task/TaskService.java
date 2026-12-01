@@ -2393,6 +2393,12 @@ public class TaskService implements TaskRecovery {
         }
 
         @Override
+        public List<String> projectRepos(Task task) {
+            return projectOf(task).map(p -> projects.reposOfTask(task.id()).stream()
+                    .map(com.superagent.core.project.ProjectRepo::location).toList()).orElse(null);
+        }
+
+        @Override
         public void spent(Task task, BigDecimal usd) {
             addSpend(task.id(), usd);
         }

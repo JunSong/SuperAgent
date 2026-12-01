@@ -161,6 +161,11 @@ public interface HarnessHost {
         return java.util.Optional.empty();
     }
 
+    /** Where the repositories registered in the task's project are; null when it was made in none. */
+    default java.util.List<String> projectRepos(Task task) {
+        return null;
+    }
+
     /** What the platform spent on the task outside an agent turn (a transcription), added to its cost. */
     default void spent(Task task, BigDecimal usd) {
     }
