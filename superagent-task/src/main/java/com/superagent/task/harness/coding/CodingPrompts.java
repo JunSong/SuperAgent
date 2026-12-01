@@ -447,11 +447,30 @@ final class CodingPrompts {
 
     /** "确认" and its kin, or the confirm button's text, as an approval; anything else is feedback. */
     static boolean approves(String reply) {
-        if (reply == null) {
-            return false;
-        }
-        String r = reply.strip().toLowerCase(Locale.ROOT).replaceAll("[。.!！\\s]", "");
-        return r.length() <= 12 && r.matches(".*(确认|继续|同意|可以|没问题|开始|ok|好的|approve|yes|lgtm).*");
+        String r = bare(reply);
+        return r.matches(".*" + YES + ".*") && r.matches("(" + YES + "|" + YES_FILLER + ")+");
+    }
+
+    /** Says yes on its own. */
+    private static final String YES = "(确认|继续|同意|可以|没问题|开始|好的|好|行|okay|ok|approved|approve|yes|lgtm|confirmed|confirm|goahead)";
+    /** May stand next to a yes without changing it (the page's confirm button included), never on its own. */
+    private static final String YES_FILLER = "(规格|开发|交付|合并|执行|按|照|你的|您的|这个|方案|建议|就|这样|来|做|吧|了|的|请|我|asyouproposed|please)";
+
+    /** A reply at delivery or at a conflict that says to hold on, or asks something: nothing goes on because of it. */
+    static boolean holds(String reply) {
+        String r = reply.strip().toLowerCase(Locale.ROOT);
+        return r.matches("(?s)^(不|别|勿|先|等|停|暂|取消|no\\b|not\\b|don'?t|stop|wait|hold|cancel).*")
+                || r.matches("(?s).*(不要|先别|先不|暂不|别|勿)(再|用|急着)?(合并|交付|继续|推送|提交|开始|解决|动).*")
+                || r.matches("(?s).*([?？]|吗|呢)\\s*[。.]?$") || r.matches("(?s).*(为什么|怎么回事|why\\b).*");
+    }
+
+    /** A reply at delivery that says to deliver, in so many words or with an instruction how. */
+    static boolean goesOn(String reply) {
+        return !holds(reply) && (approves(reply) || reply.matches("(?s).*(继续|合并|交付|推送|解决|为准|保留|覆盖|重试|再试|确认|同意).*"));
+    }
+
+    private static String bare(String reply) {
+        return reply == null ? "" : reply.strip().toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s。，、！？；：…]", "");
     }
 
     /**
@@ -462,7 +481,7 @@ final class CodingPrompts {
         if (reply == null) {
             return false;
         }
-        String r = reply.strip().toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s。，、！？；：…]", "");
+        String r = bare(reply);
         return r.matches("(确认|继续|同意|可以|没问题|开始|好的|好|ok|okay|approve|yes|lgtm|交付|合并|重试|再试|吧|了)+");
     }
 

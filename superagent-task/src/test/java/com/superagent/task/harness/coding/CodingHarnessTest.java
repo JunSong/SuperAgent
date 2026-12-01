@@ -201,6 +201,8 @@ class CodingHarnessTest {
         }
         @Override public Optional<String> connectorToken(String connectorId, String owner) { return Optional.empty(); }
         @Override public Optional<String> connectorSite(String connectorId, String owner) { return Optional.empty(); }
+        List<String> projectRepos; // null: the task is in no project
+        @Override public List<String> projectRepos(Task task) { return projectRepos; }
         @Override public List<Path> localRoots() { return roots.isEmpty() ? List.of(tmp.resolve("project")) : roots; }
         boolean proxy;
         final List<java.util.Map<String, Object>> proxyFacts = new ArrayList<>();
@@ -706,6 +708,86 @@ class CodingHarnessTest {
     }
 
     @Test
+    void onlyAPlainYesApprovesANoOrAChangeNeverDoes() {
+        for (String yes : List.of("确认", "确认规格", "确认交付", "继续", "好的，继续", "可以，开始吧！", "没问题", "同意", "OK", "lgtm",
+                "确认，按你的方案继续执行。", "Confirmed. Go ahead as you proposed.")) { // the last two are the page's button
+            assertThat(CodingPrompts.approves(yes)).as(yes).isTrue();
+        }
+        for (String no : List.of("不同意", "不确认", "不可以", "先不要开始", "可以改一下第2条", "确认，但第3条去掉", "确认了吗？", "别继续",
+                "not ok", "don't approve", "只放开删除，仓库限制保留", "方案", "")) {
+            assertThat(CodingPrompts.approves(no)).as(no).isFalse();
+        }
+        assertThat(CodingPrompts.approves(null)).isFalse();
+    }
+
+    @Test
+    void aNoAtTheSpecRewritesItInsteadOfStartingDevelopment() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Host host = new Host("n.txt");
+        Task task = task("t-0301-aaaa", repo, "加 n.txt");
+        HarnessState s = harness.start(task, null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "不同意", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.SPEC);
+        assertThat(host.calls(CodingHarness.SPEC).get(1).prompt()).contains("不同意");
+        assertThat(host.calls(CodingHarness.DEVELOP)).isEmpty();
+    }
+
+    @Test
+    void aReplyAtDeliveryThatDoesNotSayGoOnMergesNothing() throws Exception {
+        Path repo = sharedRepo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0302-aaaa", repo, "改 shared.txt");
+        Host host = new Host("shared.txt");
+        HarnessState s = harness.start(task, null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        Files.writeString(repo.resolve("shared.txt"), "my local edit\n");
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.DELIVER);
+        git(repo, "checkout", "-q", "--", "shared.txt"); // nothing in the way any more: going on would merge
+        String tip = git(repo, "rev-parse", "main");
+
+        for (String reply : List.of("先不要合并", "不要继续", "为什么要合并？", "改动里有什么", "等我看一下")) {
+            harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, reply, new Cancellation()));
+            assertThat(host.status).as(reply).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+            assertThat(s.waitingOn).isEqualTo(CodingHarness.DELIVER);
+            assertThat(host.asks.get(host.asks.size() - 1)).contains("没有合并", reply, "回复「继续」");
+            assertThat(git(repo, "rev-parse", "main")).isEqualTo(tip);
+            assertThat(s.conflictHint).isNull(); // not taken for an instruction either
+        }
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
+    }
+
+    @Test
+    void aNoAtAConflictLeavesItWhileAnInstructionGoesOn() throws Exception {
+        Path repo = sharedRepo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0303-aaaa", repo, "改 shared.txt");
+        Host host = new Host("shared.txt");
+        host.resolves.add(dir -> "看了两边。\nCONFLICT: INTENT\n含义互斥。");
+        HarnessState s = conflicted(harness, task, host, repo);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.RESOLVE);
+        int resolves = host.calls(CodingHarness.RESOLVE).size();
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "先别合并", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.RESOLVE);
+        assertThat(host.calls(CodingHarness.RESOLVE)).hasSize(resolves);
+
+        // An instruction may well say what not to do.
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "保留双方，不要删 main 的那行", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.calls(CodingHarness.RESOLVE).get(resolves).prompt()).contains("不要删 main 的那行");
+    }
+
+    @Test
     void anApiClientErrorGetsOneFreshConversationThenAsksOnceAndOtherErrorsFailAsBefore() throws Exception {
         Path repo = repo();
         CodingHarness harness = new CodingHarness(60);
@@ -735,6 +817,25 @@ class CodingHarnessTest {
         harness.drive(new HarnessRun(flaky, other, s2, null, new Cancellation()));
         assertThat(flaky.status).isEqualTo(TaskStatus.ERROR);
         assertThat(flaky.calls(CodingHarness.SPEC)).hasSize(1);
+    }
+
+    @Test
+    void aProjectsTaskIsNotMovedToAnotherRepositoryByAReply() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Host host = new Host("n.txt");
+        host.projectRepos = List.of(repo + "/");
+        Task task = task("t-0304-aaaa", (String) null, "加 n.txt");
+        HarnessState s = harness.start(task, null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        harness.drive(new HarnessRun(host, task, s, "用 /code/other", new Cancellation()));
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.INTAKE);
+        assertThat(s.repo).isNull();
+        assertThat(host.asks.get(host.asks.size() - 1)).contains("只能用项目登记的仓库", "/code/other", repo.toString());
+
+        harness.drive(new HarnessRun(host, task, s, "用 " + repo, new Cancellation()));
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.SPEC);
     }
 
     @Test

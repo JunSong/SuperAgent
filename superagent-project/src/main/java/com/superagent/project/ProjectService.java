@@ -487,6 +487,11 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public List<ProjectRepo> reposOfTask(String taskId) {
+        return projectOfTask(taskId).map(context::repos).orElse(List.of());
+    }
+
+    @Override
     public List<ProjectRepo> reposOfAgent(String agentId) {
         return projectOfAgent(agentId).map(context::repos).orElse(List.of());
     }
