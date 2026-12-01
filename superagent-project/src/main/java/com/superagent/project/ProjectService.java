@@ -396,6 +396,11 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public boolean isLead(String agentId) {
+        return projectOfAgent(agentId).filter(pid -> agentId.equals(leadOf(pid))).isPresent();
+    }
+
+    @Override
     public boolean archived(String agentId) {
         return projectOfAgent(agentId).flatMap(store::find).map(Project::archived).orElse(false);
     }

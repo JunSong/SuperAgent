@@ -20,6 +20,9 @@ public interface ProjectAccess {
     /** The project this agent is the lead of, if any (a project has one agent: its lead). */
     Optional<String> projectOfAgent(String agentId);
 
+    /** Whether the agent is its project's lead; a project may hold other agents too (older data). */
+    boolean isLead(String agentId);
+
     /** Whether the agent is in an archived project (then it is read-only). */
     boolean archived(String agentId);
 
