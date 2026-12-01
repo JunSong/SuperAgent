@@ -70,7 +70,7 @@ public class TaskMcpTools implements McpToolProvider {
                 tool("get_task", "查看某个任务的状态与进度，以及它在等哪些任务。", props(req("id", "string", "任务 id")), "id"),
                 tool("run_task_now", "不等了，直接跑：它等的任务失败或被停止、因此被阻塞的任务，马上开始（只是还在等的任务会自动开始，不能直接跑）。只在用户要求时调用。",
                         props(req("id", "string", "任务 id")), "id"),
-                tool("send_task_message", "给任务发送消息：回答确认、或变更/指挥其执行（任务非运行中时）。",
+                tool("send_task_message", "给任务发送消息：变更、追加要求或指挥其执行（任务非运行中时）。用户回答任务的提问用 task_reply，不用这个。",
                         props(req("id", "string", "任务 id"), req("content", "string", "要发送的内容")), "id", "content"),
                 tool("proxy_confirm_params", "列好任务参数表、还没问用户之前调用：看用户有没有开「代我确认」让 SuperAgent 代他确认这张表。"
                                 + "返回「已代确认」就直接调用 create_task，并在回复里说明是按用户的规则代确认的；返回别的就照常把表给用户、等用户确认。",
@@ -158,7 +158,11 @@ public class TaskMcpTools implements McpToolProvider {
                 yield "任务「" + t.title() + "」不再等其他任务，马上开始。";
             }
             case "send_task_message" -> {
-                tasks.sendMessage(require(args, "id"), grant.owner(), str(args, "content"));
+                try {
+                    tasks.messageFromAgent(require(args, "id"), grant.owner(), str(args, "content"));
+                } catch (IllegalArgumentException e) {
+                    throw new McpToolException(e.getMessage());
+                }
                 yield "已发送，任务将继续执行。";
             }
             case "stop_task" -> {

@@ -144,7 +144,7 @@ class CodingDispatchTest {
         when(tasks.findTask("t1")).thenReturn(Optional.of(coding));
 
         assertThatThrownBy(() -> service.replyToTask("ada", "t1", "确认")).isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("只能由用户本人");
+                .hasMessageContaining("task_reply");
         verify(taskService, never()).sendMessage(any(), any(), any());
         Mockito.verifyNoMoreInteractions(taskService);
     }

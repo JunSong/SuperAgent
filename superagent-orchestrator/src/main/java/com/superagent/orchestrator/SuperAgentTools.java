@@ -111,7 +111,7 @@ public class SuperAgentTools implements McpToolProvider {
                 props(field("id", "string", "Agent id（用 list_team 查）"),
                         field("group", "string", "分组名，没有就新建；传 none 表示移出分组")),
                 "id", "group"));
-        tools.add(tool("assign_task", "（计划确认后）把一个任务派给某个成员，立即开始执行。完成、失败或需要确认时你会收到系统消息。",
+        tools.add(tool("assign_task", "（计划确认后）把一个任务派给某个成员，立即开始执行。它的进展、提问和结果平台会直接显示给用户。",
                 props(field("member_id", "string", "成员 id"), field("title", "string", "任务标题"),
                         field("brief", "string", "任务说明：目标、范围、交付物与验收标准"),
                         field("kind", "string", com.superagent.task.TaskKinds.DESCRIPTION),
@@ -123,11 +123,11 @@ public class SuperAgentTools implements McpToolProvider {
         tools.add(tool("list_assigned_tasks", "列出你派出的、仍在跟进的任务及其状态。", props()));
         tools.add(tool("list_tasks", "列出用户的全部任务（不只是你派出的）：状态、进度、代码仓库，以及在等哪些任务完成。建任务前用它查有没有改同一处的任务。", props()));
         tools.add(tool("get_task", "查看一个任务的状态与进度，以及它在等哪些任务。", props(field("id", "string", "任务 id")), "id"));
-        tools.add(tool("reply_task", "回复一个正在等待确认的任务（你能自己判断的小问题）。编码任务不能用它：确认只能由用户本人回复。",
+        tools.add(tool("reply_task", "回复一个正在等待确认的任务（你能自己判断的小问题）。编码任务不能用它：确认只能是用户本人的话。",
                 props(field("task_id", "string", "任务 id"), field("content", "string", "回复内容")),
                 "task_id", "content"));
         tools.add(tool("get_current_time", "返回当前时间。", props()));
-        tools.add(tool(TELL_USER, "（仅后台处理时可用）把用户需要知道的事发到你和用户的聊天里：任务完成或失败的汇报、需要用户拍板的事、紧急的事。"
+        tools.add(tool(TELL_USER, "（仅后台处理时可用）把用户需要知道的事发到你和用户的聊天里：需要用户拍板的事、紧急的事（任务的进展和结果平台自己会显示，不要发）。"
                         + "每条写清楚是什么事、结果或建议，用户不用再追问就能明白。不重要的事不要发。",
                 props(field("text", "string", "发给用户的话（Markdown）")), "text"));
         return tools;
@@ -201,7 +201,7 @@ public class SuperAgentTools implements McpToolProvider {
                     } catch (IllegalArgumentException e) {
                         throw "coding".equals(kind) ? new IllegalArgumentException(e.getMessage() + CodeSpec.NOT_AS_GENERAL, e) : e;
                     }
-                    yield "已派出任务 " + taskId + "，正在执行。结束后你会收到系统消息。";
+                    yield "已派出任务 " + taskId + "，正在执行。它的提问和结果平台会直接显示给用户。";
                 }
                 case "list_assigned_tasks" -> {
                     List<SuperAgentWork> tracked = service.assigned(owner);

@@ -120,8 +120,9 @@ public final class HarnessRun {
         host.progress(task, progressAt(step, true));
     }
 
+    /** How the work is coming along: on the task's own page only, the chat it came from isn't told each round. */
     public void tell(String text) {
-        host.tell(task, text);
+        host.progressNote(task, text);
     }
 
     public void save() {
@@ -140,6 +141,7 @@ public final class HarnessRun {
         step.note = ask;
         state.waitingOn = step.key;
         state.askedKey = key;
+        state.askedAt = repeated ? state.askedAt : Instant.now();
         save();
         settled = true;
         if (!repeated) {

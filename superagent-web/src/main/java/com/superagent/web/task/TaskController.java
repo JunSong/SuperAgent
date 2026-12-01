@@ -107,6 +107,12 @@ public class TaskController {
         return ApiResponse.ok(taskService.stats(auth.getName()));
     }
 
+    /** How these tasks stand (those the user can see), as every place that shows them reads it. */
+    @GetMapping(ApiPaths.TASKS + "/cards")
+    public ApiResponse<List<com.superagent.api.task.TaskCardDto>> cards(@RequestParam List<String> ids, Authentication auth) {
+        return ApiResponse.ok(taskService.cards(ids, auth.getName()));
+    }
+
     @GetMapping(ApiPaths.TASKS + "/{id}")
     public ApiResponse<TaskDetailDto> detail(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(taskService.detail(id, auth.getName()));
@@ -157,7 +163,7 @@ public class TaskController {
     @PostMapping(ApiPaths.TASKS + "/{id}/messages")
     public ApiResponse<Void> sendMessage(@PathVariable String id, @RequestBody SendMessageRequest request,
                                          Authentication auth) {
-        taskService.sendMessage(id, auth.getName(), request.content(), request.images(), request.fileIds());
+        taskService.reply(id, auth.getName(), request.questionId(), request.content(), request.images(), request.fileIds());
         return ApiResponse.empty();
     }
 

@@ -54,8 +54,8 @@ public class ChatTaskResults {
 
     /** Joins an agent's system prompt when it has the task tools. */
     static final String GUIDE = TaskConfirmPrompt.rules("create_task", "")
-            + "任务由你自己执行（带着你的人设、记忆和技能）。完成、失败或需要确认时，结果会自动发到这个对话里（标着「任务通知」），用户可能接着它说。"
-            + "任务在等确认（比如编码任务的规格）而用户在对话里回了意见或确认时，用 send_task_message 把原话转给那个任务（任务 id 在通知里），然后简短告诉用户已转达。\n"
+            + "任务由你自己执行（带着你的人设、记忆和技能）。完成或失败时，结果会自动发到这个对话里（标着「任务通知」），用户可能接着它说。"
+            + "任务在等用户回复时，问题会显示在用户的输入框上方。" + TaskQuestionNotes.RULE + "\n"
             + WORK_TYPE_RULES
             + MaterialPrompt.RULES;
 
@@ -68,6 +68,12 @@ public class ChatTaskResults {
     private final ChatStore chats;
     private final AgentStore agents;
     private final TaskAgentStore taskAgents;
+    private org.springframework.beans.factory.ObjectProvider<TaskQuestionNotes> waits; // looked up per turn: it needs the tasks, which need the chats
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setWaits(org.springframework.beans.factory.ObjectProvider<TaskQuestionNotes> waits) {
+        this.waits = waits;
+    }
 
     ChatTaskResults(ChatStore chats, AgentStore agents, TaskAgentStore taskAgents) {
         this.chats = chats;
@@ -77,9 +83,6 @@ public class ChatTaskResults {
 
     @EventListener
     public void onTaskStatus(NoticeEvents.TaskStatusChanged e) {
-        if (e.repeated()) {
-            return; // the chat already has this question
-        }
         if (e.retrying()) {
             log.info("task {} failed, will be retried: {}", e.taskId(), e.error());
             return; // told once, when the retries are used up
@@ -119,11 +122,8 @@ public class ChatTaskResults {
             case "done" -> "任务" + title + "完成了。" + (e.result() == null || e.result().isBlank() ? ""
                     : "\n\n" + clip(e.result().strip()));
             case "error" -> "任务" + title + "失败了" + (e.error() == null || e.error().isBlank() ? "。" : "：" + clip(e.error().strip()));
-            case "needs_confirmation" -> e.result() == null || e.result().isBlank()
-                    ? "任务" + title + "在等你确认，打开任务看它的问题并回复。"
-                    : "任务" + title + "在等你确认：\n\n"
-                    + clip(e.result().replaceAll("(?m)^[ \t]*NEEDS_CONFIRMATION[ \t]*[:：][ \t]*", "").strip());
-            default -> null; // pending, running, stopped (the user stopped it), deleted
+            // Waiting on the user shows above the composer (the task's card), wherever the task was set off.
+            default -> null; // pending, running, needs_confirmation, stopped (the user stopped it), deleted
         };
     }
 
@@ -132,13 +132,16 @@ public class ChatTaskResults {
     }
 
     /** The turn's prompt for an agent with the task tools: task reports since its last reply, then the check. */
-    String prompt(String sessionId, String userPrompt) {
+    String prompt(String sessionId, String userPrompt, String agentId, String user) {
         StringBuilder sb = new StringBuilder();
         List<String> posts = postsSinceLastReply(sessionId);
         if (!posts.isEmpty()) {
             sb.append("## 你的任务刚才发到对话里的消息（接到的任务、完成的结果，按时间顺序）\n");
             posts.forEach(p -> sb.append("- ").append(p.replace("\n", "\n  ")).append("\n"));
             sb.append("\n");
+        }
+        if (waits != null) {
+            waits.ifAvailable(w -> sb.append(w.ofAgent(agentId, user)));
         }
         return sb.append(TURN_CHECK).append("\n## 用户说\n").append(userPrompt).toString();
     }

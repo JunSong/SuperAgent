@@ -28,6 +28,7 @@ async function renderAgentWork(agent) {
   if (activeAgent !== agent) return; // switched agents while loading
   noticeSettledTasks(agent, items || []);
   attachAgentTaskCards(items || []);
+  showTaskCards(agent.id, (items || []).filter(t => !taskOver(t.status)).map(t => t.id));
   // A complex task's subtasks sit under it, folded away; the list holds the work the agent set off.
   const all = items || [];
   const ids = new Set(all.map(t => t.id));
@@ -168,7 +169,8 @@ document.addEventListener("keydown", e => {
 });
 
 // The agent's chat talks, its tasks do the work: each reply that set off tasks gets a card of them (status, name,
-// a link to the task), and a task that finishes, fails or needs a decision reports back into the conversation.
+// a link to the task), and a task that finishes or fails reports back into the conversation. One that waits on the
+// user shows above the composer (task-cards.js).
 let agentTaskStatus = { agentId: null, byId: new Map(), items: [] };
 
 /** Without {@code items}, the last list fetched for the open agent (the conversation was just re-rendered). */
@@ -201,16 +203,17 @@ function noticeSettledTasks(agent, items) {
   // Moved since the last look — or new and already settled (it ran between two looks) — or handed to this agent
   // from elsewhere (the SuperAgent), with a note in this chat the page hasn't shown yet.
   const settled = items.some(t => before.get(t.id) !== t.status
-    && (t.status === "done" || t.status === "error" || t.status === "needs_confirmation"));
+    && (t.status === "done" || t.status === "error"));
   const arrived = items.some(t => !before.has(t.id) && t.originMessageId
     && !el.messages.querySelector('.msg[data-mid="' + CSS.escape(t.originMessageId) + '"]'));
   if (settled || arrived) selectSession(activeSessionId);
 }
 
-/** A note from a task in the chat (taken on, finished, failed, waiting): labelled as such, with a way to open it. */
+/** A note from a task in the chat (taken on, finished, failed): labelled as such, with a way to open it. */
 function markTaskReport(msgEl, taskId) {
   // Coloured by how the task stands now (done / failed / waiting on someone).
-  const status = agentTaskStatus.byId.get(taskId) || "";
+  const card = taskCards.byId.get(taskId);
+  const status = (card && card.status) || agentTaskStatus.byId.get(taskId) || "";
   msgEl.classList.add("msg--background", "msg--task-report", "is-" + status);
   msgEl.dataset.taskId = taskId;
   const tag = document.createElement("button");
@@ -221,7 +224,6 @@ function markTaskReport(msgEl, taskId) {
   tag.addEventListener("click", () => { setView("tasks"); openTask(taskId); });
   msgEl.prepend(tag);
   foldLongLists(msgEl.querySelector(".bubble"));
-  attachTaskReplies(msgEl, taskId);
 }
 
 /** A long list in a notice (the files a task changed, say) shows its first few items; the rest open on a click. */
@@ -245,37 +247,6 @@ function foldLongLists(bubble, keep = 4) {
     });
     list.after(btn);
   });
-}
-
-/**
- * A task waiting on the user (a coding task's spec, say) offers its answers as buttons that go straight to the task,
- * not to the chat. Only on that task's latest note; shown while it still waits (see .task-replies in app.css).
- */
-function attachTaskReplies(msgEl, taskId) {
-  const bubble = msgEl.querySelector(".bubble");
-  const replies = nextReplies(bubble && (bubble.dataset.md || bubble.textContent));
-  if (!replies.length) return;
-  el.messages.querySelectorAll('.msg--task-report[data-task-id="' + CSS.escape(taskId) + '"] .task-replies')
-    .forEach(x => x.remove());
-  const row = document.createElement("div");
-  row.className = "quick-replies task-replies";
-  const sent = document.createElement("span");
-  sent.className = "task-replies__sent";
-  replies.forEach(reply => row.appendChild(quickReplyButton(reply, async () => {
-    row.querySelectorAll("button").forEach(b => { b.disabled = true; });
-    try {
-      await kbJson(await api.taskMessage(taskId, reply));
-      row.replaceChildren(sent);
-      sent.textContent = L("chat.taskReplySent", { reply });
-      agentTaskStatus.byId.set(taskId, "running");
-      msgEl.className = msgEl.className.replace(/\bis-\S*/g, "").trim() + " is-running";
-    } catch (e) {
-      row.querySelectorAll("button").forEach(b => { b.disabled = false; });
-      sent.textContent = L("chat.taskReplyFailed") + (e.message ? "（" + e.message + "）" : "");
-      row.appendChild(sent);
-    }
-  })));
-  msgEl.appendChild(row);
 }
 
 // Tasks move on their own: keep the list current while the agent's chat is open — every 5 s while one is under
