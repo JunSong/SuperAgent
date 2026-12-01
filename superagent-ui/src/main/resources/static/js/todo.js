@@ -35,9 +35,18 @@ const TODO_KIND = {
 
 async function loadTodos() {
   try { notices = (await api.listNotices()) || []; } catch (e) { notices = []; showToast(e.message, true); }
+  loadTodoQuestions();
   renderTodos();
   if (todoFilter === "messages") loadInbox();
   else api.ibSummary().then(s => { if (s) setTodoMessagesCount(s.today); }).catch(() => {});
+}
+
+// What each waiting task asked when the list was loaded: a yes given here is to that, not to whatever it asks later.
+let todoQuestions = new Map();
+async function loadTodoQuestions() {
+  const ids = notices.filter(n => isOpenNotice(n) && n.kind === "confirm" && n.linkType === "task").map(n => n.linkId);
+  const cards = ids.length ? await api.taskCards(ids.slice(0, 100)).catch(() => []) : [];
+  todoQuestions = new Map((cards || []).filter(c => c.question).map(c => [c.id, c.question.id]));
 }
 
 /** Today's received messages, on the "Messages" tab. */
@@ -225,7 +234,7 @@ function todoActions(n) {
 }
 
 async function confirmTaskFromTodo(taskId) {
-  const res = await api.taskMessage(taskId, L("tasks.confirmReply"), [], []);
+  const res = await api.taskMessage(taskId, L("tasks.confirmReply"), [], [], todoQuestions.get(taskId));
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error((body && body.message) || L("tasks.steerFailed"));

@@ -1457,7 +1457,88 @@ public class TaskService implements TaskRecovery {
 
     /** {@code fileIds}: files the user uploaded for this message (see FileService#upload); they go into the workspace. */
     public void sendMessage(String id, String owner, String text, List<ImageUploadDto> uploads, List<String> fileIds) {
+        reply(id, owner, null, text, uploads, fileIds);
+    }
+
+    /**
+     * Answers the question {@code questionId} ({@link #cards}): refused when the task no longer asks it, so a yes given
+     * somewhere else a moment ago, or to an earlier version of the spec, never counts. Null: no particular question.
+     */
+    public void reply(String id, String owner, String questionId, String text, List<ImageUploadDto> uploads, List<String> fileIds) {
+        synchronized (schedulerLock) { // checking the question and moving the task on is one step
+            Task task = require(id, owner);
+            if (questionId != null) {
+                com.superagent.api.task.TaskCardDto.Question q = questionOf(task);
+                if (q == null || !q.id().equals(questionId)) {
+                    throw new TaskQuestionChangedException(q == null);
+                }
+            }
+            send(task, owner, text, uploads, fileIds);
+        }
+    }
+
+    /** What the task waits for its owner to say; null when it doesn't. */
+    com.superagent.api.task.TaskCardDto.Question questionOf(Task task) {
+        boolean stopped = task.status() == TaskStatus.NEEDS_CONFIRMATION || task.status() == TaskStatus.ERROR;
+        return !stopped ? null : TaskQuestions.of(task, harnessState(task.id()).orElse(null),
+                () -> runStore.listMessages(task.id()), task.status() == TaskStatus.ERROR && finished(task));
+    }
+
+    /** As {@link #questionOf}, for its owner. */
+    com.superagent.api.task.TaskCardDto.Question askedOf(String id, String owner) {
+        return questionOf(require(id, owner));
+    }
+
+    /**
+     * The user's own words, said in a chat about this task. {@code note}: what the chat's model adds, which never
+     * stands for the user; a yes goes alone, and not while the rest of the message takes it back.
+     */
+    void replyInWords(String id, String owner, String questionId, UserWords words, String note) {
         Task task = require(id, owner);
+        boolean coding = isCoding(task);
+        boolean approving = coding && com.superagent.task.harness.coding.CodingHarness.approving(words.text());
+        boolean noted = coding && harnessState(id)
+                .filter(s -> com.superagent.task.harness.coding.CodingHarness.takesNote(s.waitingOn)).isPresent();
+        if (coding && (approving || !noted) && words.rest().stream().anyMatch(com.superagent.task.harness.coding.CodingHarness::holding)) {
+            throw new IllegalArgumentException("用户这条消息里还有别的要求或疑问，不能只把同意的那句转过去。先问清楚他是不是现在就要继续。");
+        }
+        reply(id, owner, questionId, noted && !approving && note != null ? words.text() + "\n\n（以上是用户的原话。以下是对话里的 Agent 补充的，只供参考：" + note + "）"
+                : words.text(), List.of(), List.of());
+    }
+
+    /** A message a model wrote itself: never an answer to a coding task, whose confirmations are the user's own. */
+    void messageFromAgent(String id, String owner, String content) {
+        Task task = require(id, owner);
+        if (isCoding(task) && task.status() == TaskStatus.NEEDS_CONFIRMATION) {
+            throw new IllegalArgumentException("编码任务在等用户确认，只能用 task_reply 转用户的原话，不能由你来写。");
+        }
+        sendMessage(id, owner, content);
+    }
+
+    private static boolean isCoding(Task task) {
+        return TaskKind.fromStorage(task.flow()) == TaskKind.CODING;
+    }
+
+    /** How these tasks stand, those {@code user} may see; what one waits for is shown to its owner only. */
+    public List<com.superagent.api.task.TaskCardDto> cards(java.util.Collection<String> ids, String user) {
+        return ids.stream().distinct().limit(MAX_CARDS).map(id -> visible(id, user)).flatMap(java.util.Optional::stream)
+                .map(t -> card(t, user)).toList();
+    }
+
+    private static final int MAX_CARDS = 200;
+
+    private com.superagent.api.task.TaskCardDto card(Task t, String user) {
+        boolean mine = user.equals(t.createdBy());
+        boolean over = t.status() == TaskStatus.DONE || t.status() == TaskStatus.STOPPED;
+        var step = over ? null : harnessState(t.id()).map(com.superagent.task.harness.HarnessState::current).orElse(null);
+        return new com.superagent.api.task.TaskCardDto(t.id(), t.title(), t.status().name().toLowerCase(Locale.ROOT),
+                t.status() == TaskStatus.ERROR && !finished(t), step == null ? null : step.name, t.progress(), t.createdBy(), mine,
+                t.updatedAt(), mine ? questionOf(t) : null);
+    }
+
+    /** Call under schedulerLock. */
+    private void send(Task task, String owner, String text, List<ImageUploadDto> uploads, List<String> fileIds) {
+        String id = task.id();
         if (task.status() == TaskStatus.NEEDS_CONFIRMATION && task.workspaceDir() == null) {
             // Held before it started (a confirmation taken back): the owner's yes lets it go.
             Task pending = task.withStatus(TaskStatus.PENDING);
@@ -1475,39 +1556,37 @@ public class TaskService implements TaskRecovery {
             throw new TaskBusyException(id); // running, or queued and never started
         }
         String sessionId = boundSessionId(task);
-        synchronized (schedulerLock) {
-            Deque<QueuedRun> q = queues.get(task.createdBy());
-            if (q != null && q.stream().anyMatch(r -> r.taskId().equals(id))) {
-                throw new TaskBusyException(id); // a steering run is already waiting for this session
-            }
-            String messageId = UUID.randomUUID().toString();
-            List<ImageAttachment> attached = new ArrayList<>(images.save(id, messageId, uploads));
-            FileService.Delivered delivered = fileIds == null || fileIds.isEmpty() || files == null ? null
-                    : FileService.deliver(files.attach(fileIds, owner, id, messageId), task.workspaceDir());
-            if (delivered != null) {
-                attached.addAll(delivered.images());
-            }
-            runStore.appendMessage(new ChatMessage(messageId, id,
-                    MessageRole.USER, text == null ? "" : text, Instant.now()));
-            if (files != null) {
-                String agentId = taskAgents == null ? null : taskAgents.agentOf(id).orElse(null);
-                files.saveLinks(owner, agentId, id, id, messageId, text); // links are resources too
-            }
-            if (!attached.isEmpty()) {
-                nextTurnImages.put(id, attached);
-            }
-            String content = withNote(agentPrompt(text, attached), delivered);
-            TaskSessionPool.Lease lease = pool.acquireSession(task.createdBy(), task.agentType(), id, sessionId, task.workspaceDir());
-            if (lease != null) {
-                resumeRun(task, lease, content);
-            } else {
-                // PENDING while waiting; if a restart drops the in-memory queue, the check above
-                // no longer finds it and the user can simply send again.
-                tasks.save(task.withStatus(TaskStatus.PENDING));
-                queues.computeIfAbsent(task.createdBy(), k -> new ArrayDeque<>())
-                        .addLast(new QueuedRun(id, content, false, sessionId));
-                log.info("task {} steering queued: its session {} is held by another task", id, sessionId);
-            }
+        Deque<QueuedRun> q = queues.get(task.createdBy());
+        if (q != null && q.stream().anyMatch(r -> r.taskId().equals(id))) {
+            throw new TaskBusyException(id); // a steering run is already waiting for this session
+        }
+        String messageId = UUID.randomUUID().toString();
+        List<ImageAttachment> attached = new ArrayList<>(images.save(id, messageId, uploads));
+        FileService.Delivered delivered = fileIds == null || fileIds.isEmpty() || files == null ? null
+                : FileService.deliver(files.attach(fileIds, owner, id, messageId), task.workspaceDir());
+        if (delivered != null) {
+            attached.addAll(delivered.images());
+        }
+        runStore.appendMessage(new ChatMessage(messageId, id,
+                MessageRole.USER, text == null ? "" : text, Instant.now()));
+        if (files != null) {
+            String agentId = taskAgents == null ? null : taskAgents.agentOf(id).orElse(null);
+            files.saveLinks(owner, agentId, id, id, messageId, text); // links are resources too
+        }
+        if (!attached.isEmpty()) {
+            nextTurnImages.put(id, attached);
+        }
+        String content = withNote(agentPrompt(text, attached), delivered);
+        TaskSessionPool.Lease lease = pool.acquireSession(task.createdBy(), task.agentType(), id, sessionId, task.workspaceDir());
+        if (lease != null) {
+            resumeRun(task, lease, content);
+        } else {
+            // PENDING while waiting; if a restart drops the in-memory queue, the check above
+            // no longer finds it and the user can simply send again.
+            tasks.save(task.withStatus(TaskStatus.PENDING));
+            queues.computeIfAbsent(task.createdBy(), k -> new ArrayDeque<>())
+                    .addLast(new QueuedRun(id, content, false, sessionId));
+            log.info("task {} steering queued: its session {} is held by another task", id, sessionId);
         }
     }
 
@@ -2393,6 +2472,11 @@ public class TaskService implements TaskRecovery {
         }
 
         @Override
+        public void progressNote(Task task, String text) {
+            note(task, text);
+        }
+
+        @Override
         public List<String> projectRepos(Task task) {
             return projectOf(task).map(p -> projects.reposOfTask(task.id()).stream()
                     .map(com.superagent.core.project.ProjectRepo::location).toList()).orElse(null);
@@ -2830,11 +2914,14 @@ public class TaskService implements TaskRecovery {
      * while acting on one (steering, stopping, deleting) stays with whoever started it.
      */
     private Task requireVisible(String id, String user) {
+        return visible(id, user).orElseThrow(() -> new TaskNotFoundException(id));
+    }
+
+    private java.util.Optional<Task> visible(String id, String user) {
         return tasks.findTask(id)
                 .filter(t -> t.status() != TaskStatus.DELETED)
                 .filter(t -> (t.createdBy() != null && t.createdBy().equals(user))
-                        || (projects != null && projects.visibleThroughProject(com.superagent.core.project.ProjectItemKind.TASK, id, user)))
-                .orElseThrow(() -> new TaskNotFoundException(id));
+                        || (projects != null && projects.visibleThroughProject(com.superagent.core.project.ProjectItemKind.TASK, id, user)));
     }
 
     /** The live task if it belongs to {@code owner}; anything else — missing or someone else's — is "not found". */

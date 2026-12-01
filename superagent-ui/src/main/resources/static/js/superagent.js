@@ -11,10 +11,12 @@ const BACKGROUND_AUTHOR = "superagent:background";
 let superMode = false;
 let superTimer = null;
 let superFingerprint = null;
+let superTicks = 0;
 const composerPlaceholder = el.input.getAttribute("placeholder");
 
 function setSuperMode(on) {
   superMode = on;
+  clearTaskWaits();
   clearInterval(superTimer);
   // Only while the conversation is actually on screen (tab visible, chat view shown).
   superTimer = on ? setInterval(() => {
@@ -42,7 +44,10 @@ async function refreshSuper(force) {
   // Re-render only on change, so polling doesn't reset scroll or flicker.
   const last = items[items.length - 1];
   const fp = [items.length, last && last.id, state.plan && state.plan.id, state.plan && state.plan.status].join("|");
-  if (!force && fp === superFingerprint) return;
+  if (!force && fp === superFingerprint) {
+    if (++superTicks % 5 === 0) attachDispatchCards(); // work handed out without a message (in the background)
+    return;
+  }
   superFingerprint = fp;
   loadSuperRecent();
   const nearBottom = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 80;
@@ -160,6 +165,7 @@ async function attachDispatchCards() {
   const agentId = activeAgentId;
   const res = await api.superWork("all", null, 200).catch(() => null);
   if (!superMode || activeAgentId !== agentId) return;
+  showTaskCards(agentId, ((res && res.data) || []).filter(w => !taskOver(w.status)).map(w => w.taskId));
   const byReply = new Map();
   ((res && res.data) || []).filter(w => w.messageId).forEach(w => {
     if (!byReply.has(w.messageId)) byReply.set(w.messageId, []);
@@ -181,13 +187,14 @@ function dispatchCard(items) {
   items.forEach(w => {
     const row = document.createElement("div");
     row.className = "sa-dispatch__row";
+    row.dataset.taskId = w.taskId;
     const task = document.createElement("button");
     task.type = "button";
     task.className = "sa-dispatch__task";
     task.title = L("super.dispatchOpenTask");
     task.textContent = w.title;
     task.addEventListener("click", () => openTaskFromWork(w.taskId));
-    if (w.self) { row.append(workBadge(w.status), task); box.appendChild(row); return; } // the agent does it itself
+    if (w.self) { row.append(workBadge(w.status), task); box.appendChild(row); drawDispatchState(row); return; } // the agent does it itself
     const arrow = document.createElement("span");
     arrow.className = "sa-dispatch__arrow";
     arrow.textContent = "→";
@@ -207,6 +214,7 @@ function dispatchCard(items) {
     }
     row.append(workBadge(w.status), task, arrow, who);
     box.appendChild(row);
+    drawDispatchState(row);
   });
   return box;
 }

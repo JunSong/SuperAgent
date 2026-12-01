@@ -150,6 +150,8 @@ public final class HarnessState {
     public String waitingOn;
     /** The step and question the user was last asked about: asking the same again doesn't notify them again. */
     public String askedKey;
+    /** When that question was first asked (null in records from before this was kept). */
+    public Instant askedAt;
     /** The step that already got a fresh conversation after an API client error (a second one asks the user). */
     public String rerunStep;
 

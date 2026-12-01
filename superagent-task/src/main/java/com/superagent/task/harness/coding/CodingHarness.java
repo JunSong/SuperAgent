@@ -693,6 +693,24 @@ public class CodingHarness implements TaskHarness {
         run.finish(output(run.task(), s));
     }
 
+    /** Whether a reply lets the task go on as it proposed, wherever it stopped. */
+    public static boolean approving(String reply) {
+        return CodingPrompts.approves(reply) || CodingPrompts.goesOn(reply);
+    }
+
+    /** Whether it says to hold on, or asks something. */
+    public static boolean holding(String reply) {
+        return CodingPrompts.holds(reply);
+    }
+
+    /**
+     * Whether what someone adds to the user's words may go along at this stop: only where words are changes to make,
+     * never where they choose the repository or let a merge go on.
+     */
+    public static boolean takesNote(String waitingOn) {
+        return List.of(SPEC, DEVELOP, VERIFY, REVIEW, ACCEPT).contains(waitingOn);
+    }
+
     /** A reply that isn't a go-ahead touches nothing: what it would have done can't be taken back. */
     private static void notGoingOn(HarnessRun run, HarnessState.Step step, String answer) {
         run.waitFor(step, "没有合并，也没有改动 " + run.state().baseBranch + "：你的回复（「" + firstLine(answer) + "」）没有说要继续。"

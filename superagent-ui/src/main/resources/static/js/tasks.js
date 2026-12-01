@@ -22,9 +22,10 @@ Object.assign(api, {
   taskModelChoices: id => fetch("/api/v1/tasks/" + id + "/model-choices").then(r => r.json()),
   taskEvents: (id, offset) => fetch("/api/v1/tasks/" + id + "/events?offset=" + offset).then(r => r.json()),
   taskFiles: id => fetch("/api/v1/files?task=" + encodeURIComponent(id)).then(kbJson),
-  taskMessage: (id, content, images, fileIds) => fetch("/api/v1/tasks/" + id + "/messages", {
+  /** questionId: the question this answers; refused if the task no longer asks it. */
+  taskMessage: (id, content, images, fileIds, questionId) => fetch("/api/v1/tasks/" + id + "/messages", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content, images: images || [], fileIds: fileIds || [] }),
+    body: JSON.stringify({ content, images: images || [], fileIds: fileIds || [], questionId: questionId || null }),
   }),
   stopTask: id => fetch("/api/v1/tasks/" + id + "/stop", { method: "POST" }),
   runTaskNow: id => fetch("/api/v1/tasks/" + id + "/run-now", { method: "POST" }).then(kbJson),
@@ -1238,7 +1239,19 @@ function renderConfirmBar(t) {
   tel.steerForm.classList.toggle("has-confirm", waiting);
   if (waiting) tel.confirmGo.disabled = false;
   refreshConfirmChoices();
+  if (waiting) loadTaskQuestion(t); else task.question = null;
 }
+
+/** What the open task asks, so an answer names it; once per stop, so it is the question that was on the page. */
+async function loadTaskQuestion(t) {
+  const key = t.id + "|" + t.updatedAt;
+  if (task.question && task.question.key === key) return;
+  task.question = { key, id: null };
+  const cards = await api.taskCards([t.id]).catch(() => null);
+  if (task.question && task.question.key === key) task.question.id = cards && cards[0] && cards[0].question && cards[0].question.id;
+}
+
+const askedQuestionId = () => (task.question && task.question.id) || null;
 
 // The answers the task's question offers ("👉 下一步：回复「A」或「B」") become the buttons; without any, the
 // generic "confirm and continue".
@@ -1262,11 +1275,12 @@ tel.confirmGo.addEventListener("click", () => sendConfirm(L("tasks.confirmReply"
 async function sendConfirm(text, btn) {
   if (!task.id) return;
   btn.disabled = true;
-  const res = await api.taskMessage(task.id, text, [], []).catch(() => null);
+  const res = await api.taskMessage(task.id, text, [], [], askedQuestionId()).catch(() => null);
   if (!res || !res.ok) {
     const body = res && await res.json().catch(() => null);
     showToast((body && body.message) || L("tasks.steerFailed"), true);
     btn.disabled = false;
+    if (res && res.status === 409) openTask(task.id); // it moved on: show where it stands now
     return;
   }
   tel.confirmBar.hidden = true;
@@ -1446,7 +1460,7 @@ tel.steerForm.addEventListener("submit", async e => {
   try {
     // Attachments go to Files first (under this task); the message then carries their ids.
     const fileIds = taskImages.count() ? await taskImages.upload({ task: task.id }) : [];
-    res = await api.taskMessage(task.id, text, [], fileIds);
+    res = await api.taskMessage(task.id, text, [], fileIds, askedQuestionId());
   } catch (err) { showToast(err.message || L("tasks.steerFailed"), true); return; }
   if (!res || !res.ok) {
     const body = res && await res.json().catch(() => null);
