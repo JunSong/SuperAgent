@@ -5,9 +5,9 @@ import com.superagent.core.chat.Cancellation;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskSource;
 import com.superagent.core.task.TaskStatus;
-import com.superagent.task.harness.HarnessHost;
-import com.superagent.task.harness.HarnessRun;
-import com.superagent.task.harness.HarnessState;
+import com.superagent.plugin.api.HarnessHost;
+import com.superagent.plugin.api.HarnessRun;
+import com.superagent.plugin.api.HarnessState;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -203,7 +203,7 @@ class GeneralHarnessTest {
     }
 
     private HarnessState drive(Host host, String reply) {
-        HarnessState s = harness.start(task(), null);
+        HarnessState s = harness.start(task(), (String) null);
         s.conversation = "task-session";
         harness.drive(new HarnessRun(host, task(), s, reply, new Cancellation()));
         return s;

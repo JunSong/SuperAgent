@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>项目实现方案</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the two figures break out to a wide canvas that scrolls sideways on phones.
+   Palette follows the product UI: neutral greys with the logo blue, used only for what this architecture adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+/* ---------- figure shell ---------- */
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-block; }
+.sw--new { background: var(--brand-soft); border-color: var(--brand); }
+.sw--plan { background: transparent; border-style: dashed; }
+.sw--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.sw--mid { background: var(--trust-mid); }
+.sw--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- figure 1: the layered stack ---------- */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 12px; min-width: 1100px; }
+.stack { display: grid; }
+.layer { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.layer-name {
+  background: var(--ink); color: var(--paper); border-radius: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  text-align: center; padding: 10px 6px; font-weight: 600; font-size: 14px; line-height: 1.3;
+}
+.layer-name small { font-weight: 400; font-size: 11px; opacity: 0.72; }
+.layer-body { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 8px; }
+.layer--control .layer-body { background: var(--trust-hi); border-color: var(--brand-line); }
+.layer--run .layer-body { background: var(--trust-mid); }
+.row { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); }
+.group { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.group-name { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line-strong); padding-right: 6px; line-height: 1.35; }
+.cell {
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px;
+  padding: 7px 10px; min-height: 46px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
+.cell b { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.cell span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.cell--new { background: var(--brand-soft); border-color: var(--brand); }
+.cell--new b { color: var(--brand-ink); }
+.cell--plan { background: transparent; border-style: dashed; }
+.cell--plan b { color: var(--muted); }
+.link {
+  display: flex; align-items: center; gap: 10px; margin-left: 102px; padding: 7px 0;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.link svg { flex: none; width: 10px; height: 22px; }
+.link svg path { stroke: var(--line-strong); fill: none; stroke-width: 1.4; }
+.link b { font-weight: 500; color: var(--ink); }
+
+/* nodes inside the runtime layer */
+.node { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px; padding: 8px; display: grid; gap: 7px; }
+.node-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; font-weight: 500; padding: 0 6px; border: 1px solid var(--brand); color: var(--brand-ink); background: var(--brand-soft); border-radius: 2px; }
+.tag--plain { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+.node-body { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px; }
+.node-left { display: grid; gap: 7px; }
+.node .cell { min-height: 40px; padding: 5px 8px; }
+.sandboxes { border: 1px dashed var(--trust-low-line); background: var(--trust-low); border-radius: 2px; padding: 6px; display: grid; gap: 5px; }
+.sandboxes > small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.3; }
+.sbx { border: 1px solid var(--trust-low-line); background: var(--surface); border-radius: 2px; padding: 3px 8px; font-size: 12px; line-height: 1.45; }
+.sbx em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+
+/* the column that runs through every layer */
+.side { display: grid; grid-template-rows: auto 1fr 1fr; gap: 10px; }
+.side-title { background: var(--ink); color: var(--paper); border-radius: 3px; text-align: center; font-weight: 600; font-size: 14px; padding: 10px 6px; }
+.side-box { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 7px; align-content: start; }
+.side-box h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.side-box .cell { min-height: 0; }
+
+/* ---------- figure 2: multi-machine deployment (inline SVG) ---------- */
+.deploy { display: block; width: 100%; min-width: 1080px; height: auto; }
+.deploy text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.deploy .t-s { fill: var(--muted); font-size: 11.5px; }
+.deploy .t-b { font-weight: 600; }
+.deploy .t-zone { font-weight: 600; font-size: 13px; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--trust-mid); stroke-width: 8px; stroke-linejoin: round; }
+.deploy .t-zone--hi { stroke: var(--trust-hi); }
+.deploy .t-brand { fill: var(--brand-ink); }
+.deploy .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.deploy .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.deploy .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-ext { fill: none; stroke: var(--line-strong); stroke-dasharray: 5 4; }
+.deploy .box { fill: var(--surface); stroke: var(--line-strong); }
+.deploy .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.deploy .box-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.deploy .sbx { fill: var(--surface); stroke: var(--trust-low-line); }
+.deploy .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.deploy .ln-brand { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.deploy .ln-warm { stroke: var(--trust-low-line); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+.deploy .ah { fill: var(--muted); }
+.deploy .ah-brand { fill: var(--brand); }
+.deploy .ah-warm { fill: var(--trust-low-line); }
+.deploy .badge { fill: var(--ink); }
+.deploy .badge-t { fill: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+ol.flows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+ol.flows li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+ol.flows .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 11px; display: inline-grid; place-items: center; transform: translateY(3px); }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mode { border-top: 2px solid var(--ink); padding-top: 10px; display: grid; gap: 6px; align-content: start; }
+.mode h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mode p { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) {
+  .modes { grid-template-columns: 1fr; }
+  h1 { font-size: 25px; }
+}
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.tag-inline { font-family: var(--font-mono); font-size: 11px; font-weight: 500; vertical-align: 2px; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 2px; margin-left: 6px; }
+.goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
+.goal { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.goal b { font-size: 14.5px; }
+.goal span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+table.terms td:first-child, table.modules td:first-child { white-space: nowrap; }
+td.lv { font-family: var(--font-mono); font-weight: 500; color: var(--muted); }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+
+/* sequence diagram */
+.seq { display: block; width: 100%; min-width: 1040px; height: auto; }
+.seq text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.seq .t-b { font-weight: 600; }
+.seq .t-s { fill: var(--muted); font-size: 11.5px; }
+.seq .m { font-size: 12px; fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+.seq .lane { fill: var(--surface); stroke: var(--line-strong); }
+.seq .lane-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.seq .lane-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.seq .lane-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.seq .life { stroke: var(--line-strong); stroke-dasharray: 3 4; }
+.seq .msg { stroke: var(--muted); stroke-width: 1.5; }
+.seq .msg-b { stroke: var(--brand); stroke-width: 1.5; }
+.seq .ret { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.seq .note { fill: var(--surface); stroke: var(--line-strong); }
+.seq .ah { fill: var(--muted); }
+.seq .ah-brand { fill: var(--brand); }
+@media (max-width: 720px) {
+  .goals { grid-template-columns: 1fr; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* section 2: three tiers, components, rationale */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tier { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.tier--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.tier--mid { background: var(--trust-mid); }
+.tier--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+.tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tier-head b { font-size: 17px; }
+.tier-n { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.tier-head .pill { margin-left: auto; }
+.tier-what { font-size: 14px; font-weight: 500; }
+.tier dl { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.tier dt { color: var(--muted); }
+.tier dd { margin: 0; line-height: 1.55; }
+table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+table.comps td:first-child { font-weight: 400; }
+table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
+.why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.why b { font-size: 14.5px; }
+.why span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 860px) {
+  .tiers, .why { grid-template-columns: 1fr; }
+  .why div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<style>
+.prose ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+</style>
+<style>
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+</style>
+
+</head>
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.1</div>
+    <h1>项目实现方案</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案待评审 · 项目模块已有基础，新模型待落地</dd></div>
+      <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
+      <div><dt>范围</dt><dd>项目作为协作与工作的单位：角色、项目 SuperAgent、项目内 Agent、需求与任务、文件与仓库、共同上下文、渠道、成本、生命周期</dd></div>
+      <div><dt>边界</dt><dd>串联已有方案，不重复它们的设计：渠道、事件分拣、自主推进、Worker、模型网关各自成文</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">项目是什么</a></li>
+      <li><a href="#s3">现状与差距</a></li>
+      <li><a href="#s4">领域模型</a></li>
+      <li><a href="#s5">角色与权限</a></li>
+      <li><a href="#s6">项目 SuperAgent</a></li>
+      <li><a href="#s7">人与项目的交互</a></li>
+      <li><a href="#s8">项目内 Agent</a></li>
+      <li><a href="#s9">需求与任务</a></li>
+      <li><a href="#s10">文件与仓库</a></li>
+      <li><a href="#s11">共同上下文</a></li>
+      <li><a href="#s12">渠道与项目收件箱</a></li>
+      <li><a href="#s13">事件、分拣与推进</a></li>
+      <li><a href="#s14">项目成本</a></li>
+      <li><a href="#s15">数据表</a></li>
+      <li><a href="#s16">API 与页面</a></li>
+      <li><a href="#s17">生命周期</a></li>
+      <li><a href="#s18">与现有模块的映射</a></li>
+      <li><a href="#s19">演进</a></li>
+      <li><a href="#s20">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="stack-text prose">
+      <p><b>目标</b>：把项目定义成公司里「一块工作」的完整单位，并说明它如何把已有功能串起来——人、项目 SuperAgent、项目内的 Agent、需求、任务、文件、代码仓库、共同上下文、渠道消息、事件分拣、自主推进、成本与权限，全部以项目为轴。</p>
+      <p><b>一句话模型</b>：一个项目 = 一群人 + 一个项目 SuperAgent。人不带自己的 Agent；项目 SuperAgent 推动所有事项，包括按需要创建项目里的各个 Agent 去干活；人负责提供信息、确认、澄清，也可以直接指挥它。</p>
+      <p><b>边界</b>：项目怎么执行任务由各自的 harness 决定；消息怎么进来见《消息渠道与对外连接》；消息怎么变成工作见《事件分拣与任务沉淀》；怎么推进见《自主推进》。本文只定义项目这个容器与它的串联关系。</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>项目是什么</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>组成</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><b>人</b></td><td>所有者（创建者）与被邀请加入的成员。人只做三件事：提供信息和资料、确认、澄清；也可以直接给项目 SuperAgent 下指令。</td></tr>
+        <tr><td><b>一个项目 SuperAgent</b></td><td>真实 Agent，建项目时自动创建，每个项目恰好一个。它推动项目里的所有事项：理解目标、拆需求、建 Agent、建任务、盯进度、汇报。</td></tr>
+        <tr><td><b>项目内的 Agent</b></td><td>由项目 SuperAgent 按需要创建和管理，属于项目而不是某个人；项目里的活由它们执行。人不能把自己的 Agent 拉进项目。</td></tr>
+        <tr><td><b>需求</b></td><td>属于这个项目的全部需求（同一张需求表，<code>project_id</code> 指向项目）；项目需求看板是推进的入口。</td></tr>
+        <tr><td><b>任务</b></td><td>带项目归属；编码任务用项目的仓库，普通/工作类型任务用项目的共享目录；产出回到项目。</td></tr>
+        <tr><td><b>文件</b></td><td>项目自己的一套共享资料目录，和个人文件分开；成员都能看到。</td></tr>
+        <tr><td><b>仓库</b></td><td>一个项目可登记多个代码仓库，带默认分支与交付方式；编码任务只能使用项目登记的仓库。</td></tr>
+        <tr><td><b>共同上下文</b></td><td>目标/背景/规范/术语（brief）+ 项目记忆（决策、约定、坑，带来源）+ 项目会话，注入项目 SuperAgent 与项目内 Agent 的每一轮。</td></tr>
+        <tr><td><b>渠道</b></td><td>一个项目可以绑定多个群/会话；对外是 OryxWork 应用，消息在内部按绑定分发到项目收件箱。</td></tr>
+        <tr><td><b>成本</b></td><td>项目内所有模型调用与任务花费都算到项目上，有项目成本视图与可选预算。</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>现状与差距</h2>
+    <div class="stack-text prose">
+      <p><b>已有</b>：<code>Project</code>（所有者、ACTIVE/ARCHIVED）、<code>ProjectMember</code>（人）、<code>ProjectRepo</code>（多仓库）、项目资料目录、<code>ProjectBrief</code>（目标/背景/规范/术语）、<code>ProjectMemory</code>（带来源）、<code>ProjectItemKind</code>（AGENT/TASK/FILE）、项目 lead 的创建（<code>ProjectLeads</code>）、需求与任务的 <code>project_id</code>。</p>
+      <p><b>差距</b>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>差距</th><th>目标</th></tr></thead>
+      <tbody>
+        <tr><td>lead 只是项目里的一个 Agent</td><td>项目 SuperAgent 成为唯一推动者：拆需求、建 Agent、建任务、推进、汇报</td></tr>
+        <tr><td>没有「项目内 Agent」的创建与管理</td><td>由项目 SuperAgent 按需要创建；归属项目，不属于个人</td></tr>
+        <tr><td>人可以把自己的 Agent 挂在项目上（旧数据）</td><td>不再允许；新模型只有项目的 Agent</td></tr>
+        <tr><td>项目页没有需求看板与项目收件箱</td><td>项目页按需求/任务/文件/仓库/Agent/成员/成本组织</td></tr>
+        <tr><td>渠道未按项目绑定</td><td>一个项目绑定多个群/会话，消息进项目收件箱</td></tr>
+        <tr><td>没有项目成本视图</td><td>按项目归集模型与任务花费；可选预算</td></tr>
+        <tr><td>确认人只是所有者</td><td>所有被邀请的人都可以确认（第一阶段）</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>领域模型</h2>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>对象</th><th>内容</th><th>关系</th></tr></thead>
+      <tbody>
+        <tr><td><code>Project</code></td><td>名称、说明、所有者、状态（ACTIVE/ARCHIVED）、时间</td><td>一个项目一个有且只有一个项目 SuperAgent</td></tr>
+        <tr><td><code>ProjectMember</code></td><td>人：用户名、加入人、是否有效</td><td>人不拥有项目内的 Agent</td></tr>
+        <tr><td><code>ProjectAgent</code></td><td>项目内的 Agent：角色、技能、创建者（项目 SuperAgent）、状态</td><td>属于项目；一个 Agent 最多属于一个项目；含项目 SuperAgent 本身的标记</td></tr>
+        <tr><td><code>ProjectRepo</code></td><td>仓库：名称、地址、默认分支、交付方式、用途</td><td>一个项目多个仓库</td></tr>
+        <tr><td><code>ProjectFolder</code></td><td>项目共享资料目录（树）</td><td>与个人文件分开</td></tr>
+        <tr><td><code>ProjectBrief</code></td><td>目标、背景、规范、术语</td><td>项目共同上下文的一部分</td></tr>
+        <tr><td><code>ProjectMemory</code></td><td>决策/约定/坑；来源（哪个 Agent、会话、任务）</td><td>项目共同上下文的一部分</td></tr>
+        <tr><td><code>ProjectChannel</code></td><td>绑定的会话：渠道、chat id、类型</td><td>一个项目可绑多个群/会话</td></tr>
+        <tr><td><code>Requirement</code></td><td>标题、说明、状态、「需要你」</td><td><code>project_id</code> 为空时在公司需求池</td></tr>
+        <tr><td><code>Task</code></td><td>种类、执行者、状态、花费</td><td>带 <code>project_id</code>；执行者是项目内的 Agent</td></tr>
+        <tr><td><code>File</code></td><td>项目文件：名称、目录、来源任务/Agent</td><td>属于项目共享目录</td></tr>
+        <tr><td><code>ProjectCost</code></td><td>按项目归集的模型花费与任务花费</td><td>来自用量记录，带 project_id</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>角色与权限</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>角色</th><th>能做</th><th>不能做</th></tr></thead>
+      <tbody>
+        <tr><td><b>所有者</b></td><td>创建、归档/恢复、邀请/移除成员、配置仓库与目录、设预算、确认</td><td>替项目 SuperAgent 直接改任务内容（可以下指令）</td></tr>
+        <tr><td><b>成员（人）</b></td><td>看到项目全部内容；提供信息与资料；确认、澄清；直接指挥项目 SuperAgent</td><td>改项目设置、成员、预算；移除他人</td></tr>
+        <tr><td><b>项目 SuperAgent</b></td><td>推动所有事项：拆需求、建项目内 Agent、建任务、派活、盯进度、汇报、维护记忆</td><td>改成员与设置、改预算、归档；越出项目范围</td></tr>
+        <tr><td><b>项目内 Agent</b></td><td>执行分配给它的任务；读写项目文件与记忆</td><td>跨项目、改项目设置</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>确认</b>：第一阶段，所有被邀请加入这个项目的人都可以确认。冲突时以最新确认或所有者确认为准（后续可加角色区分）。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>项目 SuperAgent</h2>
+    <div class="stack-text prose">
+      <p><b>创建</b>：建项目时自动创建一个真实的 Agent，标记为这个项目的 SuperAgent；每个项目恰好一个。它不是虚拟角色，会出现在项目页的 Agent 列表里。</p>
+      <p><b>职责</b>：</p>
+      <ul>
+        <li><b>理解目标</b>：读项目 brief，维护目标、背景、规范、术语。</li>
+        <li><b>拆需求</b>：把项目需求拆成可执行的工作；需要多步或多人时先出计划。</li>
+        <li><b>建 Agent</b>：按工作需要创建项目内的 Agent（前端、后端、测试、文档……），给它们角色与技能，用完可以停用。</li>
+        <li><b>建任务与派活</b>：把工作变成任务，交给项目内的 Agent；编码任务只能使用项目登记的仓库。</li>
+        <li><b>推进</b>：跟进任务、处理失败、催办、升级；按《自主推进》的循环工作。</li>
+        <li><b>汇报</b>：给项目里的人一份「做了什么、卡在哪、下一步、要不要你拍板」。</li>
+        <li><b>维护上下文</b>：把决策、约定、坑写进项目记忆；把资料整理进项目目录。</li>
+      </ul>
+      <p><b>边界</b>：不改成员、设置、预算、归档；不跨项目；规划与范围变更必须人确认。人可以直接指挥它——「把这几个需求排一下」「先做登录」——它据此调整计划。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>人与项目的交互</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>人做什么</th><th>怎么落地</th></tr></thead>
+      <tbody>
+        <tr><td>提供信息</td><td>在项目里聊天、传文件到项目目录；消息进项目收件箱，SuperAgent 读取并利用</td></tr>
+        <tr><td>确认</td><td>计划、需求范围、任务参数、对外发送、预算等确认卡片；所有成员都可以确认</td></tr>
+        <tr><td>澄清</td><td>回答 SuperAgent 的补问；补问一次问清，不猜着做</td></tr>
+        <tr><td>直接指挥</td><td>在项目对话里下指令（排优先级、改方向、先做某件事），SuperAgent 执行或提出计划</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>人不带自己的 Agent 进来；人在项目里的身份是「信息与决策的来源」，不是执行者。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>项目内 Agent</h2>
+    <div class="stack-text prose">
+      <p>项目内的 Agent 由项目 SuperAgent 按需要创建和管理：</p>
+      <ul>
+        <li><b>归属</b>：属于项目，不属于某个人；一个 Agent 最多属于一个项目；不能从外面拉进来。</li>
+        <li><b>创建</b>：SuperAgent 决定要什么角色（前端、后端、测试、文档、调研……），给它人设与技能；创建记入项目日志。</li>
+        <li><b>使用</b>：任务派给它们执行；它们读写项目文件、项目记忆，共享项目上下文。</li>
+        <li><b>停用</b>：不再需要的 Agent 可以停用，历史任务与产出保留。</li>
+        <li><b>可见</b>：项目成员能看到项目有哪些 Agent、各自在做什么。</li>
+      </ul>
+      <p>这取代了旧的「成员各自的 Agent」模型：项目里只有项目的 Agent，人只提供信息与确认。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>需求与任务</h2>
+    <div class="stack-text prose">
+      <p><b>需求</b>：同一个需求表，<code>project_id</code> 指向项目；项目页里就是这个项目的全部需求。需求可以是「待做 / 进行中 / 完成」，带「需要你」提示；项目之外的需求在公司需求池（<code>project_id</code> 为空）。</p>
+      <p><b>任务</b>：项目 SuperAgent 把需求拆成任务，交给项目内的 Agent。任务带 <code>project_id</code>；编码任务使用项目的仓库，普通/工作类型任务使用项目的共享目录；任务状态回写需求状态。</p>
+      <p><b>可见性</b>：项目成员能看到项目里的全部需求与任务；非成员看不到。</p>
+    </div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>文件与仓库</h2>
+    <div class="stack-text prose">
+      <p><b>项目文件</b>：项目自己的一套共享资料目录（树），和个人文件分开。成员都能看到；项目内的 Agent 读写这里；任务产出默认回到项目目录。文件记录来源（哪个任务、哪个 Agent）。</p>
+      <p><b>仓库</b>：一个项目可以登记多个代码仓库，每个带默认分支、交付方式（merge / PR）与用途。编码任务只能使用项目登记的仓库；项目 SuperAgent 按仓库分配任务，避免同一个仓库被并行改乱。</p>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>共同上下文</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>组成</th><th>内容</th><th>谁维护</th></tr></thead>
+      <tbody>
+        <tr><td><b>Brief</b></td><td>目标、背景、规范、术语</td><td>所有者/成员可改；SuperAgent 可建议</td></tr>
+        <tr><td><b>项目记忆</b></td><td>决策、约定、坑，带来源（Agent/会话/任务）</td><td>项目 SuperAgent 与项目内 Agent 写；人可看可改</td></tr>
+        <tr><td><b>项目会话</b></td><td>项目 SuperAgent 的对话上下文</td><td>SuperAgent 自己维护</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>三者一起注入项目 SuperAgent 与项目内 Agent 的每一轮，让「这个项目知道的事」跟着项目走，而不是跟着某个人。</p>
+    </div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>渠道与项目收件箱</h2>
+    <div class="stack-text prose">
+      <p><b>对外是 OryxWork 应用</b>：员工在飞书/钉钉等渠道里和 OryxWork 应用对话或把它拉进群；平台内部按绑定把消息分发到对应项目。</p>
+      <p><b>绑定</b>：一个项目可以绑定多个群/会话（例如项目群、需求群、值班群）；消息进项目收件箱，由项目 SuperAgent 处理；回复发回来源会话。绑定由所有者设置，成员可见。</p>
+      <p><b>不分拣归属</b>：消息进项目后，是否要动作由项目 SuperAgent 判断（见《事件分拣与任务沉淀》）；这里只保证「这条消息属于这个项目」。</p>
+    </div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>事件、分拣与推进</h2>
+    <div class="stack-text prose">
+      <p>项目里的消息与需求形成项目的事件簇，交给项目 SuperAgent：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>阶段</th><th>项目里的样子</th></tr></thead>
+      <tbody>
+        <tr><td>分拣</td><td>项目收件箱的消息按《事件分拣》过滤、分拣、聚合</td></tr>
+        <tr><td>决策</td><td>通知项目成员、加需求、建任务、回复，或记录</td></tr>
+        <tr><td>推进</td><td>项目 SuperAgent 按《自主推进》跟进任务、催办、升级、汇报</td></tr>
+        <tr><td>确认</td><td>计划、范围、预算、对外发送等人确认；当前所有成员可确认</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>项目成本</h2>
+    <div class="stack-text prose">
+      <p>项目里所有模型调用（项目 SuperAgent、项目内 Agent、任务运行）都带 <code>project_id</code>，按项目归集：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>成本视图</td><td>项目页显示花费（按天/按 Agent/按任务），可下钻到任务</td></tr>
+        <tr><td>归集</td><td>用量记录带项目字段；没有项目的个人对话算个人</td></tr>
+        <tr><td>预算</td><td>可选：项目级月度预算，接近时提醒，超过时停新任务（在跑的跑完）</td></tr>
+        <tr><td>口径</td><td>与公司用量页一致：按公开价估算，未知价格标注</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>数据表</h2>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>project</code></td><td>名称、说明、所有者、状态、归档时间</td><td>已有</td></tr>
+        <tr><td><code>project_member</code></td><td>人：用户名、加入人、有效状态</td><td>唯一 (project, username)</td></tr>
+        <tr><td><code>project_agent</code></td><td>项目内 Agent：角色、技能、创建者、状态、是否 SuperAgent</td><td>唯一 (project, agent)；agent 全局唯一归属</td></tr>
+        <tr><td><code>project_repo</code></td><td>仓库与交付方式</td><td>已有</td></tr>
+        <tr><td><code>project_folder</code></td><td>项目资料目录树</td><td>已有</td></tr>
+        <tr><td><code>project_brief</code></td><td>目标、背景、规范、术语</td><td>已有</td></tr>
+        <tr><td><code>project_memory</code></td><td>记忆与来源</td><td>已有</td></tr>
+        <tr><td><code>project_channel</code></td><td>绑定的渠道会话</td><td>唯一 (project, channel, chat_id)</td></tr>
+        <tr><td><code>requirement</code> / <code>task</code> / <code>file</code></td><td>带 project_id 的既有表</td><td>已有</td></tr>
+        <tr><td><code>project_cost</code></td><td>按项目汇总的用量（或直接查 token_usage 的 project_id）</td><td>按天聚合</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>API 与页面</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>页面</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><b>概览</b></td><td>目标与背景、项目 SuperAgent、成员、最近进展、成本摘要、绑定会话</td></tr>
+        <tr><td><b>需求</b></td><td>项目需求看板（待做/进行中/完成），「需要你」提示</td></tr>
+        <tr><td><b>任务</b></td><td>项目任务列表与详情；编码任务的仓库与交付</td></tr>
+        <tr><td><b>文件</b></td><td>项目共享目录；来源与产出</td></tr>
+        <tr><td><b>仓库</b></td><td>项目登记的仓库与默认交付</td></tr>
+        <tr><td><b>Agents</b></td><td>项目内的 Agent（含 SuperAgent）、角色、状态</td></tr>
+        <tr><td><b>成员</b></td><td>所有者与成员；邀请/移除</td></tr>
+        <tr><td><b>设置</b></td><td>名称、说明、归档/恢复、预算、渠道绑定</td></tr>
+        <tr><td><b>对话</b></td><td>和项目 SuperAgent 的对话：下指令、确认、澄清</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s17">
+    <h2><span class="num">17</span>生命周期</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>阶段</th><th>发生什么</th></tr></thead>
+      <tbody>
+        <tr><td><b>创建</b></td><td>所有者建项目；自动创建项目 SuperAgent；填目标与背景；可先邀请成员</td></tr>
+        <tr><td><b>配置</b></td><td>登记仓库、建项目目录、绑渠道会话、设预算</td></tr>
+        <tr><td><b>运行</b></td><td>需求进来→SuperAgent 拆解、建 Agent、建任务、推进、汇报；人确认与澄清</td></tr>
+        <tr><td><b>归档</b></td><td>只读：不能再建任务/改文件；历史全保留</td></tr>
+        <tr><td><b>恢复</b></td><td>所有者或管理员恢复为 ACTIVE，继续工作</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s18">
+    <h2><span class="num">18</span>与现有模块的映射</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>模块</th><th>关系</th></tr></thead>
+      <tbody>
+        <tr><td><code>superagent-project</code></td><td>项目本体：Service、ContextBuilder、McpTools、Leads（SuperAgent 创建）</td></tr>
+        <tr><td><code>superagent-requirement</code></td><td>需求表带 project_id；项目看板与需求池同一份数据</td></tr>
+        <tr><td><code>superagent-task</code></td><td>任务带 project_id；编码任务用项目仓库；项目内 Agent 执行</td></tr>
+        <tr><td><code>superagent-files</code></td><td>项目共享目录独立于个人文件</td></tr>
+        <tr><td><code>superagent-event</code> / 渠道</td><td>项目绑定会话；消息进项目收件箱</td></tr>
+        <tr><td><code>superagent-orchestrator</code></td><td>项目 SuperAgent 的对话与计划；计划确认</td></tr>
+        <tr><td><code>superagent-agent</code></td><td>项目内 Agent 是真实 Agent，归属项目</td></tr>
+        <tr><td><code>superagent-cost</code></td><td>用量按 project_id 归集；项目成本视图</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s19">
+    <h2><span class="num">19</span>演进</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>阶段</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>第一步</td><td>模型对齐：项目 SuperAgent 成为唯一推动者；项目内 Agent 由它创建；确认人放开到所有成员；项目成本归集</td></tr>
+        <tr><td>第二步</td><td>项目页成形：需求看板、任务、文件、仓库、Agents、成员、成本</td></tr>
+        <tr><td>第三步</td><td>项目收件箱：绑定多个会话、消息分发、项目分拣与推进接通</td></tr>
+        <tr><td>第四步</td><td>预算与归档恢复；跨项目能力按需要再评估（当前不做）</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s20">
+    <h2><span class="num">20</span>风险与待定</h2>
+    <div class="stack-text prose">
+      <ul>
+        <li><b>SuperAgent 建 Agent 的权限</b>：它能创建多少、要不要人确认、创建后如何命名与停用；需要额度与审计。</li>
+        <li><b>所有成员都能确认</b>：多人确认冲突时以谁为准；第一阶段先按「最新确认或所有者确认」，后续再分角色。</li>
+        <li><b>成本归属</b>：共享运行（项目 SuperAgent 的一次调用服务多个任务）如何分摊；先按发起项目归集。</li>
+        <li><b>渠道绑定的隐私</b>：群里所有人都能看到项目消息；绑定只对项目成员可见。</li>
+        <li><b>项目 SuperAgent 过载</b>：项目一大，所有事项都经它；靠拆 Agent、限流、批量汇报缓解。</li>
+        <li><b>旧数据</b>：历史上「成员各自的 Agent」挂在项目上的，需要迁移或只读保留。</li>
+        <li><b>待定</b>：项目内 Agent 的创建是否需要成员确认；项目预算的默认值；归档后恢复的权限边界。</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>项目实现方案 · v0.1</span><span>与《消息渠道与对外连接》《事件分拣与任务沉淀》《自主推进》配套阅读</span>
+  </footer>
+</div>
+</body>
+</html>

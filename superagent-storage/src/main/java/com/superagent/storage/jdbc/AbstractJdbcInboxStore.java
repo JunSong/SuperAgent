@@ -89,19 +89,21 @@ abstract class AbstractJdbcInboxStore implements InboxEventStore, InboxTodoStore
     // --- to-dos ---
 
     protected static final String TODO_COLUMNS = "(company_id, id, owner, title, detail, requester, due, event_ids, source, status, "
-            + "task_id, created_at, updated_at)";
-    protected static final String TODO_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "task_id, created_at, updated_at, requirement)";
+    protected static final String TODO_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     protected Object[] todoParams(InboxTodo t) {
         return new Object[]{TenantSchema.company(), t.id(), t.owner(), nn(t.title()), nn(t.detail()), nn(t.requester()), nn(t.due()),
-                nn(t.eventIds()), nn(t.source()), t.status().name(), nn(t.taskId()), utc(t.createdAt()), utc(t.updatedAt())};
+                nn(t.eventIds()), nn(t.source()), t.status().name(), nn(t.taskId()), utc(t.createdAt()), utc(t.updatedAt()),
+                t.requirement()};
     }
 
     private final RowMapper<InboxTodo> todoMapper = (rs, n) -> new InboxTodo(
             rs.getString("id"), rs.getString("owner"), nn(rs.getString("title")), emptyToNull(rs.getString("detail")),
             emptyToNull(rs.getString("requester")), emptyToNull(rs.getString("due")), emptyToNull(rs.getString("event_ids")),
             emptyToNull(rs.getString("source")), InboxTodo.TodoStatus.valueOf(rs.getString("status")),
-            emptyToNull(rs.getString("task_id")), instant(rs, "created_at"), instant(rs, "updated_at"));
+            emptyToNull(rs.getString("task_id")), instant(rs, "created_at"), instant(rs, "updated_at"),
+            emptyToNull(rs.getString("requirement")));
 
     @Override
     public Optional<InboxTodo> find(String id) {

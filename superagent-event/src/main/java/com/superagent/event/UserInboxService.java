@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -43,6 +44,15 @@ public class UserInboxService {
     private final InboxTodoStore todos;
     private final TaskService tasks;
     private final ApplicationEventPublisher publisher;
+    private com.superagent.requirement.RequirementService requirements; // null in tests: to-dos stay to-dos
+
+    /** What a to-do the owner wrote down themselves is marked with (one picked from messages names its chat). */
+    static final String MANUAL_SOURCE = "手动录入";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRequirements(com.superagent.requirement.RequirementService requirements) {
+        this.requirements = requirements;
+    }
 
     /** How far back stats, search and refs look. */
     private static final int RECENT = 2000;
@@ -118,6 +128,57 @@ public class UserInboxService {
         TaskDto task = tasks.create(new CreateTaskRequest(t.title(), brief.toString(), "inbox", null, null, null,
                 null, null, null), owner);
         InboxTodo next = t.withStatus(InboxTodo.TodoStatus.TASKED, task.id());
+        todos.save(next);
+        publisher.publishEvent(changed(next));
+        return toDto(next);
+    }
+
+    // --- to-dos people write themselves, and to-dos becoming requirements ---
+
+    /** A to-do the owner writes down; with a project it goes straight into that project as an (approved) requirement. */
+    public InboxTodoDto addTodo(String owner, String title, String detail, String projectId) {
+        if (title == null || title.isBlank()) {
+            throw new IllegalArgumentException("写一句话说要做什么");
+        }
+        Instant now = Instant.now();
+        InboxTodo todo = new InboxTodo(UUID.randomUUID().toString(), owner, clip(title.strip(), 480), blank(detail),
+                null, null, null, MANUAL_SOURCE, InboxTodo.TodoStatus.OPEN, null, now, now);
+        todos.save(todo);
+        if (projectId != null && !projectId.isBlank()) {
+            return toRequirement(owner, todo.id(), projectId.strip(), owner);
+        }
+        publisher.publishEvent(changed(todo));
+        return toDto(todo);
+    }
+
+    /**
+     * Turns a to-do into a requirement of the project. One the owner wrote down is approved as it is; one picked out
+     * of their messages waits for their approval. {@code actor}: who did it (the owner, or {@code agent:<id>}).
+     */
+    public InboxTodoDto toRequirement(String owner, String id, String projectId, String actor) {
+        InboxTodo t = require(owner, id);
+        if (t.status() == InboxTodo.TodoStatus.REQUIREMENT && t.requirement() != null) {
+            return toDto(t);
+        }
+        if (requirements == null) {
+            throw new IllegalStateException("需求空间不可用");
+        }
+        boolean written = MANUAL_SOURCE.equals(t.source());
+        StringBuilder detail = new StringBuilder(t.detail() == null ? "" : t.detail());
+        if (t.requester() != null) {
+            detail.append(detail.isEmpty() ? "" : "\n\n").append("提出人：").append(t.requester());
+        }
+        if (t.due() != null) {
+            detail.append(detail.isEmpty() ? "" : "\n").append("截止：").append(t.due());
+        }
+        List<String> tags = new ArrayList<>(List.of("来自待办"));
+        if (!written && t.source() != null) {
+            tags.add(clip(t.source(), 16));
+        }
+        var r = requirements.create(projectId, owner, actor, new com.superagent.api.requirement.RequirementDtos.Create(
+                t.title(), detail.isEmpty() ? null : detail.toString(), null, tags),
+                com.superagent.core.requirement.RequirementOrigin.TODO, !written);
+        InboxTodo next = t.asRequirement(projectId, r.label());
         todos.save(next);
         publisher.publishEvent(changed(next));
         return toDto(next);
@@ -226,7 +287,9 @@ public class UserInboxService {
     }
 
     static InboxTodoDto toDto(InboxTodo t) {
+        String[] req = t.requirement() == null ? null : t.requirement().split("\\|", 2);
         return new InboxTodoDto(t.id(), t.title(), t.detail(), t.requester(), t.due(), t.source(),
-                t.status().name().toLowerCase(Locale.ROOT), t.taskId(), t.createdAt());
+                t.status().name().toLowerCase(Locale.ROOT), t.taskId(), t.createdAt(),
+                req == null ? null : req[0], req == null || req.length < 2 ? null : req[1]);
     }
 }

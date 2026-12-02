@@ -9,8 +9,7 @@ import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolException;
-import com.superagent.task.harness.HarnessState;
-import com.superagent.task.harness.coding.CodingHarness;
+import com.superagent.plugin.api.HarnessState;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -84,12 +83,10 @@ class TaskReplyMcpToolsTest {
     void oneMessageMayAnswerSeveralTasksSentenceBySentence() {
         assertThat(UserWords.of("第一个确认，第二个改成只读", "第一个确认").text()).isEqualTo("第一个确认");
         assertThat(UserWords.of("第一个确认，第二个改成只读", "第二个改成只读").text()).isEqualTo("第二个改成只读");
-        assertThat(CodingHarness.approving("第一个确认")).isTrue();
         assertThatThrownBy(() -> UserWords.of("如果过了，第一个确认", "第一个确认")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> UserWords.of("他说可以，开始开发", "开始开发")).isInstanceOf(IllegalArgumentException.class);
         assertThat(UserWords.of("确认。不对，先别。", "确认").rest()).containsExactly("不对，先别。");
         assertThat(UserWords.of("确认？再说", "确认").text()).isEqualTo("确认？"); // as said, its question mark too
-        assertThat(CodingHarness.approving("确认？")).isFalse();
     }
 
     @Test
@@ -128,6 +125,21 @@ class TaskReplyMcpToolsTest {
         TaskService service = org.mockito.Mockito.spy(new TaskService(store, phases, null, mock(ChatStore.class), List.of(), null,
                 System.getProperty("java.io.tmpdir") + "/sa-test-" + java.util.UUID.randomUUID(), "", "", false, 1, "ada",
                 null, null, null, null, null));
+        // The flow's own reading of a reply comes through the harness the task kind brings.
+        service.setHarnesses(List.of(new com.superagent.plugin.api.TaskHarness() {
+            @Override public String kind() { return "coding"; }
+            @Override public HarnessState start(Task task, String delivery) { return new HarnessState(); }
+            @Override public void drive(com.superagent.plugin.api.HarnessRun run) { }
+            @Override public boolean approvesReply(String reply) {
+                return reply.startsWith("确认") || reply.startsWith("继续");
+            }
+            @Override public boolean takesUserNote(String waitingOn) {
+                return List.of("spec", "develop", "verify", "review", "accept").contains(waitingOn);
+            }
+            @Override public boolean holdsRequirement(String reply) {
+                return reply.contains("不对") || reply.contains("先别") || reply.contains("？");
+            }
+        }));
         org.mockito.Mockito.doNothing().when(service).reply(any(), any(), any(), any(), any(), any());
         return service;
     }

@@ -90,6 +90,9 @@ public class CodexCliAgentRunner implements AgentRunner {
 
     @Override
     public void run(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
+        // Another company's runs keep their own Codex home (transcripts, rollouts, login), not the operator's ~/.codex.
+        Path companyHome = CliHomes.companyConfig("codex");
+        Path codexHome = companyHome != null ? companyHome : this.codexHome;
         String threadId = request.isFirstTurn() ? null : readThreadId(request);
         if (!request.isFirstTurn() && threadId == null) {
             // Only possible if the first turn died before Codex reported a thread: there's no
@@ -99,6 +102,7 @@ public class CodexCliAgentRunner implements AgentRunner {
         // A resumed thread reports its running total: measure the run from the thread's total so far.
         com.fasterxml.jackson.databind.JsonNode before = threadId == null ? null
                 : CodexRollouts.lastTotal(codexHome, threadId).orElse(null);
+        int compactedBefore = threadId == null ? 0 : CodexRollouts.compactions(codexHome, threadId);
         if (threadId != null && before == null) {
             log.warn("session {}: no rollout total found for codex thread {}; this turn's tokens aren't billed",
                     request.sessionId(), threadId);
@@ -109,8 +113,12 @@ public class CodexCliAgentRunner implements AgentRunner {
         Process process;
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
+            com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
             if (cliPaths != null) {
                 cliPaths.apply(pb);
+            }
+            if (companyHome != null) {
+                pb.environment().put("CODEX_HOME", companyHome.toString());
             }
             applyCredential(pb, request.credential());
             // MCP bearer tokens go through the environment, never argv (visible in ps / logs).
@@ -119,6 +127,7 @@ public class CodexCliAgentRunner implements AgentRunner {
                     pb.environment().put(server.tokenEnvVar(), server.token());
                 }
             }
+            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
             process = CliProcesses.track(pb.start());
             try (OutputStream stdin = process.getOutputStream()) {
                 stdin.write(prompt(request, threadId == null).getBytes(StandardCharsets.UTF_8));
@@ -170,6 +179,9 @@ public class CodexCliAgentRunner implements AgentRunner {
                 // The per-request figure the thread's rollout now ends with is this run's last, largest context.
                 String thread = parser.threadId() != null ? parser.threadId() : threadId;
                 long context = CodexRollouts.lastRequestInput(codexHome, thread).orElse(0L);
+                if (thread != null && CodexRollouts.compactions(codexHome, thread) > compactedBefore) {
+                    emit(sink, request, seq++, AgentEventType.COMPACTED, Compaction.payload("auto", 0, context));
+                }
                 Tokens.emit(sink, request.sessionId(), seq + 1,
                         Tokens.withContext(parser.tokens(request.model(), before), context));
             }
@@ -202,6 +214,12 @@ public class CodexCliAgentRunner implements AgentRunner {
             cmd.add("-s");
             boolean canWrite = request.allowedTools() != null && request.allowedTools().stream().anyMatch(WRITE_TOOLS::contains);
             cmd.add(canWrite ? "workspace-write" : "read-only");
+            if (canWrite) {
+                for (String dir : request.addDirs()) {
+                    cmd.add("--add-dir"); // writable beside the workspace inside Codex's own sandbox; nothing else is
+                    cmd.add(dir);
+                }
+            }
         }
         if (request.credential() != null) {
             // The machine's config.toml may select a provider of its own (a relay): that would ignore the base URL
@@ -239,6 +257,10 @@ public class CodexCliAgentRunner implements AgentRunner {
             }
             cmd.add("-m");
             cmd.add(request.model());
+        }
+        if (request.effort() != null) {
+            cmd.add("-c");
+            cmd.add("model_reasoning_effort=\"" + request.effort() + "\"");
         }
         for (ImageAttachment image : request.images()) {
             // "=" form: -i/--image takes several values, so a bare "-i path" would also swallow the "-" stdin marker.

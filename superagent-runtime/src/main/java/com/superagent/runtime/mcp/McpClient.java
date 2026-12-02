@@ -125,11 +125,18 @@ public class McpClient {
         cmd.add(spec.command());
         cmd.addAll(spec.args() == null ? List.of() : spec.args());
         ProcessBuilder pb = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD);
+        com.superagent.core.security.ChildEnvironment.limit(pb); // a connector's server gets its own env below, not ours
         if (cliPaths != null) {
             cliPaths.apply(pb);
         }
         if (spec.env() != null) {
             pb.environment().putAll(spec.env());
+        }
+        // A connector's server is third-party code: it runs sandboxed like an agent, in a scratch dir of the company's.
+        if (com.superagent.core.tenant.TenantContext.current().isPresent()) {
+            java.nio.file.Path scratch = com.superagent.runtime.cli.CliHomes.companyDir("mcp");
+            pb.directory(scratch.toFile());
+            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, scratch);
         }
         Process p = com.superagent.runtime.cli.CliProcesses.track(pb.start());
         BlockingQueue<JsonNode> incoming = new ArrayBlockingQueue<>(256);

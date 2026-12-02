@@ -51,9 +51,17 @@ public class SuperAgentTools implements McpToolProvider {
     private final SkillService skills;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    private final com.superagent.task.TaskKinds kinds;
+
     public SuperAgentTools(SuperAgentService service, SkillService skills) {
+        this(service, skills, com.superagent.task.TaskKinds.core());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SuperAgentTools(SuperAgentService service, SkillService skills, com.superagent.task.TaskKinds kinds) {
         this.service = service;
         this.skills = skills;
+        this.kinds = kinds;
     }
 
     @Override
@@ -90,12 +98,12 @@ public class SuperAgentTools implements McpToolProvider {
                 field("assignee", "string", "负责成员的名称（与 members 中的 name 一致）"),
                 field("brief", "string", "任务说明：目标、范围、交付物与验收标准"));
         tools.add(tool("propose_plan", "提交一个计划给用户确认（会替换之前未执行的计划）。用户在界面上点击「确认执行」后，"
-                        + "你才能招人、调整成员和派任务。",
+                        + "你才能新建、调整 Agent 和派任务。",
                 props(field("summary", "string", "你对用户目标的理解，以及整体做法（几句话）"),
                         array("members", "参与的成员", member), array("tasks", "拆分出的任务及负责人", task)),
                 "summary", "members", "tasks"));
-        tools.add(tool("hire_member", "（计划确认后）新增一名团队成员。",
-                props(field("name", "string", "成员名称"),
+        tools.add(tool("hire_member", "（计划确认后）新建一个 Agent。",
+                props(field("name", "string", "Agent 名称"),
                         field("persona", "string", "人设：角色定位、擅长什么、工作方式、交付标准"),
                         field("model", "string", "可选，模型 id；不填用系统默认"),
                         stringArray("skill_ids", "可选，要绑定的技能 id"),
@@ -114,10 +122,7 @@ public class SuperAgentTools implements McpToolProvider {
         tools.add(tool("assign_task", "（计划确认后）把一个任务派给某个成员，立即开始执行。它的进展、提问和结果平台会直接显示给用户。",
                 props(field("member_id", "string", "成员 id"), field("title", "string", "任务标题"),
                         field("brief", "string", "任务说明：目标、范围、交付物与验收标准"),
-                        field("kind", "string", com.superagent.task.TaskKinds.DESCRIPTION),
-                        field("repo", "string", "编码任务的代码位置（本地仓库路径或 https 地址）；派给项目的主 Agent 时只能用本项目登记的仓库，项目只有一个仓库可以不填"),
-                        field("branch", "string", "编码任务从哪个分支开始；不填用默认分支"),
-                        field("delivery", "string", "编码任务的交付方式：merge 或 pr；不填用默认方式"),
+                        field("kind", "string", kinds.description()),
                         field("after", "string", com.superagent.task.TaskWaits.DESCRIPTION)),
                 "member_id", "title", "brief", "kind"));
         tools.add(tool("list_assigned_tasks", "列出你派出的、仍在跟进的任务及其状态。", props()));
@@ -143,9 +148,9 @@ public class SuperAgentTools implements McpToolProvider {
                 case "list_team" -> {
                     List<SuperAgentService.TeamMember> team = service.team(owner);
                     if (team.isEmpty()) {
-                        yield "团队还没有成员。";
+                        yield "用户还没有别的 Agent。";
                     }
-                    StringBuilder sb = new StringBuilder("团队成员（" + team.size() + " 人）：\n");
+                    StringBuilder sb = new StringBuilder("用户的 Agent（" + team.size() + " 个）：\n");
                     for (SuperAgentService.TeamMember m : team) {
                         sb.append("- ").append(m.id()).append(" | ").append(m.name())
                                 .append(m.group() == null ? "" : " | 分组 " + m.group())
@@ -171,12 +176,12 @@ public class SuperAgentTools implements McpToolProvider {
                     SuperAgentPlanDto plan = service.proposePlan(owner, text(args, "summary"),
                             members(args.path("members")), assignments(args.path("tasks")));
                     yield "计划 #" + plan.id() + " 已提交，等待用户在界面上点击「确认执行」。"
-                            + "请在回复里简要说明这个计划。确认之前不要调用招人、调整或派任务的工具。";
+                            + "请在回复里简要说明这个计划。确认之前不要调用新建、调整 Agent 或派任务的工具。";
                 }
                 case "hire_member" -> {
                     Agent a = service.hire(owner, text(args, "name"), text(args, "persona"), null,
                             text(args, "model"), strings(args.path("skill_ids")), text(args, "group"));
-                    yield "已招入成员 " + a.name() + "（id " + a.id() + "），" + service.describePlace(owner, a.id()) + "。";
+                    yield "已新建 Agent " + a.name() + "（id " + a.id() + "），" + service.describePlace(owner, a.id()) + "。";
                 }
                 case "update_member" -> {
                     Agent a = service.adjust(owner, required(args, "id"), text(args, "name"), text(args, "persona"),
@@ -192,16 +197,10 @@ public class SuperAgentTools implements McpToolProvider {
                     yield "已调整「" + a.name() + "」，" + service.describePlace(owner, a.id()) + "。";
                 }
                 case "assign_task" -> {
-                    String kind = com.superagent.task.TaskKinds.require(args);
-                    String taskId;
-                    try {
-                        taskId = service.assign(owner, required(args, "member_id"), text(args, "title"),
-                                text(args, "brief"), grant.messageId(), kind,
-                                com.superagent.task.TaskWaits.parse(args), CodeSpec.of(args));
-                    } catch (IllegalArgumentException e) {
-                        throw "coding".equals(kind) ? new IllegalArgumentException(e.getMessage() + CodeSpec.NOT_AS_GENERAL, e) : e;
-                    }
-                    yield "已派出任务 " + taskId + "，正在执行。它的提问和结果平台会直接显示给用户。";
+                    String taskId = service.assign(owner, required(args, "member_id"), text(args, "title"),
+                            text(args, "brief"), grant.messageId(), kinds.require(args),
+                            com.superagent.task.TaskWaits.parse(args), CodeSpec.of(args));
+                    yield "已派出任务 " + taskId + "，正在执行。结束后你会收到系统消息。";
                 }
                 case "list_assigned_tasks" -> {
                     List<SuperAgentWork> tracked = service.assigned(owner);

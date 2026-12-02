@@ -32,7 +32,15 @@ class SuperAgentTaskTools implements McpToolProvider {
 
     private final SuperAgentService superAgent;
 
+    private final com.superagent.task.TaskKinds kinds;
+
     SuperAgentTaskTools(SuperAgentService superAgent) {
+        this(superAgent, com.superagent.task.TaskKinds.core());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    SuperAgentTaskTools(SuperAgentService superAgent, com.superagent.task.TaskKinds kinds) {
+        this.kinds = kinds;
         this.superAgent = superAgent;
     }
 
@@ -46,7 +54,7 @@ class SuperAgentTaskTools implements McpToolProvider {
         return List.of(tool("start_task", "把用户确认过的任务开始执行：只有用户确认了你列出的任务参数表后才能调用，绝不跳过确认。不占用聊天，结束后你的后台会通知用户。",
                 props(req("title", "string", "任务标题"),
                         req("brief", "string", "任务说明，要写全：目标、资料（路径或 Files 文件 id，执行者用 file_get 取）、交付标准"),
-                        req("kind", "string", com.superagent.task.TaskKinds.DESCRIPTION),
+                        req("kind", "string", kinds.description()),
                         opt("work_type", "string", com.superagent.task.TaskKinds.WORK_TYPE_DESCRIPTION),
                         opt("member_id", "string", "交给哪位现有成员（用 list_team 查），他的人设和技能会带上；没有合适的就不填，直接作为独立任务执行"),
                         opt("repo", "string", "编码任务的代码位置：coding_targets 列出的仓库（本地路径或 https 地址）；交给项目的主 Agent 时只能用本项目登记的仓库，项目只有一个仓库可以不填"),
@@ -75,14 +83,14 @@ class SuperAgentTaskTools implements McpToolProvider {
         if (!"start_task".equals(name)) {
             throw new McpToolException("Unknown tool: " + name);
         }
-        String kind = com.superagent.task.TaskKinds.require(args);
+        String kind = kinds.require(args);
         try {
             return McpToolResult.ok("任务已开始（id " + superAgent.startTask(user, strOrNull(args, "member_id"),
-                    require(args, "title"), require(args, "brief"), grant.messageId(), kind,
+                    require(args, "title"), require(args, "brief"), grant.messageId(), kinds.require(args),
                     com.superagent.task.TaskWaits.parse(args), com.superagent.task.TaskKinds.genre(args), CodeSpec.of(args))
                     + "）。聊天里会自动出现任务卡片（任务名和执行成员，可点击跳转）；用一两句话告诉用户开始了，提到任务名和交给了谁，然后结束这一轮，不要等它做完。");
         } catch (IllegalArgumentException | NotFoundException e) {
-            throw new McpToolException(e.getMessage() + ("coding".equals(kind) ? CodeSpec.NOT_AS_GENERAL : ""));
+            throw new McpToolException(e.getMessage() + (kinds.codes(kind) ? CodeSpec.NOT_AS_GENERAL : ""));
         }
     }
 }

@@ -91,9 +91,9 @@ public class GeminiCliAgentRunner extends JsonLineCliRunner {
                 settingsJson(CodexCliAgentRunner.mcpServers(request)));
     }
 
-    /** Per SuperAgent session under the workspace, so {@code --resume <uuid>} finds the same store. */
+    /** Per SuperAgent session (outside the workspace), so {@code --resume <uuid>} finds the same store. */
     static Path configDir(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", "gemini-home", request.sessionId());
+        return CliHomes.session(request, "gemini-home");
     }
 
     /**

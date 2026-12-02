@@ -42,6 +42,26 @@ final class CodexRollouts {
         return rollout(home, threadId).flatMap(CodexRollouts::lastRequestInputIn);
     }
 
+    /** How many times the thread has been compacted so far (Codex logs a {@code compacted} item each time); 0 when unknown. */
+    static int compactions(Path home, String threadId) {
+        return rollout(home, threadId).map(CodexRollouts::compactionsIn).orElse(0);
+    }
+
+    private static int compactionsIn(Path rollout) {
+        int n = 0;
+        try (BufferedReader r = Files.newBufferedReader(rollout, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.contains("\"type\":\"compacted\"")) {
+                    n++;
+                }
+            }
+        } catch (IOException e) {
+            return 0;
+        }
+        return n;
+    }
+
     private static Optional<Path> rollout(Path home, String threadId) {
         Path sessions = home.resolve("sessions");
         if (threadId == null || !Files.isDirectory(sessions)) {

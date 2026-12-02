@@ -10,6 +10,7 @@ import com.superagent.api.task.TaskEventDto;
 import com.superagent.api.task.TaskPageDto;
 import com.superagent.api.task.TaskStatsDto;
 import com.superagent.api.task.TaskPhaseDto;
+import com.superagent.core.requirement.RequirementSource;
 import com.superagent.core.chat.AgentEvent;
 import com.superagent.core.chat.AgentEventSink;
 import com.superagent.core.chat.AgentEventType;
@@ -212,6 +213,13 @@ public class TaskService implements TaskRecovery {
     private com.superagent.core.project.ProjectAccess projects; // null in tests: no projects
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRequirementLinks(com.superagent.core.requirement.RequirementTaskLinks requirementLinks) {
+        this.requirementLinks = requirementLinks;
+    }
+
+    private com.superagent.core.requirement.RequirementTaskLinks requirementLinks; // null in tests: no requirements
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjects(com.superagent.core.project.ProjectAccess projects) {
         this.projects = projects;
     }
@@ -232,6 +240,12 @@ public class TaskService implements TaskRecovery {
     // task id -> its company: each company's sweep only forgets its own (the others' tasks aren't in its list).
     private final Map<String, String> admitted = new ConcurrentHashMap<>();
     private QuotaService quotas; // null in tests: no limits
+    private com.superagent.platform.quota.UserQuotaService userQuotas; // null in tests: no personal limits
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void useUserQuotas(com.superagent.platform.quota.UserQuotaService userQuotas) {
+        this.userQuotas = userQuotas;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void useQuotas(QuotaService quotas) {
@@ -261,6 +275,12 @@ public class TaskService implements TaskRecovery {
     private com.superagent.core.task.TaskLinkStore links; // null in tests: no subtasks or follow-ups
     private com.superagent.core.task.TaskTagStore tagStore; // null in tests: no tags
     private com.superagent.platform.settings.SettingsService settings; // null in tests: the default limits
+    private PluginSettings pluginSettings; // null in tests: every plugin setting at its default
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPluginSettings(PluginSettings pluginSettings) {
+        this.pluginSettings = pluginSettings;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLinks(com.superagent.core.task.TaskLinkStore links) {
@@ -293,10 +313,33 @@ public class TaskService implements TaskRecovery {
 
     private final ApplicationEventPublisher events;   // null = no to-do items (tests)
     /** Built-in flows by task kind (coding today): they run the task step by step and judge each step themselves. */
-    private final Map<String, com.superagent.task.harness.TaskHarness> harnesses = new HashMap<>();
+    private final Map<String, com.superagent.plugin.api.TaskHarness> harnesses = new HashMap<>();
+
+    /** Kinds that split their work into subtasks (a plugin's SubtaskKind): the scheduler knows only that they do. */
+    private final Map<String, com.superagent.plugin.api.SubtaskKind> splitters = new HashMap<>();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setHarnesses(List<com.superagent.task.harness.TaskHarness> list) {
+    void setSubtaskKinds(List<com.superagent.plugin.api.SubtaskKind> list) {
+        list.forEach(k -> splitters.put(k.kind(), k));
+    }
+
+    /** The kind's way of splitting its work, when it does (null: it doesn't). */
+    private com.superagent.plugin.api.SubtaskKind splitter(Task t) {
+        return t == null || t.flow() == null ? null : splitters.get(t.flow());
+    }
+
+    private boolean splits(Task t) {
+        return splitter(t) != null;
+    }
+
+    private com.superagent.plugin.api.SubtaskKind.Limits limits(Task t) {
+        com.superagent.plugin.api.SubtaskKind k = splitter(t);
+        return k == null ? new com.superagent.plugin.api.SubtaskKind.Limits(0, 0)
+                : k.limits(key -> pluginSettings == null ? null : pluginSettings.value(k.kind(), key));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHarnesses(List<com.superagent.plugin.api.TaskHarness> list) {
         list.forEach(h -> harnesses.put(h.kind(), h));
     }
 
@@ -309,6 +352,7 @@ public class TaskService implements TaskRecovery {
      * A task run waiting for a free session. {@code sessionId} pins a steering run to the
      * task's own session (null = any session, for a task's first run).
      */
+    /** {@code sessionId} pins the run to the task's own conversation; with {@code wrapBrief} too it picks up where it stopped. */
     private record QueuedRun(String taskId, String prompt, boolean wrapBrief, String sessionId) {
     }
 
@@ -619,11 +663,11 @@ public class TaskService implements TaskRecovery {
         List<com.superagent.core.timing.TurnTiming> turns = timings == null ? List.of() : timings.forSessions(List.of(id));
         List<ChatMessage> asked = runStore.listMessages(id).stream().filter(m -> m.role() == MessageRole.USER)
                 .sorted(java.util.Comparator.comparing(ChatMessage::createdAt)).toList();
-        // A complex task's summary prompt is posted by the system once its subtasks are over, not by the user.
-        List<Instant> summaries = asked.stream().filter(m -> ComplexTaskPrompts.isSummary(m.content()))
-                .map(ChatMessage::createdAt).toList();
-        List<Instant> replies = asked.stream().filter(m -> !ComplexTaskPrompts.isSummary(m.content()))
-                .map(ChatMessage::createdAt).toList();
+        // A splitting task's summary prompt is posted by the system once its subtasks are over, not by the user.
+        com.superagent.plugin.api.SubtaskKind sk = splitter(task);
+        java.util.function.Predicate<ChatMessage> summary = m -> sk != null && sk.isSummary(m.content());
+        List<Instant> summaries = asked.stream().filter(summary).map(ChatMessage::createdAt).toList();
+        List<Instant> replies = asked.stream().filter(summary.negate()).map(ChatMessage::createdAt).toList();
         List<com.superagent.api.timing.TaskTimingDto.Segment> out = new ArrayList<>();
         Instant at = task.createdAt();
         for (com.superagent.core.timing.TurnTiming t : turns) {
@@ -665,54 +709,24 @@ public class TaskService implements TaskRecovery {
         Task task = requireVisible(id, owner);
         List<MessageDto> messages = runStore.listMessages(id).stream().map(m -> toMessageDto(id, m)).toList();
         List<TaskEventDto> events = runStore.listEvents(id).stream().map(TaskService::toEventDto).toList();
-        com.superagent.task.harness.HarnessState state = harnessState(id).orElse(null);
+        com.superagent.plugin.api.HarnessState state = harnessState(id).orElse(null);
         List<TaskPhaseDto> phases = state == null ? List.of() : state.steps.stream()
                 .map(st -> new TaskPhaseDto(st.key, st.name, st.status.name().toLowerCase(), null, st.note)).toList();
-        return new TaskDetailDto(toDto(task), task.brief(), messages, events, phases,
-                state == null ? null : com.superagent.task.harness.HarnessViews.dto(state));
+        com.superagent.plugin.api.TaskHarness harness = state == null ? null : harnesses.get(state.harness);
+        return new TaskDetailDto(toDto(task), task.brief(), messages, events, phases, state == null ? null
+                : com.superagent.task.harness.HarnessViews.dto(state, harness == null ? null : harness.view(state),
+                harness == null || harness.kind().equals(com.superagent.task.harness.general.GeneralHarness.KIND)
+                        || harness.kind().equals(com.superagent.task.harness.worktype.WorkTypeHarness.KIND)));
     }
 
-    /** A subtitle task's result: the subtitles, every disputed span, the glossary. */
-    public com.superagent.api.task.SubtitleDto subtitle(String id, String user) {
-        Task task = requireVisible(id, user);
-        var harness = subtitleHarness();
-        com.superagent.task.harness.HarnessState state = harnessState(id)
-                .filter(st -> com.superagent.task.harness.subtitle.SubtitleHarness.KIND.equals(st.harness))
-                .orElseThrow(() -> new TaskNotFoundException(id));
-        var view = harness.view(state, task, harnessHost);
-        return view == null ? null : com.superagent.task.harness.subtitle.SubtitleViews.dto(view,
-                harnessHost.projectOf(task).orElse(null));
-    }
-
-    /** The owner fixes one disputed span of a subtitle task: the files are rewritten, the glossary learns it. */
-    public com.superagent.api.task.SubtitleDto fixSubtitle(String id, String owner, String spanId, String text) {
-        Task task = require(id, owner);
-        com.superagent.task.harness.HarnessState state = harnessState(id)
-                .filter(st -> com.superagent.task.harness.subtitle.SubtitleHarness.KIND.equals(st.harness))
-                .orElseThrow(() -> new TaskNotFoundException(id));
-        subtitleHarness().fix(task, state, harnessHost, spanId, text, owner)
-                .ifPresent(term -> harnessHost.note(task, "疑点修改已记进术语表：" + term));
-        return subtitle(id, owner);
-    }
-
-    /** The models a subtitle task would use now, for the agent's confirm table. */
-    public String subtitleModels() {
-        var h = harnesses.get(com.superagent.task.harness.subtitle.SubtitleHarness.KIND);
-        return h == null ? "这里没有接入字幕流程。" : ((com.superagent.task.harness.subtitle.SubtitleHarness) h).models();
-    }
-
-    private com.superagent.task.harness.subtitle.SubtitleHarness subtitleHarness() {
-        var h = harnesses.get(com.superagent.task.harness.subtitle.SubtitleHarness.KIND);
-        if (h == null) {
-            throw new IllegalStateException("subtitle flow not wired");
-        }
-        return (com.superagent.task.harness.subtitle.SubtitleHarness) h;
-    }
-
-    /** One changed file's diff in a harness-run task (empty when it has none). */
-    public String harnessDiff(String id, String owner, String path) {
+    /** A piece of a harness-run task's record fetched on demand (a coding task's diff of one file); empty when none. */
+    public String harnessPart(String id, String owner, String name, String arg) {
         requireVisible(id, owner);
-        return harnessState(id).map(s -> s.patches.getOrDefault(path, "")).orElse("");
+        return harnessState(id).map(s -> {
+            com.superagent.plugin.api.TaskHarness h = harnesses.get(s.harness);
+            String part = h == null ? null : h.part(s, name, arg);
+            return part == null ? "" : part;
+        }).orElse("");
     }
 
     /** Events from {@code offset} onward (chronological), for incremental polling of a running task. */
@@ -786,11 +800,6 @@ public class TaskService implements TaskRecovery {
      * Reads a new task's material links. What was read goes into Files and is named in the brief, so the run starts
      * from it instead of fetching again; anything unreadable stops the task from being created.
      */
-    private static CreateTaskRequest withGenre(CreateTaskRequest r, String genre) {
-        return new CreateTaskRequest(r.title(), r.brief(), r.source(), r.repo(), r.branch(), r.flow(), r.model(), r.agentType(),
-                TaskKind.WORKTYPE.storageName(), r.tier(), r.continuesFrom(), r.delivery(), r.after(), genre);
-    }
-
     private CreateTaskRequest withMaterials(CreateTaskRequest request, List<String> materials, String owner, String agentId,
                                             String sessionId, String messageId) {
         List<String> urls = materials != null
@@ -844,7 +853,8 @@ public class TaskService implements TaskRecovery {
         }
         return new CreateTaskRequest(request.title(), (request.brief() == null ? "" : request.brief()) + note, request.source(),
                 request.repo(), request.branch(), request.flow(), request.model(), request.agentType(), request.kind(),
-                request.tier(), request.continuesFrom(), request.delivery(), request.after(), request.genre());
+                request.tier(), request.continuesFrom(), request.delivery(), request.after(), request.genre(),
+                request.requirement(), request.size(), request.requirementScope());
     }
 
     private static String materialName(LinkContent c) {
@@ -864,17 +874,18 @@ public class TaskService implements TaskRecovery {
      */
     public TaskDto createSubtask(String parentId, String owner, String title, String brief) {
         Task parent = require(parentId, owner);
-        if (TaskKind.fromStorage(parent.flow()) != TaskKind.COMPLEX) {
-            throw new IllegalArgumentException("只有复杂任务能拆子任务");
+        com.superagent.plugin.api.SubtaskKind kind = splitter(parent);
+        if (kind == null) {
+            throw new IllegalArgumentException("这个任务不能拆子任务");
         }
         if (links == null) {
             throw new IllegalStateException("subtasks need a task link store");
         }
-        if (summaryRounds(parentId) >= ComplexTaskPrompts.MAX_ROUNDS) {
+        if (summaryRounds(parent) >= kind.maxRounds()) {
             throw new IllegalArgumentException("已经是最后一轮汇总，不能再派子任务了：请直接写出结论，并写明缺失的部分");
         }
         if (subtaskRoom(parentId) <= 0) {
-            throw new IllegalArgumentException("子任务已到上限 " + maxSubtasks() + " 个（为失败的子任务补派的不算在内）："
+            throw new IllegalArgumentException("子任务已到上限 " + limits(parent).maxSubtasks() + " 个（为失败的子任务补派的不算在内）："
                     + "请用已有的子任务完成工作");
         }
         String agentId = taskAgents == null ? null : taskAgents.agentOf(parentId).orElse(null);
@@ -886,7 +897,8 @@ public class TaskService implements TaskRecovery {
     int subtaskRoom(String parentId) {
         List<Task> kids = children(parentId);
         long failed = kids.stream().filter(k -> k.status() == TaskStatus.ERROR || k.status() == TaskStatus.STOPPED).count();
-        return (int) Math.max(0, maxSubtasks() + failed - kids.size());
+        int max = tasks.findTask(parentId).map(p -> limits(p).maxSubtasks()).orElse(0);
+        return (int) Math.max(0, max + failed - kids.size());
     }
 
     /** {@code handedFrom}: the agent that handed this task to {@code agentId} (null: it set the task off itself). */
@@ -897,6 +909,10 @@ public class TaskService implements TaskRecovery {
         }
         String id = UUID.randomUUID().toString();
         String who = owner == null || owner.isBlank() ? defaultOwner : owner;
+        // A new piece of work needs the owner's quota; a complex task's subtasks are part of one already running.
+        if (userQuotas != null && parentId == null) {
+            userQuotas.checkCanStart(who);
+        }
         String continuesFrom = blankToNull(request.continuesFrom());
         if (continuesFrom != null) {
             Task before = require(continuesFrom, who);
@@ -913,22 +929,39 @@ public class TaskService implements TaskRecovery {
                     + runners.keySet().stream().map(AgentType::cliName).sorted().toList());
         }
         TaskSource source = parseSource(request.source());
-        TaskKind kind = parentId != null ? TaskKind.GENERAL : resolveKind(request); // one level: a subtask doesn't split
-        // Writing is done by work types now: a writing task (from an older prompt, an automation, the SuperAgent) runs as
-        // the work type its genre became. A genre the company made itself keeps the writing flow.
-        if (kind == TaskKind.ARTICLE && harnesses.containsKey(TaskKind.WORKTYPE.storageName())) {
-            String workType = com.superagent.skills.WorkTypeSeeds.forGenre(request.genre() == null ? com.superagent.skills.GenreSeeds.GENERAL
-                    : request.genre());
-            if (workType != null) {
-                kind = TaskKind.WORKTYPE;
-                request = withGenre(request, workType);
-            }
-        }
-        com.superagent.task.harness.TaskHarness harness = harnesses.get(kind.storageName());
+        // one level: a subtask doesn't split
+        java.util.List<com.superagent.plugin.api.TaskKindPlugin> kinds = new ArrayList<>(harnesses.values());
+        kinds.addAll(splitters.values());
+        String kind = parentId != null ? TaskKind.GENERAL.storageName() : resolveKind(request, kinds);
+        com.superagent.plugin.api.TaskHarness harness = harnesses.get(kind);
         if (harness != null) {
-            harness.precheck(blankToNull(request.repo()), blankToNull(request.branch()), request.delivery(), who, harnessHost);
+            harness.precheck(params(request), who, harnessHost);
         }
         Instant now = Instant.now();
+        // A task belongs to the project of the agent that set it off; a subtask or follow-on, to its origin's.
+        String from = parentId != null ? parentId : continuesFrom;
+        String via = projects == null ? null : handedFrom != null && projects.projectOfAgent(handedFrom).isPresent() ? handedFrom
+                : agentId != null ? agentId
+                : from == null || taskAgents == null ? null : taskAgents.agentOf(from).orElse(null);
+        String requirement = parentId != null ? null : blankToNull(request.requirement());
+        String requirementProject = requirement == null || projects == null || via == null ? null
+                : projects.projectOfAgent(via).orElse(null);
+        String requestedScope = request.requirementScope();
+        String requirementScope = requestedScope == null ? RequirementSource.scopeOf(requirementProject)
+                : requestedScope.strip();
+        if ("pool".equals(requirementScope)) {
+            requirementScope = RequirementSource.POOL_SCOPE;
+        }
+        if (requirement != null) {
+            if (requirementLinks == null) {
+                throw new IllegalArgumentException("需求关联不可用");
+            }
+            if (!requirementScope.isEmpty() && (!requirementScope.equals(requirementProject)
+                    || !projects.member(requirementProject, who))) {
+                throw new IllegalArgumentException("任务只能关联同一项目的需求，或公司需求池的需求");
+            }
+            requirementLinks.check(requirementScope, requirement);
+        }
         List<String> after = parentId != null ? List.of() : TaskDependencies.named(request.after(), continuesFrom);
         if (dependencies != null) {
             after.forEach(d -> requireVisible(d, who)); // only tasks its creator can see; a missing one is "not found"
@@ -940,15 +973,15 @@ public class TaskService implements TaskRecovery {
         // The kind is stored in the (otherwise unused) flow column — zero migration.
         Task task = new Task(id, cleanTitle(request.title()), blankToNull(request.brief()),
                 source,
-                blankToNull(request.repo()), blankToNull(request.branch()), kind.storageName(),
+                blankToNull(request.repo()), blankToNull(request.branch()), kind,
                 TaskStatus.PENDING, 0, BigDecimal.ZERO, model, agentType,
                 null, who, null, now, null, null, now, null);
         if (harness != null) {
             // Before the task row: the scheduler may pick it up at once, and then must find it a harness task.
-            phaseStore.save(id, harness.start(task, request.delivery(), blankToNull(request.genre())).toJson());
-        } else if (kind == TaskKind.COMPLEX && general() != null) {
+            phaseStore.save(id, harness.start(task, params(request)).toJson());
+        } else if (splitters.containsKey(kind) && splitters.get(kind).checksConclusion() && general() != null) {
             // Its conclusion is checked: only a complex task created with this record is (not one from before).
-            phaseStore.save(id, general().startSummary().toJson());
+            phaseStore.save(id, general().startSummary(kind).toJson());
         }
         try {
             tasks.save(task);
@@ -970,18 +1003,20 @@ public class TaskService implements TaskRecovery {
             taskAgents.link(id, agentId, sessionId, messageId); // so the agent's panel and chat can show the work it set off
         }
         if (projects != null) {
-            // A task belongs to the project of the agent that set it off; a subtask or follow-on, to its origin's.
-            String from = parentId != null ? parentId : continuesFrom;
-            String via = handedFrom != null && projects.projectOfAgent(handedFrom).isPresent() ? handedFrom
-                    : agentId != null ? agentId
-                    : from == null || taskAgents == null ? null : taskAgents.agentOf(from).orElse(null);
             projects.recordTask(id, via);
+        }
+        if (requirement != null) {
+            // The requirement's tags go on the task too, so the task list can be filtered by them.
+            List<String> tags = requirementLinks.link(id, requirementScope, requirement, agentId != null ? "agent:" + agentId : who);
+            if (tagStore != null && !tags.isEmpty()) {
+                tagStore.set(id, cleanTags(tags));
+            }
         }
         if ((selector == null || !selector.enabled()) && choices != null) {
             // Nothing will judge this task (admit skips choosing): say now why it runs on what it runs on.
             choices.save(defaultChoice(task, request, agentId, now));
         }
-        log.info("created task {} ({}), kind={}{}", id, task.title(), kind.storageName(),
+        log.info("created task {} ({}), kind={}{}", id, task.title(), kind,
                 parentId != null ? ", subtask of " + parentId : continuesFrom != null ? ", carrying on " + continuesFrom : "");
         publish(task, agentId);
         Runnable wake = wakeScheduler;
@@ -1015,16 +1050,25 @@ public class TaskService implements TaskRecovery {
     }
 
     /**
-     * The kind the creator named; else coding only when it names a repository. Never guessed from the wording:
-     * "实现", "接口" or "测试" turn up in all sorts of work, and a general task put through the coding flow's three
-     * gated steps just stalls.
+     * The kind the creator named; else the plugin that claims what it was given (coding: a repository), else general.
+     * Never guessed from the wording: "实现", "接口" or "测试" turn up in all sorts of work.
      */
-    static TaskKind resolveKind(CreateTaskRequest request) {
+    static String resolveKind(CreateTaskRequest request, java.util.Collection<? extends com.superagent.plugin.api.TaskKindPlugin> plugins) {
         String k = request.kind();
         if (k != null && !k.isBlank() && !k.equalsIgnoreCase("auto")) {
-            return TaskKind.fromStorage(k);
+            String named = k.strip().toLowerCase(java.util.Locale.ROOT);
+            boolean known = plugins.stream().anyMatch(h -> h.kind().equals(named))
+                    || java.util.Arrays.stream(TaskKind.values()).anyMatch(t -> t.storageName().equals(named));
+            return known ? named : TaskKind.GENERAL.storageName(); // a kind since retired (writing, research) is general
         }
-        return request.repo() != null && !request.repo().isBlank() ? TaskKind.CODING : TaskKind.GENERAL;
+        com.superagent.plugin.api.TaskParams p = params(request);
+        return plugins.stream().filter(h -> h.claims(p)).map(com.superagent.plugin.api.TaskKindPlugin::kind).findFirst()
+                .orElse(TaskKind.GENERAL.storageName());
+    }
+
+    private static com.superagent.plugin.api.TaskParams params(CreateTaskRequest r) {
+        return new com.superagent.plugin.api.TaskParams(blankToNull(r.repo()), blankToNull(r.branch()), blankToNull(r.delivery()),
+                blankToNull(r.genre()), blankToNull(r.size()));
     }
 
     // --- admission (driven by TaskScheduler) ---
@@ -1066,7 +1110,7 @@ public class TaskService implements TaskRecovery {
                 continue;
             }
             // A complex task's subtasks: no more running at once than the system settings allow.
-            int free = room.computeIfAbsent(parent, p -> maxParallel() - (int) all.stream()
+            int free = room.computeIfAbsent(parent, p -> tasks.findTask(p).map(pt -> limits(pt).maxParallel()).orElse(0) - (int) all.stream()
                     .filter(k -> p.equals(parents.get(k.id())))
                     .filter(k -> k.status() == TaskStatus.RUNNING || admitted.containsKey(k.id())
                             || (k.status() == TaskStatus.PENDING && k.workspaceDir() != null))
@@ -1112,11 +1156,15 @@ public class TaskService implements TaskRecovery {
     }
 
     private void sumUp(Task parent, List<Task> kids) {
-        List<ComplexTaskPrompts.Result> results = kids.stream()
-                .map(k -> new ComplexTaskPrompts.Result(k, lastAnswer(k.id()), k.error())).toList();
-        int round = summaryRounds(parent.id()) + 1;
-        String prompt = ComplexTaskPrompts.summary(results, round, round < ComplexTaskPrompts.MAX_ROUNDS ? subtaskRoom(parent.id()) : 0);
-        log.info("complex task {}: its {} subtasks have finished, summing up (round {})", parent.id(), kids.size(), round);
+        com.superagent.plugin.api.SubtaskKind kind = splitter(parent);
+        if (kind == null) {
+            return; // its plugin is gone: it stays waiting rather than being told what a kind no longer here would say
+        }
+        List<com.superagent.plugin.api.SubtaskKind.ChildResult> results = kids.stream()
+                .map(k -> new com.superagent.plugin.api.SubtaskKind.ChildResult(k, lastAnswer(k.id()), k.error())).toList();
+        int round = summaryRounds(parent) + 1;
+        String prompt = kind.summary(results, round, round < kind.maxRounds() ? subtaskRoom(parent.id()) : 0);
+        log.info("task {}: its {} subtasks have finished, summing up (round {})", parent.id(), kids.size(), round);
         long done = kids.stream().filter(k -> k.status() == TaskStatus.DONE).count();
         // Said in its run before the summary starts: the summary can take minutes with nothing else to show.
         runStore.appendEvent(AgentEvent.of(parent.id(), Long.MAX_VALUE, AgentEventType.SYSTEM,
@@ -1159,18 +1207,18 @@ public class TaskService implements TaskRecovery {
 
     /** Whether the complex task handed out subtasks since it last summed up (so this turn was a plan, not a conclusion). */
     private boolean handedOutWork(Task task) {
+        com.superagent.plugin.api.SubtaskKind kind = splitter(task);
         Instant lastSummary = runStore.listMessages(task.id()).stream()
-                .filter(m -> m.role() == MessageRole.USER && m.content() != null
-                        && m.content().startsWith(ComplexTaskPrompts.SUMMARY_MARK))
+                .filter(m -> m.role() == MessageRole.USER && kind != null && kind.isSummary(m.content()))
                 .map(ChatMessage::createdAt).max(Comparator.naturalOrder()).orElse(Instant.MIN);
         return children(task.id()).stream().anyMatch(k -> k.createdAt().isAfter(lastSummary));
     }
 
     /** The subtasks' results as the complex task's messages count them: one summing-up round per mark. */
-    private int summaryRounds(String taskId) {
-        return (int) runStore.listMessages(taskId).stream()
-                .filter(m -> m.role() == MessageRole.USER && m.content() != null
-                        && m.content().startsWith(ComplexTaskPrompts.SUMMARY_MARK)).count();
+    private int summaryRounds(Task task) {
+        com.superagent.plugin.api.SubtaskKind kind = splitter(task);
+        return kind == null ? 0 : (int) runStore.listMessages(task.id()).stream()
+                .filter(m -> m.role() == MessageRole.USER && kind.isSummary(m.content())).count();
     }
 
     /** The task's last reply: what it came up with. */
@@ -1207,21 +1255,9 @@ public class TaskService implements TaskRecovery {
         return links != null && links.find(taskId).map(l -> l.parentId() != null).orElse(false);
     }
 
-    private static boolean isComplex(Task t) {
-        return TaskKind.fromStorage(t.flow()) == TaskKind.COMPLEX;
-    }
-
     /** A task that keeps its session between turns: paused on a question, or a complex task waiting on its subtasks. */
     private static boolean holdsSession(TaskStatus s) {
         return s == TaskStatus.NEEDS_CONFIRMATION || s == TaskStatus.WAITING;
-    }
-
-    private int maxSubtasks() {
-        return settings == null ? com.superagent.platform.settings.SettingsService.DEFAULT_MAX_SUBTASKS : settings.complexMaxSubtasks();
-    }
-
-    private int maxParallel() {
-        return settings == null ? com.superagent.platform.settings.SettingsService.DEFAULT_MAX_PARALLEL : settings.complexMaxParallel();
     }
 
     /**
@@ -1250,7 +1286,7 @@ public class TaskService implements TaskRecovery {
 
     private void chooseModel(Task task) {
         // A complex task's plan and conclusion decide everything; its subtasks are each matched to a cheap model.
-        var choice = (isComplex(task) ? selector.strongest(task).or(() -> selector.choose(task)) : selector.choose(task)).orElse(null);
+        var choice = (splits(task) ? selector.strongest(task).or(() -> selector.choose(task)) : selector.choose(task)).orElse(null);
         if (choice == null) {
             return; // nothing can run: the stand-in stays, and fails at the runner with a clear error
         }
@@ -1442,7 +1478,11 @@ public class TaskService implements TaskRecovery {
                             pool.acquireSession(owner, task.agentType(), task.id(), run.sessionId(), task.workspaceDir());
                     if (lease != null) {
                         it.remove();
-                        resumeRun(task, lease, run.prompt());
+                        if (run.wrapBrief()) {
+                            pickUp(task, lease);
+                        } else {
+                            resumeRun(task, lease, run.prompt());
+                        }
                     }
                 } else {
                     TaskSessionPool.Lease lease = pool.acquire(owner, task.agentType(), run.taskId(), task.model());
@@ -1506,11 +1546,11 @@ public class TaskService implements TaskRecovery {
      */
     void replyInWords(String id, String owner, String questionId, UserWords words, String note) {
         Task task = require(id, owner);
-        boolean coding = isCoding(task);
-        boolean approving = coding && com.superagent.task.harness.coding.CodingHarness.approving(words.text());
-        boolean noted = coding && harnessState(id)
-                .filter(s -> com.superagent.task.harness.coding.CodingHarness.takesNote(s.waitingOn)).isPresent();
-        if (coding && (approving || !noted) && words.rest().stream().anyMatch(com.superagent.task.harness.coding.CodingHarness::holding)) {
+        com.superagent.plugin.api.TaskHarness harness = harnesses.get(task.flow());
+        boolean flow = harness != null;
+        boolean approving = flow && harness.approvesReply(words.text());
+        boolean noted = flow && harnessState(id).filter(s -> harness.takesUserNote(s.waitingOn)).isPresent();
+        if (flow && (approving || !noted) && words.rest().stream().anyMatch(harness::holdsRequirement)) {
             throw new IllegalArgumentException("用户这条消息里还有别的要求或疑问，不能只把同意的那句转过去。先问清楚他是不是现在就要继续。");
         }
         reply(id, owner, questionId, noted && !approving && note != null ? words.text() + "\n\n（以上是用户的原话。以下是对话里的 Agent 补充的，只供参考：" + note + "）"
@@ -1520,14 +1560,10 @@ public class TaskService implements TaskRecovery {
     /** A message a model wrote itself: never an answer to a coding task, whose confirmations are the user's own. */
     void messageFromAgent(String id, String owner, String content) {
         Task task = require(id, owner);
-        if (isCoding(task) && task.status() == TaskStatus.NEEDS_CONFIRMATION) {
-            throw new IllegalArgumentException("编码任务在等用户确认，只能用 task_reply 转用户的原话，不能由你来写。");
+        if (harnesses.containsKey(task.flow()) && task.status() == TaskStatus.NEEDS_CONFIRMATION) {
+            throw new IllegalArgumentException("这个任务在等用户确认，只能用 task_reply 转用户的原话，不能由你来写。");
         }
         sendMessage(id, owner, content);
-    }
-
-    private static boolean isCoding(Task task) {
-        return TaskKind.fromStorage(task.flow()) == TaskKind.CODING;
     }
 
     /** How these tasks stand, those {@code user} may see; what one waits for is shown to its owner only. */
@@ -1541,7 +1577,7 @@ public class TaskService implements TaskRecovery {
     private com.superagent.api.task.TaskCardDto card(Task t, String user) {
         boolean mine = user.equals(t.createdBy());
         boolean over = t.status() == TaskStatus.DONE || t.status() == TaskStatus.STOPPED;
-        var step = over ? null : harnessState(t.id()).map(com.superagent.task.harness.HarnessState::current).orElse(null);
+        var step = over ? null : harnessState(t.id()).map(com.superagent.plugin.api.HarnessState::current).orElse(null);
         return new com.superagent.api.task.TaskCardDto(t.id(), t.title(), t.status().name().toLowerCase(Locale.ROOT),
                 t.status() == TaskStatus.ERROR && !finished(t), step == null ? null : step.name, t.progress(), t.createdBy(), mine,
                 t.updatedAt(), mine ? questionOf(t) : null);
@@ -1611,6 +1647,58 @@ public class TaskService implements TaskRecovery {
         return blank && !attached.isEmpty() ? ImageAttachmentStore.IMAGE_ONLY_PROMPT : (text == null ? "" : text);
     }
 
+    /**
+     * The owner's "continue" on a failed or stopped task: the same task goes on in its own conversation and workspace
+     * from the step it stopped on, with a fresh retry budget. Nothing done so far is redone.
+     */
+    public TaskDto resume(String id, String owner) {
+        Task task = require(id, owner);
+        if (task.status() != TaskStatus.ERROR && task.status() != TaskStatus.STOPPED) {
+            throw new IllegalArgumentException("只有失败或已停止的任务能继续");
+        }
+        if (task.workspaceDir() == null) { // stopped before it ever started: back in the queue
+            Task pending = task.withStatus(TaskStatus.PENDING);
+            tasks.save(pending);
+            publish(pending, null);
+            Runnable wake = wakeScheduler;
+            if (wake != null) {
+                wake.run();
+            } else {
+                admit(pending);
+            }
+            return status(id, owner);
+        }
+        synchronized (schedulerLock) {
+            Deque<QueuedRun> q = queues.get(task.createdBy());
+            if (q != null && q.stream().anyMatch(r -> r.taskId().equals(id))) {
+                throw new TaskBusyException(id);
+            }
+            String sessionId = boundSessionId(task);
+            runStates.save(TaskRunState.initial(id, sessionId));
+            runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM, "继续执行，从停下的地方接着做。"));
+            TaskSessionPool.Lease lease = pool.acquireSession(task.createdBy(), task.agentType(), id, sessionId, task.workspaceDir());
+            if (lease != null) {
+                pickUp(task, lease);
+            } else {
+                tasks.save(task.withStatus(TaskStatus.PENDING));
+                queues.computeIfAbsent(task.createdBy(), k -> new ArrayDeque<>())
+                        .addLast(new QueuedRun(id, null, true, sessionId));
+            }
+        }
+        return status(id, owner);
+    }
+
+    /** Runs a task on from where it stopped, in the leased session. Call under schedulerLock. */
+    private void pickUp(Task task, TaskSessionPool.Lease lease) {
+        lease.session().model = task.model();
+        Task running = task.withStatus(TaskStatus.RUNNING);
+        tasks.save(running);
+        publish(running, null);
+        String sessionId = lease.session().id;
+        boolean fresh = lease.firstTurn();
+        executor.execute(TenantContext.wrap(() -> recoverRun(running, sessionId, fresh)));
+    }
+
     /** Continues a task in the leased session, keeping its workspace and start time. Call under schedulerLock. */
     private void resumeRun(Task task, TaskSessionPool.Lease lease, String prompt) {
         lease.session().model = task.model();
@@ -1654,7 +1742,7 @@ public class TaskService implements TaskRecovery {
 
     public void stop(String id, String owner) {
         Task waiting = require(id, owner);
-        if (isComplex(waiting)) {
+        if (splits(waiting)) {
             children(id).stream().filter(k -> !finished(k)).forEach(k -> stop(k.id(), owner));
             if (waiting.status() == TaskStatus.WAITING) {
                 settle(waiting, TaskStatus.STOPPED, waiting.progress(), null, BigDecimal.ZERO);
@@ -1719,7 +1807,7 @@ public class TaskService implements TaskRecovery {
             pool.dropReservation(id);    // a reservation it held while another task ran in the session
         }
         nextTurnImages.remove(id);
-        com.superagent.task.harness.TaskHarness harness = harnesses.get(task.flow());
+        com.superagent.plugin.api.TaskHarness harness = harnesses.get(task.flow());
         if (harness != null && task.status() != TaskStatus.RUNNING) {
             harnessState(id).ifPresent(harness::discard); // its worktree or clone; a running one is cleaned up when it stops
         }
@@ -1729,13 +1817,8 @@ public class TaskService implements TaskRecovery {
 
     // --- resilience (TaskRecovery, driven by the watchdog) ---
 
-    /**
-     * A failed run goes on in a fresh session (same workspace): a broken conversation (e.g. thinking blocks the API
-     * no longer accepts) fails the same way every time it is resumed.
-     */
-    private static final int ROTATE_AFTER = 1;
     /** Overall retry budget before a task is given up for good. */
-    private static final int MAX_ATTEMPTS = 10;
+    private static final int MAX_ATTEMPTS = 5;
 
     @Override
     public Set<String> activeTaskIds() {
@@ -1769,7 +1852,10 @@ public class TaskService implements TaskRecovery {
         }
 
         boolean failure = task.status() == TaskStatus.ERROR;
-        boolean rotate = failure && state.failureCount() + 1 >= ROTATE_AFTER;
+        // A retry goes on in the task's own conversation: its context is what keeps the work cheap and coherent. Only
+        // a conversation the API rejects (e.g. thinking blocks it no longer accepts) is broken for good: it fails the
+        // same way every time it is resumed, so that one is left for a fresh session (same workspace).
+        boolean rotate = failure && com.superagent.plugin.api.ApiErrors.isClientError(task.error());
 
         String sessionId;
         boolean firstTurn;
@@ -1839,7 +1925,7 @@ public class TaskService implements TaskRecovery {
      * given the task again (and a coding task its PRD and the step it is on), never just "carry on".
      */
     private void recoverRun(Task task, String sessionId, boolean freshSession) {
-        com.superagent.task.harness.TaskHarness harness = harnessFor(task);
+        com.superagent.plugin.api.TaskHarness harness = harnessFor(task);
         if (harness != null) {
             harnessState(task.id()).ifPresent(st -> harness.afterRestart(task, st, harnessHost));
             run(task, task.brief(), sessionId, freshSession, true); // the harness picks up at the step it stopped on
@@ -1847,7 +1933,7 @@ public class TaskService implements TaskRecovery {
         }
         if (!freshSession) {
             run(task, RESUME_NOTE, sessionId, false, false);
-        } else if (isComplex(task)) {
+        } else if (splits(task)) {
             run(task, FRESH_NOTE + "\n\n任务说明：\n" + task.brief(), sessionId, true, false); // don't plan the subtasks again
         } else {
             run(task, FRESH_NOTE + "\n\n" + task.brief(), sessionId, true, true);
@@ -1876,7 +1962,7 @@ public class TaskService implements TaskRecovery {
         activeRuns.put(task.id(), cancellation);
         TenantContext.current().ifPresent(c -> activeCompanies.put(task.id(), c));
         try {
-            com.superagent.task.harness.TaskHarness harness = harnessFor(task);
+            com.superagent.plugin.api.TaskHarness harness = harnessFor(task);
             if (harness != null) {
                 // wrapBrief=true is a first or recovered run; false carries the user's reply to the step it waits on.
                 driveHarness(task, harness, wrapBriefPrompt ? null : prompt, agentSessionId, sessionFirstTurn, cancellation);
@@ -1964,7 +2050,11 @@ public class TaskService implements TaskRecovery {
         }
     }
 
-    private record TurnResult(String finalText, BigDecimal cost, boolean cancelled) {
+    private record TurnResult(String finalText, BigDecimal cost, boolean cancelled, boolean hitBudget) {
+        TurnResult(String finalText, BigDecimal cost, boolean cancelled) {
+            this(finalText, cost, cancelled, false);
+        }
+
         boolean needsConfirmation() {
             // Only a real blocking question counts: a line that STARTS with the marker (per the wrapped
             // brief's instruction). A passing mention in a summary must not falsely pause a finished task.
@@ -1989,15 +2079,24 @@ public class TaskService implements TaskRecovery {
     /**
      * {@code readOnly}: read-only tools, no file, MCP or connector tools. {@code independentCheck}: a turn that judges
      * the work (review, acceptance, checks): it runs without the doer's identity and memory, so it doesn't speak for the doer.
+     * {@code maxTools}: the turn is cut after this many tool calls (0: no limit); {@code hitBudget} says it was.
      */
     private TurnResult executeTurn(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn,
                                    boolean wrapBriefPrompt, Runnable onToolUse, Cancellation cancellation, String label,
                                    boolean readOnly, boolean independentCheck) {
+        return executeTurn(task, prompt, agentSessionId, sessionFirstTurn, wrapBriefPrompt, onToolUse, cancellation,
+                label, readOnly, independentCheck, 0);
+    }
+
+    /** As above, with the tool-call budget a judging turn may run to. */
+    private TurnResult executeTurn(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn,
+                                   boolean wrapBriefPrompt, Runnable onToolUse, Cancellation cancellation, String label,
+                                   boolean readOnly, boolean independentCheck, int maxTools) {
         com.superagent.core.timing.TurnTimer timer = new com.superagent.core.timing.TurnTimer();
         String turnId = UUID.randomUUID().toString();
         try {
             return timedTurn(task, prompt, agentSessionId, sessionFirstTurn, wrapBriefPrompt, onToolUse, cancellation,
-                    timer, turnId, readOnly, label, independentCheck);
+                    timer, turnId, readOnly, label, independentCheck, maxTools);
         } finally {
             if (timings != null) {
                 try {
@@ -2012,7 +2111,7 @@ public class TaskService implements TaskRecovery {
     private TurnResult timedTurn(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn,
                                  boolean wrapBriefPrompt, Runnable onToolUse, Cancellation cancellation,
                                  com.superagent.core.timing.TurnTimer timer, String messageId, boolean readOnly,
-                                 String step, boolean independentCheck) {
+                                 String step, boolean independentCheck, int maxTools) {
         AgentRunner runner = runners.get(task.agentType());
         if (runner == null) {
             throw new IllegalStateException("No runner for agent type " + task.agentType());
@@ -2042,7 +2141,13 @@ public class TaskService implements TaskRecovery {
                 taskAgents == null ? null : taskAgents.agentOf(task.id()).orElse(null), task.id(), null, cli,
                 messageId, step, managedRunId);
         com.superagent.core.usage.RunMeter meter = new com.superagent.core.usage.RunMeter(cancellation);
-        AgentEventSink sink = timer.tapTools(event -> {
+        // A judging turn (a review) gets a budget of tool calls: past it the turn is ended on its own, and the harness
+        // asks the model for its conclusion in the same conversation. The person's own stop goes through the parent.
+        Cancellation turnScope = maxTools > 0 ? cancellation.child() : cancellation;
+        AtomicInteger toolCalls = new AtomicInteger();
+        // Whatever the run prints is shown and kept for everyone on the task: mask secrets first.
+        com.superagent.core.security.SecretRedactor redactor = new com.superagent.core.security.SecretRedactor();
+        AgentEventSink sink = timer.tapTools(redactor.wrap(event -> {
             if (event.type() == AgentEventType.TOKENS) {
                 Double usd = usage == null ? null : usage.record(paying, event.payload(), meter.stats());
                 if (usd != null) {
@@ -2060,11 +2165,21 @@ public class TaskService implements TaskRecovery {
             switch (event.type()) {
                 case TEXT -> text.append(event.payload());
                 case RESULT -> result.set(event.payload());
-                case TOOL_USE -> { if (onToolUse != null) onToolUse.run(); }
+                case TOOL_USE -> {
+                    if (onToolUse != null) onToolUse.run();
+                    // Past the budget the turn is ended: the harness gets what it said so far and asks it to conclude.
+                    if (maxTools > 0 && toolCalls.incrementAndGet() > maxTools) {
+                        turnScope.cancel();
+                    }
+                }
                 case ERROR -> error.set(event.payload());
                 default -> { /* thinking / system / tool_result already persisted */ }
             }
-        });
+        }));
+
+        // A silent CLI (a slow model, a long command, a network gap) is said in the run log, and never interrupted.
+        StalledTurn stalled = new StalledTurn(sink, task.id(), messageId);
+        AgentEventSink watched = stalled::emit;
 
         // agentSessionId is the pool session's id: --session-id on its first turn, --resume after,
         // so a reused session keeps its accumulated context. Events are re-keyed to task.id above.
@@ -2081,10 +2196,11 @@ public class TaskService implements TaskRecovery {
             }
             tools.addAll(com.superagent.platform.connector.ConnectorService.toolPatterns(connected));
         }
-        if (grant != null && isComplex(task)) {
+        if (grant != null && splits(task)) {
             tools = new ArrayList<>(tools);
-            tools.addAll(ComplexTaskMcpTools.ALLOWED);
+            tools.addAll(SubtaskMcpTools.ALLOWED);
         }
+        redactor.add(choice.credential());
         AgentRunRequest request = new AgentRunRequest(
                 agentSessionId, sessionFirstTurn ? null : agentSessionId, task.workspaceDir(),
                 !wrapBriefPrompt ? prompt
@@ -2097,7 +2213,7 @@ public class TaskService implements TaskRecovery {
         try {
             timer.attemptStarted();
             try {
-                runner.run(request, sink, cancellation);
+                runner.run(request, watched, turnScope);
             } finally {
                 timer.attemptEnded();
             }
@@ -2107,17 +2223,19 @@ public class TaskService implements TaskRecovery {
             if (!managed && credentials != null && nothingSaid && error.get() != null && !cancellation.isCancelled()) {
                 java.util.Optional<CredentialService.Choice> next = credentials.failover(cli, choice, error.get());
                 if (next.isPresent()) {
+                    redactor.add(next.get().credential());
                     log.info("task {}: retrying the turn on endpoint {}", task.id(), next.get().id());
                     error.set(null);
                     timer.attemptStarted();
                     try {
-                        runner.run(request.withCredential(next.get().credential()), sink, cancellation);
+                        runner.run(request.withCredential(next.get().credential()), watched, turnScope);
                     } finally {
                         timer.attemptEnded();
                     }
                 }
             }
         } finally {
+            stalled.close();
             if (managedRun != null) {
                 managedRun.close(modelRunLeases);
             }
@@ -2126,8 +2244,10 @@ public class TaskService implements TaskRecovery {
             }
         }
 
+        // The turn was cut at its tool-call budget (not by the person): what it said so far is still kept.
+        boolean hitBudget = turnScope != cancellation && turnScope.cancelledOnItsOwn();
         String finalText = result.get() != null ? result.get() : text.toString();
-        if (!cancellation.isCancelled() && error.get() != null && finalText.isBlank()) {
+        if (!cancellation.isCancelled() && !hitBudget && error.get() != null && finalText.isBlank()) {
             // The agent itself failed (couldn't start, couldn't resume, crashed) and produced nothing.
             // Fail the task with the real reason instead of letting a gate read the empty output as
             // "needs confirmation" — a reply can't fix an agent failure; ERROR lets the watchdog retry.
@@ -2138,7 +2258,8 @@ public class TaskService implements TaskRecovery {
         if (finalText != null && !finalText.isBlank()) {
             lastReply.put(task.id(), finalText);
         }
-        return new TurnResult(finalText, estimated.get() != null ? estimated.get() : turnCost.get(), cancellation.isCancelled());
+        return new TurnResult(finalText, estimated.get() != null ? estimated.get() : turnCost.get(),
+                cancellation.isCancelled(), hitBudget);
     }
 
     /** Single-pass execution for non-coding tasks: run the turn, then settle to a terminal/confirmation status. */
@@ -2176,10 +2297,10 @@ public class TaskService implements TaskRecovery {
             settle(task, TaskStatus.STOPPED, progress.get(), null, turn.cost());
         } else if (turn.needsConfirmation() && !onItsOwn(task)) {
             settle(task, TaskStatus.NEEDS_CONFIRMATION, 50, null, turn.cost());
-        } else if (isComplex(task) && handedOutWork(task)) {
+        } else if (splits(task) && handedOutWork(task)) {
             // Its subtasks run (some may already be done); it sums up once they all are.
             settle(task, TaskStatus.WAITING, 50, null, turn.cost());
-        } else if (isComplex(task) && general() != null && harnessState(task.id()).isPresent()) {
+        } else if (splits(task) && general() != null && harnessState(task.id()).isPresent()) {
             concludeComplex(task, turn, agentSessionId, cancellation);
         } else {
             writeOutput(task, turn.finalText());
@@ -2193,8 +2314,8 @@ public class TaskService implements TaskRecovery {
      */
     private void concludeComplex(Task task, TurnResult turn, String agentSessionId, Cancellation cancellation) {
         com.superagent.task.harness.general.GeneralHarness general = general();
-        com.superagent.task.harness.HarnessState state = harnessState(task.id()).orElseThrow();
-        com.superagent.task.harness.HarnessRun run = new com.superagent.task.harness.HarnessRun(harnessHost, task, state, null,
+        com.superagent.plugin.api.HarnessState state = harnessState(task.id()).orElseThrow();
+        com.superagent.plugin.api.HarnessRun run = new com.superagent.plugin.api.HarnessRun(harnessHost, task, state, null,
                 cancellation);
         String again;
         try {
@@ -2229,9 +2350,26 @@ public class TaskService implements TaskRecovery {
      * The harness a task runs under, if any. One that runs in the task's own session only takes tasks created with
      * its state: a general task from before it keeps running single-pass.
      */
-    private com.superagent.task.harness.TaskHarness harnessFor(Task task) {
-        com.superagent.task.harness.TaskHarness h = harnesses.get(task.flow());
+    private com.superagent.plugin.api.TaskHarness harnessFor(Task task) {
+        com.superagent.plugin.api.TaskHarness h = harnesses.get(task.flow());
         return h == null || h.usesTaskSession() && harnessState(task.id()).isEmpty() ? null : h;
+    }
+
+    /** Where tasks that work on code can work, from the plugin that says so; null when no plugin does. */
+    public String codeTargets(String owner, String agentId) {
+        for (com.superagent.plugin.api.TaskHarness h : harnesses.values()) {
+            String targets = h.targets(owner, agentId);
+            if (targets != null) {
+                return targets;
+            }
+        }
+        return null;
+    }
+
+    /** Whether this kind's tasks work on code (their confirmations are the user's own). */
+    public boolean codes(String kind) {
+        return kind != null && harnesses.containsKey(kind.strip().toLowerCase(java.util.Locale.ROOT))
+                && harnesses.get(kind.strip().toLowerCase(java.util.Locale.ROOT)).codes();
     }
 
     /**
@@ -2239,75 +2377,25 @@ public class TaskService implements TaskRecovery {
      * option, and a question one asks anyway is taken as its answer.
      */
     private boolean onItsOwn(Task task) {
-        return isComplex(task) || isSubtask(task.id());
+        return splits(task) || isSubtask(task.id());
     }
 
     // --- harness-run tasks ---
 
-    /**
-     * Where this user's coding tasks can work, for the agent filling in the confirm table: the admin's directories, the
-     * repositories under them, the ones the user used lately, and which code hosts the user has authorized.
-     */
-    public String codingTargets(String owner, String agentId) {
-        StringBuilder sb = new StringBuilder();
-        List<com.superagent.core.project.ProjectRepo> projectRepos = projects == null ? List.of() : projects.reposOfAgent(agentId);
-        if (!projectRepos.isEmpty()) {
-            sb.append("本项目的仓库（项目内的编码任务优先用这些；一个任务只改一个仓库，要改多个仓库就每个仓库建一个子任务）：\n");
-            projectRepos.forEach(r -> sb.append("- ").append(r.name()).append("：").append(r.location())
-                    .append("（默认分支 ").append(r.defaultBranch() == null ? "仓库默认" : r.defaultBranch())
-                    .append("，交付方式 ").append(r.delivery()).append("）")
-                    .append(r.purpose() == null ? "" : " 用途：" + r.purpose()).append("\n"));
-        }
-        List<Path> roots = harnessHost.localRoots();
-        if (roots.isEmpty()) {
-            sb.append("本地代码目录：管理员没有开放（只能用远程 git 仓库地址；要用本地仓库请管理员在「系统设置 → 编码任务」里加目录）\n");
-        } else {
-            sb.append("允许的本地代码目录：").append(roots.stream().map(Path::toString).collect(java.util.stream.Collectors.joining("、"))).append("\n");
-            List<String> repos = new ArrayList<>();
-            for (Path root : roots) {
-                gitReposUnder(root, 2, repos);
-            }
-            sb.append("其中的 git 仓库：").append(repos.isEmpty() ? "没找到" : String.join("、", repos)).append("\n");
-        }
-        List<String> recent = tasks.listTasks().stream()
-                .filter(t -> owner.equals(t.createdBy()) && TaskKind.CODING.storageName().equals(t.flow()) && t.repo() != null)
-                .sorted(Comparator.comparing(Task::createdAt).reversed()).map(Task::repo).distinct().limit(5).toList();
-        sb.append("最近用过的代码位置：").append(recent.isEmpty() ? "无" : String.join("、", recent)).append("\n");
-        boolean github = harnessHost.connectorToken("github", owner).isPresent();
-        String gitlab = harnessHost.connectorSite("gitlab", owner).orElse(null);
-        sb.append("已授权：GitHub ").append(github ? "是" : "否（远程仓库开 PR 需要先在「连接」页授权）")
-                .append("；GitLab ").append(gitlab != null ? "是（" + gitlab + "）" : "否").append("\n");
-        return sb.toString();
+    /** The task's flow record, as its flow's own state class. */
+    private java.util.Optional<com.superagent.plugin.api.HarnessState> harnessState(String taskId) {
+        return phaseStore.findPhasesJson(taskId).filter(com.superagent.plugin.api.HarnessState::isState).map(json -> {
+            com.superagent.plugin.api.HarnessState plain = com.superagent.plugin.api.HarnessState.fromJson(json);
+            com.superagent.plugin.api.TaskHarness h = harnesses.get(plain.harness);
+            return h == null || h.stateType() == com.superagent.plugin.api.HarnessState.class ? plain
+                    : com.superagent.plugin.api.HarnessState.fromJson(json, h.stateType());
+        });
     }
 
-    private static void gitReposUnder(Path dir, int depth, List<String> out) {
-        if (out.size() >= 15 || !java.nio.file.Files.isDirectory(dir)) {
-            return;
-        }
-        if (java.nio.file.Files.exists(dir.resolve(".git"))) {
-            out.add(dir.toString());
-            return;
-        }
-        if (depth == 0) {
-            return;
-        }
-        try (java.util.stream.Stream<Path> kids = java.nio.file.Files.list(dir)) {
-            kids.filter(java.nio.file.Files::isDirectory).filter(p -> !p.getFileName().toString().startsWith("."))
-                    .sorted().forEach(p -> gitReposUnder(p, depth - 1, out));
-        } catch (java.io.IOException e) {
-            // an unreadable directory has no repositories to offer
-        }
-    }
-
-    private java.util.Optional<com.superagent.task.harness.HarnessState> harnessState(String taskId) {
-        return phaseStore.findPhasesJson(taskId).filter(com.superagent.task.harness.HarnessState::isState)
-                .map(com.superagent.task.harness.HarnessState::fromJson);
-    }
-
-    private void driveHarness(Task task, com.superagent.task.harness.TaskHarness harness, String reply,
+    private void driveHarness(Task task, com.superagent.plugin.api.TaskHarness harness, String reply,
                               String agentSessionId, boolean sessionFirstTurn, Cancellation cancellation) {
-        com.superagent.task.harness.HarnessState state = harnessState(task.id()).orElseGet(() -> {
-            com.superagent.task.harness.HarnessState s = harness.start(task, null);
+        com.superagent.plugin.api.HarnessState state = harnessState(task.id()).orElseGet(() -> {
+            com.superagent.plugin.api.HarnessState s = harness.start(task, (String) null);
             phaseStore.save(task.id(), s.toJson());
             return s;
         });
@@ -2317,7 +2405,7 @@ public class TaskService implements TaskRecovery {
         }
         if (state.finished() && reply != null && !harness.reopens()) {
             String text = "这个任务已经交付了（" + (state.deliveryNote == null ? "已完成" : state.deliveryNote)
-                    + "）。要接着改，请在任务上点「接续」新建一个任务，它会从这次的结果开始。";
+                    + "）。要接着改，请在任务上点「接着做」新建一个任务，它会从这次的结果开始。";
             runStore.appendMessage(new ChatMessage(UUID.randomUUID().toString(), task.id(), MessageRole.ASSISTANT, text, Instant.now()));
             settle(task, TaskStatus.DONE, 100, null, BigDecimal.ZERO);
             return;
@@ -2325,10 +2413,10 @@ public class TaskService implements TaskRecovery {
         // The harness works in its own directory (a worktree or clone), which the session pool never sees: the task
         // row keeps the pool's workspace, so no other task can be scheduled into this one.
         Task working = state.dir == null ? task : task.withWorkspaceDir(state.dir);
-        harness.drive(new com.superagent.task.harness.HarnessRun(harnessHost, working, state, reply, cancellation));
+        harness.drive(new com.superagent.plugin.api.HarnessRun(harnessHost, working, state, reply, cancellation));
     }
 
-    final com.superagent.task.harness.HarnessHost harnessHost = new com.superagent.task.harness.HarnessHost() {
+    final com.superagent.plugin.api.HarnessHost harnessHost = new com.superagent.plugin.api.HarnessHost() {
         @Override
         public Turn turn(Task task, String prompt, String conversation, boolean first, String label, Cancellation c) {
             if (shuttingDown) {
@@ -2429,7 +2517,7 @@ public class TaskService implements TaskRecovery {
         }
 
         @Override
-        public void save(Task task, com.superagent.task.harness.HarnessState state) {
+        public void save(Task task, com.superagent.plugin.api.HarnessState state) {
             phaseStore.save(task.id(), state.toJson());
         }
 
@@ -2464,6 +2552,11 @@ public class TaskService implements TaskRecovery {
         @Override
         public java.util.List<Path> localRoots() {
             return settings == null ? java.util.List.of() : settings.codeRoots().stream().map(Path::of).toList();
+        }
+
+        @Override
+        public String setting(String kind, String key) {
+            return pluginSettings == null ? null : pluginSettings.value(kind, key);
         }
 
         @Override
@@ -2515,16 +2608,23 @@ public class TaskService implements TaskRecovery {
 
         @Override
         public Turn reviewTurn(Task task, Model model, String prompt, String conversation, String label, Cancellation c) {
+            return reviewTurn(task, model, prompt, conversation, label, 0, c);
+        }
+
+        @Override
+        public Turn reviewTurn(Task task, Model model, String prompt, String conversation, String label, int maxTools,
+                               Cancellation c) {
             AgentType type = model == null || model.cli() == null ? null : AgentType.fromString(model.cli());
             Task on = type == null || !runners.containsKey(type) ? task : task.withModel(model.model(), type, task.tier());
             if (shuttingDown) {
                 markInterrupted(task.id());
                 return new Turn(null, BigDecimal.ZERO, true);
             }
-            // Same tools as a working turn (it may run the checks); only the doer's identity and memory are left out.
-            TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, false, true);
+            // A review judges what it is shown: it reads the change and the sources around it, never runs anything.
+            // maxTools ends an exploration that goes round in circles before it costs a model call per file.
+            TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, true, true, maxTools);
             addSpend(on.id(), r.cost());
-            return new Turn(r.finalText(), r.cost(), r.cancelled());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget());
         }
 
         @Override
@@ -2548,12 +2648,6 @@ public class TaskService implements TaskRecovery {
             return spent == null ? BigDecimal.ZERO : spent;
         }
 
-        @Override
-        public ReviewLimits reviewLimits() {
-            return settings == null ? new ReviewLimits(com.superagent.platform.settings.SettingsService.DEFAULT_REVIEW_MAX_ROUNDS,
-                    com.superagent.platform.settings.SettingsService.DEFAULT_REVIEW_MAX_SPEND)
-                    : new ReviewLimits(settings.codingReviewMaxRounds(), settings.codingReviewMaxSpend());
-        }
     };
 
     /** What an independent check may use: reading only (with permissions not skipped, nothing else runs). */
@@ -2564,22 +2658,22 @@ public class TaskService implements TaskRecovery {
     private static final int PRODUCED_TEXT_BYTES = 2 * 1024 * 1024;
 
     /** The files a task handed over (a complex task's include its subtasks'), with the text of the textual ones. */
-    private List<com.superagent.task.harness.HarnessHost.Produced> producedFiles(Task task) {
+    private List<com.superagent.plugin.api.HarnessHost.Produced> producedFiles(Task task) {
         if (files == null) {
             return List.of();
         }
         List<String> ids = new ArrayList<>(List.of(task.id()));
-        if (isComplex(task)) {
+        if (splits(task)) {
             children(task.id()).forEach(k -> ids.add(k.id()));
         }
-        List<com.superagent.task.harness.HarnessHost.Produced> out = new ArrayList<>();
+        List<com.superagent.plugin.api.HarnessHost.Produced> out = new ArrayList<>();
         for (String id : ids) {
             for (com.superagent.api.file.WorkFileDto f : files.listForTask(task.createdBy(), id)) {
                 if (com.superagent.core.file.WorkFile.ORIGIN_UPLOAD.equals(f.origin())
                         || com.superagent.core.file.WorkFile.LINK.equals(f.storage())) {
                     continue; // what the user gave it, not what it made
                 }
-                out.add(new com.superagent.task.harness.HarnessHost.Produced(f.id(), f.name(), f.mimeType(), f.size(),
+                out.add(new com.superagent.plugin.api.HarnessHost.Produced(f.id(), f.name(), f.mimeType(), f.size(),
                         textOf(f, task.createdBy())));
             }
         }
@@ -2605,7 +2699,7 @@ public class TaskService implements TaskRecovery {
      * Whether a task got at its materials: the files its links were read into when it was created (named in its
      * brief) should be in its workspace (file_get puts them in uploads/), and no read_link of its may have failed.
      */
-    private com.superagent.task.harness.HarnessHost.Materials materialsOf(Task task) {
+    private com.superagent.plugin.api.HarnessHost.Materials materialsOf(Task task) {
         List<String> given = new ArrayList<>();
         List<String> unfetched = new ArrayList<>();
         java.util.regex.Matcher m = MATERIAL.matcher(task.brief() == null ? "" : task.brief());
@@ -2626,7 +2720,7 @@ public class TaskService implements TaskRecovery {
                 unfetched.add(name);
             }
         }
-        return new com.superagent.task.harness.HarnessHost.Materials(given, unfetched, unreadableLinks(runStore.listEvents(task.id())));
+        return new com.superagent.plugin.api.HarnessHost.Materials(given, unfetched, unreadableLinks(runStore.listEvents(task.id())));
     }
 
     private static final java.util.regex.Pattern LINK_FAILED = java.util.regex.Pattern.compile("读不到 (\\S+?)：");
@@ -2669,7 +2763,7 @@ public class TaskService implements TaskRecovery {
         String detail = e.getMessage() != null ? e.getMessage() : "task run failed";
         runStore.appendEvent(AgentEvent.of(task.id(), Long.MAX_VALUE, AgentEventType.ERROR, detail));
         // An API client error repeats on any model; the next try already gets a fresh session (see recover).
-        settle(task, TaskStatus.ERROR, progress, detail, BigDecimal.ZERO, false, !ApiErrors.isClientError(detail));
+        settle(task, TaskStatus.ERROR, progress, detail, BigDecimal.ZERO, false, !com.superagent.plugin.api.ApiErrors.isClientError(detail));
     }
 
     private void persistProgress(String taskId, int progress) {
@@ -2706,6 +2800,16 @@ public class TaskService implements TaskRecovery {
         settle(task, status, progress, error, turnCost, repeated, true);
     }
 
+    /** The same failure, ignoring numbers (ids, counts, times) that differ from run to run. */
+    static boolean sameFailure(String before, String now) {
+        if (before == null || now == null) {
+            return false;
+        }
+        String a = before.replaceAll("[0-9\\s]", "");
+        String b = now.replaceAll("[0-9\\s]", "");
+        return !a.isEmpty() && a.substring(0, Math.min(a.length(), 300)).equals(b.substring(0, Math.min(b.length(), 300)));
+    }
+
     /** {@code escalate}: a failure may move the task up a tier; false when a stronger model wouldn't help. */
     private void settle(Task task, TaskStatus status, int progress, String error, BigDecimal turnCost, boolean repeated,
                         boolean escalate) {
@@ -2728,10 +2832,19 @@ public class TaskService implements TaskRecovery {
                 .add(turnCost == null ? BigDecimal.ZERO : turnCost);
         tasks.save(next.withSpend(spend));
         log.info("task {} -> {} ({}%), spend={}{}", task.id(), status, next.progress(), spend, repeated ? " (same question)" : "");
-        int attempts = runStates.find(task.id()).map(TaskRunState::attemptCount).orElse(1);
-        boolean retrying = status == TaskStatus.ERROR && attempts < MAX_ATTEMPTS;
+        TaskRunState run = runStates.find(task.id()).orElse(null);
+        int attempts = run == null ? 1 : run.attemptCount();
+        // Failing the same way twice in a row means a retry can't fix it (the repository, the environment, the
+        // platform, or a conversation that stays broken even in a fresh session): more retries would only spend money.
+        boolean sameAgain = status == TaskStatus.ERROR && run != null && attempts < MAX_ATTEMPTS
+                && sameFailure(latest.error(), error);
+        if (sameAgain) {
+            runStates.save(run.exhausted(MAX_ATTEMPTS));
+        }
+        boolean retrying = status == TaskStatus.ERROR && attempts < MAX_ATTEMPTS && !sameAgain;
         String told = status == TaskStatus.ERROR && !retrying
-                ? "模型 " + next.model() + "，已重试 " + (attempts - 1) + " 次；最后错误：" + (error == null ? "未知" : error)
+                ? "模型 " + next.model() + "，已重试 " + (attempts - 1) + " 次" + (sameAgain ? "（连续两次同样的错误，不再重试）" : "")
+                        + "；最后错误：" + (error == null ? "未知" : error)
                 : next.error();
         publish(next, null, repeated, retrying, told);
 
@@ -2807,16 +2920,16 @@ public class TaskService implements TaskRecovery {
     }
 
     /**
-     * The company's document standard, for the kinds that write for people: not writing (its flow carries its own
-     * standards), not coding (it writes code; the standard would only add its tokens to every turn).
+     * The company's document standard, for the kinds that write for people: not a flow that says it doesn't (coding
+     * writes code; the standard would only add its tokens to every turn).
      */
     String styleGuidePrompt(Task task) {
-        return styleGuide(styleGuide, task.flow(), task.title(), task.brief());
+        com.superagent.plugin.api.TaskHarness h = task.flow() == null ? null : harnesses.get(task.flow());
+        return h != null && !h.writesForPeople() ? null : styleGuide(styleGuide, task.title(), task.brief());
     }
 
-    static String styleGuide(com.superagent.core.writing.StyleGuideSource source, String flow, String title, String brief) {
-        TaskKind kind = TaskKind.fromStorage(flow);
-        if (source == null || kind == TaskKind.ARTICLE || kind == TaskKind.CODING) {
+    static String styleGuide(com.superagent.core.writing.StyleGuideSource source, String title, String brief) {
+        if (source == null) {
             return null;
         }
         boolean technical = com.superagent.core.writing.StyleGuideSource.looksTechnical(title + " " + brief);
@@ -2890,11 +3003,12 @@ public class TaskService implements TaskRecovery {
         if (parent != null) {
             Task p = tasks.findTask(parent).orElse(null);
             if (p != null) {
-                return ComplexTaskPrompts.subtask(p, body);
+                com.superagent.plugin.api.SubtaskKind kind = splitter(p);
+                return kind == null ? wrapBrief(body) : kind.subtask(p, body);
             }
         }
-        if (isComplex(task)) {
-            return ComplexTaskPrompts.plan(body, maxSubtasks(), maxParallel());
+        if (splits(task)) {
+            return splitter(task).plan(body, limits(task));
         }
         return wrapBrief(body);
     }
@@ -2904,7 +3018,7 @@ public class TaskService implements TaskRecovery {
         if (links == null) {
             return "";
         }
-        List<ComplexTaskPrompts.Result> chain = new ArrayList<>();
+        List<ContinuationPrompts.Result> chain = new ArrayList<>();
         String from = links.find(task.id()).map(com.superagent.core.task.TaskLink::continuesFrom).orElse(null);
         Set<String> seen = new java.util.HashSet<>();
         while (from != null && chain.size() < 5 && seen.add(from)) {
@@ -2912,10 +3026,10 @@ public class TaskService implements TaskRecovery {
             if (before == null) {
                 break;
             }
-            chain.add(new ComplexTaskPrompts.Result(before, lastAnswer(before.id()), before.error()));
+            chain.add(new ContinuationPrompts.Result(before, lastAnswer(before.id()), before.error()));
             from = links.find(before.id()).map(com.superagent.core.task.TaskLink::continuesFrom).orElse(null);
         }
-        return ComplexTaskPrompts.carryOn(chain);
+        return ContinuationPrompts.carryOn(chain);
     }
 
     private String wrapBrief(String brief) {
@@ -2996,7 +3110,16 @@ public class TaskService implements TaskRecovery {
                 v.tags(t.id()), agentId, agentId == null ? null : v.agentName(agentId),
                 kids.size(), (int) kids.stream().filter(this::finished).count(), v.totalSpend(t), v.number(t.id()),
                 wait == null ? List.of() : TaskDependencies.refs(wait), wait == null ? null : TaskDependencies.blocked(wait),
-                workTypeOf(t));
+                workTypeOf(t), pluginLabel(t), splits(t),
+                requirementLinks == null ? null : requirementLinks.labelOf(t.id()).orElse(null));
+    }
+
+    /** The name a plugin gives the task's kind, or null for the core's own kinds. */
+    private String pluginLabel(Task t) {
+        com.superagent.plugin.api.TaskKindPlugin k = t.flow() == null ? null
+                : harnesses.containsKey(t.flow()) ? harnesses.get(t.flow()) : splitters.get(t.flow());
+        return k == null || k.kind().equals(com.superagent.task.harness.general.GeneralHarness.KIND)
+                || k.kind().equals(com.superagent.task.harness.worktype.WorkTypeHarness.KIND) ? null : k.label();
     }
 
     /** A work type task's work type, from its run's record (only these tasks are read: few, and only their row). */
@@ -3096,7 +3219,7 @@ public class TaskService implements TaskRecovery {
         Map<String, List<Task>> kids = new HashMap<>();
         if (links != null) {
             links.find(t.id()).ifPresent(l -> byTask.put(t.id(), l));
-            if (isComplex(t)) {
+            if (splits(t)) {
                 kids.put(t.id(), children(t.id()));
             }
         }

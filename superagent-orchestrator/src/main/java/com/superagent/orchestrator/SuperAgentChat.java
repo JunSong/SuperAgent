@@ -34,9 +34,16 @@ class SuperAgentChat implements AgentTurnCustomizer {
         return agent.isSuper();
     }
 
+    private List<com.superagent.plugin.api.TaskKindPlugin> kinds = List.of();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKinds(List<com.superagent.plugin.api.TaskKindPlugin> kinds) {
+        this.kinds = List.copyOf(kinds);
+    }
+
     @Override
     public String systemPrompt(Agent agent) {
-        return SuperAgentPrompts.chat(teamLimit);
+        return SuperAgentPrompts.chat(teamLimit, kinds);
     }
 
     @Override

@@ -62,7 +62,7 @@ public class SecurityConfig {
                         // which breaks CLI clients on the model gateway (they expect the real 4xx).
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/login", "/login.html", "/login.css", "/login.js", "/app.css", "/js/**",
-                                "/superagent-logo.png", "/favicon.ico", "/error").permitAll()
+                                "/fonts/**", "/superagent-logo.png", "/favicon.ico", "/error").permitAll()
                         .requestMatchers("/api/v1/meta", "/actuator/health", "/api/v1/branding/logo").permitAll()
                         .requestMatchers("/api/v1/auth/login", "/api/v1/auth/phone/**").permitAll()
                         // Anyone may register an organization, where the server allows it.

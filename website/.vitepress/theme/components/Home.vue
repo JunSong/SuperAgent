@@ -41,10 +41,16 @@ const company = computed(() => [
   t('审计、分析、管控', 'Audit, analytics and control'),
 ])
 
+const costs = computed(() => [
+  { name: t('Claude Pro 团队版', 'Claude Team'), price: '$30', unit: t('/人/月', '/user/mo'), note: t('一个模型', 'one model') },
+  { name: t('GitHub Copilot Business', 'Copilot Business'), price: '$19', unit: t('/人/月', '/user/mo'), note: t('只做编码', 'coding only') },
+  { name: t('各家自费订阅叠加', 'Personal subscriptions, stacked'), price: '$50+', unit: t('/人/月', '/user/mo'), note: t('账号散落各处', 'accounts everywhere') },
+])
+
 const beliefs = computed(() => [
   {
     title: t('智能交给官方 Agent', 'Leave the intelligence to official agents'),
-    desc: t('直接驱动 Claude Code、Codex 等官方 Agent,模型和 Agent 越强,SuperAgent 越强。', 'SuperAgent drives Claude Code, Codex and other official agents, so it gets better as they do.'),
+    desc: t('直接驱动 Claude Code、Codex 等官方 Agent,模型和 Agent 越强,OryxWork 越强。', 'OryxWork drives Claude Code, Codex and other official agents, so it gets better as they do.'),
   },
   {
     title: t('价值在组织层', 'The value is at the company level'),
@@ -131,19 +137,20 @@ const more = computed(() => [
     <section class="sa-hero">
       <div class="sa-wrap sa-hero__grid">
         <div class="sa-hero__copy">
-          <span class="sa-badge"
-            ><span class="dot"></span
-            >{{ t('为公司而建,不是个人助手', 'Built for companies, not personal assistants') }}</span
-          >
+          <div class="sa-eyebrow sa-eyebrow--mono">ORYXWORK · {{ t('企业的 AI 协作工作系统', 'AI collaborative work system') }}</div>
           <h1>
-            {{ t('企业的', 'AI collaborative work system') }}
-            <span class="accent">{{ t('AI 协作工作系统', 'for companies') }}</span>
+            {{
+              t(
+                '员工都在用 AI。\n公司什么都没有留下。',
+                'Everyone uses AI.\nThe company keeps none of it.'
+              )
+            }}
           </h1>
           <p class="lede">
             {{
               t(
-                '全员与 AI 在一个系统里协作,工作自动沉淀为公司资产,人走了也不会丢。',
-                'Everyone works with AI in one system, and the work becomes company assets that stay when people leave.'
+                'OryxWork 是公司自己的一套 AI 系统:全员在同一处干活,产出和记忆留在公司,模型按任务挑最便宜的。',
+                'OryxWork is the company’s own system: everyone works in one place, output and memory stay with the company, and each task runs on the cheapest model that can do it.'
               )
             }}
           </p>
@@ -157,157 +164,67 @@ const more = computed(() => [
             </a>
           </div>
           <div class="sa-hero__trust">
-            <span class="sa-pill" v-for="p in pillars" :key="p"
-              ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path :d="check"/></svg
-              >{{ p }}</span
+            <span class="sa-trust" v-for="(p, i) in pillars" :key="p"
+              ><template v-if="i">·</template>{{ p }}</span
             >
           </div>
         </div>
+      </div>
+    </section>
 
-        <div class="sa-hero__visual">
-          <div class="sa-shot sa-shot--hero sa-mock--float">
-            <div class="sa-shot__bar"><i></i><i></i><i></i><span>superagent · tasks</span></div>
-            <img :src="withBase('/shots/tasks.jpg')" :alt="t('SuperAgent 任务看板', 'SuperAgent tasks board')" width="1652" height="893" loading="eager" />
-          </div>
+    <!-- Three plain claims -->
+    <section class="sa-section sa-claims">
+      <div class="sa-wrap sa-claims__grid">
+        <div class="sa-claim">
+          <span class="sa-claim__n">01</span>
+          <h3>{{ t('一处干活', 'One place') }}</h3>
+          <p>{{ t('对话、任务、文件、Agent 在同一个系统里。入职就有,不用各人自费订阅。', 'Chats, tasks, files and agents in one system. Ready on day one, no personal subscriptions.') }}</p>
+        </div>
+        <div class="sa-claim">
+          <span class="sa-claim__n">02</span>
+          <h3>{{ t('东西留下', 'It stays') }}</h3>
+          <p>{{ t('产出自动归档,Agent 记住上下文。人走了,工作还在公司。', 'Output is filed automatically and agents keep their memory. When people leave, the work stays.') }}</p>
+        </div>
+        <div class="sa-claim">
+          <span class="sa-claim__n">03</span>
+          <h3>{{ t('钱花得明白', 'The spend is clear') }}</h3>
+          <p>{{ t('每个任务用够用的最便宜模型,每人有月度额度,花在哪里一眼看得见。', 'The cheapest model that can do each task, a monthly quota per person, and the spend in plain sight.') }}</p>
         </div>
       </div>
     </section>
 
-    <!-- Not a personal assistant -->
-    <section class="sa-section">
-      <div class="sa-wrap">
-        <div class="sa-head">
-          <h2>{{ t('AI 已经能干活了,公司却还没有一个让 AI 干活的地方', 'AI can do the work. Companies still need a place for it.') }}</h2>
-          <p>{{ t('员工在自己的电脑上、用自己的 token 用 AI。SuperAgent 把这些分散的使用收拢到公司的一个系统里。', 'Employees use AI on their own laptops with their own tokens. SuperAgent gathers that use into one system the company runs.') }}</p>
-        </div>
-        <div class="sa-vs">
-          <div class="sa-vs__card">
-            <h3>{{ t('今天:各自用 AI', 'Today: everyone on their own') }}</h3>
-            <ul>
-              <li v-for="x in personal" :key="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path :d="cross"/></svg>{{ x }}</li>
-            </ul>
-          </div>
-          <div class="sa-vs__card sa-vs__card--us">
-            <h3>SuperAgent</h3>
-            <ul>
-              <li v-for="x in company" :key="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path :d="check"/></svg>{{ x }}</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Core capabilities, in priority order -->
-    <section class="sa-section" style="padding-top: 24px">
-      <div class="sa-wrap">
-        <div class="sa-head">
-          <div class="sa-eyebrow">{{ t('核心能力', 'Core capabilities') }}</div>
-          <h2>{{ t('让 AI 在公司里真正用起来', 'What makes AI work for a company') }}</h2>
-        </div>
-
-        <div
-          v-for="(f, i) in features"
-          :key="f.eyebrow"
-          class="sa-feature"
-          :class="{ 'sa-feature--reverse': i % 2 === 1 }"
-        >
-          <div class="sa-feature__copy">
-            <span class="sa-feature__eyebrow"
-              ><span class="sa-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="f.icon"/></svg></span
-              >{{ f.eyebrow }}</span
-            >
-            <h3>{{ f.title }}</h3>
-            <ul>
-              <li v-for="b in f.bullets" :key="b.text">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path :d="check"/></svg>{{ b.text }}<span v-if="b.soon" class="sa-soon">{{ soon() }}</span>
-              </li>
-            </ul>
-          </div>
-
-          <div class="sa-feature__media">
-            <div v-if="f.shot" class="sa-shot">
-              <div class="sa-shot__bar"><i></i><i></i><i></i><span>superagent · {{ f.shot.label }}</span></div>
-              <img :src="withBase(f.shot.src)" :alt="f.shot.alt" :width="f.shot.w" :height="f.shot.h" loading="lazy" />
-            </div>
-
-            <div v-else-if="f.panel === 'flow'" class="sa-panel">
-              <div class="sa-flow">
-                <div class="sa-frow"><span class="n">1</span>{{ t('员工在系统里工作', 'People work in the system') }}</div>
-                <div class="sa-frow"><span class="n">2</span>{{ t('产出和资料存进文件', 'Output and material saved to Files') }}</div>
-                <div class="sa-frow active"><span class="n">3</span>{{ t('Agent 沉淀长期记忆', 'Agents build long-term memory') }}<span class="arrow">→</span></div>
-                <div class="sa-frow"><span class="n done">✓</span>{{ t('留在公司,换人不丢', 'Stays with the company') }}</div>
-              </div>
-            </div>
-
-            <div v-else-if="f.panel === 'tiers'" class="sa-panel">
-              <div class="sa-agents">
-                <div class="sa-acard"><span class="av"></span><div class="meta"><b>{{ t('公司 Skills', 'Company skills') }}</b><i></i></div><span class="tag">{{ t('全员', 'everyone') }}</span></div>
-                <div class="sa-acard"><span class="av v3"></span><div class="meta"><b>{{ t('个人 Skills', 'Personal skills') }}</b><i></i></div><span class="tag">{{ t('仅自己', 'just you') }}</span></div>
-                <div class="sa-acard"><span class="av v2"></span><div class="meta"><b>{{ t('团队 Agent', 'Team agents') }}</b><i></i></div><span class="tag">{{ t('记忆 + 文件', 'memory + files') }}</span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- How it works: division of labour -->
+    <!-- The bill -->
     <section class="sa-section sa-alt">
       <div class="sa-wrap">
         <div class="sa-head">
-          <div class="sa-eyebrow">{{ t('我们的判断', 'What we believe') }}</div>
-          <h2>{{ t('Agent 负责把事做好,SuperAgent 负责让公司用好 Agent', 'Agents do the job well. SuperAgent helps the company use them well.') }}</h2>
+          <div class="sa-eyebrow">{{ t('对比', 'For scale') }}</div>
+          <h2>{{ t('按人头订阅,不如按用量', 'Per seat, or per use') }}</h2>
+          <p>{{ t('公开标价的量级。实际的价钱按公司的模型 Key 和用量结算。', 'Public list prices, for scale. The real cost follows the company’s own keys and usage.') }}</p>
         </div>
-        <div class="sa-beliefs">
-          <div class="sa-belief" v-for="b in beliefs" :key="b.title">
-            <h4>{{ b.title }}</h4>
-            <p>{{ b.desc }}</p>
+        <div class="sa-costs">
+          <div class="sa-cost" v-for="c in costs" :key="c.name">
+            <span class="sa-cost__name">{{ c.name }}</span>
+            <span class="sa-cost__price">{{ c.price }}<i>{{ c.unit }}</i></span>
+            <span class="sa-cost__note">{{ c.note }}</span>
+          </div>
+          <div class="sa-cost sa-cost--us">
+            <span class="sa-cost__name">OryxWork</span>
+            <span class="sa-cost__price">{{ t('按量', 'usage') }}<i>{{ t('/公司', '/company') }}</i></span>
+            <span class="sa-cost__note">{{ t('开源自托管,模型 Key 用公司的', 'Open source, self-hosted, on your own keys') }}</span>
           </div>
         </div>
-        <figure class="sa-figure">
-          <img :src="img('core-division-of-labour')" :alt="t('分工:模型和官方 Agent 负责把一件事做好,SuperAgent 负责让公司用好 Agent', 'Division of labour: models and official agents do each job well; SuperAgent helps the company use agents well')" width="2560" height="962" loading="lazy" />
-        </figure>
-        <p class="sa-more-link"><a :href="docsWhy">{{ t('读完整的判断 →', 'Read the full reasoning →') }}</a></p>
       </div>
     </section>
 
-    <!-- Architecture -->
+    <!-- What's behind it, in one line each -->
     <section class="sa-section">
       <div class="sa-wrap">
         <div class="sa-head">
-          <div class="sa-eyebrow">{{ t('架构', 'Architecture') }}</div>
-          <h2>{{ t('控制面决定做什么,沙箱里干活', 'The control plane decides. Sandboxes do the work.') }}</h2>
-          <p>{{ t('业务、数据和密钥留在控制面;Agent 在隔离的沙箱里运行,每个员工一个。运行时插件化,SaaS 和私有化是同一套代码。', 'Business logic, data and secrets stay in the control plane; agents run in isolated sandboxes, one per employee. The runtime is pluggable, and SaaS and self-hosted run the same code.') }}</p>
+          <div class="sa-eyebrow">{{ t('怎么做到的', 'How it works') }}</div>
+          <h2>{{ t('不重造 Agent,只做好公司这一层', 'No new agent engine. We build the company layer.') }}</h2>
         </div>
-        <figure class="sa-figure">
-          <img :src="img('architecture-layers')" :alt="t('SuperAgent 分层架构', 'SuperAgent layered architecture')" width="2560" height="2472" loading="lazy" />
-        </figure>
-        <p class="sa-more-link"><a :href="docsArch">{{ t('查看技术架构 →', 'See the architecture →') }}</a></p>
-      </div>
-    </section>
-
-    <!-- Where it's going -->
-    <section class="sa-section">
-      <div class="sa-wrap">
-        <div class="sa-head">
-          <div class="sa-eyebrow">{{ t('要走向哪里', 'Where it\'s going') }}</div>
-          <h2>{{ t('自动化 · 智能化 · 全天候', 'Automated, intelligent, always on') }}</h2>
-          <p>{{ t('模型变强、软件成熟、公司的知识越积越多,需要人介入的地方越来越少。同样的人,做更多的事。', 'As models get stronger, the software matures and the company\'s knowledge builds up, people need to step in less and less. The same people do more.') }}</p>
-        </div>
-        <figure class="sa-figure">
-          <img :src="img('product-automation-trend')" :alt="t('随着使用时间增加,Agent 自己完成的工作越来越多,需要人介入的越来越少,每件事的成本越来越低', 'Over time, agents finish more on their own, people step in less, and each job costs less')" width="2560" height="962" loading="lazy" />
-        </figure>
-      </div>
-    </section>
-
-    <!-- Any kind of work -->
-    <section class="sa-more">
-      <div class="sa-wrap sa-section">
-        <div class="sa-head">
-          <h2>{{ t('一个入口,什么工作都能做', 'One entry point for any kind of work') }}</h2>
-        </div>
-        <div class="sa-grid">
-          <div class="sa-item" v-for="m in more" :key="m.title">
+        <div class="sa-grid sa-grid--two">
+          <div class="sa-item" v-for="m in more.slice(0, 6)" :key="m.title">
             <span class="sa-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="m.icon"/></svg></span>
             <div>
               <h4>{{ m.title }}</h4>
@@ -315,9 +232,11 @@ const more = computed(() => [
             </div>
           </div>
         </div>
-        <p style="text-align: center; margin-top: 40px">
-          <a class="sa-btn sa-btn--ghost" :href="docsFeatures">{{ t('查看完整功能', 'See all features') }}</a>
-        </p>
+        <div class="sa-shot sa-shot--wide">
+          <div class="sa-shot__bar"><i></i><i></i><i></i><span>oryxwork · tasks</span></div>
+          <img :src="withBase('/shots/tasks.jpg')" :alt="t('OryxWork 任务看板', 'OryxWork tasks board')" width="1652" height="893" loading="lazy" />
+        </div>
+        <p class="sa-more-link"><a :href="docsFeatures">{{ t('看全部能力 →', 'See everything it does →') }}</a></p>
       </div>
     </section>
 

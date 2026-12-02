@@ -22,6 +22,21 @@
       <artifactId>superagent-web</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-plugin-coding</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-plugin-writing</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-plugin-complex</artifactId>
+      <version>${project.version}</version>
+    </dependency>
 
     <dependency>
       <groupId>com.superagent</groupId>

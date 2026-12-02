@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SuperAgent 选模型策略</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+figure{margin:14px 0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px}
+figure svg{width:100%;display:block}figcaption{color:var(--muted);font-size:12px;margin-top:8px}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+.num{font-variant-numeric:tabular-nums}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
+.flow .box{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fff}
+.flow .arrow{color:var(--muted)}
+</style>
+</head>
+<body><div class="page">
+<h1>SuperAgent 选模型策略</h1>
+<blockquote>状态：已实施（持续调优）。判难度 + 档位、reviewer 档位规则、小改流程已上线；成本与速度仍在调。文档不和 <code>task-model-routing.md</code> 混用——那是给助手看的项目记忆，本文是给人看的方案。</blockquote>
+<blockquote>背景：任务 #104「用量金额货币展示」花了 $10.61。分析发现一半是平台 bug 造成的空转（已修），另一半暴露出现有选模型规则的问题：判官选了便宜的模型被档位规则推翻；审查默认用目录里最贵的模型。本文先如实描述现状，再给出清晰的规则建议。</blockquote>
+
+<h2>一、现在是怎么选模型的</h2>
+<p>一个任务从头到尾只用一个模型。原因是模型和对话会话绑定：换模型就要开新会话，之前的对话和缓存都没了，编码任务里规格、开发、解决冲突是连着做的，中途换模型反而更贵。所以选型只在三个时点发生：建任务时、失败升档时、选审查模型时。</p>
+<figure>
+<div class="flow">
+<span class="box">建任务</span><span class="arrow">→</span>
+<span class="box">判官：看标题和说明，输出难度 + 一个模型</span><span class="arrow">→</span>
+<span class="box">平台核对：能用就用</span><span class="arrow">→</span>
+<span class="box">整个任务用这个模型</span><span class="arrow">→</span>
+<span class="box">验证 / 审查（另一个模型）</span><span class="arrow">→</span>
+<span class="box">失败 → 升一档重跑</span>
+</div>
+<figcaption>选型的三个时点：建任务、失败升档、审查。任务执行中不再换模型。</figcaption>
+</figure>
+
+<table>
+<thead><tr><th>环节</th><th>现在的规则</th><th>代码</th></tr></thead>
+<tbody>
+<tr><td>判难度、选任务模型</td><td>用「对话档位」的模型当判官（默认 strong），看任务标题、说明和全部「用于任务」的模型（含价格、档位），输出难度 <code>easy / medium / hard</code> 和一个模型 id。今天改之前，它选的模型必须落在难度对应的档位里，否则被换成那一档最便宜的；今天改成：只要这个模型能用，就用它。</td><td><code>TaskModelRouter.choose / verdict</code></td></tr>
+<tr><td>判不了或模型不能用</td><td>按难度对应档位取最便宜的；档位没有模型时往上一档找。判官根本给不出答案时，用默认模型。</td><td><code>TaskModelRouter.verdict / defaultFor</code></td></tr>
+<tr><td>失败升档</td><td>任务失败后升到上一档里最便宜的模型，从头重跑（新会话）。已经是最高档就换默认模型，再失败不再换。今天起平台错误（git、文件、沙箱）不算模型失败，不升档。</td><td><code>TaskModelRouter.escalate</code>、<code>TaskService.settle</code></td></tr>
+<tr><td>审查模型</td><td>换一个模型，排除开发模型；优先其他厂商。档位取「标准档」和「开发模型所在档」里较高的那一档，在这一档里选<b>能力最强（按价格最贵）</b>的，不是全目录最贵的。只有这一个模型时用它，开新会话。</td><td><code>TaskModelRouter.reviewer</code></td></tr>
+<tr><td>独立检查（规格核对）</td><td>排除执行模型后选<b>最便宜</b>的另一个模型。</td><td><code>TaskModelRouter.reviewer(CHECK)</code></td></tr>
+<tr><td>复杂任务拆分 / 汇总</td><td>不按难度省钱，直接用最强（默认/最贵）的模型；子任务各自按难度选。</td><td><code>TaskModelRouter.strongest</code></td></tr>
+<tr><td>固定模型模式</td><td>系统设置里开了「任务固定模型」时不判断：从固定模型里最便宜的开始，失败换下一个更贵的。</td><td><code>choose / escalate</code> 的 fixed 分支</td></tr>
+</tbody>
+</table>
+<p>审查和检查都有上限：审查最多 8 轮或设置里的花费上限，这是已有的兜底。</p>
+
+<h2>二、价格和档位</h2>
+<p>档位是按输入价粗略分的三段（每百万 token，输入 / 输出，美元）：</p>
+<table>
+<thead><tr><th>档位</th><th>模型（由便宜到贵）</th></tr></thead>
+<tbody>
+<tr><td>普通</td><td>gpt-6-luna $0.1 / $0.5 · gpt-5.6-luna $0.2 / $1.2 · deepseek-v4.1-flash $0.3 / $1.2 · claude-haiku-4-5 $1 / $5 · gpt-6.1-terra $1 / $5 · glm-5.2 $1.4 / $4.4 · glm-5.3 $1.4 / $4.4 · qwen3.8-max $2 / $6 · claude-sonnet-5-5 $2 / $10</td></tr>
+<tr><td>标准</td><td>gpt-6-sol $2 / $10 · gpt-6.1-sol $2 / $10 · gpt-6.2-sol $2 / $10 · kimi-k3.1-pro $2 / $10 · gpt-5.6-terra $2 / $12 · claude-sonnet-4-5 $3 / $15 · claude-sonnet-4-6 $3 / $15 · kimi-k3 $3 / $15</td></tr>
+<tr><td>高级</td><td>claude-opus-5-5 $4 / $20 · gemini-4-argon $4 / $20 · claude-opus-4-5～4-8 $5 / $25 · gpt-5.6-sol $5 / $30 · gpt-6.2-astra $8 / $40 · gpt-6-astra $10 / $50</td></tr>
+</tbody>
+</table>
+<p>注意档位只是价格带，不是能力。claude-sonnet-5-5（$2 / $10）在普通档，和标准档最便宜的 gpt-6-sol 同价——所以「普通档还是标准档」这个问题，实际问的是「用哪个价位的模型」，具体到型号更准。</p>
+
+<h2>三、#104 的钱花在哪</h2>
+<table>
+<thead><tr><th>步骤</th><th>调用</th><th>花费</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>解决冲突</td><td class="num">9 次</td><td class="num">$5.31</td><td>8 轮是平台 bug 导致的重试，已修</td></tr>
+<tr><td>开发</td><td class="num">11 次</td><td class="num">$3.57</td><td>9 次空转，已修</td></tr>
+<tr><td>审查</td><td class="num">1 次</td><td class="num">$0.72</td><td>gpt-6-astra，一次调用</td></tr>
+<tr><td>写规格</td><td class="num">1 次</td><td class="num">$0.50</td><td>读代码库、写验收标准和验证命令</td></tr>
+<tr><td>冲突审查</td><td class="num">1 次</td><td class="num">$0.41</td><td>gpt-6-astra</td></tr>
+<tr><td>其他</td><td class="num">2 次</td><td class="num">$0.10</td><td>判官、收尾</td></tr>
+</tbody>
+</table>
+<p>两个结论：</p>
+<ul>
+<li><b>任务模型的价格几乎线性决定总价。</b>调用量集中在开发（970 万缓存读取、129 万缓存写入），而缓存读写都按输入价的比例计费。Opus 5.5 是 $4 / $20，换成同价位的标准模型，整单基本减半。</li>
+<li><b>审查是单次短调用</b>，贵模型也就 $0.7；换标准档约 $0.15。相对整单不大，但审查错了会让贵模型返工，所以不能只看这一次的价。</li>
+</ul>
+
+<h2>四、问题 1：简单任务用普通档，复杂任务用标准档？</h2>
+<p><b>建议：简单任务用普通档，复杂任务从标准档起步，失败再升高级档。</b>不要默认用高级档。</p>
+<p>理由是一个简单的期望成本：设标准档一次跑完的成本是 <code>C_std</code>，高级档是 <code>C_adv</code>（约 2 倍），标准档在复杂任务上一次成功的概率是 <code>p</code>。先标准后升级的期望成本是 <code>C_std + (1−p)·C_adv</code>，直接上高级是 <code>C_adv</code>。只要 <code>p &gt; C_std / C_adv ≈ 50%</code>，先标准就更便宜。编码任务有验证命令和独立审查两道硬门槛，标准档在中等难度上的成功率通常远高于一半。</p>
+<p>这也和业界做法一致：成本导向的级联（FrugalGPT、RouteLLM 一类）都是先便宜后升级，真正决定效果的是「该不该升级」的判断信号；而自修复（self-repair）的研究也表明，带着失败输出的反馈再试，比单纯换一个更贵的模型更有用。我们的任务里，验证命令的运行结果正好就是这样一个信号。</p>
+<p><b>怎么落地：</b></p>
+<table>
+<thead><tr><th>判官给出的难度</th><th>任务模型</th></tr></thead>
+<tbody>
+<tr><td>easy（整理、改写、小改一处）</td><td>普通档最便宜的可用模型（gpt-6-luna 一类，$0.1 / $0.5）</td></tr>
+<tr><td>medium（常规开发、写文档、一般分析）</td><td>标准档最便宜的可用模型（gpt-6-sol 一类，$2 / $10）</td></tr>
+<tr><td>hard（跨模块、重构、迁移）</td><td>标准档最便宜的可用模型，<b>失败一次再升高级档</b>（Opus / Gemini 一类，$4 / $20）</td></tr>
+<tr><td>复杂任务的拆分与汇总</td><td>保持现状：用最强模型，因为拆分质量决定全部子任务</td></tr>
+</tbody>
+</table>
+<p>例外：用户手动指定了模型（by=user）或开了固定模型模式时，按用户的来，不套上面的规则。</p>
+
+<h2>五、问题 2：审查用哪个档位的模型？</h2>
+<p><b>规则：审查模型 = 取「标准档」和「任务模型所在档」里较高的那一档，且必须是不同厂商；高级档任务才用高级档审查。</b>这条已经实现（<code>TaskModelRouter.reviewer</code>）。也就是：</p>
+<table>
+<thead><tr><th>任务模型档位</th><th>审查档位</th><th>例子</th></tr></thead>
+<tbody>
+<tr><td>普通</td><td>标准</td><td>开发用 gpt-6-luna，审查用 gpt-6-sol 或 claude-sonnet-4-6</td></tr>
+<tr><td>标准</td><td>标准（不同厂商）</td><td>开发用 claude-sonnet-5-5，审查用 gpt-6-sol</td></tr>
+<tr><td>高级</td><td>高级（不同厂商）</td><td>开发用 claude-opus-5-5，审查用 gpt-6.2-astra 或 gemini-4-argon</td></tr>
+</tbody>
+</table>
+<p>为什么不再默认用最贵的 gpt-6-astra：</p>
+<ul>
+<li><b>审查是单次调用，但它的结论会触发返工。</b>用比开发模型弱得多的模型审查，漏掉 bug 会让问题漏到交付；提了不该提的问题，会让贵模型白跑一轮。档位对齐（审查不弱于开发）比「全局最强」更重要。</li>
+<li><b>换厂商比换贵更有价值。</b>LLM 评审有已知的系统性偏差（位置偏好、自我偏好：更认可自己写的代码），加样本消不掉。换一个不同厂商的评审，比同厂商换个更贵的更能避开盲区。现有规则「排除开发模型、优先其他厂商」是对的，只需要把「最贵」改成「本档里最强」。</li>
+<li><b>费用上也可控。</b>一次审查：gpt-6-astra 约 $0.72，gpt-6-sol 约 $0.15，Opus 约 $0.29（按 #104 的实际 token 量估算）。高级档任务用 $0.3～0.7 的审查，相对整单仍是小头，不必在这里省；标准档任务用 $0.15 的审查足够。</li>
+</ul>
+<p><b>升级审查的信号（可选，先不做）：</b>同一任务审查连续 2 次打回，或一次打回 ≥2 个 bug 级问题，说明代码风险高，下一轮审查升到高级档。这比按任务难度猜更准。</p>
+
+<h2>六、建议的完整规则</h2>
+<table>
+<thead><tr><th>场景</th><th>规则</th></tr></thead>
+<tbody>
+<tr><td>判官</td><td>保留。判官只负责「难度 + 推荐一个能做好这件事的最便宜的模型」，平台不再因为它和档位不符就换掉。判官模型：保持用对话档位模型（一次约 $0.1，可忽略）。</td></tr>
+<tr><td>普通任务</td><td>普通档最便宜的可用模型。</td></tr>
+<tr><td>常规任务</td><td>标准档最便宜的可用模型（gpt-6-sol / claude-sonnet-5-5 一类）。</td></tr>
+<tr><td>复杂任务</td><td>标准档起步；模型侧失败升高级档，只升一次；平台失败不升。</td></tr>
+<tr><td>审查</td><td>max(标准档, 任务档) 的不同厂商模型里，本档最强的；高级档任务用高级档审查。</td></tr>
+<tr><td>独立检查（规格核对）</td><td>保持现状：排除执行模型后最便宜的。</td></tr>
+<tr><td>复杂任务拆分 / 汇总</td><td>保持现状：最强模型。</td></tr>
+<tr><td>固定模型模式</td><td>保持现状：不判断，最便宜开始，失败换下一个。</td></tr>
+<tr><td>失败</td><td>同样的错误连续两次就停（今天已做）；升档只在模型侧失败时发生，且最多一次。</td></tr>
+</tbody>
+</table>
+
+<h2>七、按 #104 重算</h2>
+<table>
+<thead><tr><th>方案</th><th>任务模型</th><th>审查</th><th>估计总价</th></tr></thead>
+<tbody>
+<tr><td>现在（bug 已修，按原选型）</td><td>Opus 5.5</td><td>gpt-6-astra</td><td class="num">约 $5.4</td></tr>
+<tr><td>本次建议</td><td>标准档（gpt-6-sol 一类）</td><td>标准档不同厂商</td><td class="num">约 $3.0</td></tr>
+<tr><td>如果判成 easy</td><td>普通档（haiku / luna 一类）</td><td>标准档</td><td class="num">约 $1.7</td></tr>
+<tr><td>原样（bug 都还在时）</td><td>Opus 5.5</td><td>gpt-6-astra</td><td class="num">$10.61</td></tr>
+</tbody>
+</table>
+<p>这些是按 #104 的实际 token 结构线性折算的估计，不是承诺。缓存读写占大头，所以价格减半基本等于总价减半。</p>
+
+<h2>八、风险与兜底</h2>
+<table>
+<thead><tr><th>风险</th><th>兜底</th></tr></thead>
+<tbody>
+<tr><td>标准档做复杂任务失败率上升</td><td>验证命令 + 独立审查是硬门槛，不过就返工；失败升档一次；升档只在模型侧失败时发生，平台错误不浪费一次升档。</td></tr>
+<tr><td>审查变弱后漏 bug</td><td>审查不能弱于开发模型所在档；必须不同厂商；验证命令仍然由平台自己跑。</td></tr>
+<tr><td>判官判错难度</td><td>判错只影响起点：判低了会失败并升档，判高了多花一点；不会因为判错就交付坏结果。</td></tr>
+<tr><td>费用失控</td><td>已有的审查轮数/花费上限；后续可按任务加速度上限和按模型统计成功率。</td></tr>
+</tbody>
+</table>
+
+<h2>九、要改的代码</h2>
+<table>
+<thead><tr><th>改动</th><th>位置</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>判官的模型不再被档位推翻</td><td><code>TaskModelRouter.verdict</code></td><td>已完成</td></tr>
+<tr><td>审查改为「max(标准档, 任务档)、不同厂商、本档最强」，不再默认最贵</td><td><code>TaskModelRouter.reviewer</code></td><td>已完成</td></tr>
+<tr><td>复杂任务失败也升档（模型侧），但拆分/汇总仍用最强模型</td><td><code>escalate</code> / <code>strongest</code></td><td>待确认</td></tr>
+<tr><td>平台错误不升档、同样的错两次就停</td><td><code>TaskService.settle</code>、coding 插件</td><td>已完成</td></tr>
+<tr><td>（可选）按打回次数升级审查</td><td><code>reviewer</code> + 任务状态</td><td>以后</td></tr>
+<tr><td>小改短流程：编码任务 size=small，跳过规格一步，开发先给改动点/验收标准/验证命令</td><td>编码插件、create_task</td><td>已完成</td></tr>
+</tbody>
+</table>
+
+<h2>十、几个判断依据</h2>
+<ul>
+<li>成本模型：缓存读取按输入价 0.1 倍、缓存写入按输入价的倍率计费，所以长任务的总价由任务模型价格主导，审查只占一次调用。</li>
+<li>级联的收益边界：<code>p &gt; C_std / C_adv</code>。高级档约 2 倍价，所以标准档成功率过半就先标准。</li>
+<li>评审偏差：位置偏好、自我偏好是系统性的，加样本消不掉；换厂商比换贵更有效。</li>
+<li>升级的价值：主要来自带着验证失败的反馈重试；一上来就用最强模型通常不划算。</li>
+</ul>
+</div></body></html>

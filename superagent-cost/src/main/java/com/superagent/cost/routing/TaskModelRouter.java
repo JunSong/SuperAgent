@@ -3,7 +3,6 @@ package com.superagent.cost.routing;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.task.Task;
-import com.superagent.core.task.TaskKind;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.task.TaskModelSelector;
 import com.superagent.core.usage.UsageContext;
@@ -55,6 +54,16 @@ public class TaskModelRouter implements TaskModelSelector {
     private final ModelCall call;
     private final ObjectMapper json = new ObjectMapper();
 
+    /** The kinds plugins bring: how the judge should think of a task of each (a coding task changes code and runs commands). */
+    private java.util.Map<String, String> hints = java.util.Map.of();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKinds(java.util.List<com.superagent.plugin.api.TaskKindPlugin> kinds) {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        kinds.stream().filter(k -> k.modelHint() != null).forEach(k -> out.put(k.kind(), k.modelHint()));
+        this.hints = out;
+    }
+
     public TaskModelRouter(ModelPriceService prices, SettingsService settings, ModelCall call) {
         this.prices = prices;
         this.settings = settings;
@@ -83,7 +92,7 @@ public class TaskModelRouter implements TaskModelSelector {
         for (Candidate judge : judges(all)) {
             try {
                 // Choosing a task's model is part of the task: on its creator, under the task.
-                String answer = call.ask(judge.id(), prompt(task, listed), JUDGE_SECONDS, new UsageContext(task.createdBy(),
+                String answer = call.ask(judge.id(), prompt(task, listed, hints.get(task.flow())), JUDGE_SECONDS, new UsageContext(task.createdBy(),
                         UsageContext.SOURCE_MODEL_CHOICE, null, task.id(), null, null));
                 return Optional.of(verdict(task, forTasks, fallback, listed, judge.id(), answer));
             } catch (RuntimeException e) {
@@ -128,7 +137,7 @@ public class TaskModelRouter implements TaskModelSelector {
     public Optional<TaskModelChoice> strongest(Task task) {
         List<String> fixed = settings.taskFixedModels();
         if (!fixed.isEmpty()) {
-            return Optional.of(fixedStart(task, fixed, "复杂任务也不另选更强的模型，"));
+            return Optional.of(fixedStart(task, fixed, "拆子任务的任务也不另选更强的模型，"));
         }
         List<Candidate> forTasks = prices.candidates().stream().filter(Candidate::forTasks).toList();
         Candidate top = defaultFor(forTasks);
@@ -136,7 +145,7 @@ public class TaskModelRouter implements TaskModelSelector {
             return Optional.empty();
         }
         return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_DEFAULT, "hard", top.tier(), top.id(), top.cli(),
-                null, describe(forTasks), "复杂任务：拆分子任务和最后汇总决定整体质量，不按难度省钱，直接用"
+                null, describe(forTasks), "拆子任务的任务：拆分和最后汇总决定整体质量，不按难度省钱，直接用"
                 + (top.id().equals(defaultModel()) ? "默认模型 " : "最贵的 ") + top.id() + "；子任务各自按难度选最便宜够用的模型。",
                 Instant.now()));
     }
@@ -169,11 +178,23 @@ public class TaskModelRouter implements TaskModelSelector {
         } else {
             String vendor = ModelVendors.of(own, task.agentType() == null ? null : task.agentType().cliName());
             List<Candidate> elsewhere = others.stream().filter(c -> !ModelVendors.of(c.id(), c.cli()).equals(vendor)).toList();
-            pick = strongest(elsewhere.isEmpty() ? others : elsewhere);
+            List<Candidate> vetted = elsewhere.isEmpty() ? others : elsewhere;
+            // At least the standard tier, and never weaker than the model that wrote the code — but not the dearest
+            // model in the catalogue either: the strongest of that very tier, so a standard task is not reviewed on a
+            // premium model, and an advanced one still gets an advanced reviewer.
+            int ownRank = pool.stream().filter(c -> c.id().equals(own)).mapToInt(Candidate::rank).findFirst().orElse(0);
+            int need = Math.max(ModelPriceService.TIERS.indexOf(ModelPriceService.STANDARD), ownRank);
+            List<Candidate> fitting = vetted.stream().filter(c -> c.rank() >= need).toList();
+            if (fitting.isEmpty()) {
+                fitting = vetted; // nothing that strong can run here: the strongest there is
+            }
+            int at = fitting.stream().mapToInt(Candidate::rank).min().orElse(0);
+            pick = strongest(fitting.stream().filter(c -> c.rank() == at).toList());
             why = "审查和验收：要换一个模型看代码，在" + within + "里排除开发模型 " + own + "，"
                     + (elsewhere.isEmpty() ? "没有其他厂商的模型，在同厂商（" + vendor + "）的其余模型里"
                     : "优先其他厂商（开发模型是 " + vendor + " 的），在 " + ModelVendors.of(pick.id(), pick.cli()) + " 等其他厂商的模型里")
-                    + "选能力最强（按价格最贵）的 " + pick.id() + "。";
+                    + "按「不低于标准档、也不低于开发模型所在档」的要求，在" + tierName(pick) + "档里选能力最强（按价格最贵）的 "
+                    + pick.id() + "。";
         }
         return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_REVIEWER, null, null, pick.id(), pick.cli(),
                 null, describe(pool), why, Instant.now()));
@@ -262,7 +283,12 @@ public class TaskModelRouter implements TaskModelSelector {
     }
 
     static String prompt(Task task, String listed) {
-        String kind = TaskKind.fromStorage(task.flow()) == TaskKind.CODING ? "编码任务（要改代码、跑命令、验证）" : "通用任务";
+        return prompt(task, listed, null);
+    }
+
+    /** {@code hint}: how the task's kind should be thought of (its plugin's), null for an ordinary task. */
+    static String prompt(Task task, String listed, String hint) {
+        String kind = hint == null ? "通用任务" : hint;
         String brief = task.brief() == null ? "" : task.brief();
         return """
                 你在为一个即将执行的任务选模型。目标：在保证能做好的前提下，尽量便宜——成本是核心诉求。
@@ -278,7 +304,7 @@ public class TaskModelRouter implements TaskModelSelector {
 
                 ## 怎么选
                 1. 先判断难度：easy（简单整理、改写、格式转换、照着做的小活）、medium（要理解和组织的常规工作：写文档、一般分析、小范围改代码）、hard（复杂推理、大范围改代码、调研要求高、出错代价大）。
-                2. 难度对应档位：easy 用普通档，medium 用标准档，hard 用高级档。在对应的那一档里选一个**能做好这件事的最便宜的模型**；那一档没有模型时，用高一档的。
+                2. 难度只用来判断要怎么做：easy 一般普通档就够，medium 一般标准档，hard 可能需要高级档；这不是硬规定，                只要你有把握做好，选更便宜的那档更好。在全部模型里选一个**能做好这件事的最便宜的模型**。
                 3. 只能选列表里的模型，写它的完整 id。
 
                 只输出一个 JSON，不要别的内容：
@@ -287,8 +313,9 @@ public class TaskModelRouter implements TaskModelSelector {
     }
 
     /**
-     * The judge's answer as a choice. Its model must be in the tier its difficulty calls for (the nearest tier with a
-     * model, going up first); otherwise the cheapest of that tier takes its place.
+     * The judge's answer as a choice. Its model, when tasks can use it, is used as it stands whatever tier the difficulty
+     * suggests: the judge saw the task, and hard tasks have the verify and review gates plus escalation to catch a model
+     * that turns out too weak. Only a model that can't run tasks is replaced by the cheapest of the difficulty's tier.
      */
     TaskModelChoice verdict(Task task, List<Candidate> forTasks, Candidate fallback, String listed, String judge, String answer) {
         JsonNode node = parse(answer);
@@ -298,13 +325,12 @@ public class TaskModelRouter implements TaskModelSelector {
         }
         String reason = node.path("reason").asText("").strip();
         String named = node.path("model").asText("").strip();
-        List<Candidate> tier = tierFor(forTasks, DIFFICULTIES.indexOf(difficulty));
-        Candidate pick = tier.stream().filter(c -> c.id().equals(named)).findFirst().orElse(null);
+        Candidate pick = forTasks.stream().filter(c -> c.id().equals(named)).findFirst().orElse(null);
         if (pick == null) {
+            List<Candidate> tier = tierFor(forTasks, DIFFICULTIES.indexOf(difficulty));
             pick = tier.isEmpty() ? fallback : tier.get(0);
-            boolean usable = forTasks.stream().anyMatch(c -> c.id().equals(named));
-            reason = (reason.isEmpty() ? "" : reason + " ") + "（它选的「" + named + "」" + (usable ? "不在" + tierName(pick) + "档"
-                    : "任务用不了") + "，按难度 " + difficulty + " 改用" + tierName(pick) + "档最便宜的 " + pick.id() + "。）";
+            reason = (reason.isEmpty() ? "" : reason + " ") + "（它选的「" + named + "」任务用不了，按难度 " + difficulty
+                    + " 改用" + tierName(pick) + "档最便宜的 " + pick.id() + "。）";
         }
         return new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_JUDGE, difficulty, pick.tier(), pick.id(), pick.cli(), judge,
                 listed, reason, Instant.now());

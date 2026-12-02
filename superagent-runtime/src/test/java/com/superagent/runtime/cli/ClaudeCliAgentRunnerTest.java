@@ -151,4 +151,33 @@ class ClaudeCliAgentRunnerTest {
         runner.applyEnvironment(pb, request(null));
         assertThat(pb.environment()).containsEntry("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
     }
+
+    @Test
+    void onlyTheAllowedBuiltInToolsAreLoaded() {
+        AgentRunRequest chat = new AgentRunRequest("s1", null, "/tmp/ws", "hi", "sonnet",
+                List.of("Read", "Glob", "Grep", "LS", "Bash(git:*)", "mcp__superagent__task_create"), false, null, null);
+        List<String> cmd = runner.buildCommand(chat, null);
+        assertThat(cmd.get(cmd.indexOf("--tools") + 1)).isEqualTo("Read,Glob,Grep,Bash");
+        AgentRunRequest mcpOnly = new AgentRunRequest("s1", null, "/tmp/ws", "hi", "sonnet",
+                List.of("mcp__superagent__task_create"), false, null, null);
+        List<String> none = runner.buildCommand(mcpOnly, null);
+        assertThat(none.get(none.indexOf("--tools") + 1)).isEmpty();   // no built-in tools at all
+        AgentRunRequest open = new AgentRunRequest("s1", null, "/tmp/ws", "hi", "sonnet", List.of(), true, null, null);
+        assertThat(runner.buildCommand(open, null)).doesNotContain("--tools");
+    }
+
+    @Test
+    void theConfiguredCodeDirectoriesAreWritableBesideTheWorkspace() {
+        AgentRunRequest chat = new AgentRunRequest("s1", null, "/tmp/ws", "fix it", "sonnet", List.of("Read", "Edit", "Bash"),
+                false, null, null).withAddDirs(List.of("/srv/repo-a", "/srv/repo-b"));
+        List<String> claude = runner.buildCommand(chat, null);
+        assertThat(claude).containsSubsequence("--add-dir", "/srv/repo-a", "--add-dir", "/srv/repo-b");
+        assertThat(claude.indexOf("--add-dir")).isLessThan(claude.indexOf("--"));
+        assertThat(chat.withEffort("high").withCredential(null).addDirs()).containsExactly("/srv/repo-a", "/srv/repo-b");
+        List<String> codex = new CodexCliAgentRunner("codex", 600).buildCommand(chat, null);
+        assertThat(codex).containsSubsequence("-s", "workspace-write", "--add-dir", "/srv/repo-a");
+        AgentRunRequest readOnly = new AgentRunRequest("s1", null, "/tmp/ws", "look", "gpt", List.of("Read"), false, null, null)
+                .withAddDirs(List.of("/srv/repo-a"));
+        assertThat(new CodexCliAgentRunner("codex", 600).buildCommand(readOnly, null)).doesNotContain("--add-dir");
+    }
 }

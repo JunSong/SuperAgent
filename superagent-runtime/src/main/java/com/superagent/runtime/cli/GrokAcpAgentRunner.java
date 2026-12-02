@@ -128,6 +128,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
         cmd.add("stdio");
 
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
+        com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
         pb.redirectErrorStream(false);
         if (cliPaths != null) {
             cliPaths.apply(pb);
@@ -139,6 +140,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
         env.put("GROK_HOME", home.resolve(".grok").toString());
         applyCredential(env, request.credential());
         log.info("session {} running: grok agent stdio (cwd={})", request.sessionId(), request.workspaceDir());
+        com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
         return CliProcesses.track(pb.start());
     }
 
@@ -588,7 +590,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
 
     /** Persistent per-conversation home so {@code session/load} finds the previous turn. */
     static Path grokHome(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", "grok-home", request.sessionId());
+        return CliHomes.session(request, "grok-home");
     }
 
     /** The client's capabilities: SuperAgent lets the agent read and write the workspace itself. */

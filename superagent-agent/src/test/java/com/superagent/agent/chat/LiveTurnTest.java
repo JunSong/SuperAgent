@@ -57,6 +57,23 @@ class LiveTurnTest {
     }
 
     @Test
+    void aViewerRemovedFromTheAgentStopsGettingTheTurnAtOnce() {
+        ChatService.LiveTurn turn = new ChatService.LiveTurn("alice", "Alice", Instant.now());
+        Recorder bob = new Recorder();
+        Recorder carol = new Recorder();
+        turn.watch(bob, "bob");
+        turn.watch(carol, "carol");
+        turn.publish(new StreamEventDto("text", 1, "前半"));
+
+        turn.drop("bob"); // the owner removed Bob
+        turn.publish(new StreamEventDto("tool_result", 2, "secret output"));
+
+        assertThat(bob.completed).isTrue();
+        assertThat(bob.sent).containsExactly("text:前半");
+        assertThat(carol.sent).containsExactly("text:前半", "tool_result:secret output");
+    }
+
+    @Test
     void aShutdownEndsTheReplyForTheSenderAndEveryViewerWithOneInterruptedEvent() {
         ChatService.LiveTurn turn = new ChatService.LiveTurn("alice", "Alice", Instant.now());
         Recorder alice = new Recorder();

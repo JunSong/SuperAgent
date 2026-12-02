@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuperAgent 需求空间接入外部需求系统（MCP）技术方案</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.flow span{background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}
+.flow i{color:var(--muted);font-style:normal}
+</style>
+</head>
+<body><div class="page">
+<h1>需求空间接入外部需求系统（MCP）技术方案</h1>
+<blockquote>版本：2026-12-02 · 状态：方案，未开发 · 前置：<a href="superagent-requirements.html">需求空间技术方案</a>（第一版已实施，可插拔接口 <code>RequirementSource</code> 已就位）</blockquote>
+
+<h2>结论</h2>
+<ul>
+<li>需求空间默认用内置来源。管理员可以给<b>整个公司</b>换成外部需求系统，比如 Jira、飞书项目，或公司自建的系统。</li>
+<li>对接只要求对方有一个 MCP 服务，<b>不规定</b>它的工具名和参数。我们用 MCP 标准的 <code>tools/list</code> 发现对方有哪些工具，由模型提出「哪个工具对应我们的哪个操作、参数怎么填、返回怎么读」，管理员试读一遍确认后保存。之后服务端按保存好的对照直接调用，不再经过模型。</li>
+<li>身份分两层：
+<ul>
+<li>公司配一个<b>服务账号</b>，用于后台读取，比如看板、通知、Agent 查需求；</li>
+<li>员工<b>各自授权</b>，人的操作和替人干活的 Agent 都用这个人自己的账号写，外部系统里记录的是真实的人。</li>
+</ul></li>
+<li>只有一个通用的「MCP 需求来源」，不按厂商写适配器。厂商之间的差异都放在配置里的对照表上。</li>
+</ul>
+
+<h2>对需求的理解</h2>
+<div class="scroll"><table>
+<thead><tr><th>你说的</th><th>方案里的含义</th></tr></thead>
+<tbody>
+<tr><td>不固定对方的 MCP 方法，可配置，靠 MCP 做能力发现</td><td>对方是什么 MCP 服务都行。我们读它的工具清单（名字、说明、<code>inputSchema</code>，有 <code>outputSchema</code> 和 <code>annotations</code> 时也读），推出对照表；对方没有的操作就关掉对应能力，比如没有新建工具就不能在 SuperAgent 里新建需求。对方工具变了能检测出来，提示重新确认。</td></tr>
+<tr><td>按公司配置</td><td>一家公司一个需求来源。每个项目只选对方系统里的哪个项目或空间对应它，不能各选各的来源。</td></tr>
+<tr><td>公司配服务账号，然后各人各自授权</td><td>连接器同时支持一份公司凭据和每人一份凭据。读可以用服务账号；写一律用操作人自己的凭据。没授权的人只能看，要写时提示先去授权。系统不会拿服务账号替人写。</td></tr>
+</tbody>
+</table></div>
+
+<h2>现状和差距</h2>
+<div class="scroll"><table>
+<thead><tr><th>已有</th><th>差距</th></tr></thead>
+<tbody>
+<tr><td><code>RequirementSource</code> 接口：看板、Agent 需求工具、待办转需求都只经过它；内置来源是第一个实现</td><td>缺一个通过 MCP 调外部服务的实现</td></tr>
+<tr><td><code>SourceBinding</code> 按项目存来源、连接器和对方项目</td><td>来源改为按公司存，项目只存对方项目</td></tr>
+<tr><td>连接器：管理员添加 MCP 服务，认证方式 <code>SHARED_TOKEN</code>（公司一份）或 <code>PERSONAL_TOKEN</code> / <code>OAUTH</code>（每人一份）二选一；凭据表已支持 owner 为空串，表示公司凭据</td><td>缺「公司一份加每人一份」并存的认证方式</td></tr>
+<tr><td><code>McpClient</code>（runtime 模块）支持 stdio、streamable HTTP、SSE 三种传输，只会 <code>tools/list</code></td><td>缺 <code>tools/call</code></td></tr>
+<tr><td>任务挂需求、标签、推进记录、「需要你」都存在本地，按 <code>ref</code> 关联</td><td>不变，外部来源直接复用</td></tr>
+</tbody>
+</table></div>
+
+<h2>整体流程</h2>
+<div class="flow"><span>1 管理员添加连接器，填公司服务账号</span><i>→</i><span>2 系统设置选需求来源</span><i>→</i><span>3 发现工具</span><i>→</i><span>4 模型提出对照</span><i>→</i><span>5 试读、改、确认</span><i>→</i><span>6 项目选对方项目</span><i>→</i><span>7 按对照调用</span></div>
+<p>第 3～5 步只在配置时，以及对方工具变了需要重新确认时跑；日常调用只有第 7 步，不经过模型。</p>
+
+<h2>能力发现和对照表</h2>
+<h3>我们需要的操作</h3>
+<div class="scroll"><table>
+<thead><tr><th>操作</th><th>必需</th><th>没有时</th></tr></thead>
+<tbody>
+<tr><td><code>list</code>：列出某个项目的需求（可分页、可按状态筛）</td><td>是</td><td>不能接入</td></tr>
+<tr><td><code>get</code>：读一条的全部（标题、说明、状态、优先级）</td><td>是</td><td>不能接入。如果 <code>list</code> 已经返回全文，可以复用 <code>list</code></td></tr>
+<tr><td><code>projects</code>：列出对方的项目或空间</td><td>否</td><td>项目绑定时手填对方项目的编号</td></tr>
+<tr><td><code>create</code>：新建</td><td>否</td><td>能力 <code>create=false</code>，看板隐藏「新建」，待办不能转成需求</td></tr>
+<tr><td><code>update</code>：改标题、说明、优先级</td><td>否</td><td>能力 <code>edit=false</code>，详情页只读</td></tr>
+<tr><td><code>transition</code>：改状态</td><td>否</td><td>不能从 SuperAgent 改状态；状态只读，跟着对方变</td></tr>
+<tr><td><code>comment</code>：写一条评论</td><td>否</td><td>推进记录只存在本地。有这个工具时，可以选择把「做完核对」的结论同步成对方的一条评论</td></tr>
+<tr><td><code>statuses</code>：列出工作流状态</td><td>否</td><td>从试读到的数据里收集状态值，用来做状态映射</td></tr>
+</tbody>
+</table></div>
+
+<h3>谁来对照</h3>
+<p class="rec">推荐：模型提出，管理员确认。</p>
+<ul>
+<li><b>模型提出</b>：把 <code>tools/list</code> 的结果交给一个便宜模型（走 <code>ModelCall</code>，记在系统用量上），让它输出对照表。每个操作写明用哪个工具、参数模板、返回字段的位置。一次配置只调一次模型。</li>
+<li><b>管理员确认</b>：设置页逐项展示对照。管理员先点「试读」：用服务账号真实调用 <code>list</code> 和 <code>get</code>，把读到的前几条按对照解析出来给管理员看。对了就保存，不对就改某一项再试。写操作不试调，只展示参数模板。</li>
+<li>不选「每次调用都让模型现场决定」：每次都要花钱，结果不稳定，审计时也说不清当时调了什么。</li>
+<li>不选「管理员从零手填」：对普通管理员太难。手填保留为改对照时的方式。</li>
+</ul>
+
+<h3>对照表的形状</h3>
+<pre><code>{
+  "toolsHash": "sha256 of the normalized tools/list",
+  "ops": {
+    "list": {
+      "tool": "search_issues",
+      "args": { "jql": "project = {{project}} ORDER BY updated DESC", "maxResults": 100, "startAt": "{{offset}}" },
+      "items": "$.issues[*]",
+      "fields": { "key": "$.key", "title": "$.fields.summary", "status": "$.fields.status.name",
+                  "priority": "$.fields.priority.name", "updated": "$.fields.updated" },
+      "next": { "offset": "$.startAt + $.maxResults", "until": "$.total" }
+    },
+    "get":        { "tool": "get_issue", "args": { "issueKey": "{{key}}" },
+                    "fields": { "description": "$.fields.description" } },
+    "create":     { "tool": "create_issue", "args": { "projectKey": "{{project}}", "summary": "{{title}}",
+                    "description": "{{description}}", "issueType": "Task" }, "returns": { "key": "$.key" } },
+    "transition": { "tool": "transition_issue", "args": { "issueKey": "{{key}}", "transition": "{{statusExternal}}" } }
+  },
+  "statusMap":   { "To Do": "todo", "In Progress": "doing", "In Review": "doing", "Done": "done", "Won't Do": "parked" },
+  "statusBack":  { "todo": "To Do", "doing": "In Progress", "done": "Done", "parked": "Won't Do" },
+  "priorityMap": { "Highest": "high", "High": "high", "Medium": "normal", "Low": "low", "Lowest": "low" }
+}</code></pre>
+<ul>
+<li><b>参数模板</b>里只能用我们的字段（<code>{{project}}</code>、<code>{{key}}</code>、<code>{{title}}</code>、<code>{{description}}</code>、<code>{{statusExternal}}</code>、<code>{{offset}}</code>）和固定值。组好的参数还要按工具的 <code>inputSchema</code> 校验一遍，不合格就不发。</li>
+<li><b>返回字段</b>用 JSONPath 取，只支持取值，不能执行任何东西。</li>
+<li><b>Markdown 和对方富文本的互转</b>（如 Jira 的 ADF）第一期不做：说明里的富文本取纯文本显示，写回时按纯文本或 Markdown 原样发出。</li>
+</ul>
+
+<h3>返回不是 JSON 的情况</h3>
+<p>MCP 工具的返回可能是 <code>structuredContent</code>，可能是一段 JSON 文本，也可能是给人看的散文。按下面的顺序处理：</p>
+<ol>
+<li>有 <code>structuredContent</code>，就直接用 JSONPath 取。</li>
+<li>文本能解析成 JSON，就先解析，再用 JSONPath 取。</li>
+<li>只是散文：第一期<b>不接入</b>，设置页提示「这个工具的返回不是结构化数据」。不选「每次让模型读一遍散文」，原因是每次刷新看板都要花钱，也不可靠。</li>
+</ol>
+
+<h3>工具变了怎么办</h3>
+<ul>
+<li>每次建立连接都会拿到 <code>tools/list</code>。我们算一下对照用到的工具在规范化后的 hash，和保存时的比较。</li>
+<li>只是没用到的工具变了：不处理。</li>
+<li>用到的工具不见了，或者参数 schema 变了：对应操作立即停用（读的操作停用后，看板显示「需求来源需要重新确认」），并给管理员发一条「需要你」。管理员重新走「发现 → 确认」。</li>
+<li>调用时如果报参数错误，也按「需要重新确认」处理，不重试猜参数。</li>
+</ul>
+
+<h2>身份：服务账号加个人授权</h2>
+<div class="scroll"><table>
+<thead><tr><th>场景</th><th>用谁的凭据</th><th>没有时</th></tr></thead>
+<tbody>
+<tr><td>配置时发现工具、试读</td><td>服务账号</td><td>不能完成配置</td></tr>
+<tr><td>看板、详情页的读取</td><td>看的人自己的授权；没有就用服务账号</td><td>两个都没有就不显示</td></tr>
+<tr><td>Agent 在对话或任务里读需求（<code>requirement_list</code> / <code>requirement_get</code>）</td><td>发起这次运行的人；没有就用服务账号</td><td>同上</td></tr>
+<tr><td>人在页面上新建、修改、改状态</td><td>这个人自己的授权</td><td>按钮可点，点了弹出「先授权 xx」，授权完自动回到原操作</td></tr>
+<tr><td>Agent 替人写（建需求、改状态、写核对结论）</td><td>发起这次运行的人</td><td>工具返回「用户还没授权 xx，请他先授权」，Agent 转告用户；不用服务账号代写</td></tr>
+<tr><td>后台：跟踪任务进展、检测「需要你」、待办自动转需求</td><td>读用服务账号；写用触发这件事的人（待办的主人、任务的发起人）</td><td>写不了的，转成发给那个人的「需要你：授权后继续」</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li><b>为什么写不用服务账号兜底</b>：用服务账号写，外部系统里所有改动都记在一个机器人名下，审计和追责都断了。读是只读，用服务账号兜底没有这个问题。</li>
+<li><b>能看见什么</b>：用服务账号读，看到的是服务账号能看的范围，可能比这个人自己能看的多。所以一个人能读哪些需求，仍然由<b>项目成员</b>决定：只有项目成员能看这个项目绑定的外部项目。这一点和内置来源一致。服务账号的权限应当由公司限制在需要接入的那几个项目上，设置页会写明这一点。</li>
+<li><b>连接器改动</b>：加一种认证方式 <code>SHARED_AND_PERSONAL</code>（服务账号加个人授权）。公司凭据存在 owner 为空串的那一行，个人凭据按人存，两种已有的个人方式（个人 Token、OAuth）都支持。它的 <code>personal()</code> 返回 true，所以对话和任务把这个连接器交给 CLI 时，仍然只带运行发起人的凭据，不会把服务账号带进 CLI。</li>
+</ul>
+
+<h2>按公司配置</h2>
+<ul>
+<li>系统设置新增「需求来源」：内置（默认），或某个连接器。选了连接器才出现「发现、对照、试读、确认」。</li>
+<li>每个项目在项目设置里选对方的项目或空间。有 <code>projects</code> 操作就给下拉框，没有就手填编号。没选的项目，看板提示「还没对应对方的项目」。</li>
+<li>从内置切到外部：已有的内置需求留在库里，不迁移，项目页显示「这个项目还有 N 条内置需求」，可以只读查看。切回内置时它们恢复可用。第一期不做数据迁移。</li>
+<li>只有管理员能改来源和对照，改动记在操作日志里。</li>
+</ul>
+
+<h2>读写方式</h2>
+<ul>
+<li><b>不复制数据</b>：沿用需求空间方案的决定，读写实时走外部系统，本地不存需求本身。</li>
+<li><b>缓存</b>：按（公司、项目、凭据身份）缓存 <code>list</code> 结果 30 秒，看板轮询不打爆对方接口。写成功后让这个项目的缓存失效。</li>
+<li><b>分页上限</b>：一个项目最多读 500 条（按更新时间倒序）。超过时看板提示「只显示最近 500 条」。</li>
+<li><b>超时</b>：单次调用 15 秒。超时或出错时，看板显示上一次缓存的结果，标「来源暂时连不上」。</li>
+<li><b>本地独有的数据</b>：任务挂需求、标签、推进记录、「需要你」照旧存本地，键是 <code>ref = mcp:&lt;对方编号&gt;</code>。对方删了某条需求，本地这些记录保留，页面标「已不在来源中」。</li>
+<li><b>能力</b>：<code>create</code> 和 <code>edit</code> 由对照表里有没有对应操作决定。<code>approval</code> 固定为 false（对方没有「待批准」）：Agent 提议的需求先存在本地的「待批准」列表里，人批准后才在对方系统里建。<code>autonomous</code> 第一期为 false，和自主推进第一期 PRD 一致。</li>
+</ul>
+
+<h2>安全</h2>
+<ul>
+<li><b>只调对照表里的工具</b>：服务端只会调用管理员确认过的那几个工具，不会因为对方新增了工具就去调用。</li>
+<li><b>不自动对照删除类工具</b>：模型提出对照时，名字、说明或 <code>annotations.destructiveHint</code> 表明会删除的工具一律不纳入。驳回提议只在本地删，不删对方的数据。</li>
+<li><b>标注只读</b>：对照到读操作的工具，如果声明了 <code>readOnlyHint=false</code>，设置页要提示管理员。</li>
+<li><b>返回内容是数据</b>：对方返回的标题、说明交给 Agent 时按不可信数据包起来，和读链接、读文档的做法一致，不当成指令。</li>
+<li><b>网络</b>：HTTP 传输走 <code>EgressGuard</code>，禁止内网地址；公司自建系统在内网的，管理员在连接器上显式放行这个地址。stdio 传输沿用连接器现有的子进程限制（<code>ChildEnvironment</code> 白名单环境）。</li>
+<li><b>凭据</b>：沿用连接器的加密存储（<code>SecretCipher</code>）。日志和调用记录经过 <code>SecretRedactor</code>。调用记录只记工具名、耗时和结果条数，不记参数和返回的正文。</li>
+</ul>
+
+<h2>数据模型</h2>
+<pre><code>-- One per company: where its requirements live, and how its MCP server's tools map onto our operations
+CREATE TABLE requirement_source_config (
+  company_id    VARCHAR(64)  NOT NULL PRIMARY KEY,
+  source_key    VARCHAR(32)  NOT NULL,          -- 'builtin' | 'mcp'
+  connector_id  VARCHAR(64),
+  mapping_json  MEDIUMTEXT,                     -- the mapping above (ops, statusMap, priorityMap, toolsHash)
+  state         VARCHAR(16)  NOT NULL,          -- DRAFT | ACTIVE | NEEDS_REVIEW
+  confirmed_by  VARCHAR(64),
+  confirmed_at  TIMESTAMP NULL,
+  updated_at    TIMESTAMP    NOT NULL
+);
+
+-- The existing per-project binding keeps only the external project (source and connector move to the company)
+ALTER TABLE requirement_binding ADD COLUMN external_project_label VARCHAR(200);</code></pre>
+<ul>
+<li>对照表存成一个 JSON 列，不拆表：它只会被整体读写，整体换版本。</li>
+<li>本地的 trail（任务关联、标签、推进记录）沿用已有的表，<code>ref</code> 以 <code>mcp:</code> 开头。</li>
+<li>Agent 提议、还没批准的外部需求，沿用内置来源的表存，<code>origin=PROPOSAL</code>。批准后在对方建好，再删掉本地这一行，trail 改挂到新的 <code>ref</code> 上。</li>
+</ul>
+
+<h2>接口</h2>
+<div class="scroll"><table>
+<thead><tr><th>接口</th><th>用途</th><th>谁能调</th></tr></thead>
+<tbody>
+<tr><td><code>GET/PUT /api/v1/admin/requirement-source</code></td><td>读取和设置公司的需求来源</td><td>管理员</td></tr>
+<tr><td><code>POST /api/v1/admin/requirement-source/discover</code></td><td>发现工具，并让模型提出对照（不保存）</td><td>管理员</td></tr>
+<tr><td><code>POST /api/v1/admin/requirement-source/trial</code></td><td>用给定的对照试读前 5 条，返回解析结果和原始返回的前 2KB</td><td>管理员</td></tr>
+<tr><td><code>POST /api/v1/admin/requirement-source/confirm</code></td><td>保存对照，状态改为 ACTIVE</td><td>管理员</td></tr>
+<tr><td><code>GET /api/v1/projects/{id}/requirement-source/external-projects</code></td><td>对方的项目列表，供项目绑定用</td><td>项目负责人</td></tr>
+<tr><td><code>PUT /api/v1/projects/{id}/requirement-source</code></td><td>改成只设对方项目</td><td>项目负责人</td></tr>
+</tbody>
+</table></div>
+<p>看板、详情页、Agent 需求工具的接口都不变：来源的差异全部收在 <code>RequirementSource</code> 后面。</p>
+
+<h2>模块和分层</h2>
+<div class="scroll"><table>
+<thead><tr><th>改动</th><th>模块</th></tr></thead>
+<tbody>
+<tr><td><code>McpClient.callTool(spec, credential, name, args, timeout)</code>，复用现有的三种传输</td><td>superagent-runtime（L1）</td></tr>
+<tr><td><code>ConnectorAuthMethod.SHARED_AND_PERSONAL</code>；连接器设置页支持同时填服务账号和个人授权</td><td>superagent-core、superagent-platform、superagent-ui</td></tr>
+<tr><td><code>RequirementSourceConfig</code> 记录和存储接口</td><td>superagent-core、superagent-storage</td></tr>
+<tr><td><code>McpRequirementSource</code>：按对照表调用、解析、缓存，选凭据</td><td>superagent-requirement</td></tr>
+<tr><td><code>RequirementMappingAdvisor</code>：根据工具清单提出对照（一次 <code>ModelCall</code>）；<code>MappingRunner</code>：参数模板、schema 校验、JSONPath 取值</td><td>superagent-requirement</td></tr>
+<tr><td>系统设置的「需求来源」页：发现、逐项对照、试读、确认</td><td>superagent-web、superagent-ui</td></tr>
+</tbody>
+</table></div>
+<p>不做成插件：只有一个通用实现，厂商差异全在配置里，没有需要按厂商写的代码。原方案里「外部适配器放在插件目录」的设想由本方案取代。</p>
+
+<h2>取舍</h2>
+<ul>
+<li><b>对照用模型提出，不手填也不在运行时现场决定</b>：配置时花一次钱，换来日常调用稳定、便宜、可审计。代价是模型可能对错，由试读来兜。</li>
+<li><b>散文返回不接入</b>：对方只能返回给人看的文本时，只能每次靠模型读，成本和可靠性都不行。好在主流需求系统的 MCP 服务基本都返回 JSON。</li>
+<li><b>写不用服务账号兜底</b>：牺牲了「没授权也能用」的方便，保住外部系统里记录的是真实的人。</li>
+<li><b>不复制数据</b>：省掉双写一致性。代价是外部系统慢或挂掉时，看板只能显示缓存的结果。</li>
+<li><b>一家公司一个来源</b>：简单，符合「公司用一套需求工具」的常见情况。确实有两套的公司，第一期只能接其中一套。</li>
+</ul>
+
+<h2>待定问题</h2>
+<ul>
+<li>对方需求的评论和附件第一期只读不写，是否要在详情页显示？建议先只显示评论数和「在 xx 里打开」的链接。</li>
+<li>对方的「指派人」要不要映射成我们的负责人？要的话需要按邮箱或手机号把对方的用户和我们的员工对上。建议第二期再做。</li>
+<li>外部来源是否允许自主推进？按自主推进第一期 PRD 不允许；以后放开时，后台写用谁的身份需要另定（可能是项目负责人）。</li>
+</ul>
+
+<h2>开发待办</h2>
+<ol>
+<li><code>McpClient.callTool</code>，支持 stdio、streamable HTTP、SSE，附测试（本地假 MCP 服务）。</li>
+<li>连接器新增认证方式 <code>SHARED_AND_PERSONAL</code>：存储、设置页、交给 CLI 时只带个人凭据。</li>
+<li><code>requirement_source_config</code> 表和存储（MySQL，按 <code>company_id</code> 过滤，走 <code>TenantContext.require()</code>）；项目绑定只保留对方项目。</li>
+<li><code>MappingRunner</code>：参数模板、<code>inputSchema</code> 校验、JSONPath 取值、分页、状态和优先级映射。</li>
+<li><code>RequirementMappingAdvisor</code>：工具清单交给模型，产出对照，过滤删除类工具。</li>
+<li><code>McpRequirementSource</code>：选凭据、缓存、超时、能力推导、工具 hash 检测、失效转「需要重新确认」。</li>
+<li>提议需求的「本地待批准，批准后在对方建」流程，以及 trail 的改挂。</li>
+<li>管理员页「需求来源」：发现、对照、试读、确认；项目设置里选对方项目；看板和详情页上的未授权、只读、来源连不上、已不在来源中这些状态。</li>
+<li>测试：
+<ul>
+<li>假 MCP 服务模拟一个类似 Jira 的工具集（JSON 返回）和一个返回散文的工具集；</li>
+<li>覆盖发现、试读、读写、未授权、工具变更和租户隔离。</li>
+</ul></li>
+</ol>
+</div></body>
+</html>
+</div></body>
+</html>

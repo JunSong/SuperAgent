@@ -30,7 +30,8 @@ names and temp paths, port 0); a test asserting on JVM-wide state is `@Isolated`
 Layered; depend only downward (full table and conventions in [CLAUDE.md](CLAUDE.md)):
 
 - **L0** superagent-core (domain records, store interfaces, error bases), superagent-api (DTOs)
-- **L1** superagent-storage (JDBC), superagent-runtime (agent CLIs, MCP grants, attachments)
+- **L1** superagent-storage (JDBC), superagent-runtime (agent CLIs, MCP grants, attachments), superagent-plugin-api
+  (the contract plugins build on)
 - **L2** superagent-platform (users, settings, providers, connectors), superagent-skills (skills), superagent-worktypes
   (work types: steps + standards, run by the task module's WorkTypeHarness), superagent-project (projects),
   superagent-files (work files and their storage)
@@ -39,6 +40,8 @@ Layered; depend only downward (full table and conventions in [CLAUDE.md](CLAUDE.
 - **L4** superagent-orchestrator (SuperAgent), superagent-event (inbox)
 - **L5** superagent-web (controllers, MCP endpoint, auth), superagent-ui (static UI)
 - **L6** superagent-server (boots it all)
+- **superagent-plugins/** coding, writing, complex: each a kind of task (or the writing work types), depending only on
+  superagent-plugin-api; the core never names a plugin (`PluginBoundaryTest` checks both directions)
 
 Packages follow modules (`com.superagent.<module>…`); business logic stays out of web; each module contributes
 its own MCP tools via `McpToolProvider`. The server `@ComponentScan("com.superagent")`s everything.
@@ -58,7 +61,5 @@ throw site. `GlobalExceptionHandler` (or, for streamed work, the stream's termin
 
 ## Deployment
 
-`scripts/diff_build.sh <commit-id> [-m <msg>] [-o <dir>]` packages what changed since that commit for someone to apply
-by hand; nothing leaves the machine. It commits uncommitted changes locally first (never any remote operation), then
-writes `superagent-<from>-<to>.tar.gz` holding `changes.tar.gz` and an `apply.sh` run from the target's root. It prints
-`<to>`, the commit to pass next time. Updating a host is done by the user.
+`scripts/diff_build.sh <commit-id> [-m <msg>] [-o <dir>]` packages what changed since that commit into one local tarball
+(`changes.tar.gz` + `apply.sh`) for someone to apply by hand; nothing leaves the machine. Deploying is done by the user.

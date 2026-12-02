@@ -10,18 +10,9 @@ package com.superagent.core.task;
  * that names a repository is coding, and anything else is general. Kept as the lowercase name in the task's
  * {@code flow} column, so {@link #storageName()} / {@link #fromStorage(String)} are the only conversion points.
  */
+/** The kinds the core runs itself; every other kind (coding, complex tasks…) is a plugin's, stored by its name. */
 public enum TaskKind {
-    CODING, GENERAL,
-    /** Splits itself into subtasks that run side by side, then sums up what they found. */
-    COMPLEX,
-    /** Subtitles from audio: every speech model transcribes, the platform votes, text models settle the disputes. */
-    SUBTITLE,
-    /**
-     * Long-form writing (articles, reports, technical pieces, lecture notes): brief → sources → outline (the user
-     * confirms) → draft → platform checks → independent review → revise → deliver. Not {@code writing}: that name
-     * belonged to a retired kind whose old rows must not be picked up by this flow.
-     */
-    ARTICLE,
+    GENERAL,
     /**
      * Runs a work type: a company's (or a person's) written way of doing one kind of work — its steps, the standards
      * each step follows and how each counts as done. Which work type is kept in the task's harness state.

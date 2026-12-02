@@ -32,12 +32,14 @@ public class GlmCliAgentRunner extends ClaudeCliAgentRunner {
     @Override
     protected void applyEnvironment(java.lang.ProcessBuilder pb, AgentRunRequest request) {
         super.applyEnvironment(pb, request);
+        java.nio.file.Path own = CliHomes.companyConfig("glm"); // another company: its own, like Claude's
+        java.nio.file.Path dir = own != null ? own : configDir;
         try {
-            java.nio.file.Files.createDirectories(configDir);
+            java.nio.file.Files.createDirectories(dir);
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
-        pb.environment().put("CLAUDE_CONFIG_DIR", configDir.toString());
+        pb.environment().put("CLAUDE_CONFIG_DIR", dir.toString());
     }
 
     @Override

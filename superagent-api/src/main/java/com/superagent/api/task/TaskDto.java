@@ -59,5 +59,11 @@ public record TaskDto(
         /** Why it can't start on its own (a task it waits for failed or was stopped), or null. */
         String blocked,
         /** The work type it runs by (a task of kind worktype), or null. */
-        String workType) {
+        String workType,
+        /** Its kind's name for people when a plugin brings the kind (「编码」), else null. */
+        String kindLabel,
+        /** Whether its kind splits the work into subtasks that run side by side (then it sums them up). */
+        boolean splits,
+        /** The requirement it is done for, as shown (#12), or null. */
+        String requirement) {
 }

@@ -28,30 +28,62 @@ public record AgentRunRequest(
         List<ImageAttachment> images,
         String memory,
         /** The endpoint and key for this run; null = whatever the server's environment / CLI login provides. */
-        RunCredential credential) {
+        RunCredential credential,
+        /** How hard the model thinks (see {@link ReasoningEffort}); null = the CLI's own default. */
+        String effort,
+        /**
+         * Directories outside the workspace this run may write: the admin's configured code directories, so a chat
+         * can fix a real repository in place. Everything else stays out of reach where the platform enforces it.
+         */
+        List<String> addDirs) {
+
+    public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
+                           List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
+                           List<ImageAttachment> images, String memory, RunCredential credential, String effort) {
+        this(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions, mcpConfig,
+                systemPrompt, images, memory, credential, effort, List.of());
+    }
+
+    public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
+                           List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
+                           List<ImageAttachment> images, String memory, RunCredential credential) {
+        this(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions, mcpConfig,
+                systemPrompt, images, memory, credential, null);
+    }
 
     public AgentRunRequest {
         images = images == null ? List.of() : List.copyOf(images);
         memory = memory == null || memory.isBlank() ? null : memory.strip();
+        addDirs = addDirs == null ? List.of() : List.copyOf(addDirs);
     }
 
     public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
                            List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
                            List<ImageAttachment> images, String memory) {
         this(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions, mcpConfig,
-                systemPrompt, images, memory, null);
+                systemPrompt, images, memory, null, null);
     }
 
     /** The same run continuing (or, with null, starting fresh) another CLI conversation; nothing else changes. */
     public AgentRunRequest withAgentSessionId(String other) {
         return new AgentRunRequest(sessionId, other, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential);
+                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs);
     }
 
     /** The same run on another endpoint/key (used to retry after the first one failed). */
     public AgentRunRequest withCredential(RunCredential other) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, other);
+                mcpConfig, systemPrompt, images, memory, other, effort, addDirs);
+    }
+
+    public AgentRunRequest withEffort(String level) {
+        return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
+                mcpConfig, systemPrompt, images, memory, credential, level, addDirs);
+    }
+
+    public AgentRunRequest withAddDirs(List<String> dirs) {
+        return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
+                mcpConfig, systemPrompt, images, memory, credential, effort, dirs);
     }
 
     /** A turn without long-term memory. */

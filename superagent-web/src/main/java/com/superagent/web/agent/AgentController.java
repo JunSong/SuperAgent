@@ -85,6 +85,12 @@ public class AgentController {
         return ApiResponse.ok(agentService.timings(id, auth.getName()));
     }
 
+    /** Where the model's CLI compacted the conversation (its own feature), shown in the chat. */
+    @GetMapping(ApiPaths.AGENTS + "/{id}/compactions")
+    public ApiResponse<List<java.util.Map<String, Object>>> compactions(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(agentService.compactions(id, auth.getName()));
+    }
+
     /** The tasks this agent set off, newest first — shown in its side panel. */
     @GetMapping(ApiPaths.AGENTS + "/{id}/tasks")
     public ApiResponse<List<TaskDto>> tasks(@PathVariable String id, Authentication auth) {

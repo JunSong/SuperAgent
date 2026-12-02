@@ -65,13 +65,14 @@ class SuperAgentDelegatesTest {
     }
 
     @Test
-    void aTaskMustSayWhetherItIsCoding() throws Exception {
+    void aTaskMustSayWhichKindItIs() throws Exception {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        assertThat(com.superagent.task.TaskKinds.require(json.readTree("{\"kind\":\" Coding \"}"))).isEqualTo("coding");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> com.superagent.task.TaskKinds.require(json.readTree("{}")))
+        var kinds = com.superagent.task.TaskKinds.core();
+        assertThat(kinds.require(json.readTree("{\"kind\":\" Worktype \"}"))).isEqualTo("worktype");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> kinds.require(json.readTree("{}")))
                 .isInstanceOf(com.superagent.runtime.mcp.McpToolException.class);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> com.superagent.task.TaskKinds.require(json.readTree("{\"kind\":\"writing\"}")))
-                .hasMessageContaining("coding、subtitle、complex、worktype 或 general");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> kinds.require(json.readTree("{\"kind\":\"writing\"}")))
+                .hasMessageContaining("worktype 或 general");
     }
 
     @Test

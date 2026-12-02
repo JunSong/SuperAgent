@@ -21,6 +21,12 @@ class ClaudeStreamParserTest {
                 .get().extracting(ClaudeStreamParser.ParsedEvent::type, ClaudeStreamParser.ParsedEvent::payload)
                 .containsExactly(AgentEventType.SYSTEM, "s1");
 
+        // Claude Code's own compaction (2.1.332 wire format): shown in the chat, with the sizes.
+        assertThat(parser.parse("{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"session_id\":\"s1\","
+                + "\"compact_metadata\":{\"trigger\":\"auto\",\"pre_tokens\":182000,\"post_tokens\":31000}}"))
+                .get().extracting(ClaudeStreamParser.ParsedEvent::type, ClaudeStreamParser.ParsedEvent::payload)
+                .containsExactly(AgentEventType.COMPACTED, "{\"trigger\":\"auto\",\"pre\":182000,\"post\":31000}");
+
         assertThat(parser.parse("{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\","
                 + "\"text\":\"ello\"},\"type\":\"content_block_delta\"}}"))
                 .get().extracting(ClaudeStreamParser.ParsedEvent::type, ClaudeStreamParser.ParsedEvent::payload)

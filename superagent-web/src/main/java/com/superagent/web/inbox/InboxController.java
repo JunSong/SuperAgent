@@ -43,6 +43,17 @@ public class InboxController {
         return ApiResponse.ok(inbox.todos(auth.getName()));
     }
 
+    @PostMapping(ApiPaths.INBOX + "/todos")
+    public ApiResponse<InboxTodoDto> add(@RequestBody Map<String, String> body, Authentication auth) {
+        return ApiResponse.ok(inbox.addTodo(auth.getName(), body.get("title"), body.get("detail"), body.get("projectId")));
+    }
+
+    @PostMapping(ApiPaths.INBOX + "/todos/{id}/requirement")
+    public ApiResponse<InboxTodoDto> toRequirement(@PathVariable String id, @RequestBody Map<String, String> body,
+                                                   Authentication auth) {
+        return ApiResponse.ok(inbox.toRequirement(auth.getName(), id, body.get("projectId"), auth.getName()));
+    }
+
     @PutMapping(ApiPaths.INBOX + "/todos/{id}")
     public ApiResponse<InboxTodoDto> setStatus(@PathVariable String id, @RequestBody Map<String, String> body,
                                                Authentication auth) {

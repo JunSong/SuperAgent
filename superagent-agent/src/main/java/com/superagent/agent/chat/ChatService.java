@@ -29,6 +29,7 @@ import com.superagent.core.chat.ChatSession;
 import com.superagent.core.chat.ChatStore;
 import com.superagent.core.chat.ImageAttachment;
 import com.superagent.core.chat.MessageRole;
+import com.superagent.core.chat.ReasoningEffort;
 import com.superagent.core.chat.RunCredential;
 import com.superagent.core.chat.SessionStatus;
 import com.superagent.core.error.ForbiddenException;
@@ -114,7 +115,19 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private final ImageAttachmentStore images;
     private final FileService files;
     private final String defaultModel;
-    private final List<String> allowedTools;
+    private List<String> allowedTools;
+    /** The kinds of task the plugins bring: their confirm tables join the guide, their chat tools the allowlist. */
+    private List<com.superagent.plugin.api.TaskKindPlugin> taskKinds = List.of();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTaskKinds(List<com.superagent.plugin.api.TaskKindPlugin> kinds) {
+        this.taskKinds = List.copyOf(kinds);
+        if (mcpGrants != null) {
+            List<String> tools = new ArrayList<>(allowedTools);
+            kinds.forEach(k -> k.chatTools().stream().filter(t -> !tools.contains(t)).forEach(tools::add));
+            this.allowedTools = List.copyOf(tools);
+        }
+    }
     private final boolean skipPermissions;
     private final long sseTimeoutMs;
     private final McpGrants mcpGrants;   // null = chat agents get no SuperAgent MCP
@@ -129,9 +142,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         this.modelRouter = modelRouter;
     }
     private com.superagent.core.usage.UsageRecorder usage; // null in tests: tokens aren't kept
-    private com.superagent.core.usage.UsageStore usageStore; // null in tests: only turn counts switch sessions
-    /** sessionId → summary of the session it replaced, read once by the new session's first turn. */
-    private final Map<String, String> handoffs = new ConcurrentHashMap<>();
+    private com.superagent.core.usage.UsageStore usageStore; // null in tests: compaction isn't inferred from tokens
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsageStore(com.superagent.core.usage.UsageStore usageStore) {
@@ -349,16 +360,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      * over), and the agent's long-term memory — not the old conversation — is what the new one starts from.
      */
     public ChatSession sessionForTurn(Agent agent, String model) {
-        return sessionForTurn(agent, model, false, agent.owner(), null);
+        return sessionForTurn(agent, model, false);
     }
 
     /** {@code modelDown}: the move is because the previous model couldn't run, not because the choice changed. */
     private ChatSession sessionForTurn(Agent agent, String model, boolean modelDown) {
-        return sessionForTurn(agent, model, modelDown, agent.owner(), null);
-    }
-
-    private ChatSession sessionForTurn(Agent agent, String model, boolean modelDown, String payerUserId,
-                                       String turnId) {
         ChatSession current = currentSession(agent.id()).orElse(null);
         if (current == null || memory.modelChanged(agent.id(), model)) {
             boolean switching = current != null;
@@ -372,62 +378,10 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             if (switching) {
                 memory.consolidateSoon(agent);
             }
-        } else {
-            String tooLong = tooLong(current);
-            if (tooLong != null) {
-                current = rotateForLength(agent, current, model, tooLong, payerUserId, turnId);
-            }
         }
+        // No length rule: a long conversation is compacted by the CLI itself (see the compaction notes in the chat).
         memory.recordModel(agent, model);
         return current;
-    }
-
-    /**
-     * Why {@code session} has grown too long for the next turn (the largest context a single request of its last turn
-     * read, or turn count), else null. The sum over a turn's requests is not the context: each tool call re-reads the
-     * whole conversation, so a long turn books its context several times over.
-     */
-    private String tooLong(ChatSession session) {
-        int maxTokens = settingsService.chatSessionMaxTokens();
-        com.superagent.core.usage.UsageRecord last = usageStore == null ? null
-                : usageStore.latestChatTurn(session.id());
-        long context = last == null ? 0 : last.contextTokens();
-        if (context > maxTokens) {
-            return "上一轮单次请求的上下文有 " + context + " token，超过阈值 " + maxTokens;
-        }
-        int maxTurns = settingsService.chatSessionMaxTurns();
-        long turns = store.listMessages(session.id()).stream().filter(m -> m.role() == MessageRole.ASSISTANT).count();
-        return turns > maxTurns ? "会话已有 " + turns + " 轮，超过阈值 " + maxTurns : null;
-    }
-
-    /** Moves a too-long session to a fresh one, carrying a cheap-model summary of it; the turn never fails for want of one. */
-    private ChatSession rotateForLength(Agent agent, ChatSession old, String model, String why, String payerUserId,
-                                        String turnId) {
-        java.util.concurrent.atomic.AtomicReference<String> failed = new java.util.concurrent.atomic.AtomicReference<>();
-        String summary = null;
-        try {
-            // #34: handoff summary is billed to the chat sender who triggered the rotation, not agent.owner().
-            // Same turnId as the upcoming reply when this rotation is part of a send.
-            summary = memory.handoff(agent, store.listMessages(old.id()), AgentMemoryService.HANDOFF_TIMEOUT, failed::set,
-                    payerUserId, turnId);
-        } catch (RuntimeException e) {
-            failed.set(e.getMessage());
-        }
-        ChatSession fresh = startSession(agent, old.workspaceDir(), model, ChatSession.TOO_LONG);
-        if (summary != null) {
-            handoffs.put(fresh.id(), summary);
-        }
-        log.info("agent {} moved to fresh session {}: {}", agent.id(), fresh.id(), why);
-        String detail = summary != null ? "新会话从交接摘要、Agent 记忆和最近的对话原文继续"
-                : "交接摘要未生成（" + failed.get() + "），新会话只从 Agent 记忆和最近的对话原文继续";
-        String text = "会话过长，已切换到新会话 #" + sessionNumber(agent.id(), fresh.id()) + "：" + why;
-        if (summary != null) {
-            runLog.info(agent, AgentLogService.SESSION, text, detail);
-        } else {
-            runLog.warn(agent, AgentLogService.SESSION, text, detail);
-        }
-        memory.consolidateSoon(agent);
-        return fresh;
     }
 
     /**
@@ -439,6 +393,25 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         ChatSession fresh = startSession(agent, workspace, memory.lastModel(agent.id()), ChatSession.FAILURES);
         log.info("agent {} moved to fresh session {}", agent.id(), fresh.id());
         runLog.warn(agent, AgentLogService.SESSION, "会话连续失败 " + memory.failureLimit() + " 次，已切换到新会话 #"
+                + sessionNumber(agent.id(), fresh.id()) + " 并重试", "新会话从 Agent 记忆和最近的对话原文继续；已触发记忆沉淀");
+        memory.consolidateSoon(agent);
+        return fresh;
+    }
+
+    /**
+     * The conversation outgrew the model's context and the CLI couldn't compact its way out: no use retrying it, so
+     * move to a fresh one at once instead of after the usual run of failures. Only a resumed conversation can overflow.
+     */
+    private static boolean overflowed(Attempt attempt) {
+        return attempt.failed() && attempt.session().agentSessionId() != null
+                && com.superagent.runtime.cli.Compaction.overflow(attempt.error());
+    }
+
+    private ChatSession rotateForOverflow(Agent agent, String error) {
+        String workspace = currentSession(agent.id()).map(ChatSession::workspaceDir).orElse(null);
+        ChatSession fresh = startSession(agent, workspace, memory.lastModel(agent.id()), ChatSession.TOO_LONG);
+        log.info("agent {}: context overflowed ({}); moved to fresh session {}", agent.id(), error, fresh.id());
+        runLog.warn(agent, AgentLogService.SESSION, "上下文超出模型上限且 CLI 没能压缩，已切换到新会话 #"
                 + sessionNumber(agent.id(), fresh.id()) + " 并重试", "新会话从 Agent 记忆和最近的对话原文继续；已触发记忆沉淀");
         memory.consolidateSoon(agent);
         return fresh;
@@ -554,7 +527,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      */
     public void requireAccess(String sessionId, String user) {
         ChatSession session = store.findSession(sessionId).orElseThrow(() -> new SessionNotFoundException(sessionId));
-        if (!canAccess(session, user)) {
+        // A deleted session, or one of a deleted agent, is gone for everyone: as the agent's own history says.
+        if (session.status() == SessionStatus.DELETED || !canAccess(session, user)) {
             throw new SessionNotFoundException(sessionId);
         }
     }
@@ -572,6 +546,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
     private boolean canOpenAgent(String agentId, String user) {
         return agentStore.find(agentId)
+                .filter(a -> a.status() != com.superagent.core.agent.AgentStatus.DELETED)
                 .filter(a -> user.equals(a.owner())
                         || members.members(a.id()).stream().anyMatch(m -> m.username().equals(user))
                         || (projects != null && projects.sharesProject(a.id(), user)))
@@ -589,6 +564,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     // --- sending a message (streamed) ---
 
     private QuotaService quotas; // null in tests: no limits
+    private com.superagent.platform.quota.UserQuotaService userQuotas; // null in tests: no personal limits
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void useUserQuotas(com.superagent.platform.quota.UserQuotaService userQuotas) {
+        this.userQuotas = userQuotas;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void useQuotas(QuotaService quotas) {
@@ -613,18 +594,27 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      */
     public SseEmitter sendMessage(String requestedSessionId, String content, List<ImageUploadDto> uploads,
                                   List<String> fileIds, String user, String pickedModel) {
+        return sendMessage(requestedSessionId, content, uploads, fileIds, user, pickedModel, null);
+    }
+
+    /** As above, with how hard the model should think ({@link ReasoningEffort}; null: the CLI's default). */
+    public SseEmitter sendMessage(String requestedSessionId, String content, List<ImageUploadDto> uploads,
+                                  List<String> fileIds, String user, String pickedModel, String effort) {
         if (pickedModel != null && providerService.cliFor(pickedModel).map(AgentType::fromString)
                 .filter(runners::containsKey).isEmpty()) {
             throw new IllegalArgumentException("模型 " + pickedModel + " 现在不能用于对话（最近一次检查没能调通），请换一个模型");
         }
-        return send(requestedSessionId, content, uploads, fileIds, user, pickedModel);
+        return send(requestedSessionId, content, uploads, fileIds, user, pickedModel, effort);
     }
 
     private SseEmitter send(String requestedSessionId, String content, List<ImageUploadDto> uploads,
-                            List<String> fileIds, String user, String pickedModel) {
+                            List<String> fileIds, String user, String pickedModel, String requestedEffort) {
         com.superagent.core.timing.TurnTimer timer = new com.superagent.core.timing.TurnTimer(); // from the request on
         if (quotas != null) {
             quotas.checkTokens();
+        }
+        if (userQuotas != null) {
+            userQuotas.checkCanStart(user); // the sender's own month; a reply already running finishes
         }
         ChatSession session = store.findSession(requestedSessionId)
                 .orElseThrow(() -> new SessionNotFoundException(requestedSessionId));
@@ -661,7 +651,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         try {
         if (agent != null) {
             // The agent's current session, or a new one if the model changed; never an older one the page still shows.
-            session = sessionForTurn(agent, model, false, user, userMessageId);
+            session = sessionForTurn(agent, model);
             sessionId = session.id();
         }
         // The model decides the CLI (a Codex model must run under codex); unknown models keep the session's own.
@@ -671,6 +661,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (runner == null) {
             throw new IllegalStateException("No runner for agent type " + agentType);
         }
+        String turnEffort = ReasoningEffort.check(agentType.cliName(), requestedEffort);
         // Character first, then its project's shared context (every turn, so a resumed session sees it current),
         // then the index of the agent's skills (their full text is read on demand).
         String basePrompt;
@@ -679,9 +670,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         } else {
             String skillIndex = skills.install(session.workspaceDir(),
                     agent == null ? List.of() : skills.forAgent(agent.id(), agent.owner()), mcpGrants != null);
-            basePrompt = joinPrompt(joinPrompt(joinPrompt(characterAndProject(agent, projects), skillIndex),
+            String requirementsNow = agent == null || requirementOverview == null ? null
+                    : requirementOverview.forAgent(agent.id(), user).orElse(null);
+            basePrompt = joinPrompt(joinPrompt(joinPrompt(joinPrompt(joinPrompt(characterAndProject(agent, projects), requirementsNow), skillIndex),
                             toolRules(mcpGrants != null)),
-                    worksInTasks(agent) ? ChatTaskResults.GUIDE : null);
+                    worksInTasks(agent) ? ChatTaskResults.guide(taskKinds) : null), writableDirsNote(codeDirs()));
         }
 
         final String systemPrompt = joinPrompt(basePrompt, styleGuidePrompt(agent, content));
@@ -732,12 +725,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         // A session's first turn starts from memory plus the latest messages; later turns resume their history
         // (the memory alone still rides along, for when the CLI has to start over on its own).
         String agentMemory = agent == null ? null
-                : session.agentSessionId() == null ? memory.context(agent, Set.of(userMessageId), user, handoffs.remove(session.id())) : memory.read(agent);
+                : session.agentSessionId() == null ? memory.context(agent, Set.of(userMessageId), user) : memory.read(agent);
         String turnPrompt = prompt;
         executor.execute(TenantContext.wrap(() -> {
             try {
                 runTurn(agent, turn, agentType, runner, model, systemPrompt, agentMemory, turnPrompt, attached,
-                        user, userMessageId, assistantMessageId, new TurnStream(emitter, live, agent, special, timer), cancellation);
+                        user, userMessageId, assistantMessageId, new TurnStream(emitter, live, agent, special, timer, turnEffort), cancellation);
             } finally {
                 liveTurns.remove(liveKey, live);
                 live.end();
@@ -754,6 +747,13 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** How to use the platform tools, for a chat that has them: hand results over as files, settle what's learnt. */
     static String toolRules(boolean withTools) {
         return withTools ? McpGrants.FILES_HINT + "\n\n" + McpGrants.SETTLE_HINT + "\n\n" + McpGrants.WORK_HINT : null;
+    }
+
+    private com.superagent.core.requirement.RequirementOverview requirementOverview; // null in tests: none
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRequirementOverview(com.superagent.core.requirement.RequirementOverview requirementOverview) {
+        this.requirementOverview = requirementOverview;
     }
 
     /** Who the agent is, then the shared context of its project (none outside a project). */
@@ -783,6 +783,20 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         boolean technical = com.superagent.core.writing.StyleGuideSource.looksTechnical(agentText + " " + (message == null ? "" : message));
         return source.compactGuide(technical).orElse(null);
+    }
+
+    /** The admin's local code directories (system settings): writable for chat runs besides the workspace. */
+    private List<String> codeDirs() {
+        return settingsService == null ? List.of() : settingsService.codeRoots();
+    }
+
+    /** Tells the agent where it may change files in place, so a small fix doesn't become a task. */
+    static String writableDirsNote(List<String> dirs) {
+        if (dirs.isEmpty()) {
+            return null;
+        }
+        return "## 可以直接修改的目录\n除了你的工作目录，下面这些目录（管理员配置的代码目录）你也可以直接读写，"
+                + "用户让你改其中的文件时直接改，不用建任务；其他目录不可写：\n- " + String.join("\n- ", dirs);
     }
 
     private static String joinPrompt(String a, String b) {
@@ -936,16 +950,16 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 agentType = nextType;
                 runner = runners.get(nextType);
                 // Keep the same turnId (userMessageId); attempt() issues a fresh run token for the new CLI.
-                ChatSession moved = sessionForTurn(agent, next, true, user, userMessageId);
+                ChatSession moved = sessionForTurn(agent, next, true);
                 attempt = attempt(moved, agentType, runner, model, systemPrompt, memory.context(agent, Set.of(userMessageId), user),
                         prompt, attached, user, userMessageId, assistantMessageId, emitter, cancellation);
             }
             if (agent != null && !cancellation.isCancelled()) {
                 if (!attempt.failed()) {
                     memory.recordSuccess(agent);
-                } else if (memory.recordFailure(agent, attempt.error())) {
+                } else if (overflowed(attempt) || memory.recordFailure(agent, attempt.error())) {
                     retried = true;
-                    ChatSession fresh = rotateSession(agent);
+                    ChatSession fresh = overflowed(attempt) ? rotateForOverflow(agent, attempt.error()) : rotateSession(agent);
                     attempt = attempt(fresh, agentType, runner, model, systemPrompt,
                             memory.context(agent, Set.of(userMessageId), user), prompt, attached, user, userMessageId,
                             assistantMessageId, emitter, cancellation);
@@ -1002,7 +1016,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         StringBuilder textAccumulator = new StringBuilder();
         AtomicReference<String> resultText = new AtomicReference<>();
         AtomicReference<String> error = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean compactionSeen = new java.util.concurrent.atomic.AtomicBoolean();
         String agentSessionId = agentSessionIdFor(session, agentType);
+        // The context the conversation's last turn read: if this one reads far less, the CLI compacted it.
+        com.superagent.core.usage.UsageRecord lastTurn = agentSessionId == null || usageStore == null ? null
+                : usageStore.latestChatTurn(session.id());
         AtomicReference<String> capturedAgentSessionId = new AtomicReference<>(agentSessionId);
         // Every tool call re-reads the whole conversation: past the company's cap the reply stops and suggests a task.
         int maxToolCalls = settingsService == null ? 0 : settingsService.chatTurnMaxToolCalls();
@@ -1032,13 +1050,16 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 emitter.agent() != null && emitter.agent().isSuper() ? com.superagent.core.usage.UsageContext.SOURCE_SUPERAGENT
                         : com.superagent.core.usage.UsageContext.SOURCE_CHAT,
                 session.agentId(), null, session.id(), cli, assistantMessageId, null, managedRunId);
-        AgentEventSink sink = emitter.timer().tapTools(com.superagent.core.usage.UsageRecorder.tap(usage, paying, event -> {
+        // Whatever the run prints is shown and kept for everyone on the conversation: mask secrets first.
+        com.superagent.core.security.SecretRedactor redactor = new com.superagent.core.security.SecretRedactor();
+        AgentEventSink sink = emitter.timer().tapTools(com.superagent.core.usage.UsageRecorder.tap(usage, paying, redactor.wrap(event -> {
             store.appendEvent(new AgentEvent(session.id(), assistantMessageId, event.seq(),
                     event.type(), event.payload(), event.createdAt()));
             switch (event.type()) {
                 case ERROR -> error.set(event.payload()); // held back: this attempt may yet be retried
                 case TEXT -> textAccumulator.append(event.payload());
                 case RESULT -> resultText.set(event.payload());
+                case COMPACTED -> compactionSeen.set(true);
                 case SYSTEM -> {
                     if (event.payload() != null && !event.payload().isBlank()) {
                         capturedAgentSessionId.set(event.payload());
@@ -1057,11 +1078,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 log.info("session {}: reply stopped after {} tool calls", session.id(), maxToolCalls);
                 cancellation.cancel();
             }
-        }, cancellation));
+        })));
 
         AgentTurnCustomizer special = emitter.special();
         McpGrants.Grant grant = special != null ? special.openGrant(emitter.agent(), user, session, assistantMessageId)
                 : mcpGrants == null ? null : mcpGrants.openChat(user, session.agentId(), session.id(), assistantMessageId, session.workspaceDir());
+        redactor.add(choice.credential());
         // The company's connectors, with the identity of whoever sent this message (their own authorizations).
         List<McpServerSpec> connected = connectors == null ? List.of() : connectors.mcpServersFor(user);
         List<String> tools = allowedTools;
@@ -1079,7 +1101,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
         AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), sent, model,
                 tools, skipPermissions && (special == null || special.runsCommands(emitter.agent())), McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
-                systemPrompt, attached, agentMemory, runCredential);
+                systemPrompt, attached, agentMemory, runCredential,
+                // Only where this attempt's CLI takes it (a model that couldn't run may have moved the turn to another).
+                ReasoningEffort.accepts(agentType.cliName(), emitter.effort()) ? emitter.effort() : null);
+        if (special == null) {
+            request = request.withAddDirs(codeDirs()); // the admin's code directories: a small fix is made in place
+        }
         try {
             runOnce(runner, request, sink, cancellation, error, session, emitter.timer());
             // The endpoint or key failed (auth, quota, server down) before anything was said: switch to the
@@ -1089,6 +1116,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             if (!managed && credentials != null && nothingSaid && error.get() != null && !cancellation.isCancelled()) {
                 Optional<CredentialService.Choice> next = credentials.failover(cli, choice, error.get());
                 if (next.isPresent()) {
+                    redactor.add(next.get().credential());
                     log.info("session {}: retrying the turn on endpoint {}", session.id(), next.get().id());
                     error.set(null);
                     runOnce(runner, request.withCredential(next.get().credential()), sink, cancellation, error, session,
@@ -1103,8 +1131,24 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 mcpGrants.close(grant);
             }
         }
+        if (!compactionSeen.get() && lastTurn != null && error.get() == null) {
+            noteInferredCompaction(session, assistantMessageId, lastTurn, emitter);
+        }
         String text = resultText.get() != null ? resultText.get() : textAccumulator.toString();
         return new Attempt(session, text == null ? "" : text, error.get(), capturedAgentSessionId.get());
+    }
+
+    /** A CLI that doesn't report its compactions: tell one from the context shrinking between two turns. */
+    private void noteInferredCompaction(ChatSession session, String messageId, com.superagent.core.usage.UsageRecord lastTurn,
+                                        TurnStream emitter) {
+        com.superagent.core.usage.UsageRecord now = usageStore.latestChatTurn(session.id());
+        if (now == null || now.id().equals(lastTurn.id())
+                || !com.superagent.runtime.cli.Compaction.inferred(lastTurn.contextTokens(), now.contextTokens())) {
+            return;
+        }
+        String payload = com.superagent.runtime.cli.Compaction.payload("inferred", lastTurn.contextTokens(), now.contextTokens());
+        store.appendEvent(new AgentEvent(session.id(), messageId, Long.MAX_VALUE, AgentEventType.COMPACTED, payload, Instant.now()));
+        send(emitter, new StreamEventDto("compacted", -1, payload));
     }
 
     private void runOnce(AgentRunner runner, AgentRunRequest request, AgentEventSink sink, Cancellation cancellation,
@@ -1131,6 +1175,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         } catch (RuntimeException e) {
             log.warn("could not keep the timing of reply {}: {}", messageId, e.getMessage());
         }
+    }
+
+    /** The compactions the CLI made in these sessions, each on the reply during which it happened. */
+    public List<AgentEvent> compactions(java.util.Collection<String> sessionIds) {
+        return sessionIds.stream().flatMap(id -> store.listEvents(id, AgentEventType.COMPACTED).stream()).toList();
     }
 
     /** The timings of these sessions' replies, for showing under them. */
@@ -1177,7 +1226,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      * for a kind of agent another module runs differently (the SuperAgent), how its turns are set up.
      */
     record TurnStream(SseEmitter sender, LiveTurn live, Agent agent, AgentTurnCustomizer special,
-                      com.superagent.core.timing.TurnTimer timer) {
+                      com.superagent.core.timing.TurnTimer timer, String effort) {
     }
 
     private void send(TurnStream stream, StreamEventDto event) {
@@ -1221,6 +1270,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         private final StringBuilder text = new StringBuilder();
         private final List<StreamEventDto> events = new ArrayList<>();
         private final List<SseEmitter> watchers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final Map<SseEmitter, String> watchedBy = new ConcurrentHashMap<>();
         private String activity;
         private boolean ended;
         private boolean interrupted;
@@ -1262,13 +1312,23 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
         /** Replays the turn so far to a new viewer, then keeps it posted until the turn ends. */
         synchronized void watch(SseEmitter watcher) {
+            watch(watcher, null);
+        }
+
+        synchronized void watch(SseEmitter watcher, String user) {
             events.forEach(e -> deliver(watcher, e));
             if (ended) {
                 watcher.complete();
                 return;
             }
             watchers.add(watcher);
-            Runnable drop = () -> watchers.remove(watcher);
+            if (user != null) {
+                watchedBy.put(watcher, user);
+            }
+            Runnable drop = () -> {
+                watchers.remove(watcher);
+                watchedBy.remove(watcher);
+            };
             watcher.onCompletion(drop);
             watcher.onTimeout(drop);
             watcher.onError(e -> drop.run());
@@ -1291,6 +1351,17 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             }
             watchers.forEach(w -> deliver(w, event));
             end();
+        }
+
+        /** Ends the streams {@code user} is watching this turn on. */
+        synchronized void drop(String user) {
+            watchedBy.forEach((w, who) -> {
+                if (user.equals(who)) {
+                    watchers.remove(w);
+                    watchedBy.remove(w);
+                    w.complete();
+                }
+            });
         }
 
         synchronized boolean interrupted() {
@@ -1337,6 +1408,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      * With no turn running it ends at once with a single "idle" event.
      */
     public SseEmitter watchLive(String sessionId) {
+        return watchLive(sessionId, null);
+    }
+
+    /** As above, as {@code user}: their stream is cut if they lose access while the turn is still running. */
+    public SseEmitter watchLive(String sessionId, String user) {
         ChatSession session = store.findSession(sessionId).orElseThrow(() -> new SessionNotFoundException(sessionId));
         SseEmitter watcher = new SseEmitter(sseTimeoutMs);
         Optional<LiveTurn> live = liveTurn(session);
@@ -1344,9 +1420,17 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             send(watcher, new StreamEventDto("idle", -1, null));
             watcher.complete();
         } else {
-            live.get().watch(watcher);
+            live.get().watch(watcher, user);
         }
         return watcher;
+    }
+
+    /** Someone left or was removed from the agent: a turn they're watching stops reaching them at once. */
+    public void stopWatching(String agentId, String user) {
+        LiveTurn live = agentId == null ? null : liveTurns.get(agentId);
+        if (live != null && user != null) {
+            live.drop(user);
+        }
     }
 
     private String displayName(String userId) {

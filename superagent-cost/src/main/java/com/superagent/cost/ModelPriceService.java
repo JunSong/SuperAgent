@@ -222,7 +222,8 @@ public class ModelPriceService implements ModelRouter {
             }
         }
         // A model on the company's list that no CLI lists any more still shows, as one that can't run.
-        saved.keySet().stream().filter(k -> k.startsWith(OPEN) && !k.equals(OPEN_SET_UP)).map(k -> k.substring(OPEN.length()))
+        saved.keySet().stream().filter(k -> k.startsWith(OPEN) && !k.equals(OPEN_SET_UP) && onList(saved.get(k)))
+                .map(k -> k.substring(OPEN.length()))
                 .forEach(id -> {
                     clis.putIfAbsent(id, null);
                     available.putIfAbsent(id, false);
@@ -237,7 +238,7 @@ public class ModelPriceService implements ModelRouter {
                     .orElse(new Candidate(id, e.getValue(), null, null, null, null, null, null, false, forTasks));
         }).sorted(Comparator.comparingDouble(Candidate::blended).thenComparing(Candidate::id)).toList();
         boolean setUp = saved.containsKey(OPEN_SET_UP);
-        java.util.function.Predicate<String> added = id -> !setUp || saved.containsKey(OPEN + id);
+        java.util.function.Predicate<String> added = id -> !setUp || onList(saved.get(OPEN + id));
         java.util.function.Predicate<String> enabled = id -> !setUp || "on".equals(saved.get(OPEN + id));
         // Tiers split the models people may use: the ones tasks pick from. One that isn't offered gets the tier it
         // would have among those plus itself, so the admin sees where adding it would put it.
@@ -512,6 +513,11 @@ public class ModelPriceService implements ModelRouter {
         return overview();
     }
 
+    /** On the company's list: "on" or "off". A removed model's row may stay behind blank (the store keeps unset as ""). */
+    private static boolean onList(String value) {
+        return "on".equals(value) || "off".equals(value);
+    }
+
     /** Takes a model off the company's list: people can't use it any more; it can be added again later. */
     public ModelPricesDto removeModel(String model) {
         String id = requireModel(model);
@@ -525,7 +531,7 @@ public class ModelPriceService implements ModelRouter {
     public ModelPricesDto setEnabled(String model, boolean on) {
         String id = requireModel(model);
         setUpList();
-        if (!store.all().containsKey(OPEN + id)) {
+        if (!onList(store.all().get(OPEN + id))) {
             throw new IllegalArgumentException("Not on the company's model list: " + id);
         }
         store.put(OPEN + id, on ? "on" : "off");
@@ -537,7 +543,8 @@ public class ModelPriceService implements ModelRouter {
         List<String> order = chatModels();
         List<com.superagent.api.provider.ChatModelsDto.Model> models = candidates().stream()
                 .map(c -> new com.superagent.api.provider.ChatModelsDto.Model(c.id(), c.cli(),
-                        com.superagent.cost.routing.ModelVendors.of(c.id(), c.cli()), TIERS.get(c.rank()), c.input(), c.output()))
+                        com.superagent.cost.routing.ModelVendors.of(c.id(), c.cli()), TIERS.get(c.rank()), c.input(), c.output(),
+                        com.superagent.core.chat.ReasoningEffort.levels(c.cli())))
                 .toList();
         return new com.superagent.api.provider.ChatModelsDto(order.isEmpty() ? null : order.get(0), models);
     }

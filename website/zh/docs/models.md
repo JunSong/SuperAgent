@@ -1,6 +1,6 @@
 ---
 title: 模型与成本
-description: SuperAgent 运行的编码 Agent CLI、公司的 API Key、模型怎么选,以及钱花在哪里。
+description: OryxWork 运行的编码 Agent CLI、公司的 API Key、模型怎么选,以及钱花在哪里。
 ---
 
 # 模型与成本
@@ -13,7 +13,7 @@ description: SuperAgent 运行的编码 Agent CLI、公司的 API Key、模型�
 
 <Shot name="models" alt="编码 CLI:安装、升级以及可用的模型" />
 
-- **一键安装和升级**,使用各家官方的安装包。服务器没有 Node.js 时,会为 SuperAgent 单独装一个。
+- **一键安装和升级**,使用各家官方的安装包。服务器没有 Node.js 时,会为 OryxWork 单独装一个。
 - **模型列表**:从每个 CLI 和它的 Key 拉取,并用真实请求验证,列出来的就是确实能用的。
 - **已支持**:Claude Code、OpenAI Codex、DeepSeek Harness、Kimi Code、Qwen Code、Grok Build、CodeBuddy Code、Gemini CLI、MiniMax Code,以及通过 Claude Code 运行的 GLM。
 
@@ -32,7 +32,7 @@ description: SuperAgent 运行的编码 Agent CLI、公司的 API Key、模型�
 
 ## 模型怎么选
 
-SuperAgent 不绑定任何一家模型厂商。公司配了 Key 的模型都能用,每项工作交给最合适的那一个。
+OryxWork 不绑定任何一家模型厂商。公司配了 Key 的模型都能用,每项工作交给最合适的那一个。
 
 - **对话**用公司的**默认模型**(管理 → 系统设置 → 基本设置)。默认模型出了模型层面的问题(Key 失效、额度用完、地址不通),对话会无感地换到备用列表里的下一个模型,默认模型恢复后再换回来;切换时会通知管理员。
 - **任务自己选模型**。任务开始前,由默认模型判断难度,选出**够用的最便宜的模型**;做不成就升一级。任务的**模型选择**标签页会显示选了哪个、为什么。

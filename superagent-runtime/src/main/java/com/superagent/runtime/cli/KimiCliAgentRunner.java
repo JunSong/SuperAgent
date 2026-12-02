@@ -33,7 +33,7 @@ public class KimiCliAgentRunner extends JsonLineCliRunner {
     }
 
     private static Path home(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", "kimi-home", request.sessionId()).toAbsolutePath().normalize();
+        return CliHomes.session(request, "kimi-home"); // its config holds the key: not in the workspace
     }
 
     @Override

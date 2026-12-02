@@ -240,6 +240,10 @@ async function openProject(p) {
   pjCurrent = p;
   try { localStorage.setItem(PJ_LAST_KEY(), p.id); } catch (e) { /* no storage */ }
   if (switching) pjTasks = [];
+  if (switching) {
+    rqClose();
+    if (pjPanelTab === "requirements") renderProjectPanel();
+  }
   renderProjectHead(p);
   renderProjectSide();
   pjBindChat(p);
@@ -345,6 +349,7 @@ pjel.panelTabs.addEventListener("click", e => {
 });
 
 function showPanelTab(tab) {
+  if (pjPanelTab === "requirements" && tab !== pjPanelTab) rqClose();
   pjPanelTab = tab;
   pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === tab));
   renderProjectPanel();
@@ -373,6 +378,7 @@ async function renderProjectPanel() {
     materials: p.fileCount });
   pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === pjPanelTab));
   if (pjPanelTab === "tasks") renderPanelTasks(p);
+  else if (pjPanelTab === "requirements") rqMount(pjel.panelBody, p.id);
   else if (pjPanelTab === "outputs") await renderPanelOutputs(p);
   else if (pjPanelTab === "materials") await renderPanelMaterials(p);
   else await renderPanelAutomations(p);

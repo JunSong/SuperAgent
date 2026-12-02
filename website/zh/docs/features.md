@@ -1,13 +1,13 @@
 ---
 title: 能力地图
-description: SuperAgent 今天能做的全部事情,按它给公司带来什么来组织。
+description: OryxWork 今天能做的全部事情,按它给公司带来什么来组织。
 ---
 
 # 能力地图
 
-SuperAgent 从公司的角度设计:服务的是公司和公司的员工,不是一个人和他的助手。这一页是总览,每个领域都有单独的详细页面。
+OryxWork 从公司的角度设计:服务的是公司和公司的员工,不是一个人和他的助手。这一页是总览,每个领域都有单独的详细页面。
 
-![SuperAgent 功能结构](/diagrams/capabilities-zh.svg)
+![OryxWork 功能结构](/diagrams/capabilities-zh.svg)
 
 ## 按公司得到什么
 
@@ -37,7 +37,7 @@ SuperAgent 从公司的角度设计:服务的是公司和公司的员工,不是�
 
 ## 支持的模型
 
-SuperAgent 驱动主流的编码 Agent CLI,用公司的 Key 运行:
+OryxWork 驱动主流的编码 Agent CLI,用公司的 Key 运行:
 
 | CLI | 能执行工作 | 说明 |
 | --- | --- | --- |

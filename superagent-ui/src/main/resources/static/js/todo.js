@@ -34,6 +34,7 @@ const TODO_KIND = {
 };
 
 async function loadTodos() {
+  rqTodoPageShown();
   try { notices = (await api.listNotices()) || []; } catch (e) { notices = []; showToast(e.message, true); }
   loadTodoQuestions();
   renderTodos();
@@ -206,6 +207,10 @@ function todoActions(n) {
   const read = [L("todo.markRead"), () => api.noticeAction(n.id, "done")];
   switch (n.kind) {
     case "confirm":
+      if (n.linkType === "requirement") {
+        const [projectId, key] = String(n.linkId).split("|");
+        return [[L("rq.open"), () => rqOpenIn(projectId, key), true], ignore];
+      }
       return n.linkType === "superagent"
         ? [[L("todo.review"), openSuperAgentPlan, true], ignore]
         // Saying yes needs no page: the task carries on. Looking first is a click away.
@@ -217,6 +222,8 @@ function todoActions(n) {
     case "action":
       // To-dos come from received messages: the stream is where to read them in full.
       return [[L("todo.toTask"), async () => { await api.todoToTask(n.linkId); showToast(L("ib.tasked"), false); }, true],
+        ...(projectList.some(p => p.status !== "archived")
+          ? [[L("rq.todoToReq"), () => rqTodoToRequirement(n.linkId, n.title)]] : []),
         [L("todo.markDone"), () => api.todoStatus(n.linkId, "done")],
         [L("todo.sourceMessages"), () => { todoFilter = "messages"; renderTodos(); loadInbox(); }], ignore];
     case "done":

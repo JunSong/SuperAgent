@@ -28,8 +28,9 @@ record CodeSpec(String repo, String branch, String delivery) {
      * registered in its project, and takes nothing once the project is archived: checked here, as a prompt alone
      * wouldn't hold. With one repository it needn't be named; its branch and delivery are the defaults.
      */
-    static CodeSpec forMember(ProjectAccess projects, String owner, String memberId, String kind, CodeSpec asked) {
-        boolean coding = TaskKind.fromStorage(kind) == TaskKind.CODING;
+    static CodeSpec forMember(ProjectAccess projects, String owner, String memberId, String kind,
+                              java.util.function.Predicate<String> codes, CodeSpec asked) {
+        boolean coding = codes.test(kind);
         CodeSpec code = coding ? asked
                 : TaskKind.fromStorage(kind) == TaskKind.WORKTYPE ? new CodeSpec(asked.repo, null, null) // only read there
                 : NONE;

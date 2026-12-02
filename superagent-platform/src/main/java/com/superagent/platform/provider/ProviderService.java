@@ -624,8 +624,15 @@ public class ProviderService {
      */
     /** The scheduled sweep (a restart included): only the models {@link #dueForSweep} says are due. */
     boolean refreshInference(ModelProvider p) {
-        return sweepDue(p, m -> dueForSweep(m, Instant.now()),
+        java.time.Duration healthy = healthyRecheck(entryOf(p).key());
+        return sweepDue(p, m -> dueForSweep(m, Instant.now(), healthy),
                 HEALTHY_RECHECK.minus(SWEEP_SLACK), FAILING_RECHECK.minus(SWEEP_SLACK));
+    }
+
+    /** How long a model that answered stays trusted: a week when checking it means running the CLI itself. */
+    private java.time.Duration healthyRecheck(String providerKey) {
+        return ProviderInferenceProbe.checksThroughCli(providerKey, currentCredential(providerKey))
+                ? CLI_HEALTHY_RECHECK : HEALTHY_RECHECK;
     }
 
     /** {@code all}: every model (another endpoint, a new CLI); else as the scheduled sweep. */
@@ -638,24 +645,34 @@ public class ProviderService {
 
     /** A model that answered is checked again this long after: every check is a paid inference. */
     static final java.time.Duration HEALTHY_RECHECK = java.time.Duration.ofHours(24);
-    /** A failing model's first retry; each further failure doubles it, up to {@link #HEALTHY_RECHECK}. */
+    /**
+     * The same through a CLI run (a subscription login, CodeBuddy, MiniMax): each check carries the CLI's whole
+     * prompt, some 20K tokens for a one-word answer, so a model that answered is trusted for a week. A real run
+     * that fails still has it checked soon ({@link #verifySoon}).
+     */
+    static final java.time.Duration CLI_HEALTHY_RECHECK = java.time.Duration.ofDays(7);
+    /** A failing model's first retry; each further failure doubles it, up to the healthy recheck. */
     static final java.time.Duration FAILING_RECHECK = java.time.Duration.ofHours(1);
     /** The sweep runs hourly, so a model due a little after one sweep is taken by it rather than an hour late. */
     private static final java.time.Duration SWEEP_SLACK = java.time.Duration.ofMinutes(10);
 
+    static boolean dueForSweep(ProviderModelDto m, Instant now) {
+        return dueForSweep(m, now, HEALTHY_RECHECK);
+    }
+
     /**
      * Whether the scheduled sweep checks this model now: never checked, at once (a model nobody has checked isn't
-     * offered to routing); one that answered, daily; a failing one backing off 1h, 2h, 4h … to daily.
+     * offered to routing); one that answered, every {@code healthy}; a failing one backing off 1h, 2h, 4h … to that.
      */
-    static boolean dueForSweep(ProviderModelDto m, Instant now) {
+    static boolean dueForSweep(ProviderModelDto m, Instant now, java.time.Duration healthy) {
         if (m.inferCheckedAt() == null || m.inferStatus() == null) {
             return true;
         }
-        java.time.Duration wait = HEALTHY_RECHECK;
+        java.time.Duration wait = healthy;
         if (!m.canInfer()) {
-            int doublings = Math.min(Math.max(m.inferFailures(), 1) - 1, 5); // 2^5 h > 24 h: capped below
+            int doublings = Math.min(Math.max(m.inferFailures(), 1) - 1, 8); // 2^8 h > a week: capped below
             java.time.Duration backoff = FAILING_RECHECK.multipliedBy(1L << doublings);
-            wait = backoff.compareTo(HEALTHY_RECHECK) < 0 ? backoff : HEALTHY_RECHECK;
+            wait = backoff.compareTo(healthy) < 0 ? backoff : healthy;
         }
         return !m.inferCheckedAt().plus(wait.minus(SWEEP_SLACK)).isAfter(now);
     }

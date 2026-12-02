@@ -50,8 +50,22 @@ public final class WorkTypes {
      * Parses a work type; a mistake in the block is an {@link IllegalArgumentException} that says what to fix, in
      * words a person (or the agent writing it) can act on.
      */
+    /**
+     * The checks and review perspectives a work type may name (what the installed plugins register); {@link #ANY}
+     * takes every name as given (a task reading back the copy it was made with).
+     */
+    public record Known(java.util.Set<String> checks, java.util.Set<String> reviewers) {
+    }
+
+    public static final Known ANY = null;
+
     public static WorkType parse(String id, String name, String description, String space, boolean builtIn, boolean enabled,
                                  boolean canWrite, String content) {
+        return parse(id, name, description, space, builtIn, enabled, canWrite, content, ANY);
+    }
+
+    public static WorkType parse(String id, String name, String description, String space, boolean builtIn, boolean enabled,
+                                 boolean canWrite, String content, Known known) {
         Matcher m = BLOCK.matcher(content == null ? "" : content);
         if (!m.find()) {
             throw new WorkTypeException(name, "开头要有一段用 --- 包起来的配置，里面写 worktype 和 steps");
@@ -95,12 +109,14 @@ public final class WorkTypes {
             only(name, key, action, WorkType.Action.WRITE, "checks", !checks.isEmpty());
             only(name, key, action, WorkType.Action.WORK, "evidence", evidence);
             only(name, key, action, WorkType.Action.REVIEW, "reviewers", !reviewers.isEmpty());
-            checks.stream().filter(c -> !WorkType.CHECKS.contains(c)).findFirst().ifPresent(c -> {
-                throw new WorkTypeException(name, "步骤 " + key + " 的 checks 里没有「" + c + "」，能用的是：" + String.join("、", WorkType.CHECKS));
-            });
-            reviewers.stream().filter(r -> !WorkType.REVIEWERS.contains(r)).findFirst().ifPresent(r -> {
-                throw new WorkTypeException(name, "步骤 " + key + " 的 reviewers 里没有「" + r + "」，能用的是：" + String.join("、", WorkType.REVIEWERS));
-            });
+            if (known != null) {
+                checks.stream().filter(c -> !known.checks().contains(c)).findFirst().ifPresent(c -> {
+                    throw new WorkTypeException(name, "步骤 " + key + " 的 checks 里没有「" + c + "」，能用的是：" + String.join("、", known.checks()));
+                });
+                reviewers.stream().filter(r -> !known.reviewers().contains(r)).findFirst().ifPresent(r -> {
+                    throw new WorkTypeException(name, "步骤 " + key + " 的 reviewers 里没有「" + r + "」，能用的是：" + String.join("、", known.reviewers()));
+                });
+            }
             steps.add(new WorkType.Step(key, stepName, action, strings(st.get("standards")), str(st.get("done")), sections,
                     checks, evidence, reviewers));
         }

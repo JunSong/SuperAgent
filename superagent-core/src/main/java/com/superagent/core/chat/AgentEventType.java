@@ -34,6 +34,12 @@ public enum AgentEventType {
      */
     TOKENS,
 
+    /**
+     * The CLI compacted the conversation's context to keep going (its own feature, not ours). Payload: JSON
+     * {@code {"trigger":"auto|manual|inferred","pre":tokens,"post":tokens}}, the token counts when known.
+     */
+    COMPACTED,
+
     /** Something failed. */
     ERROR
 }

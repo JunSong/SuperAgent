@@ -171,4 +171,10 @@ abstract class AbstractJdbcChatStore implements ChatStore {
         return jdbc.query("SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? ORDER BY created_at, seq",
                 eventMapper, TenantSchema.company(), sessionId);
     }
+
+    @Override
+    public List<AgentEvent> listEvents(String sessionId, com.superagent.core.chat.AgentEventType type) {
+        return jdbc.query("SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? AND type = ? ORDER BY created_at, seq",
+                eventMapper, TenantSchema.company(), sessionId, type.name());
+    }
 }

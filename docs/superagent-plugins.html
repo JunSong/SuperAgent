@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SuperAgent 任务插件化技术方案</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+figure{margin:14px 0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
+figure img{width:100%;display:block}figcaption{color:var(--muted);font-size:12px;margin-top:6px}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+</style>
+</head>
+<body><div class="page">
+<h1>SuperAgent 任务插件化技术方案</h1>
+<blockquote>版本：2026-12-01 · 状态：已实施。编码、写作、复杂任务三个插件都已搬出核心，核心不点名任何插件由 <code>PluginBoundaryTest</code> 守住。</blockquote>
+<blockquote>实施时和本文的出入：一种任务类型的接口叫 <code>TaskKindPlugin</code>，按跑法分 <code>TaskHarness</code>（固定步骤，编码）和 <code>SubtaskKind</code>（拆子任务再汇总，复杂任务）；平台能力仍叫 <code>HarnessHost</code>；写作插件通过 <code>CheckProvider</code>、<code>ReviewerProvider</code>、<code>BuiltInSkills</code> 贡献检查、评审角度和内置的工作类型与规范；「本地代码目录」是平台设置（工作类型读代码也用），不是编码插件的；按公司启停插件还没做。</blockquote>
+<blockquote>12-01 定的范围：第一版只做三个插件——编码、写作、复杂任务；字幕任务和旧写作流程直接删除；不兼容老任务的状态 JSON，表结构可以直接改。</blockquote>
+
+<h2>概述</h2>
+<p>我们要把「一类事怎么做好」做成插件：一个插件就是一种任务类型，带着它的流程、检查、评审角度、工具、设置项和展示方式，放在本项目的 <code>superagent-plugins/</code> 目录下。社区要加一种新任务，就往这个目录加一个插件、提 PR，审查通过后跟着产品一起发布。</p>
+<p>检验插件化做没做好的标准，是把现在最复杂的特殊任务（编码、复杂任务）也拆成插件：拆完后，任务、聊天、页面这些核心代码里不再出现编码和复杂任务的任何专门处理。做到这一步，社区写一个新任务类型就不用改核心。</p>
+<p>推荐的做法是在项目内建插件模块，核心只认一组稳定的接口（<code>plugin-api</code>）。第一版只有编码、写作、复杂任务三个插件，后面的新类型都在这三个的基础上加。</p>
+
+<h2>背景和现状</h2>
+<p>我们的长期竞争力在任务类型包上：每一种做好了的事，都是能复用、能沉淀的方法。这些包会越来越多，靠我们自己写不完，要靠社区贡献，所以「新增和改进一种任务」这件事必须足够便宜。</p>
+<p>现在的情况是两层：</p>
+<ul>
+<li><b>工作类型</b>（写技术方案、写公众号文章等）已经是数据：一段 Markdown 加配置，存在数据库里，改流程不用改代码。但它能用的检查和评审角度是写死在代码里的一张名单，新增一种检查就要改引擎。</li>
+<li><b>特殊任务</b>（编码、字幕、复杂任务）是代码写的流程，和核心缠在一起。量一下现在的缠绕程度：</li>
+</ul>
+<table>
+<thead><tr><th>位置</th><th>和编码、字幕有关的地方</th></tr></thead>
+<tbody>
+<tr><td>流程本身</td><td>编码和字幕两个流程共约 4,500 行，放在任务模块里</td></tr>
+<tr><td>任务服务</td><td>35 处：字幕结果和修改疑点的接口、编码可用目录、建任务时按有没有仓库判断类型、审查上限设置等</td></tr>
+<tr><td>聊天里建任务的提示</td><td>15 处：确认表里写死编码的「代码位置、分支、交付方式」和字幕的「音频、听写模型」</td></tr>
+<tr><td>任务工具</td><td>9 处：<code>coding_targets</code>、<code>subtitle_models</code> 两个查询工具，<code>repo</code>、<code>delivery</code> 等参数</td></tr>
+<tr><td>流程能调用的平台接口</td><td><code>HarnessHost</code> 有 35 个方法，通用能力和编码专用的（本地目录、审查上限）混在一起</td></tr>
+<tr><td>任务状态</td><td><code>HarnessState</code> 有 142 个公开成员，编码的仓库、分支、补丁和审查轮次都放在里面</td></tr>
+<tr><td>任务类型枚举</td><td><code>TaskKind</code> 里写死了 <code>CODING</code>、<code>SUBTITLE</code></td></tr>
+<tr><td>系统设置</td><td>代码目录、审查轮数、花费上限、校准模型数，都是设置页面上的固定字段</td></tr>
+<tr><td>页面</td><td>字幕有专门的脚本；编码的环境条、审查、冲突解决写在任务详情的通用脚本里</td></tr>
+</tbody>
+</table>
+<p>有一处已经插件化了：工具。各模块实现 <code>McpToolProvider</code>，平台自动收集，这个模式这次沿用。</p>
+
+<h2>目标</h2>
+<ul>
+<li>一种任务类型 = 一个插件目录。加一种新任务，只需要加一个目录、在父 pom 里登记一行，不改核心。</li>
+<li>编码、写作、复杂任务拆成插件，核心里不再有它们的专门处理，用一个自动测试守住这一点。普通任务留在核心，作为没有对应类型时的兜底。</li>
+<li>工作类型继续是最轻的一档：只写配置就能有新的任务类型；需要新检查或新评审角度时，在插件里写代码贡献出来，别的工作类型也能用。</li>
+<li>公司管理员能按公司启用或停用插件。</li>
+<li>不兼容老任务：迁移时清空老任务的状态，表结构按需直接改。</li>
+</ul>
+
+<h2>方案调研</h2>
+<table>
+<thead><tr><th>方案</th><th>做法</th><th>优点</th><th>缺点</th></tr></thead>
+<tbody>
+<tr><td>A. 只做配置包</td><td>流程、规范、检查规则全写成配置，插件里没有代码</td><td>贡献门槛最低；不用审代码</td><td>编码、字幕这种要操作 git、调听写模型的流程表达不出来；检查只能是规则，做不了逐段对照这类真逻辑</td></tr>
+<tr><td class="rec">B. 项目内插件模块（推荐）</td><td>每个插件是 <code>superagent-plugins/</code> 下的一个 Maven 模块，只依赖 <code>plugin-api</code>；平台启动时自动发现</td><td>什么流程都能写；编译期就能发现接口用错；插件的测试和产品一起跑；安全靠 PR 审查</td><td>加插件要重新构建发布；<code>plugin-api</code> 一旦有人用就很难改，要设计得稳</td></tr>
+<tr><td>C. 运行时加载 jar</td><td>插件打成独立 jar，丢进服务器目录就加载（类似 PF4J）</td><td>不用重新发布就能装</td><td>绕过了代码审查，安全问题回来了；类加载隔离和版本兼容都很麻烦；和「只走 PR」的贡献方式矛盾</td></tr>
+<tr><td>D. 进程外插件</td><td>插件是独立服务，平台通过 RPC 或 MCP 调它</td><td>语言不限；隔离最好</td><td>流程要双向调用：平台调插件跑一步，插件再回调平台调模型、写文件，协议复杂；多一个进程要部署和监控</td></tr>
+</tbody>
+</table>
+<p>选 B。A 保留下来，作为 B 里面最轻的一档：工作类型就是「只写配置的插件」，由同一个引擎来跑。C 和 D 解决的是「不经审查装第三方插件」的问题，而我们的贡献方式本来就是提 PR，不需要付出它们的代价。</p>
+
+<h2>整体架构</h2>
+<figure><img src="images/plugins/fig-1.png" alt="插件化后的分层"><figcaption>图 1　插件化后的分层：插件只依赖 plugin-api，核心里不出现具体的任务类型</figcaption></figure>
+<p>图 1 从下往上看：</p>
+<ul>
+<li><b>核心</b>（任务、聊天、页面、设置）实现 <code>plugin-api</code> 里定义的平台能力，并用 <code>PluginRegistry</code> 收集所有插件贡献的东西。确认表、设置页、任务详情页都按插件声明的内容生成，不再写死某种任务。</li>
+<li><b>plugin-api</b> 是一个很小的模块，只放接口和数据类型。它是核心和插件之间唯一的约定，改动需要额外审查。</li>
+<li><b>插件</b>都在 <code>superagent-plugins/</code> 下，包名 <code>com.superagent.plugin.&lt;名字&gt;</code>。Maven 依赖保证插件只看得到 <code>plugin-api</code>，引用不到核心的内部类。</li>
+<li><b>server</b> 把所有插件一起打包。启用不启用，由每家公司的管理员决定。</li>
+</ul>
+
+<h2>核心设计</h2>
+<p>一个插件要从五个地方挂进系统，见图 2。下面逐个说明接口长什么样。</p>
+<figure><img src="images/plugins/fig-2.png" alt="插件的五个挂接点"><figcaption>图 2　插件的五个挂接点：从聊天里建任务，到流程运行，到页面展示</figcaption></figure>
+
+<h3>1. 聊天里建任务</h3>
+<p>现在聊天提示里写死了「编码要填代码位置、分支、交付方式」。改成每个插件声明自己的参数，确认表按声明生成：</p>
+<pre><code>public interface TaskKindPlugin {
+    String kind();                       // 存进任务的类型名，如 "coding"，和现在的值保持一致
+    String label();                      // 显示名，如「编码」
+    String description();                // 告诉 Agent 什么时候选它，进入任务类型说明
+    List&lt;ParamSpec&gt; params();            // 确认表要多出的行
+    default void precheck(Params p, PrecheckContext ctx) { }   // 建之前拦住会失败的参数，抛 IllegalArgumentException
+    ...
+}
+
+record ParamSpec(String key, String label, String help, boolean required, String example) { }</code></pre>
+<ul>
+<li>编码声明 <code>repo</code>（代码位置）、<code>branch</code>、<code>delivery</code> 三个参数，预检就是现在的仓库、分支、授权检查。</li>
+<li>复杂任务没有额外参数，它的说明告诉 Agent「大到要拆成多块同时做」时选它。</li>
+<li>建任务前要先查的工具（如 <code>coding_targets</code>）由插件自己实现 <code>McpToolProvider</code> 提供，聊天的工具白名单从注册表里收集，不再在聊天服务里逐个写。</li>
+<li>选择顺序不变：先看有没有特殊任务插件对得上，再看工作类型，最后是普通任务。插件的 <code>description</code> 拼进同一段任务类型说明。</li>
+</ul>
+
+<h3>2. 流程</h3>
+<p>沿用现在的 <code>TaskHarness</code> 形状，搬进 <code>plugin-api</code>：</p>
+<pre><code>    HarnessState start(NewTask task);            // 新任务的初始状态：步骤、参数
+    void drive(Run run);                         // 从当前步跑到完成、等用户、失败或被停止
+    default boolean reopens() { return false; }  // 交付后再发消息是否重新打开
+    default void afterRestart(Run run) { }       // 重启后修复做了一半的事（如合并到一半）
+    default void discard(State state) { }        // 删除任务时清理（工作区、克隆）
+    default void onShutdown() { }                // 停机前收尾（编码等合并锁释放）</code></pre>
+<p>任务状态拆成两半。<b>通用部分</b>（<code>HarnessState</code>）平台认识，页面直接展示：步骤、平台检查、问题清单、验收标准、审查轮次、在等什么。<b>插件自己的部分</b>用子类表达：编码插件定义 <code>CodingState extends HarnessState</code>，仓库、分支、补丁、验证轮次、冲突都放在里面；插件声明自己的状态类，平台按它读写 JSON。页面要展示的插件字段由插件的 <code>view(state)</code> 交给平台，平台原样转给前端。</p>
+<p>任务类型枚举只留核心自己的两种：普通、工作类型。编码、复杂任务的类型名改由插件提供。</p>
+
+<h3>3. 平台能力：TaskHost</h3>
+<p>把现在的 <code>HarnessHost</code> 整理成插件唯一能用的入口，按用途分组，去掉编码专用的方法：</p>
+<table>
+<thead><tr><th>分组</th><th>方法</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>模型</td><td><code>turn</code>、<code>reviewTurn</code>、<code>reviewer</code>、<code>checkerModel</code></td><td>在任务自己的会话里做事；换模型、新会话做评审；挑便宜的模型做检查</td></tr>
+<tr><td>文件</td><td><code>materials</code>、<code>fetch</code>、<code>deliver</code>、<code>produced</code></td><td>读用户给的资料，交付到「文件」，列出已交付的东西</td></tr>
+<tr><td>和人</td><td><code>ask</code>、<code>tell</code>、<code>note</code>、<code>onItsOwn</code>、<code>proxyDecide</code></td><td>停下来问用户、往对话里说一声、记进任务记录；是不是无人值守、代我确认</td></tr>
+<tr><td>结算</td><td><code>progress</code>、<code>settle</code>、<code>spend</code>、<code>spent</code></td><td>进度、最终状态、已花多少钱</td></tr>
+<tr><td>连接</td><td><code>connectorToken</code>、<code>connectorSite</code></td><td>用户授权过的连接（GitHub、GitLab 等）的令牌和站点</td></tr>
+<tr><td>设置</td><td><code>setting(key)</code></td><td>读本插件在本公司的设置值（取代现在的 <code>localRoots</code>、<code>reviewLimits</code>）</td></tr>
+<tr><td>平台服务</td><td><code>service(Class&lt;T&gt;)</code></td><td>拿平台开放给插件的服务：语音转写、术语表、文档转文本、写作词表。只有登记在 <code>plugin-api</code> 里的服务能拿到</td></tr>
+</tbody>
+</table>
+<p>这张表按编码、写作、复杂任务三个插件实际要用的东西列：编码要连接令牌和本地目录设置，写作要词表和文件，复杂任务要「派子任务、等子任务做完再汇总」（见下）。新插件需要平台的某种新能力，就在「平台服务」里加一个，走 <code>plugin-api</code> 的审查。</p>
+<p><b>复杂任务需要的调度能力。</b>复杂任务和调度器缠得最深：它派子任务、按设置限制同时跑几个、等子任务全部结束后接着汇总、子任务失败时补派。插件化后这些变成 <code>TaskHost</code> 上的两组能力：<code>spawn</code>（派一个子任务，平台记父子关系、管排队和并发）和 <code>onChildrenDone</code> 回调（子任务全部结束时平台叫醒父任务）。调度器只认「有子任务的任务」，不再认「复杂任务」。</p>
+
+<h3>4. 贡献：检查、评审角度、工具、设置项</h3>
+<p>插件除了提供任务类型，还能贡献给平台、给别的插件复用的东西：</p>
+<pre><code>public interface Check {
+    String name();                   // 工作类型里引用的名字，如 "segment_coverage"
+    String description();            // 写进工作类型格式说明，Agent 写工作类型时能看到
+    CheckResult run(CheckInput in);  // in：交付的文档、产出文件、笔记、任务说明、参数、工作区
+}
+record CheckResult(boolean passed, String summary, List&lt;String&gt; issues, boolean warnOnly) { }
+
+public interface Reviewer {
+    String name();          // 如 "fact_checker"
+    String label();         // 「事实核查」
+    String perspective();   // 这个角度看什么、什么算不满足
+    boolean seesNotes();    // 能不能看作者的笔记和证据
+    boolean readsRepo();    // 能不能只读查看仓库
+}
+
+record SettingSpec(String key, String label, String help, Type type, Object defaultValue, Number min, Number max) { }</code></pre>
+<ul>
+<li>工作类型里写的 <code>checks</code>、<code>reviewers</code> 从注册表里查，不再查写死的名单。名字对不上时，保存工作类型就报错，和现在一样。</li>
+<li>现在写作流程里的检查（链接、数字出处、禁用词、证据编号等）搬进写作插件，按 <code>Check</code> 接口重写一层外壳，逻辑不动。</li>
+<li>设置项声明后，系统设置的「任务」页按插件分组自动生成表单，值仍按公司存在设置表里。现有的设置键名（如 <code>task.coding.local-roots</code>）保持不变，已经填过的值不丢。</li>
+</ul>
+
+<h3>5. 展示</h3>
+<p>前端是最难插件化的一层，原则是多用通用组件，少让插件写专属页面。</p>
+<ul>
+<li><b>通用组件</b>覆盖大多数任务：步骤条、平台检查、问题清单、验收标准、审查轮次、产出。工作类型、写作、复杂任务的大部分内容都能用它们展示。</li>
+<li>插件用 <code>ViewSpec</code> 声明详情页有哪些标签、每个标签用哪个通用组件、顶部环境条显示哪些字段（编码要显示分支、工作区）。</li>
+<li>通用组件不够时，插件可以带一个展示脚本，例如编码的「改动」和「冲突解决」。脚本放在插件的静态资源里，加载后调用一个注册函数，把自己挂到某个标签上。脚本也是插件的一部分，走同样的 PR 审查。</li>
+<li>插件需要的专门接口（如编码「查看某个文件的改动」）不再在核心里写 controller。统一成 <code>POST /api/v1/tasks/{id}/actions/{name}</code>，由平台转给对应插件的 <code>action</code> 方法处理，权限检查由平台统一做（只有任务发起人能操作）。</li>
+</ul>
+
+<h3>启用和停用</h3>
+<p>新增一张表，记录每家公司停用了哪些插件，默认全部启用。停用一个插件后：</p>
+<ul>
+<li>聊天里不再提供这种任务类型，它的建任务工具也不出现；</li>
+<li>系统设置里不再显示它的设置项；</li>
+<li>已经建的这种任务照常显示，但不再继续跑。</li>
+</ul>
+
+<h3>贡献流程</h3>
+<ul>
+<li>新插件从模板目录复制：模块的 pom、一个 <code>TaskKindPlugin</code> 或工作类型配置、示例检查、测试、说明文档。</li>
+<li>每个插件必须带测试：流程用脚本化的假模型跑通，检查有正反例，外加几个样例输入，说明期望交付什么。</li>
+<li>CI 里加三条自动守卫：
+  <ul>
+    <li>插件只依赖 <code>plugin-api</code>：Maven 依赖检查；</li>
+    <li>核心里不出现任何插件的名字和类：架构测试扫描核心模块的代码；</li>
+    <li><code>plugin-api</code> 改动必须有指定维护者批准：CODEOWNERS。</li>
+  </ul>
+</li>
+</ul>
+
+<h3>迁移顺序</h3>
+<table>
+<thead><tr><th>步骤</th><th>做什么</th><th>验证的是什么</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>建 <code>plugin-api</code> 和 <code>PluginRegistry</code>；核心改成按注册表工作，现有流程先原地实现新接口</td><td>接口能完整表达现有的所有流程</td></tr>
+<tr><td>2</td><td>复杂任务搬进 <code>superagent-plugins/complex</code>：调度器改为只认「有子任务的任务」</td><td>派子任务、等子任务、汇总这组调度能力能用插件接口表达</td></tr>
+<tr><td>3</td><td>写作工作类型和写作检查搬进 <code>superagent-plugins/writing</code>；检查和评审角度改为注册表</td><td>配置型插件和代码贡献的检查能配合</td></tr>
+<tr><td>4</td><td>编码搬进 <code>superagent-plugins/coding</code>，状态拆分，合并锁和停机收尾走插件接口</td><td>最复杂的流程也能装进来；核心里的编码字样清零</td></tr>
+<tr><td>5</td><td>写贡献指南、模板；用翻译插件按指南从零做一个</td><td>不改核心就能加一种新任务</td></tr>
+</tbody>
+</table>
+<p>每一步结束时全量测试都要通过，现有编码、复杂任务、写作的测试跟着搬进插件。</p>
+
+<h2>验收方案</h2>
+<table>
+<thead><tr><th>验收项</th><th>怎么验</th><th>通过标准</th></tr></thead>
+<tbody>
+<tr><td>核心里没有具体任务类型</td><td>架构测试扫描任务、聊天、平台、web 模块和前端通用脚本</td><td>找不到 coding、complex、编码、复杂任务的专门处理，测试通过</td></tr>
+<tr><td>插件只依赖 plugin-api</td><td>Maven 依赖检查</td><td>任何插件引用核心内部类时构建失败</td></tr>
+<tr><td>编码、写作、复杂任务功能不变</td><td>原有测试全部搬进插件后运行；用真实模型各跑一个完整任务</td><td>测试全绿；真实任务的步骤、交付结果和迁移前一致</td></tr>
+<tr><td>老数据已清空</td><td>迁移后打开任务页</td><td>老任务的流程状态已清空，不会报错；新建的任务正常跑</td></tr>
+<tr><td>设置不丢</td><td>迁移前填好代码目录、审查轮数、校准模型数，迁移后打开设置页</td><td>值都在，按插件分组显示</td></tr>
+<tr><td>按公司停用</td><td>停用编码插件后在聊天里要求改代码</td><td>Agent 不再提供编码类型，设置页没有编码设置，已有编码任务能打开查看</td></tr>
+<tr><td>加新插件不改核心</td><td>按贡献指南从零做翻译插件，含逐段对照检查</td><td>改动只在 <code>superagent-plugins/translation</code> 和父 pom 的一行；聊天里能建翻译任务并跑完</td></tr>
+</tbody>
+</table>
+
+<h2>风险</h2>
+<table>
+<thead><tr><th>风险</th><th>影响</th><th>应对</th></tr></thead>
+<tbody>
+<tr><td><code>plugin-api</code> 设计不当，以后要大改</td><td>社区插件跟着改，贡献意愿下降</td><td>先用编码、写作、复杂任务三个差别很大的插件压测接口，三个都装进去了再写贡献指南；接口改动走 CODEOWNERS</td></tr>
+<tr><td>搬编码时出回归</td><td>编码任务是使用最多的特殊任务，坏了影响面大</td><td>编码放在最后搬；先原地实现新接口跑通，再挪目录；每步全量测试</td></tr>
+<tr><td>老任务的状态 JSON 读不回来</td><td>进行中的任务卡住或显示错乱</td><td>类型名和 JSON 字段名不变；加一组用真实旧状态做输入的兼容测试</td></tr>
+<tr><td>前端插件脚本和全局脚本互相干扰</td><td>某个插件的脚本出错拖垮整个页面</td><td>插件脚本只能通过注册函数挂载，出错时只影响自己的标签；通用组件优先，专属脚本要说明理由</td></tr>
+<tr><td>社区插件质量参差</td><td>做出来的任务跑不好，伤害整体口碑</td><td>PR 必须带测试和样例；按公司可停用；后续加按插件统计成功率和花费，作为是否保留的依据</td></tr>
+</tbody>
+</table>
+</div></body></html>

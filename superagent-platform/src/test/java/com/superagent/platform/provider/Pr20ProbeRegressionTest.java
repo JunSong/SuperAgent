@@ -59,18 +59,44 @@ class Pr20ProbeRegressionTest {
                 .doesNotThrowAnyException();
     }
 
-    @Test
-    void geminiErrorObjectMustFailProbe() throws Exception {
-        var probe = fake("{\"type\":\"result\",\"status\":\"error\",\"error\":{\"message\":\"API key not valid\"}}");
-        assertThatThrownBy(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", null, "bad", false)))
-                .isInstanceOf(IOException.class)
-                .hasMessageContaining("API key not valid");
+    /** A Gemini endpoint on a free port answering every call with {@code status} and {@code body}. */
+    private static com.sun.net.httpserver.HttpServer gemini(int status, String body, java.util.List<String> seen) throws IOException {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> {
+            seen.add(ex.getRequestURI().getPath() + " " + ex.getRequestHeaders().getFirst("x-goog-api-key"));
+            byte[] out = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(status, out.length);
+            ex.getResponseBody().write(out);
+            ex.close();
+        });
+        server.start();
+        return server;
     }
 
     @Test
-    void geminiUnreadableOutputMustFailProbe() throws Exception {
-        var probe = fake("not-json-at-all");
-        assertThatThrownBy(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", null, "bad", false)))
-                .isInstanceOf(IOException.class);
+    void geminiIsCheckedOverItsApiNotTheCli() throws Exception {
+        var probe = fake("this CLI must not be run");
+        java.util.List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var bad = gemini(400, "{\"error\":{\"code\":400,\"message\":\"API key not valid\"}}", seen);
+        try {
+            String base = "http://127.0.0.1:" + bad.getAddress().getPort();
+            assertThatThrownBy(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", base, "bad", false)))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("API key not valid");
+        } finally {
+            bad.stop(0);
+        }
+        var ok = gemini(200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}],"
+                + "\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":1}}", seen);
+        try {
+            String base = "http://127.0.0.1:" + ok.getAddress().getPort();
+            assertThatCode(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", base, "sk", false)))
+                    .doesNotThrowAnyException();
+        } finally {
+            ok.stop(0);
+        }
+        org.assertj.core.api.Assertions.assertThat(seen)
+                .containsExactly("/v1beta/models/gemini-2.5-flash:generateContent bad",
+                        "/v1beta/models/gemini-2.5-flash:generateContent sk");
     }
 }

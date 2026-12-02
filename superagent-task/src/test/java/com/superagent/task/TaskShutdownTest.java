@@ -66,7 +66,7 @@ class TaskShutdownTest {
         String id = startAndAwaitRunning(service);
 
         long start = System.nanoTime();
-        new TaskShutdown(service, null, Duration.ofSeconds(10)).stop();
+        new TaskShutdown(service, null, Duration.ofSeconds(10), List.of()).stop();
 
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
         assertThat(stores.tasks.findTask(id).orElseThrow().status()).isEqualTo(TaskStatus.DONE);
@@ -89,7 +89,7 @@ class TaskShutdownTest {
         List<ProcessHandle> children = started.get(0).descendants().toList();
         int attempts = attempts(id);
 
-        new TaskShutdown(service, null, Duration.ofSeconds(1)).stop();
+        new TaskShutdown(service, null, Duration.ofSeconds(1), List.of()).stop();
 
         assertThat(started.get(0).isAlive()).isFalse();
         for (ProcessHandle child : children) {
@@ -135,7 +135,7 @@ class TaskShutdownTest {
         String before = service.create(brief()).id();
         await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(before).orElseThrow().status() == TaskStatus.DONE);
 
-        new TaskShutdown(service, scheduler, Duration.ofSeconds(5)).stop();
+        new TaskShutdown(service, scheduler, Duration.ofSeconds(5), List.of()).stop();
         String after = service.create(brief()).id();
 
         await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(3))

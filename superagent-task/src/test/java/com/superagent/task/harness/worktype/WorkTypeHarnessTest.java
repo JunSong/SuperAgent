@@ -5,9 +5,9 @@ import com.superagent.core.chat.Cancellation;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskSource;
 import com.superagent.core.task.TaskStatus;
-import com.superagent.task.harness.HarnessHost;
-import com.superagent.task.harness.HarnessRun;
-import com.superagent.task.harness.HarnessState;
+import com.superagent.plugin.api.HarnessHost;
+import com.superagent.plugin.api.HarnessRun;
+import com.superagent.plugin.api.HarnessState;
 import com.superagent.worktypes.WorkType;
 import com.superagent.worktypes.WorkTypes;
 import org.junit.jupiter.api.Test;
@@ -199,7 +199,17 @@ class WorkTypeHarnessTest {
                 """;
         WorkType w = WorkTypes.parse("id", "调研演示", null, "company", false, true, true, text);
         WorkTypeHarness harness = new WorkTypeHarness();
-        harness.setLinkProbe(url -> new com.superagent.task.harness.article.ArticleChecks.LinkStatus(200, null));
+        // The plugins' checks and perspectives, as the writing plugin brings them: one check, two reviewers.
+        harness.setCheckProviders(List.of(new com.superagent.plugin.api.CheckProvider() {
+            @Override public java.util.Map<String, String> checks() { return java.util.Map.of("banned_phrases", "禁用词"); }
+            @Override public List<HarnessState.PlatformCheck> run(java.util.Set<String> names, com.superagent.plugin.api.CheckInput in) {
+                long hits = java.util.stream.Stream.of("赋能", "值得注意的是", "综上所述").filter(in.document()::contains).count();
+                return List.of(new HarnessState.PlatformCheck("禁用词", hits < 2, hits + " 处禁用词"));
+            }
+        }));
+        harness.setReviewerProviders(List.of(() -> List.of(
+                new com.superagent.plugin.api.Reviewer("editor", "编辑", "编辑：结构顺不顺", false, false),
+                new com.superagent.plugin.api.Reviewer("fact_checker", "事实核查", "事实核查：数字有没有出处", true, false))));
         HarnessState s = WorkTypeHarness.state(w);
         java.nio.file.Files.createDirectories(tmp.resolve("notes"));
         Task task = task().withWorkspaceDir(tmp.toString());

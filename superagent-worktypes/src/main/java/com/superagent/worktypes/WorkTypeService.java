@@ -4,7 +4,6 @@ import com.superagent.api.skill.SkillDto;
 import com.superagent.api.skill.SkillRequest;
 import com.superagent.api.worktype.WorkTypeDto;
 import com.superagent.skills.SkillService;
-import com.superagent.skills.WorkTypeSeeds;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -23,9 +22,37 @@ import java.util.Optional;
 public class WorkTypeService {
 
     private final SkillService skills;
+    private List<com.superagent.plugin.api.CheckProvider> checks = List.of();
+    private List<com.superagent.plugin.api.ReviewerProvider> reviewers = List.of();
 
     public WorkTypeService(SkillService skills) {
         this.skills = skills;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChecks(List<com.superagent.plugin.api.CheckProvider> checks) {
+        this.checks = List.copyOf(checks);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReviewers(List<com.superagent.plugin.api.ReviewerProvider> reviewers) {
+        this.reviewers = List.copyOf(reviewers);
+    }
+
+    /** The checks (name → what it checks) and review perspectives the installed plugins offer a work type. */
+    public java.util.Map<String, String> checkNames() {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        checks.forEach(c -> out.putAll(c.checks()));
+        return out;
+    }
+
+    public List<com.superagent.plugin.api.Reviewer> reviewerList() {
+        return reviewers.stream().flatMap(r -> r.reviewers().stream()).toList();
+    }
+
+    private WorkTypes.Known known() {
+        return new WorkTypes.Known(checkNames().keySet(),
+                reviewerList().stream().map(com.superagent.plugin.api.Reviewer::name).collect(java.util.stream.Collectors.toSet()));
     }
 
     /** Every work type {@code user} can see, built-in first, then the company's, then their own. */
@@ -33,7 +60,7 @@ public class WorkTypeService {
         return skills.list(user).stream().filter(s -> WorkTypes.isWorkType(s.content()))
                 .sorted(Comparator.comparing((SkillDto s) -> !s.builtIn()).thenComparing(s -> !"company".equals(s.space()))
                         .thenComparing(SkillDto::name))
-                .map(WorkTypeService::dto).toList();
+                .map(this::dto).toList();
     }
 
     /**
@@ -48,7 +75,7 @@ public class WorkTypeService {
         return skills.list(user).stream()
                 .filter(s -> s.enabled() && s.name().strip().equalsIgnoreCase(want) && WorkTypes.isWorkType(s.content()))
                 .min(Comparator.comparing(s -> !"personal".equals(s.space())))
-                .map(WorkTypeService::parse);
+                .map(this::parse);
     }
 
     /** The text (without any opening block) of each named standard {@code user} can see and has on; missing ones are left out. */
@@ -77,22 +104,23 @@ public class WorkTypeService {
             throw new IllegalArgumentException("工作类型要有名字");
         }
         String layer = "company".equals(space) ? "company" : "personal";
-        parse(new SkillDto(null, n, description, WorkTypeSeeds.CATEGORY, content, true, layer, true, List.of(), user, user,
+        parse(new SkillDto(null, n, description, WorkType.CATEGORY, content, true, layer, true, List.of(), user, user,
                 null, null)); // a mistake is reported before anything is written
         Optional<SkillDto> existing = skills.list(user).stream()
                 .filter(s -> s.name().strip().equalsIgnoreCase(n) && layer.equals(s.space()) && WorkTypes.isWorkType(s.content()))
                 .findFirst();
         SkillDto saved = existing.isPresent()
-                ? skills.update(existing.get().id(), new SkillRequest(null, description, WorkTypeSeeds.CATEGORY, content, true, null), user)
-                : skills.create(new SkillRequest(n, description, WorkTypeSeeds.CATEGORY, content, true, layer), user);
+                ? skills.update(existing.get().id(), new SkillRequest(null, description, WorkType.CATEGORY, content, true, null), user)
+                : skills.create(new SkillRequest(n, description, WorkType.CATEGORY, content, true, layer), user);
         return dto(saved);
     }
 
-    static WorkType parse(SkillDto s) {
-        return WorkTypes.parse(s.id(), s.name(), s.description(), s.space(), s.builtIn(), s.enabled(), s.canWrite(), s.content());
+    WorkType parse(SkillDto s) {
+        return WorkTypes.parse(s.id(), s.name(), s.description(), s.space(), s.builtIn(), s.enabled(), s.canWrite(), s.content(),
+                known());
     }
 
-    static WorkTypeDto dto(SkillDto s) {
+    WorkTypeDto dto(SkillDto s) {
         try {
             WorkType w = parse(s);
             List<WorkTypeDto.Step> steps = new ArrayList<>();

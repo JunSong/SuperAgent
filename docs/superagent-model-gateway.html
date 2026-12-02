@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>内部模型网关</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the two figures break out to a wide canvas that scrolls sideways on phones.
+   Palette follows the product UI: neutral greys with the logo blue, used only for what this architecture adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+/* ---------- figure shell ---------- */
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-block; }
+.sw--new { background: var(--brand-soft); border-color: var(--brand); }
+.sw--plan { background: transparent; border-style: dashed; }
+.sw--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.sw--mid { background: var(--trust-mid); }
+.sw--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- figure 1: the layered stack ---------- */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 12px; min-width: 1100px; }
+.stack { display: grid; }
+.layer { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.layer-name {
+  background: var(--ink); color: var(--paper); border-radius: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  text-align: center; padding: 10px 6px; font-weight: 600; font-size: 14px; line-height: 1.3;
+}
+.layer-name small { font-weight: 400; font-size: 11px; opacity: 0.72; }
+.layer-body { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 8px; }
+.layer--control .layer-body { background: var(--trust-hi); border-color: var(--brand-line); }
+.layer--run .layer-body { background: var(--trust-mid); }
+.row { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); }
+.group { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.group-name { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line-strong); padding-right: 6px; line-height: 1.35; }
+.cell {
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px;
+  padding: 7px 10px; min-height: 46px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
+.cell b { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.cell span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.cell--new { background: var(--brand-soft); border-color: var(--brand); }
+.cell--new b { color: var(--brand-ink); }
+.cell--plan { background: transparent; border-style: dashed; }
+.cell--plan b { color: var(--muted); }
+.link {
+  display: flex; align-items: center; gap: 10px; margin-left: 102px; padding: 7px 0;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.link svg { flex: none; width: 10px; height: 22px; }
+.link svg path { stroke: var(--line-strong); fill: none; stroke-width: 1.4; }
+.link b { font-weight: 500; color: var(--ink); }
+
+/* nodes inside the runtime layer */
+.node { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px; padding: 8px; display: grid; gap: 7px; }
+.node-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; font-weight: 500; padding: 0 6px; border: 1px solid var(--brand); color: var(--brand-ink); background: var(--brand-soft); border-radius: 2px; }
+.tag--plain { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+.node-body { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px; }
+.node-left { display: grid; gap: 7px; }
+.node .cell { min-height: 40px; padding: 5px 8px; }
+.sandboxes { border: 1px dashed var(--trust-low-line); background: var(--trust-low); border-radius: 2px; padding: 6px; display: grid; gap: 5px; }
+.sandboxes > small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.3; }
+.sbx { border: 1px solid var(--trust-low-line); background: var(--surface); border-radius: 2px; padding: 3px 8px; font-size: 12px; line-height: 1.45; }
+.sbx em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+
+/* the column that runs through every layer */
+.side { display: grid; grid-template-rows: auto 1fr 1fr; gap: 10px; }
+.side-title { background: var(--ink); color: var(--paper); border-radius: 3px; text-align: center; font-weight: 600; font-size: 14px; padding: 10px 6px; }
+.side-box { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 7px; align-content: start; }
+.side-box h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.side-box .cell { min-height: 0; }
+
+/* ---------- figure 2: multi-machine deployment (inline SVG) ---------- */
+.deploy { display: block; width: 100%; min-width: 1080px; height: auto; }
+.deploy text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.deploy .t-s { fill: var(--muted); font-size: 11.5px; }
+.deploy .t-b { font-weight: 600; }
+.deploy .t-zone { font-weight: 600; font-size: 13px; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--trust-mid); stroke-width: 8px; stroke-linejoin: round; }
+.deploy .t-zone--hi { stroke: var(--trust-hi); }
+.deploy .t-brand { fill: var(--brand-ink); }
+.deploy .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.deploy .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.deploy .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-ext { fill: none; stroke: var(--line-strong); stroke-dasharray: 5 4; }
+.deploy .box { fill: var(--surface); stroke: var(--line-strong); }
+.deploy .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.deploy .box-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.deploy .sbx { fill: var(--surface); stroke: var(--trust-low-line); }
+.deploy .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.deploy .ln-brand { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.deploy .ln-warm { stroke: var(--trust-low-line); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+.deploy .ah { fill: var(--muted); }
+.deploy .ah-brand { fill: var(--brand); }
+.deploy .ah-warm { fill: var(--trust-low-line); }
+.deploy .badge { fill: var(--ink); }
+.deploy .badge-t { fill: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+ol.flows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+ol.flows li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+ol.flows .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 11px; display: inline-grid; place-items: center; transform: translateY(3px); }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mode { border-top: 2px solid var(--ink); padding-top: 10px; display: grid; gap: 6px; align-content: start; }
+.mode h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mode p { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) {
+  .modes { grid-template-columns: 1fr; }
+  h1 { font-size: 25px; }
+}
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.tag-inline { font-family: var(--font-mono); font-size: 11px; font-weight: 500; vertical-align: 2px; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 2px; margin-left: 6px; }
+.goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
+.goal { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.goal b { font-size: 14.5px; }
+.goal span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+table.terms td:first-child, table.modules td:first-child { white-space: nowrap; }
+td.lv { font-family: var(--font-mono); font-weight: 500; color: var(--muted); }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+
+/* sequence diagram */
+.seq { display: block; width: 100%; min-width: 1040px; height: auto; }
+.seq text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.seq .t-b { font-weight: 600; }
+.seq .t-s { fill: var(--muted); font-size: 11.5px; }
+.seq .m { font-size: 12px; fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+.seq .lane { fill: var(--surface); stroke: var(--line-strong); }
+.seq .lane-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.seq .lane-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.seq .lane-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.seq .life { stroke: var(--line-strong); stroke-dasharray: 3 4; }
+.seq .msg { stroke: var(--muted); stroke-width: 1.5; }
+.seq .msg-b { stroke: var(--brand); stroke-width: 1.5; }
+.seq .ret { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.seq .note { fill: var(--surface); stroke: var(--line-strong); }
+.seq .ah { fill: var(--muted); }
+.seq .ah-brand { fill: var(--brand); }
+@media (max-width: 720px) {
+  .goals { grid-template-columns: 1fr; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* section 2: three tiers, components, rationale */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tier { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.tier--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.tier--mid { background: var(--trust-mid); }
+.tier--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+.tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tier-head b { font-size: 17px; }
+.tier-n { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.tier-head .pill { margin-left: auto; }
+.tier-what { font-size: 14px; font-weight: 500; }
+.tier dl { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.tier dt { color: var(--muted); }
+.tier dd { margin: 0; line-height: 1.55; }
+table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+table.comps td:first-child { font-weight: 400; }
+table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
+.why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.why b { font-size: 14.5px; }
+.why span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 860px) {
+  .tiers, .why { grid-template-columns: 1fr; }
+  .why div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<style>
+.prose ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+</style>
+<style>
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+</style>
+
+</head>
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.1</div>
+    <h1>内部模型网关</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案待评审 · 现状是每进程注入 Key，暂无网关</dd></div>
+      <div><dt>读者</dt><dd>研发团队 · 运维</dd></div>
+      <div><dt>范围</dt><dd>Worker 与 Runtime 的模型调用入口：协议适配、鉴权、路由、公司自有网关接入、配额记账、审计</dd></div>
+      <div><dt>边界</dt><dd>只管模型调用（LLM 与语音等模型 API），不管 MCP、业务 HTTP、文件存储</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">为什么需要</a></li>
+      <li><a href="#s3">总体架构</a></li>
+      <li><a href="#s4">调用方与范围</a></li>
+      <li><a href="#s5">协议适配</a></li>
+      <li><a href="#s6">鉴权与身份</a></li>
+      <li><a href="#s7">路由与上游</a></li>
+      <li><a href="#s8">公司已有内部网关</a></li>
+      <li><a href="#s9">配额、预算与记账</a></li>
+      <li><a href="#s10">数据表</a></li>
+      <li><a href="#s11">可观测与审计</a></li>
+      <li><a href="#s12">可靠性与容量</a></li>
+      <li><a href="#s13">安全</a></li>
+      <li><a href="#s14">与现有代码的关系</a></li>
+      <li><a href="#s15">演进</a></li>
+      <li><a href="#s16">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="stack-text prose">
+      <p><b>目标</b>：做一层独立部署的模型网关，Worker 和 Runtime 的所有模型调用都经由它：网关负责把 CLI 和平台用的各家协议翻译成上游的调用，注入真实 Key，按公司路由与配额，记账与审计，再把结果流回调用方。</p>
+      <p><b>为什么独立部署</b>：Worker 可能运行在公司服务器、共享 Worker 或员工电脑上，不能持有真实 Key；网关是唯一的模型出口，必须能单独扩缩、单独升级、单独做安全策略。做进控制面会让 Worker 依赖控制面的进程模型，也不利于 HA。</p>
+      <p><b>边界</b>：只管模型调用——对话补全、语音转写等模型 API。MCP 工具调用走控制面，不走这里；业务 HTTP、文件上传下载也不走这里。网关不认识「任务」，只知道「一次调用属于哪个公司、用户、运行」。</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>为什么需要</h2>
+    <div class="stack-text prose">
+      <p>现状是：`CredentialService` 为每个 CLI 维护一组端点 + Key，选一个优先级最高的注入到 CLI 的环境变量里（<code>ANTHROPIC_BASE_URL</code> / <code>ANTHROPIC_API_KEY</code> 或 <code>AUTH_TOKEN</code>，Codex 用 <code>-c openai_base_url=…</code>），失败时换下一个。这套东西现在能用，但撑不起 Worker 化之后的结构：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><b>Key 会离开控制面</b></td><td>真实上游 Key 进了 CLI 进程的环境变量。Worker 化、容器化、microVM 化之后，等于把 Key 放进沙箱；员工电脑接入时更不可接受</td></tr>
+        <tr><td><b>故障转移散在各处</b></td><td>池子、优先级、失败切换、定时探活是每进程的逻辑；换端点、加 Key、限流，要改配置或重启</td></tr>
+        <tr><td><b>调用点分散</b></td><td>CLI 运行、判难度写摘要这类 <code>ModelApi</code> 小调用、语音转写，各自知道自己的 Key 和价格，没有一个统一的配额与记账点</td></tr>
+        <tr><td><b>出口收敛不了</b></td><td>共享 Worker 的沙箱应该只能访问一个地址；没有网关就只能放开各家厂商的域名，内网也能通</td></tr>
+        <tr><td><b>协议与模型演化</b></td><td>CLI 说 Anthropic 或 OpenAI 协议，厂商还有变体；换模型、灰度、回退，不应该动 Worker</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">一句话：把「谁能用哪个模型、用多少、花多少钱」从每个进程里收回到一个地方；Worker 只拿到地址和短期令牌。</div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>总体架构</h2>
+    <div class="stack-text prose">
+      <p>链路上永远只有一个形态：<b>Worker / Runtime → 平台网关 → 上游</b>。上游可以是厂商直连，也可以是公司自己的 LLM 网关；平台网关始终在最前面，负责身份、路由、配额、记账与审计。</p>
+    </div>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>组件</th><th>职责</th></tr></thead>
+      <tbody>
+        <tr><td><b>Worker</b></td><td>启动 CLI 时拿到的只有网关地址和运行令牌；CLI 的 base URL 指向网关</td></tr>
+        <tr><td><b>Runtime</b></td><td>拼命令、注入环境变量；不持 Key。小调用（判难度、摘要、需求描述）直接打网关</td></tr>
+        <tr><td><b>平台网关</b></td><td>协议适配、令牌校验、路由、配额、记账、审计；独立部署、多实例、可扩缩</td></tr>
+        <tr><td><b>上游</b></td><td>厂商 API（Anthropic / OpenAI / DeepSeek / GLM / Kimi / Qwen / Gemini…），或公司的内部网关</td></tr>
+        <tr><td><b>管理面</b></td><td>Provider、Key、路由、配额、令牌、健康检查的配置与展示</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>网关本身无状态：配置、令牌、用量都在库里；多实例放在内部负载均衡后面。流式请求按 SSE 透传，不缓冲整段响应。</p>
+    </div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>调用方与范围</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>调用方</th><th>走网关的调用</th><th>不走网关</th></tr></thead>
+      <tbody>
+        <tr><td><b>Worker</b></td><td>CLI 的对话补全（流式、工具调用、图片输入）</td><td>MCP 工具调用（控制面）、文件上传（Files）</td></tr>
+        <tr><td><b>Runtime</b></td><td>CLI 运行；`ModelApi` 的小请求；语音转写（ASR）与后续的 TTS/嵌入</td><td>MCP、业务 HTTP</td></tr>
+        <tr><td><b>控制面后台</b></td><td>分拣/推进/判难度这类模型调用（同一套地址与令牌体系）</td><td>——</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>「模型调用」统一按租户归属：每次请求带公司、用户、Agent、任务的标识，网关按这些维度记账和限流；网关不关心业务含义。</p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>协议适配</h2>
+    <div class="stack-text prose">
+      <p>CLI 不能改协议，所以网关必须「听得懂原协议」，按路径区分：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>入口</th><th>协议</th><th>谁用</th></tr></thead>
+      <tbody>
+        <tr><td><code>/anthropic/*</code></td><td>Anthropic Messages（SSE 流式、工具调用、图片）</td><td>Claude Code、GLM 的 Claude 兼容模式</td></tr>
+        <tr><td><code>/openai/*</code></td><td>OpenAI Chat Completions / Responses（流式、工具调用）</td><td>Codex、DeepSeek、Kimi、Qwen、Grok 等</td></tr>
+        <tr><td><code>/audio/*</code></td><td>语音转写（各家格式差异由适配层抹平）</td><td>字幕、会议转写</td></tr>
+        <tr><td><code>/admin/*</code></td><td>管理 API（Provider、路由、配额、令牌）</td><td>管理页</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>适配层</b>把各家差异收口：模型名映射、请求/响应字段、usage 的位置、错误码、流式分片格式。上游只支持 OpenAI 协议时，Anthropic 入口的请求在网关里翻译；不支持流式或工具调用时走降级（见第 8 节）。</p>
+      <p>网关必须支持：<b>流式</b>（首字节到最后一个 token 全程透传）、<b>工具调用</b>（原样转发工具定义与结果）、<b>长上下文与长输出</b>（超时按调用类型配置）、<b>图片/音频输入</b>、<b>usage 回传</b>（token 与缓存命中）。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>鉴权与身份</h2>
+    <div class="stack-text prose">
+      <p>Worker 和 Runtime 拿到的不是厂商 Key，而是<b>运行令牌</b>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>设计</th></tr></thead>
+      <tbody>
+        <tr><td>令牌形态</td><td>短期 bearer token，绑定（公司、用户、Agent、运行 id、可用模型、过期时间）</td></tr>
+        <tr><td>签发</td><td>控制面在派发运行或启动 Worker 时签发；Worker 不自己生成</td></tr>
+        <tr><td>校验</td><td>网关按令牌解析租户与范围，拒绝跨公司、跨模型、过期、已吊销的请求；不信任客户端传来的 company id</td></tr>
+        <tr><td>吊销</td><td>运行结束、任务取消、Worker 下线即吊销；令牌表带状态</td></tr>
+        <tr><td>密钥</td><td>上游 Key 只存在网关（加密存储），运行时解密到内存，不进日志、不回显</td></tr>
+        <tr><td>管理面</td><td>管理 API 用管理员身份，与运行令牌分开</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>这样即使 Worker 或沙箱被攻破，拿到的也只是一个过期就失效、只能访问指定模型的令牌；换成员工电脑接入也一样。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>路由与上游</h2>
+    <div class="stack-text prose">
+      <p>路由回答「这个模型、这个公司，这次请求该发给谁」：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>维度</th><th>规则</th></tr></thead>
+      <tbody>
+        <tr><td>模型</td><td>模型名 → 上游集合；同名模型可能有多家上游（价格、区域、健康度不同）</td></tr>
+        <tr><td>公司策略</td><td>公司可用的模型列表、是否允许厂商直连、是否必须走公司网关</td></tr>
+        <tr><td>优先级与健康</td><td>按优先级选健康的上游；失败切换下一个；定时探活，恢复后切回</td></tr>
+        <tr><td>粘性</td><td>同一次运行内尽量粘住一个上游（上下文缓存、计费一致）</td></tr>
+        <tr><td>重试</td><td>连接失败、429、5xx 可换上游重试；响应已经开始流出后不再重试，避免重复计费与重复输出</td></tr>
+        <tr><td>熔断</td><td>连续失败的上游暂时摘掉；全部不可用时返回 503，带 Retry-After</td></tr>
+        <tr><td>模型目录</td><td>上游的模型列表定期同步；不在目录里的模型拒绝，避免打到不存在的模型</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>现有的「池子 + 优先级 + 失败切换 + 定时探活」逻辑从每个进程里搬到这里，成为可配置、可观测的路由策略。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>公司已有内部网关</h2>
+    <div class="stack-text prose">
+      <p>公司已经有一个 LLM 网关时，<b>平台网关仍然在它前面</b>，公司网关作为一种上游类型接入。链路上多一跳，换来的是平台这一侧的身份、配额、记账、审计和路由不变，公司侧继续管它自己的模型准入与合规。</p>
+      <p><b>接入要点</b>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>地址与认证</td><td>上游配置里填公司网关的 base URL 与凭据（公司签发的 token 或 mTLS），密钥加密存在平台网关</td></tr>
+        <tr><td>身份传递</td><td>转发时带上公司、用户、运行标识的头（公司网关支持就透传，不支持就只带公司令牌）；不把平台内部信息带出去</td></tr>
+        <tr><td>模型映射</td><td>平台模型名与公司网关的模型名做映射；公司网关有而平台没有的模型，按公司策略放开</td></tr>
+        <tr><td>协议差异</td><td>公司网关只支持 OpenAI 协议时，Anthropic 入口在平台网关里翻译；只支持非流式时，对 CLI 退化为非流式或分块模拟</td></tr>
+        <tr><td>能力不足</td><td>不支持工具调用、图片、长上下文的，按能力声明降级：要么禁用这类调用，要么换平台直连上游（公司策略允许时）</td></tr>
+        <tr><td>计量</td><td>优先用公司网关回传的 usage；没有就由平台网关按响应估算，并标注来源；避免两边各记一套还口径不同</td></tr>
+        <tr><td>网络</td><td>平台网关要能到公司网关（内网/VPN/专线或公网 + 令牌）；连不上时按策略回退到厂商直连或报错</td></tr>
+        <tr><td>健康</td><td>公司网关单独做健康检查与熔断；它挂了不影响其他公司的路由</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>公司网关是「上游」，不是「平台的替代」：平台网关不做模型托管，不碰公司的模型账号；公司网关也不承担平台的租户、配额与审计。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>配额、预算与记账</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>设计</th></tr></thead>
+      <tbody>
+        <tr><td>维度</td><td>公司 / 用户 / Agent / 任务 / 运行；请求数、token、花费</td></tr>
+        <tr><td>窗口</td><td>分钟级限流、月度额度；预检 + 用后记账</td></tr>
+        <tr><td>超限</td><td>429 + Retry-After；预算硬停时明确告知哪个额度用完了</td></tr>
+        <tr><td>价格</td><td>沿用现有价格目录（含缓存价）；未知价格记 0 并标注</td></tr>
+        <tr><td>归属</td><td>每次请求带运行标识，用量落到现有的 token_usage（或网关自己的明细表再汇总）</td></tr>
+        <tr><td>缓存</td><td>区分输入、缓存读、缓存写、输出、思考；按上游实际返回记</td></tr>
+        <tr><td>公司网关</td><td>用量来源标注「公司网关回传」或「平台估算」，不混在一起</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>数据表</h2>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>gateway_upstream</code></td><td>上游：类型（vendor / company_gateway）、base URL、凭据（加密）、能力声明、优先级、健康状态</td><td>唯一 (company, name)</td></tr>
+        <tr><td><code>gateway_upstream_model</code></td><td>上游支持的模型与映射</td><td>唯一 (upstream, model)</td></tr>
+        <tr><td><code>gateway_route</code></td><td>公司 + 模型 → 上游顺序、启用状态</td><td>索引 (company, model)</td></tr>
+        <tr><td><code>gateway_token</code></td><td>运行令牌：哈希、公司、用户、运行、范围、过期、状态</td><td>索引 (token_hash)；定期清理</td></tr>
+        <tr><td><code>gateway_request</code></td><td>每次请求：公司、用户、运行、模型、上游、tokens、成本、状态、耗时</td><td>按时间分区/索引；可只保留明细一段时间</td></tr>
+        <tr><td><code>gateway_quota</code></td><td>配额：范围、窗口、上限、已用</td><td>唯一 (scope, window)</td></tr>
+        <tr><td><code>gateway_health</code></td><td>上游探活结果与熔断状态</td><td>按 upstream 覆盖写</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>现有 <code>provider</code> / 凭据表可以迁进来或由网关读取；<code>token_usage</code> 仍是用量的事实表，网关请求明细是补充（延迟、错误、上游）。</p>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>可观测与审计</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>观测</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>请求量、错误率、P50/P95 延迟，按上游/模型/公司</td><td>发现坏的 Key、慢的上游、限流</td></tr>
+        <tr><td>首字节时间与流式时长</td><td>CLI 卡住时区分是模型慢还是网络</td></tr>
+        <tr><td>token 与成本，按公司/用户/任务/运行</td><td>配额、账单、成本优化</td></tr>
+        <tr><td>重试与切换次数</td><td>判断上游稳定性</td></tr>
+        <tr><td>令牌签发/吊销、管理配置变更</td><td>审计</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>默认只记元数据（模型、tokens、耗时、状态码），不记请求内容；需要排查时按公司开关临时打开内容日志，并脱敏。日志里永远不出现 Key 和令牌明文。</p>
+    </div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>可靠性与容量</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>网关自身高可用</td><td>无状态多实例 + 内部负载均衡；健康检查；滚动升级不影响在跑的流</td></tr>
+        <tr><td>单点</td><td>网关是所有模型调用的必经之路，必须按核心链路对待；上游全挂时明确 503，不假装成功</td></tr>
+        <tr><td>流式与长任务</td><td>SSE 透传不缓冲；超时按调用类型配置（长任务可能跑很久）；客户端断开即取消上游</td></tr>
+        <tr><td>连接与并发</td><td>到上游的连接池；每公司并发上限；大请求体限制</td></tr>
+        <tr><td>重试语义</td><td>未开始响应前可重试；开始后只断流不重放；用量只记一次</td></tr>
+        <tr><td>多租户隔离</td><td>配额、路由、上游、令牌全按公司隔离；一家公司的限流不拖垮别家</td></tr>
+        <tr><td>容量</td><td>按峰值并发与平均 token 估算实例数；流式连接是主要资源，不是 CPU</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>安全</h2>
+    <div class="stack-text prose">
+      <p>网关是模型凭据的唯一持有者，也是所有模型流量的唯一出口：</p>
+      <ul>
+        <li><b>Key 不出网关</b>：加密存储，只在调用时解密到内存；管理页只显示掩码；日志与错误里不含 Key。</li>
+        <li><b>令牌最小权限</b>：绑定公司、运行、模型范围、有效期；运行结束即吊销；盗用后影响面有限。</li>
+        <li><b>出口白名单</b>：Worker 的沙箱只允许访问网关；网关再按路由访问上游（含公司网关），内网其他地址到不了。</li>
+        <li><b>租户隔离</b>：令牌解析租户，路由与配额按公司；跨公司请求直接拒绝。</li>
+        <li><b>内容</b>：默认不落内容；打开内容日志时脱敏；不把其他租户或平台内部信息带给上游。</li>
+        <li><b>管理面</b>：管理员身份与运行令牌分离；配置变更审计。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>与现有代码的关系</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>现有</th><th>变化</th></tr></thead>
+      <tbody>
+        <tr><td><code>CredentialService</code>（池子、优先级、失败切换、探活）</td><td>逻辑移到网关的路由与上游健康；控制面只负责签发令牌与展示状态</td></tr>
+        <tr><td><code>RunCredential</code>（baseUrl + apiKey + bearer）</td><td>变成「网关地址 + 运行令牌」；CLI 的环境变量值改指向网关，变量名不变</td></tr>
+        <tr><td>各 CLI runner 注入环境变量</td><td>注入网关地址与令牌；不再解密厂商 Key</td></tr>
+        <tr><td><code>ModelApi</code>（小调用）</td><td>打网关的 Anthropic/OpenAI 入口，带运行/公司令牌</td></tr>
+        <tr><td><code>superagent-media</code>（语音转写）</td><td>走网关的 audio 入口，配额与记账统一</td></tr>
+        <tr><td><code>token_usage</code> / 价格目录</td><td>网关回写用量；价格仍在控制面维护</td></tr>
+        <tr><td>Worker 注册与执行</td><td>Worker 只拿网关地址与令牌；沙箱出口白名单只放网关</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>演进</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>阶段</th><th>形态</th></tr></thead>
+      <tbody>
+        <tr><td>现状</td><td>每进程注入厂商 Key；池子与切换在 <code>CredentialService</code>；CLI 直连厂商</td></tr>
+        <tr><td>第一步</td><td>网关作为独立服务上线，先接 CLI 的 Anthropic/OpenAI 入口；Runtime 与 ModelApi 改走网关；Worker 尚未上线时也先受益（Key 不出服务）</td></tr>
+        <tr><td>第二步</td><td>Worker 化：Worker 只拿地址与令牌；沙箱出口只放网关；配额与记账按运行归属</td></tr>
+        <tr><td>第三步</td><td>公司自有网关作为上游接入；能力声明与降级；语音等模型 API 全部收口</td></tr>
+        <tr><td>长期</td><td>模型目录、灰度、回退、按公司策略的路由都在网关侧完成；Worker 与 Runtime 不再感知厂商差异</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>风险与待定</h2>
+    <div class="stack-text prose">
+      <ul>
+        <li><b>网关是单点</b>：所有模型调用都过它，必须多实例、健康检查、滚动升级；否则比现在的直连更脆弱。</li>
+        <li><b>流式代理的延迟</b>：多一跳可能影响首字节；靠连接复用、就近部署、不缓冲来压。</li>
+        <li><b>公司网关能力参差</b>：不支持流式/工具调用时只能降级，CLI 的体验会变；要按能力声明提前暴露。</li>
+        <li><b>重复计量</b>：平台和公司网关各记一套，口径可能不一致；以一方为准并标注来源。</li>
+        <li><b>协议漂移</b>：厂商接口会变，适配层要能单独升级；CLI 版本与网关版本要解耦。</li>
+        <li><b>大请求与长连接</b>：长上下文、长时间流式对连接数和内存有要求，要限流与隔离。</li>
+        <li><b>待定</b>：令牌的粒度（运行级还是任务级）；公司网关是否强制、以及它与平台配额的优先级；语音转写的流式协议怎么统一。</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>内部模型网关 · v0.1</span><span>与《Worker 与路由》《运行时隔离》配套阅读</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -113,6 +113,7 @@ async function loadEnvironmentSoftware() {
         c.fields.checked.textContent = item.checkedAt ? new Date(item.checkedAt).toLocaleString() : unknown;
         c.note.hidden = !item.error && !item.path;
         c.note.textContent = [item.path, item.error].filter(Boolean).join(" · ");
+        c.note.title = c.note.textContent; // the path is cut to one line; the whole of it on hover
         renderEnvironmentFilters();
       } catch (e) {
         if (request !== environmentRequest) return;
@@ -147,15 +148,12 @@ const sel = {
   logoInput: document.getElementById("sfLogoInput"),
   logoReset: document.getElementById("sfLogoReset"),
   companyShortName: document.getElementById("sfCompanyShortName"),
+  userQuota: document.getElementById("sfUserQuota"),
+  displayCurrency: document.getElementById("sfDisplayCurrency"),
+  cnyRate: document.getElementById("sfCnyRate"),
+  cnyRateField: document.getElementById("sfCnyRateField"),
   publicUrl: document.getElementById("sfPublicUrl"),
-  complexMaxSubtasks: document.getElementById("sfComplexMaxSubtasks"),
-  complexMaxParallel: document.getElementById("sfComplexMaxParallel"),
   codeRoots: document.getElementById("sfCodeRoots"),
-  reviewMaxRounds: document.getElementById("sfReviewMaxRounds"),
-  reviewMaxSpend: document.getElementById("sfReviewMaxSpend"),
-  subtitleMaxCalibrators: document.getElementById("sfSubtitleMaxCalibrators"),
-  chatMaxTokens: document.getElementById("sfChatMaxTokens"),
-  chatMaxTurns: document.getElementById("sfChatMaxTurns"),
   chatMaxToolCalls: document.getElementById("sfChatMaxToolCalls"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
@@ -196,15 +194,11 @@ async function loadSettingsForm() {
   sel.companyName.value = systemSettings.companyName || "";
   refreshLogo();
   sel.companyShortName.value = systemSettings.companyShortName || "";
+  sel.userQuota.value = systemSettings.userMonthlyQuotaUsd ?? 500;
+  fillDisplayCurrency();
   sel.publicUrl.value = systemSettings.publicUrl || "";
-  sel.complexMaxSubtasks.value = systemSettings.complexMaxSubtasks || 10;
-  sel.complexMaxParallel.value = systemSettings.complexMaxParallel || 5;
   sel.codeRoots.value = (systemSettings.codeRoots || []).join("\n");
-  sel.reviewMaxRounds.value = systemSettings.codingReviewMaxRounds || 8;
-  sel.reviewMaxSpend.value = systemSettings.codingReviewMaxSpend || 30;
-  sel.subtitleMaxCalibrators.value = systemSettings.subtitleMaxCalibrators || 3;
-  sel.chatMaxTokens.value = systemSettings.chatSessionMaxTokens || 300000;
-  sel.chatMaxTurns.value = systemSettings.chatSessionMaxTurns || 40;
+  loadPluginSettings();
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
@@ -435,40 +429,46 @@ fixedSelect.trigger.addEventListener("click", () => {
 document.addEventListener("click", e => { if (!fixedSelect.root.contains(e.target)) closeFixedMenu(); });
 fixedSelect.root.addEventListener("keydown", e => { if (e.key === "Escape" && !fixedSelect.menu.hidden) { e.stopPropagation(); closeFixedMenu(); fixedSelect.trigger.focus(); } });
 
+function fillDisplayCurrency() {
+  sel.displayCurrency.value = systemSettings.displayCurrency === "CNY" ? "CNY" : "USD";
+  sel.cnyRate.value = systemSettings.cnyExchangeRate ?? 7.2;
+  sel.cnyRateField.hidden = sel.displayCurrency.value !== "CNY";
+}
+sel.displayCurrency.addEventListener("change", () => { sel.cnyRateField.hidden = sel.displayCurrency.value !== "CNY"; });
+
 sel.form.addEventListener("submit", async e => {
   e.preventDefault();
   sel.status.textContent = "";
+  const cny = sel.displayCurrency.value === "CNY";
+  const rate = Number(sel.cnyRate.value);
+  if (cny && (sel.cnyRate.value.trim() === "" || !(rate > 0))) {
+    sel.status.textContent = L("settings.saveFailed") + " " + L("settings.cnyRateInvalid");
+    sel.cnyRate.focus();
+    return;
+  }
   try {
     const res = await api.updateSettings({
       // "" clears; null would keep the saved value
       agentDefaultModel: sel.agentModel.value,
       companyName: sel.companyName.value.trim(),
       companyShortName: sel.companyShortName.value.trim(),
+      userMonthlyQuotaUsd: sel.userQuota.value === "" ? null : Number(sel.userQuota.value),
+      displayCurrency: sel.displayCurrency.value,
+      cnyExchangeRate: cny ? sel.cnyRate.value.trim() : null, // ignored while USD: the saved rate is kept
       publicUrl: sel.publicUrl.value.trim(), // "" clears it
       backupModels,
-      complexMaxSubtasks: Number(sel.complexMaxSubtasks.value) || null,
-      complexMaxParallel: Number(sel.complexMaxParallel.value) || null,
       taskFixedModelsOn: fixedSelect.on.checked,
       taskFixedModels: fixedOrder(),
       codeRoots: sel.codeRoots.value.split("\n").map(s => s.trim()).filter(Boolean),
-      codingReviewMaxRounds: Number(sel.reviewMaxRounds.value) || null,
-      codingReviewMaxSpend: Number(sel.reviewMaxSpend.value) || null,
-      subtitleMaxCalibrators: Number(sel.subtitleMaxCalibrators.value) || null,
-      chatSessionMaxTokens: Number(sel.chatMaxTokens.value) || null,
-      chatSessionMaxTurns: Number(sel.chatMaxTurns.value) || null,
       chatTurnMaxToolCalls: sel.chatMaxToolCalls.value === "" ? null : Number(sel.chatMaxToolCalls.value),
       docStyleOn: sel.docStyleOn.checked,
       docStyleSkill: sel.docStyleSkill.value,
     });
     if (!res || !res.data) throw new Error((res && res.message) || "no data");
+    await savePluginSettings();
     systemSettings = res.data;
     sel.codeRoots.value = (systemSettings.codeRoots || []).join("\n");
-    sel.reviewMaxRounds.value = systemSettings.codingReviewMaxRounds || 8;
-    sel.reviewMaxSpend.value = systemSettings.codingReviewMaxSpend || 30;
-    sel.subtitleMaxCalibrators.value = systemSettings.subtitleMaxCalibrators || 3;
-  sel.chatMaxTokens.value = systemSettings.chatSessionMaxTokens || 300000;
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
-  sel.chatMaxTurns.value = systemSettings.chatSessionMaxTurns || 40;
     sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
     fillDocStyleSkills(systemSettings.docStyleSkill || "");
     backupModels = (systemSettings.backupModels || []).slice();
@@ -476,6 +476,7 @@ sel.form.addEventListener("submit", async e => {
     fixedModels = (systemSettings.taskFixedModels || []).slice();
     fixedSelect.on.checked = !!systemSettings.taskFixedModelsOn;
     renderFixedModels();
+    fillDisplayCurrency();
     sel.status.textContent = L("settings.saved");
       if (currentMe) {
       currentMe.companyName = systemSettings.companyName;
@@ -538,4 +539,91 @@ function fillDocStyleSkills(current) {
     });
     select.value = current;
   }).catch(() => { select.value = ""; });
+}
+
+// A "?" inside a label must only explain, not tick the checkbox or focus the field it labels.
+document.querySelectorAll('[data-pane="settings"] .tip').forEach(t => t.addEventListener("click", e => e.preventDefault()));
+
+
+// ---------- each plugin's settings (System settings → Tasks) ----------
+// Drawn from what the plugins declare: one card per plugin, a field per setting, saved with the rest of the form.
+Object.assign(api, {
+  pluginSettings: () => fetch("/api/v1/admin/plugins/settings").then(kbJson),
+  savePluginSettings: (kind, values) => fetch("/api/v1/admin/plugins/" + encodeURIComponent(kind) + "/settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
+  }).then(kbJson),
+});
+
+async function loadPluginSettings() {
+  const box = document.getElementById("sfPlugins");
+  let list = [];
+  try { list = (await api.pluginSettings()) || []; } catch (e) { list = []; }
+  box.replaceChildren(...list.map(p => {
+    const card = document.createElement("section");
+    card.className = "settings-card";
+    const title = document.createElement("h3");
+    title.className = "settings-card__title";
+    title.textContent = p.label;
+    const row = document.createElement("div");
+    row.className = "field-row";
+    p.settings.forEach(s => row.appendChild(pluginSettingField(p.kind, s)));
+    card.append(title, row);
+    return card;
+  }));
+}
+
+function pluginSettingField(kind, s) {
+  const label = document.createElement("label");
+  label.className = "field";
+  const name = document.createElement("span");
+  name.className = "field__label";
+  const text = document.createElement("span");
+  text.textContent = s.label;
+  name.appendChild(text);
+  if (s.help) {
+    const tip = document.createElement("span");
+    tip.className = "tip";
+    tip.tabIndex = 0;
+    tip.setAttribute("role", "button");
+    tip.setAttribute("aria-label", "?");
+    tip.textContent = "?";
+    const bubble = document.createElement("span");
+    bubble.className = "tip__bubble";
+    bubble.setAttribute("role", "tooltip");
+    bubble.textContent = s.help;
+    tip.appendChild(bubble);
+    name.appendChild(tip);
+  }
+  let input;
+  if (s.type === "paths" || s.type === "text") {
+    input = document.createElement("textarea");
+    input.rows = 3;
+    input.spellcheck = false;
+  } else if (s.type === "boolean") {
+    input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = s.value === "true";
+  } else {
+    input = document.createElement("input");
+    input.type = "number";
+    if (s.min != null) input.min = s.min;
+    if (s.max != null) input.max = s.max;
+    input.step = s.type === "integer" ? "1" : "any";
+  }
+  if (s.type !== "boolean") input.value = s.value ?? "";
+  input.id = "sfPlugin-" + kind + "-" + s.key;
+  input.dataset.plugin = kind;
+  input.dataset.key = s.key;
+  label.append(name, input);
+  return label;
+}
+
+async function savePluginSettings() {
+  const byKind = {};
+  document.querySelectorAll("#sfPlugins [data-plugin]").forEach(i => {
+    (byKind[i.dataset.plugin] = byKind[i.dataset.plugin] || {})[i.dataset.key] = i.type === "checkbox" ? String(i.checked) : i.value;
+  });
+  for (const [kind, values] of Object.entries(byKind)) {
+    await api.savePluginSettings(kind, values);
+  }
 }

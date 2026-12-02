@@ -55,6 +55,7 @@ public class AutomationService {
     private static final int RECENT_RUNS = 20;
     private static final int UPCOMING = 3;
     private static final int UNFINISHED_SCAN = 200;
+    static final int MAX_PARALLEL_RUNS = 3;
     private static final Set<TaskStatus> UNFINISHED = EnumSet.of(TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.WAITING);
     /** Automation runs have nobody to answer a confirmation, so the brief says so. */
     private static final String UNATTENDED_NOTE = "（这是由自动化触发的任务，执行时无人值守：不要停下来等待确认，"
@@ -246,6 +247,9 @@ public class AutomationService {
         String skipped = null;
         if (a.overlap() == OverlapPolicy.SKIP && stillRunning(a.lastTaskId())) {
             skipped = "上一次运行尚未结束（重叠策略：跳过）";
+        } else if (a.overlap() == OverlapPolicy.PARALLEL && unfinishedRuns(a) >= MAX_PARALLEL_RUNS) {
+            // Parallel, but not without end: runs that can't finish (the machine asleep, a model down) mustn't pile up.
+            skipped = "已有 " + MAX_PARALLEL_RUNS + " 次运行还没结束（并行运行最多同时 " + MAX_PARALLEL_RUNS + " 次）";
         } else {
             try {
                 taskId = tasks.start(taskRequest(a, input, now), a.owner());
@@ -283,6 +287,17 @@ public class AutomationService {
                 tasks.stop(run.taskId(), a.owner());
             }
         }
+    }
+
+    /** Runs of this automation whose task is still queued, running or waiting on its subtasks. */
+    private int unfinishedRuns(Automation a) {
+        int n = 0;
+        for (AutomationRun run : store.listRuns(a.id(), UNFINISHED_SCAN)) {
+            if (run.taskId() != null && tasks.status(run.taskId()).filter(UNFINISHED::contains).isPresent()) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private boolean stillRunning(String taskId) {

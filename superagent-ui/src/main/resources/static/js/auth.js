@@ -48,12 +48,7 @@ function renderAccount() {
   const shown = me.displayName || me.username || "";
   document.getElementById("currentUser").textContent = shown;
   paintAvatar(document.getElementById("userAvatar"), me.id, shown, me.avatarVersion);
-  const short = me.companyShortName || "";
-  const shortEl = document.getElementById("currentCompanyShort");
-  shortEl.textContent = short;
-  shortEl.hidden = !short;
   document.getElementById("ucName").textContent = shown;
-  document.getElementById("ucUsername").textContent = me.displayName && me.displayName !== me.username ? me.username : "";
   const teams = document.getElementById("ucTeams");
   teams.innerHTML = "";
   (me.teams || []).forEach(t => {
@@ -283,7 +278,8 @@ Object.assign(api, {
 });
 
 async function loadUsers() {
-  const [usersRes, orgRes] = await Promise.all([api.listUsers().catch(() => null), api.orgOverview().catch(() => null)]);
+  const [usersRes, orgRes] = await Promise.all([api.listUsers().catch(() => null), api.orgOverview().catch(() => null),
+    loadUserQuotas()]);
   allUsers = (usersRes && usersRes.data) || [];
   org = (orgRes && orgRes.data) || { members: [], teams: [] };
   renderUsers();
@@ -346,7 +342,7 @@ function userRow(u) {
   }
   tdActions.appendChild(cell);
 
-  tr.append(tdUser, tdLogin, tdRole, tdStatus, tdActions);
+  tr.append(tdUser, tdLogin, tdRole, tdStatus, quotaCell(u), tdActions);
   return tr;
 }
 

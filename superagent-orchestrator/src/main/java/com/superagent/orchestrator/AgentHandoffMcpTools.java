@@ -47,7 +47,16 @@ public class AgentHandoffMcpTools implements McpToolProvider {
     private final SkillService skills;
     private final AgentGroupService groups;
 
+    private final TaskKinds kinds;
+
     public AgentHandoffMcpTools(AgentService agents, TaskService tasks, SkillService skills, AgentGroupService groups) {
+        this(agents, tasks, skills, groups, TaskKinds.core());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AgentHandoffMcpTools(AgentService agents, TaskService tasks, SkillService skills, AgentGroupService groups,
+                                TaskKinds kinds) {
+        this.kinds = kinds;
         this.agents = agents;
         this.tasks = tasks;
         this.skills = skills;
@@ -70,12 +79,14 @@ public class AgentHandoffMcpTools implements McpToolProvider {
                                 + "问用户「确认交给它吗？」，用户确认后才调用；不要交给你自己。",
                         props(req("agent_id", "string", "接手的 Agent id（用 agent_list 查）"),
                                 req("title", "string", "任务标题"), req("brief", "string", "任务说明：目标、范围、验收标准，写清楚接手的 Agent 需要知道的背景"),
-                                req("kind", "string", TaskKinds.DESCRIPTION),
+                                req("kind", "string", kinds.description()),
                                 opt("work_type", "string", TaskKinds.WORK_TYPE_DESCRIPTION),
-                                opt("repo", "string", "编码任务的代码位置：本地仓库路径或 git 仓库地址（https://…）"),
+                                opt("repo", "string", "在代码仓库里做的任务（如编码）的代码位置：本地仓库路径或 git 仓库地址（https://…）"),
                                 opt("branch", "string", "从哪个分支开始"),
-                                opt("delivery", "string", "编码任务的交付方式：merge 或 pr"),
+                                opt("delivery", "string", "在代码仓库里做的任务的交付方式：merge 或 pr"),
                                 opt("after", "string", TaskWaits.DESCRIPTION),
+                                opt("requirement", "string", "任务关联的需求编号，如 #12；无关联时省略"),
+                                opt("requirement_scope", "string", "关联公司需求池填 pool；省略时沿用任务所属项目，无项目时用需求池"),
                                 opt("materials", "string", "要读的外部资料链接，多个用换行分开")),
                         "agent_id", "title", "brief", "kind"));
     }
@@ -125,8 +136,8 @@ public class AgentHandoffMcpTools implements McpToolProvider {
         try {
             t = tasks.handOff(new CreateTaskRequest(require(args, "title"), require(args, "brief"), "web_chat",
                             strOrNull(args, "repo"), strOrNull(args, "branch"), null, null, null,
-                            TaskKinds.require(args), null, null, strOrNull(args, "delivery"), TaskWaits.parse(args),
-                            TaskKinds.genre(args)),
+                            kinds.require(args), null, null, strOrNull(args, "delivery"), TaskWaits.parse(args),
+                            TaskKinds.genre(args), strOrNull(args, "requirement"), null, strOrNull(args, "requirement_scope")),
                     user, doer.id(), grant.agentId(), grant.sessionId(), grant.messageId(),
                     materials == null ? null : List.of(materials));
         } catch (UnreadableMaterialsException e) {

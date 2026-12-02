@@ -1,12 +1,15 @@
 package com.superagent.task;
 
 import com.superagent.api.task.CreateTaskRequest;
-import com.superagent.core.task.TaskKind;
+import com.superagent.task.plugin.DemoFlow;
 import org.junit.jupiter.api.Test;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import java.util.List;
 
-/** Coding only when the creator says so or names a repository; never guessed from words like 实现 or 测试. */
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** A plugin's kind only when the creator names it or the plugin claims what was given; never guessed from words. */
 class TaskKindTest {
 
     private static CreateTaskRequest req(String brief, String repo, String kind) {
@@ -14,38 +17,29 @@ class TaskKindTest {
     }
 
     @Test
-    void generalUnlessTheCreatorSaysCodingOrNamesARepository() {
-        assertThat(TaskService.resolveKind(req("实现新的写作规范，构建后测试一遍接口说明", null, null))).isEqualTo(TaskKind.GENERAL);
-        assertThat(TaskService.resolveKind(req("x", "git@example.com:a/b.git", null))).isEqualTo(TaskKind.CODING);
-        assertThat(TaskService.resolveKind(req("x", null, "coding"))).isEqualTo(TaskKind.CODING);
-        assertThat(TaskService.resolveKind(req("x", "repo", "general"))).isEqualTo(TaskKind.GENERAL);
-        assertThat(TaskKind.fromStorage("writing")).isEqualTo(TaskKind.GENERAL); // a retired kind on an old row
+    void generalUnlessTheCreatorNamesAKindOrAPluginClaimsTheTask() {
+        List<com.superagent.plugin.api.TaskHarness> plugins = List.of(new DemoFlow());
+        assertThat(TaskService.resolveKind(req("实现新的写作规范，构建后测试一遍接口说明", null, null), plugins)).isEqualTo("general");
+        assertThat(TaskService.resolveKind(req("x", "git@example.com:a/b.git", null), plugins)).isEqualTo("demo");
+        assertThat(TaskService.resolveKind(req("x", null, "demo"), plugins)).isEqualTo("demo");
+        assertThat(TaskService.resolveKind(req("x", "repo", "general"), plugins)).isEqualTo("general");
+        assertThat(TaskService.resolveKind(req("x", null, "writing"), plugins)).isEqualTo("general"); // a retired kind
+        assertThat(TaskService.resolveKind(req("x", "repo", null), List.of())).isEqualTo("general"); // no plugin claims it
     }
 
     @Test
-    void articleIsAKindToolsAcceptWhileTheRetiredWritingKindIsNotPickedUpByItsFlow() {
+    void theKindsToolsOfferComeFromThePluginsThenWorkTypesThenGeneral() {
+        TaskKinds kinds = new TaskKinds(List.of(new DemoFlow()));
         com.fasterxml.jackson.databind.node.ObjectNode args = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
-        assertThat(TaskKinds.require(args.put("kind", "article"))).isEqualTo("article");
-        assertThat(TaskKinds.label("article")).isEqualTo("写作");
-        assertThat(TaskService.resolveKind(req("写一篇公众号文章", null, "article"))).isEqualTo(TaskKind.ARTICLE);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> TaskKinds.require(args.put("kind", "writing")))
-                .isInstanceOf(com.superagent.runtime.mcp.McpToolException.class);
-        // Harnesses are looked up by the stored flow name: an old writing row never reaches the article flow.
-        assertThat(new com.superagent.task.harness.article.ArticleHarness().kind()).isEqualTo("article").isNotEqualTo("writing");
-    }
+        assertThat(kinds.description()).contains("demo = 演示用的插件任务", "worktype_list", "general = 以上都对不上");
+        assertThat(kinds.require(args.put("kind", " Demo "))).isEqualTo("demo");
+        assertThat(kinds.label("demo")).isEqualTo("演示");
+        assertThatThrownBy(() -> kinds.require(args.put("kind", "article"))).hasMessageContaining("demo、worktype 或 general");
+        assertThat(TaskKinds.core().description()).doesNotContain("demo");
 
-    @Test
-    void writingIsChosenAsAWorkTypeAndTheOldGenreStillTravelsIfGiven() {
-        com.fasterxml.jackson.databind.node.ObjectNode args = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
-        assertThat(TaskKinds.genre(args)).isNull();
-        assertThat(TaskKinds.genre(args.put("genre", " 技术方案 "))).isEqualTo("技术方案"); // an older caller's kind=article
+        assertThat(TaskKinds.genre(args.put("kind", "general").put("genre", " 技术方案 "))).isNull(); // only a work type task names one
         assertThat(TaskKinds.genre(args.put("kind", "worktype").put("work_type", "写技术方案"))).isEqualTo("写技术方案");
-        assertThat(TaskKinds.DESCRIPTION).contains("worktype_list", "写技术方案", "general = 以上都对不上").doesNotContain("article =");
-        com.superagent.task.TaskMcpTools tools = new com.superagent.task.TaskMcpTools(null);
-        assertThat(tools.tools()).anySatisfy(t -> assertThat(t.path("inputSchema").path("properties").has("work_type")).isTrue())
-                .noneSatisfy(t -> assertThat(t.path("name").asText()).isEqualTo("article_genres"));
-        assertThat(com.superagent.skills.WorkTypeSeeds.forGenre("技术方案")).isEqualTo("写技术方案");
-        assertThat(com.superagent.skills.WorkTypeSeeds.forGenre("通用长文")).isEqualTo("写长文");
-        assertThat(com.superagent.skills.WorkTypeSeeds.forGenre("公司自建的文体")).isNull(); // keeps the writing flow
+        TaskMcpTools tools = new TaskMcpTools(null);
+        assertThat(tools.tools()).anySatisfy(t -> assertThat(t.path("inputSchema").path("properties").has("work_type")).isTrue());
     }
 }

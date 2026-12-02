@@ -8,7 +8,11 @@ import java.util.List;
  */
 public record ChatModelsDto(String defaultModel, List<Model> models) {
 
-    /** {@code vendor}: who makes it (anthropic, openai, …); {@code tier}: basic / standard / advanced. */
-    public record Model(String id, String cli, String vendor, String tier, Double input, Double output) {
+    /**
+     * {@code vendor}: who makes it (anthropic, openai, …); {@code tier}: basic / standard / advanced; {@code efforts}:
+     * the reasoning levels a chat on it may ask for, weakest first (empty: its CLI takes none).
+     */
+    public record Model(String id, String cli, String vendor, String tier, Double input, Double output,
+                        List<String> efforts) {
     }
 }

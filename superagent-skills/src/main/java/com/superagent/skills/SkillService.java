@@ -61,6 +61,13 @@ public class SkillService {
     private final SystemSettingStore settings;
     private final UserStore users;
     private final Path root;
+    /** Built-ins the plugins bring (the writing plugin's work types and genre standards). */
+    private List<com.superagent.plugin.api.BuiltInSkills> plugins = List.of();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlugins(List<com.superagent.plugin.api.BuiltInSkills> plugins) {
+        this.plugins = List.copyOf(plugins);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public SkillService(SkillStore store, SystemSettingStore settings, UserStore users,
@@ -137,14 +144,17 @@ public class SkillService {
      * One the platform looks up by name: a company skill with a built-in name, whoever made it — a company that wrote
      * its own copy before it was built in keeps that copy, now built in.
      */
-    static boolean isBuiltIn(Skill s) {
+    boolean isBuiltIn(Skill s) {
         String name = s.name().strip();
-        return ownerOf(s) == null && (GenreSeeds.BUILT_IN.contains(name) || WorkTypeSeeds.NAMES.contains(name));
+        return ownerOf(s) == null && builtIns().stream().anyMatch(b -> b.name().equals(name));
     }
 
-    /** Every built-in: the writing standards and genre packs, then the work types. */
-    static List<SkillRequest> builtIns() {
-        return java.util.stream.Stream.concat(GenreSeeds.ALL.stream(), WorkTypeSeeds.ALL.stream()).toList();
+    /** Every built-in: the platform's own writing standards, then what each plugin brings. */
+    List<SkillRequest> builtIns() {
+        List<SkillRequest> out = new java.util.ArrayList<>(GenreSeeds.ALL);
+        plugins.forEach(p -> p.skills().forEach(seed -> out.add(new SkillRequest(seed.name(), seed.description(), seed.category(),
+                seed.content(), true, "company"))));
+        return out;
     }
 
     // --- images ---
@@ -545,14 +555,18 @@ public class SkillService {
 
     /** The pictures a built-in skill's text refers to, put back when missing (a company's own copy may lack them). */
     private void ensureImages(Skill s) {
-        for (String name : GenreSeeds.IMAGES.getOrDefault(s.name().strip(), List.of())) {
-            Path file = imageDir(s.id()).resolve(name);
+        java.util.Map<String, java.util.function.Supplier<byte[]>> wanted = new java.util.LinkedHashMap<>();
+        GenreSeeds.IMAGES.getOrDefault(s.name().strip(), List.of()).forEach(n -> wanted.put(n, () -> GenreSeeds.image(n)));
+        plugins.forEach(p -> p.skills().stream().filter(seed -> seed.name().equals(s.name().strip()))
+                .forEach(seed -> seed.images().forEach(n -> wanted.put(n, () -> p.image(n)))));
+        for (var image : wanted.entrySet()) {
+            Path file = imageDir(s.id()).resolve(image.getKey());
             if (Files.exists(file)) {
                 continue;
             }
             try {
                 Files.createDirectories(file.getParent());
-                Files.write(file, GenreSeeds.image(name));
+                Files.write(file, image.getValue().get());
             } catch (IOException e) {
                 throw new java.io.UncheckedIOException(e);
             }

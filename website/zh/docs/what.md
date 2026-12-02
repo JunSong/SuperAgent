@@ -1,19 +1,19 @@
 ---
-title: SuperAgent 是什么
-description: SuperAgent 是企业的 AI 协作工作系统:全员与 AI 在一个系统里协作,工作沉淀为公司的资产。
+title: OryxWork 是什么
+description: OryxWork 是企业的 AI 协作工作系统:全员与 AI 在一个系统里协作,工作沉淀为公司的资产。
 ---
 
-# SuperAgent 是什么
+# OryxWork 是什么
 
-**SuperAgent 是企业的 AI 协作工作系统,不是个人助手。** 公司里所有人都和 AI 在一个系统里干活,这些工作沉淀为公司的资产,不会因为人员变动而丢失。
+**OryxWork 是企业的 AI 协作工作系统,不是个人助手。** 公司里所有人都和 AI 在一个系统里干活,这些工作沉淀为公司的资产,不会因为人员变动而丢失。
 
 ## 起点
 
 AI 已经能干活了。模型能写代码、写文档、做分析,Claude Code、Codex 这样的官方 Agent 能独立把一件事推进完。员工也已经在用:自己买 token、在自己的电脑上装 Agent,效率实实在在地提升了。
 
-可是这些使用都发生在个人的地方:账号是个人的,花费是个人的,做出来的东西也留在个人那里。公司看不见做了什么,没法在上面继续,人一走就没了。每个人都变快了,公司作为一个整体却没有因此变得更会做事。SuperAgent 要做的,就是把这些分散的使用收拢到公司的一个系统里。
+可是这些使用都发生在个人的地方:账号是个人的,花费是个人的,做出来的东西也留在个人那里。公司看不见做了什么,没法在上面继续,人一走就没了。每个人都变快了,公司作为一个整体却没有因此变得更会做事。OryxWork 要做的,就是把这些分散的使用收拢到公司的一个系统里。
 
-| 今天 | 有了 SuperAgent |
+| 今天 | 有了 OryxWork |
 | --- | --- |
 | 会折腾的人用得好,其他人用不上 | 入职就有 AI 用,不用订阅、不用配置 |
 | 成果留在个人账号里,人一走就没了 | 工作在公司的系统里发生,沉淀为公司资产 |
@@ -25,9 +25,9 @@ AI 已经能干活了。模型能写代码、写文档、做分析,Claude Code�
 
 ## 整体架构
 
-SuperAgent 不重造 Agent,而是直接驱动官方的 Agent CLI,自己专注公司层面的事:谁来做、在哪里跑、用哪个模型、花了多少、成果归到哪里。**控制面**负责界面、业务逻辑、数据和密钥;Agent 在**沙箱**里干活,每个员工一个。
+OryxWork 不重造 Agent,而是直接驱动官方的 Agent CLI,自己专注公司层面的事:谁来做、在哪里跑、用哪个模型、花了多少、成果归到哪里。**控制面**负责界面、业务逻辑、数据和密钥;Agent 在**沙箱**里干活,每个员工一个。
 
-![SuperAgent 分层架构](/diagrams/architecture-layers-zh.jpg)
+![OryxWork 分层架构](/diagrams/architecture-layers-zh.jpg)
 
 这是目标架构。当前版本仍是控制面和 Agent CLI 跑在同一台服务器上;细节和还在建设的部分见[技术架构](./architecture)。
 
@@ -47,11 +47,11 @@ SuperAgent 不重造 Agent,而是直接驱动官方的 Agent CLI,自己专注公
 
 ## 项目状态
 
-SuperAgent 开源、自托管,迭代很快。文档只写今天已经能用的;还没做的列在[路线图](./roadmap)。
+OryxWork 开源、自托管,迭代很快。文档只写今天已经能用的;还没做的列在[路线图](./roadmap)。
 
 ## 许可
 
-SuperAgent 采用 [Apache License 2.0 + Commons Clause](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE) 许可:
+OryxWork 采用 [Apache License 2.0 + Commons Clause](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE) 许可:
 
 - **免费使用**:个人和公司内部都可以免费使用,也可以为自用修改。
 - **不得售卖**:不得转卖,不得做成付费的托管服务,不得售卖二次开发的版本或主要基于它的产品。
@@ -60,7 +60,7 @@ SuperAgent 采用 [Apache License 2.0 + Commons Clause](https://github.com/oryx-
 
 ## 下一步
 
-- [为什么选 SuperAgent](./why):背后的判断、为谁而做、要走向哪里。
+- [为什么选 OryxWork](./why):背后的判断、为谁而做、要走向哪里。
 - [技术架构](./architecture):它是怎么搭起来的。
 - [能力地图](./features):按领域看它能做什么。
 - [快速开始](./getting-started):为公司部署起来。

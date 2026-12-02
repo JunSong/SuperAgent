@@ -22,8 +22,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 /**
- * Asks a model one question and returns its answer: no tools, no conversation, a scratch directory thrown away
- * after. For the system's own small decisions, run through the same CLIs (and key pool) as everything else.
+ * Asks a model one question and returns its answer: no tools, no conversation. For the system's own small
+ * decisions, on the same key pool as everything else: straight to the model's API when the key allows it (a CLI
+ * run would add its whole prompt and tool list, some 20K tokens), else through the CLI in a scratch directory.
  */
 @Component
 public class ModelCall {
@@ -46,6 +47,20 @@ public class ModelCall {
     private com.superagent.core.usage.UsageRecorder usage; // null in tests: tokens aren't kept
     private ManagedRunFactory managedRuns;
     private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases;
+    private final ModelApi api = new ModelApi();
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ModelCall.class);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private void book(com.superagent.core.usage.UsageContext context, com.superagent.core.usage.TokenUsage used) {
+        if (usage == null || context == null || used == null || used.nothingUsed()) {
+            return;
+        }
+        try {
+            usage.record(context, JSON.writeValueAsString(List.of(used)));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsageRecorder(com.superagent.core.usage.UsageRecorder usage) {
@@ -69,6 +84,23 @@ public class ModelCall {
     public String ask(String model, String prompt, long timeoutSeconds, com.superagent.core.usage.UsageContext paying) {
         AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
                 .orElseThrow(() -> new IllegalStateException("No CLI can run " + model));
+        com.superagent.core.chat.RunCredential credential = credentials.current(type.cliName()).credential();
+        com.superagent.core.usage.UsageContext context = paying == null ? null : new com.superagent.core.usage.UsageContext(
+                paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(), type.cliName());
+        if (ModelApi.reaches(type.cliName(), credential)) {
+            try {
+                ModelApi.Answer answer = api.ask(type.cliName(), model, prompt, credential, timeoutSeconds);
+                book(context, answer.usage());
+                if (!answer.text().isBlank()) {
+                    return answer.text();
+                }
+            } catch (IOException e) {
+                log.info("{}: direct API call failed, asking through the CLI instead: {}", model, e.getMessage());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(model + " was interrupted", e);
+            }
+        }
         Path scratch;
         try {
             scratch = Files.createTempDirectory("sa-ask-");

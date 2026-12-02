@@ -44,6 +44,36 @@ class SecretCipherTest {
         assertThat(restarted.decrypt(platform)).isEqualTo("host");
     }
 
+    @Test
+    void aNewMasterKeyTakesOverWithoutRewritingAnyCompanysSecrets() {
+        Companies store = new Companies();
+        store.save(new Company("acme", "Acme", true, null, null, null));
+        String oldKey = java.util.Base64.getEncoder().encodeToString(new byte[32]);
+        byte[] fresh = new byte[32];
+        fresh[0] = 1;
+        String newKey = java.util.Base64.getEncoder().encodeToString(fresh);
+        SecretCipher before = new SecretCipher(oldKey, tmp.resolve("unused").toString(), store);
+        String companySecret = TenantContext.call("acme", () -> before.encrypt("pool-key"));
+        String hostSecret = before.encrypt("host");
+        String wrappedBefore = store.find("acme").orElseThrow().dataKeyCipher();
+
+        // The new key alone can't open anything the old one sealed.
+        SecretCipher newOnly = new SecretCipher(newKey, tmp.resolve("unused").toString(), store);
+        assertThatThrownBy(() -> TenantContext.call("acme", () -> newOnly.decrypt(companySecret)))
+                .isInstanceOf(IllegalStateException.class);
+
+        // With the old one as "previous": the company's data key moves to the new key, its secrets stay as they are.
+        SecretCipher changing = new SecretCipher(newKey, tmp.resolve("unused").toString(), oldKey, store);
+        assertThat(changing.rotate()).isEqualTo(1);
+        assertThat(store.find("acme").orElseThrow().dataKeyCipher()).isNotEqualTo(wrappedBefore);
+        assertThat(changing.rotate()).isZero(); // nothing left on the old key
+        assertThat(changing.decrypt(hostSecret)).isEqualTo("host"); // a v1 value still opens meanwhile
+
+        // After the switch the old key isn't needed for company secrets any more.
+        SecretCipher after = new SecretCipher(newKey, tmp.resolve("unused").toString(), store);
+        assertThat(TenantContext.call("acme", () -> after.decrypt(companySecret))).isEqualTo("pool-key");
+    }
+
     private static final class Companies implements CompanyStore {
         private final Map<String, Company> rows = new ConcurrentHashMap<>();
         @Override public List<Company> list() { return List.copyOf(rows.values()); }

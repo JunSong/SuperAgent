@@ -42,6 +42,11 @@ public record TaskRunState(
         return new TaskRunState(taskId, agentSessionId, failureCount, attemptCount + 1, Instant.now());
     }
 
+    /** No retries left: the task has failed for good. */
+    public TaskRunState exhausted(int maxAttempts) {
+        return new TaskRunState(taskId, agentSessionId, failureCount, Math.max(attemptCount, maxAttempts), Instant.now());
+    }
+
     /** The run was cut short by a server shutdown, on {@code sessionId} (the conversation to pick up). */
     public TaskRunState interruptedByRestart(String sessionId) {
         return new TaskRunState(taskId, sessionId != null ? sessionId : agentSessionId, failureCount, attemptCount,

@@ -55,6 +55,7 @@ public class MysqlInboxStore extends AbstractJdbcInboxStore {
               task_id    VARCHAR(64),
               created_at DATETIME(3)  NOT NULL,
               updated_at DATETIME(3)  NOT NULL,
+              requirement VARCHAR(255),
               PRIMARY KEY (company_id, id),
               KEY idx_todo_owner (company_id, owner, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -90,6 +91,11 @@ public class MysqlInboxStore extends AbstractJdbcInboxStore {
                 + "AND LOWER(table_name) = 'inbox_event' AND LOWER(column_name) = 'handling'", Integer.class);
         if (present == null || present == 0) { // older tables predate SuperAgent handling the inbox
             jdbc.execute("ALTER TABLE inbox_event ADD COLUMN handling VARCHAR(16)");
+        }
+        Integer requirement = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA() "
+                + "AND LOWER(table_name) = 'inbox_todo' AND LOWER(column_name) = 'requirement'", Integer.class);
+        if (requirement == null || requirement == 0) { // older tables predate to-dos turning into requirements
+            jdbc.execute("ALTER TABLE inbox_todo ADD COLUMN requirement VARCHAR(255)");
         }
     }
 

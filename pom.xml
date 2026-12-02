@@ -32,6 +32,7 @@
     <module>superagent-api</module>
     <module>superagent-storage</module>
     <module>superagent-runtime</module>
+    <module>superagent-plugin-api</module>
     <module>superagent-platform</module>
     <module>superagent-skills</module>
     <module>superagent-worktypes</module>
@@ -42,6 +43,7 @@
     <module>superagent-gateway</module>
     <module>superagent-docs</module>
     <module>superagent-media</module>
+    <module>superagent-requirement</module>
     <module>superagent-agent</module>
     <module>superagent-task</module>
     <module>superagent-orchestrator</module>
@@ -49,6 +51,9 @@
     <module>superagent-handover</module>
     <module>superagent-web</module>
     <module>superagent-ui</module>
+    <module>superagent-plugins/coding</module>
+    <module>superagent-plugins/writing</module>
+    <module>superagent-plugins/complex</module>
     <module>superagent-server</module>
   </modules>
 
@@ -88,6 +93,26 @@
       </dependency>
       <dependency>
         <groupId>com.superagent</groupId>
+        <artifactId>superagent-plugin-api</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-plugin-coding</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-plugin-writing</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-plugin-complex</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
         <artifactId>superagent-platform</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -109,6 +134,11 @@
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-project</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-requirement</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

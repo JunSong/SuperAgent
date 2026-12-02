@@ -27,7 +27,7 @@ let modelDetailId = null;
 // View state lives in the URL hash (#tasks, #connectors, …) so a refresh or
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
-const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "connectors", "models",
+const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
   "users", "settings", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage",
   "model-prices", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
@@ -87,6 +87,7 @@ function setView(view) {
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
   const isAutomation = view === "automation";
+  const isRequirements = view === "requirements";
   const isSkills = view === "skills";
   const isProjects = view === "projects";
   const isAnalytics = view === "analytics";
@@ -100,6 +101,9 @@ function setView(view) {
   analyticsPane.hidden = !isAnalytics;
   document.querySelector('[data-pane="usage"]').hidden = !isUsage;
   automationPane.hidden = !isAutomation;
+  document.querySelector('[data-pane="requirements"]').hidden = !isRequirements;
+  if (from !== view) rqClose();
+  if (isRequirements) rqShowSpace();
   connectorsPane.hidden = !isConnectors;
   tasksPane.hidden = !isTasks;
   usersPane.hidden = !isUsers;
@@ -113,7 +117,7 @@ function setView(view) {
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
-    || isSettings || isIntegrations || isFileStorage || isAutomation || isSkills || isProjects || isAnalytics
+    || isSettings || isIntegrations || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics
     || isTodo || isFiles || isUsage || isEnvironmentSoftware;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   if (isConnectors) loadConnectors();

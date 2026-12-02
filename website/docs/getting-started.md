@@ -1,11 +1,11 @@
 ---
 title: Quick Start
-description: Deploy SuperAgent for your company with Docker or the release tarball, then set it up and take the first work through it.
+description: Deploy OryxWork for your company with Docker or the release tarball, then set it up and take the first work through it.
 ---
 
 # Quick Start
 
-SuperAgent is self-hosted: you run it on your own server, with MySQL. Each [release](https://github.com/oryx-labs/SuperAgent/releases) comes as a Docker image and a tarball.
+OryxWork is self-hosted: you run it on your own server, with MySQL. Each [release](https://github.com/oryx-labs/SuperAgent/releases) comes as a Docker image and a tarball.
 
 ## Option 1: Docker (recommended)
 
@@ -16,7 +16,7 @@ cp docker/.env.example docker/.env      # set the admin and MySQL passwords
 docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
 ```
 
-This starts SuperAgent and MySQL on `http://<host>:18080`. If the server can't reach the model APIs directly, set `HTTPS_PROXY` in `docker/.env`.
+This starts OryxWork and MySQL on `http://<host>:18080`. If the server can't reach the model APIs directly, set `HTTPS_PROXY` in `docker/.env`.
 
 ## Option 2: Release tarball
 

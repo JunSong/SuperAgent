@@ -30,9 +30,27 @@ import static com.superagent.runtime.mcp.McpTools.tool;
 public class InboxMcpTools implements McpToolProvider {
 
     private final UserInboxService inbox;
+    private com.superagent.core.project.ProjectAccess projects; // null in tests: projects are named by id
 
     public InboxMcpTools(UserInboxService inbox) {
         this.inbox = inbox;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjects(com.superagent.core.project.ProjectAccess projects) {
+        this.projects = projects;
+    }
+
+    /** A project of the owner's, by id or name. */
+    private String projectId(String owner, String named) {
+        if (projects == null) {
+            return named;
+        }
+        var mine = projects.projectsOf(owner);
+        return mine.stream().filter(p -> p.id().equals(named.strip()) || p.name().equalsIgnoreCase(named.strip()))
+                .map(com.superagent.core.project.Project::id).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("用户不在叫「" + named + "」的项目里；他的项目："
+                        + String.join("、", mine.stream().map(com.superagent.core.project.Project::name).toList())));
     }
 
     @Override
@@ -58,7 +76,10 @@ public class InboxMcpTools implements McpToolProvider {
                 tool("todo_list", "列出用户的待办及状态（open/tasked/done/dismissed）。", props(), (String[]) null),
                 tool("todo_update", "把一条待办标记为完成（done）、忽略（dismissed）或重新打开（open），仅在用户要求时使用。",
                         props(req("id", "string", "待办 id"), req("status", "string", "done / dismissed / open")),
-                        "id", "status"));
+                        "id", "status"),
+                tool("todo_to_requirement", "把一条待办转成某个项目的需求（项目里要做的一件事）。用户自己录入的直接算数；"
+                                + "从消息里提取的会等用户批准。明显是个人杂事的不要转。",
+                        props(req("id", "string", "待办 id"), req("project", "string", "项目名或 id")), "id", "project"));
     }
 
     @Override
@@ -92,9 +113,16 @@ public class InboxMcpTools implements McpToolProvider {
                     List<InboxTodoDto> list = inbox.todos(owner);
                     yield list.isEmpty() ? "没有待办。" : String.join("\n", list.stream().map(t ->
                             "- " + t.id() + " | " + t.status() + " | " + t.title()
+                                    + (t.requirement() == null ? "" : " | 需求 " + t.requirement())
                                     + (t.requester() == null ? "" : " | 提出人 " + t.requester())
                                     + (t.due() == null ? "" : " | 截止 " + t.due())
                                     + (t.taskId() == null ? "" : " | 任务 " + t.taskId())).toList());
+                }
+                case "todo_to_requirement" -> {
+                    String project = projectId(owner, require(args, "project"));
+                    InboxTodoDto t = inbox.toRequirement(owner, require(args, "id"), project,
+                            grant.agentId() == null ? owner : "agent:" + grant.agentId());
+                    yield "已把「" + t.title() + "」转成需求 " + t.requirement() + "。";
                 }
                 case "todo_update" -> {
                     InboxTodoDto t = inbox.setTodoStatus(owner, require(args, "id"), require(args, "status"));

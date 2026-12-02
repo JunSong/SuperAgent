@@ -84,7 +84,7 @@ public class McpController {
     }
 
     private List<McpToolProvider> providersFor(McpGrants.Grant grant) {
-        return providers.stream().filter(p -> p.kinds().contains(grant.kind())).toList();
+        return providers.stream().filter(p -> p.kinds().contains(grant.kind()) && p.offeredTo(grant)).toList();
     }
 
     private ObjectNode toolsList(McpGrants.Grant grant) {

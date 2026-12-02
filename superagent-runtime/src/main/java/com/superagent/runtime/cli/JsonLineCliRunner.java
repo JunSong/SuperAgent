@@ -136,10 +136,12 @@ abstract class JsonLineCliRunner implements AgentRunner {
             List<String> cmd = buildCommand(request, resumeId, cleanup);
             log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
+            com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
             if (cliPaths != null) {
                 cliPaths.apply(pb);
             }
             pb.environment().putAll(environment(request));
+            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
             process = CliProcesses.track(pb.start());
             try (OutputStream in = process.getOutputStream()) {
                 String stdin = stdin(request, resumeId);

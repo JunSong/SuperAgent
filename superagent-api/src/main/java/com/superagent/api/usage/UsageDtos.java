@@ -8,6 +8,10 @@ import java.util.List;
  * {@code input} at full price, {@code cacheRead} served from the cache, {@code cacheWrite} written to it, {@code output}
  * (reasoning included; {@code reasoning} is the part of it). Costs are estimates from list prices, in USD; null when
  * no price is known for a model, and a total with {@code costPartial} leaves such models out.
+ * <p>
+ * {@code displayCurrency} (USD / CNY) is the company's choice for showing money; {@code displayAmount} is
+ * {@code costUsd} in it, and {@code displayRate} what any other {@code …Usd} of a response is multiplied by to show it.
+ * Null on a response put together without the company's choice: show the USD as they are.
  */
 public final class UsageDtos {
 
@@ -31,7 +35,18 @@ public final class UsageDtos {
      */
     public record Total(String key, String label, long input, long cacheRead, long cacheWrite, long output,
                         long reasoning, long total, Double costUsd, boolean costPartial, int runs, List<String> models,
-                        Instant lastAt) {
+                        Instant lastAt, String displayCurrency, Double displayAmount) {
+
+        public Total(String key, String label, long input, long cacheRead, long cacheWrite, long output, long reasoning,
+                     long total, Double costUsd, boolean costPartial, int runs, List<String> models, Instant lastAt) {
+            this(key, label, input, cacheRead, cacheWrite, output, reasoning, total, costUsd, costPartial, runs, models,
+                    lastAt, null, null);
+        }
+
+        public Total withDisplay(String currency, Double amount) {
+            return new Total(key, label, input, cacheRead, cacheWrite, output, reasoning, total, costUsd, costPartial,
+                    runs, models, lastAt, currency, amount);
+        }
     }
 
     /**
@@ -40,13 +55,29 @@ public final class UsageDtos {
      * {@code outcome} how its last run ended (ok / error / stopped).
      */
     public record Turn(String messageId, Double costUsd, boolean costPartial, long total, long contextTokens, int requests,
-                       int toolCalls, long durationMs, String outcome, List<String> models) {
+                       int toolCalls, long durationMs, String outcome, List<String> models, Parts parts,
+                       String displayCurrency, Double displayAmount) {
+
+        public Turn(String messageId, Double costUsd, boolean costPartial, long total, long contextTokens, int requests,
+                    int toolCalls, long durationMs, String outcome, List<String> models) {
+            this(messageId, costUsd, costPartial, total, contextTokens, requests, toolCalls, durationMs, outcome, models,
+                    null, null, null);
+        }
+    }
+
+    /**
+     * Where a reply's cost went, by kind of token: fresh input, writing the prompt cache (a new or changed context),
+     * reading it back (every request of the turn re-reads the whole conversation) and output. USD null when unpriced.
+     */
+    public record Parts(long input, long cacheWrite, long cacheRead, long output, Double inputUsd, Double cacheWriteUsd,
+                        Double cacheReadUsd, Double outputUsd) {
     }
 
     /** A task's usage: every run, oldest first, then totals. */
     /** {@code byTask}: for a complex task, its own runs and each subtask's (empty for any other task). */
     /** {@code byStep}: per task step (develop, review…; key "" for runs outside the steps). */
-    public record Task(List<Row> rows, List<Total> byModel, Total total, List<Total> byTask, List<Total> byStep) {
+    public record Task(List<Row> rows, List<Total> byModel, Total total, List<Total> byTask, List<Total> byStep,
+                       String displayCurrency, Double displayRate) {
     }
 
     /**
@@ -69,14 +100,16 @@ public final class UsageDtos {
                            * Which source this summary used: {@code LEGACY}/{@code SHADOW} = CLI TOKENS;
                            * {@code GATEWAY_PRIMARY} = gateway settlement projections (#34).
                            */
-                          String reportMode) {
+                          String reportMode,
+                          String displayCurrency, Double displayRate) {
 
         /** Callers that don't say which source was used: the CLI tokens ({@code LEGACY}). */
         public Summary(Instant from, Instant to, Total total, Total taskTotal, Total agentTotal, List<Total> byDay,
                        List<Total> tasks, List<Total> agents, List<Total> byModel, List<Total> byUser,
-                       List<Total> byProject, Total systemTotal, List<Total> system, Analysis analysis) {
+                       List<Total> byProject, Total systemTotal, List<Total> system, Analysis analysis,
+                       String displayCurrency, Double displayRate) {
             this(from, to, total, taskTotal, agentTotal, byDay, tasks, agents, byModel, byUser, byProject, systemTotal,
-                    system, analysis, "LEGACY");
+                    system, analysis, "LEGACY", displayCurrency, displayRate);
         }
     }
 
@@ -89,6 +122,19 @@ public final class UsageDtos {
                            List<Insight> insights, Metrics metrics,
                            /** Company view only: one row per person, dearest first (empty for one person's view). */
                            List<Person> people) {
+    }
+
+    /**
+     * One page of every model by what was spent on it ({@code total} models in all), dearest first; models on the
+     * company's list that nobody used come last.
+     */
+    public record ModelsPage(List<Total> items, int total, int page, int size, Double costUsd,
+                             String displayCurrency, Double displayRate) {
+    }
+
+    /** One page of every person in the company by what they spent ({@code total} people in all), dearest first. */
+    public record PeoplePage(List<Person> items, int total, int page, int size, Double costUsd,
+                             String displayCurrency, Double displayRate) {
     }
 
     /**
