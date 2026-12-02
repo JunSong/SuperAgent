@@ -48,6 +48,7 @@ let rqContext = null;
 let rqData = null;
 let rqLoading = null;
 const rqTagFilter = new Set();
+let rqDragging = null; // the card being dragged to another column
 let rqNeedsOnly = false;
 let rqShowParked = false;
 let rqDetailRequest = 0;
@@ -188,7 +189,7 @@ function rqRender() {
   rqel.cols.replaceChildren(...cols.map(status => {
     const items = shown.filter(c => c.status === status);
     const col = document.createElement("section");
-    col.className = "rq-col";
+    col.className = "rq-col rq-col--" + status;
     const head = document.createElement("div");
     head.className = "rq-col__head";
     const name = document.createElement("span");
@@ -204,6 +205,19 @@ function rqRender() {
       col.appendChild(empty);
     }
     items.forEach(c => col.appendChild(rqCard(c)));
+    col.addEventListener("dragover", e => {
+      if (!rqDragging || rqDragging.status === status) return;
+      e.preventDefault();
+      col.classList.add("is-drop");
+    });
+    col.addEventListener("dragleave", e => { if (!col.contains(e.relatedTarget)) col.classList.remove("is-drop"); });
+    col.addEventListener("drop", async e => {
+      e.preventDefault();
+      col.classList.remove("is-drop");
+      const c = rqDragging;
+      rqDragging = null;
+      if (c && c.status !== status) await rqDo(c, "to-" + status);
+    });
     return col;
   }));
 }
@@ -215,9 +229,16 @@ function rqStatusDot(status) {
   return s;
 }
 
+/** A tag keeps one of a few soft colours, picked from its text, so the same tag looks the same everywhere. */
+function rqTagClass(t) {
+  let h = 0;
+  for (const ch of t) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return "rq-tag rq-tag--t" + (h % 6);
+}
+
 function rqCard(c) {
   const card = document.createElement("article");
-  card.className = "rq-card" + (c.needsYou ? " has-needs" : "");
+  card.className = "rq-card rq-card--" + c.status + (c.needsYou ? " has-needs" : "");
   card.tabIndex = 0;
   const top = document.createElement("div");
   top.className = "rq-card__top";
@@ -233,7 +254,7 @@ function rqCard(c) {
   }
   c.tags.slice(0, 2).forEach(t => {
     const tag = document.createElement("span");
-    tag.className = "rq-tag";
+    tag.className = rqTagClass(t);
     tag.textContent = t;
     top.appendChild(tag);
   });
@@ -282,6 +303,20 @@ function rqCard(c) {
     });
     card.appendChild(actions);
   }
+  if (c.writable) {
+    card.draggable = true;
+    card.addEventListener("dragstart", e => {
+      rqDragging = c;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", c.label);
+      card.classList.add("is-dragging");
+    });
+    card.addEventListener("dragend", () => {
+      rqDragging = null;
+      card.classList.remove("is-dragging");
+      rqel.cols.querySelectorAll(".is-drop").forEach(x => x.classList.remove("is-drop"));
+    });
+  }
   card.addEventListener("click", () => rqOpen(c.projectId, c.key));
   card.addEventListener("keydown", e => { if (e.target === card && e.key === "Enter") rqOpen(c.projectId, c.key); });
   return card;
@@ -298,6 +333,7 @@ function rqQuickActions(c) {
 async function rqDo(card, action, note) {
   const { projectId, key } = card;
   if (action === "reject" && !window.confirm(L("rq.rejectConfirm"))) return false;
+  if (action === "delete" && !window.confirm(L("rq.deleteConfirm", { label: card.label }))) return false;
   try {
     await api.rqAct(projectId, key, action, note);
   } catch (e) {
@@ -306,7 +342,7 @@ async function rqDo(card, action, note) {
   }
   rqLoad(true);
   if (rqOpened?.key === key && rqOpened.projectId === projectId) {
-    if (action === "reject") rqClose(); else await rqOpen(projectId, key);
+    if (action === "reject" || action === "delete") rqClose(); else await rqOpen(projectId, key);
   }
   return true;
 }
@@ -392,14 +428,51 @@ function rqRenderDetail(d) {
   const label = document.createElement("span");
   label.className = "rq-card__label";
   label.textContent = c.label;
-  rqel.dTitle.replaceChildren(label, document.createTextNode(" " + c.title));
+  if (writable) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "rq-d-title__input";
+    input.value = c.title;
+    input.maxLength = 200;
+    input.setAttribute("aria-label", L("rq.titleLabel"));
+    const commit = () => {
+      const t = input.value.trim();
+      if (!t) { input.value = c.title; return; }
+      if (t !== c.title) rqUpdateDetail(c, { title: t });
+    };
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); input.blur(); }
+      if (e.key === "Escape") { input.value = c.title; input.blur(); e.stopPropagation(); }
+    });
+    input.addEventListener("blur", commit);
+    rqel.dTitle.replaceChildren(label, input);
+  } else {
+    rqel.dTitle.replaceChildren(label, document.createTextNode(" " + c.title));
+  }
   rqel.dMore.replaceChildren();
   if (writable) rqel.dMore.appendChild(rqMoreButton(d));
   const body = [];
 
   const state = document.createElement("div");
-  state.className = "rq-d-state";
-  state.append(rqStatusDot(c.status), document.createTextNode(L("rq.status." + c.status)));
+  state.className = "rq-d-state rq-d-state--" + c.status;
+  if (writable) {
+    const pick = document.createElement("select");
+    pick.className = "rq-d-status rq-d-status--" + c.status;
+    pick.setAttribute("aria-label", L("rq.statusLabel"));
+    ["todo", "doing", "done", "parked"].forEach(s => {
+      const o = document.createElement("option");
+      o.value = s;
+      o.textContent = L("rq.status." + s);
+      o.selected = s === c.status;
+      pick.appendChild(o);
+    });
+    pick.addEventListener("change", async () => {
+      if (!(await rqDo(c, "to-" + pick.value))) pick.value = c.status;
+    });
+    state.append(rqStatusDot(c.status), pick);
+  } else {
+    state.append(rqStatusDot(c.status), document.createTextNode(L("rq.status." + c.status)));
+  }
   if (c.priority !== "normal") {
     const pri = document.createElement("span");
     pri.className = "rq-pri";
@@ -416,7 +489,9 @@ function rqRenderDetail(d) {
 
   if (c.needsYou && writable) body.push(rqNeedsBox(c));
 
-  body.push(rqSection(L("rq.description"), rqDescription(d, writable)));
+  const desc = rqSection(L("rq.description"), rqDescription(d, writable));
+  desc.classList.add("rq-d-section--main");
+  body.push(desc);
   body.push(rqSection(L("rq.tags"), rqTagEditor(d, writable)));
 
   const work = document.createElement("div");
@@ -458,10 +533,16 @@ function rqRenderDetail(d) {
     const when = document.createElement("span");
     when.className = "rq-muted";
     when.textContent = relativeTime(ev.at);
+    const act = document.createElement("span");
+    act.className = "rq-ev rq-ev--" + ev.action.toLowerCase();
+    act.textContent = L("rq.ev." + ev.action) !== "rq.ev." + ev.action ? L("rq.ev." + ev.action) : ev.action;
+    const who = document.createElement("span");
+    who.className = "rq-d-event__who";
+    who.textContent = ev.actorName || "";
     const what = document.createElement("span");
-    what.textContent = (ev.actorName ? ev.actorName + " · " : "") + (L("rq.ev." + ev.action) !== "rq.ev." + ev.action
-      ? L("rq.ev." + ev.action) : ev.action) + (ev.detail ? "：" + ev.detail : "");
-    row.append(when, what);
+    what.className = "rq-d-event__what";
+    what.textContent = ev.detail || "";
+    row.append(act, who, what, when);
     if (ev.reason) {
       const why = document.createElement("div");
       why.className = "rq-d-event__why";
@@ -527,26 +608,36 @@ function rqDescription(d, writable) {
   else view.textContent = L("rq.noDescription");
   wrap.appendChild(view);
   if (!writable) return wrap;
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "link-btn";
-  edit.textContent = L("common.edit");
-  edit.addEventListener("click", () => {
+  // Editable in place: click the text to edit it, leave the box to save.
+  view.classList.add("is-editable");
+  view.title = L("rq.clickToEdit");
+  view.tabIndex = 0;
+  const startEdit = e => {
+    if (e.target.closest("a")) return; // links in it still open
     const area = document.createElement("textarea");
     area.className = "rq-d-edit";
-    area.rows = 10;
     area.value = d.description || "";
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "btn btn--sm btn--primary";
-    save.textContent = L("common.save");
-    save.addEventListener("click", async () => {
-      await rqUpdateDetail(d.card, { description: area.value });
+    area.placeholder = L("rq.descriptionPh");
+    const fit = () => { area.style.height = "auto"; area.style.height = Math.max(160, area.scrollHeight + 2) + "px"; };
+    area.addEventListener("input", fit);
+    let cancelled = false;
+    area.addEventListener("keydown", ev => {
+      if (ev.key === "Escape") { cancelled = true; ev.stopPropagation(); area.blur(); }
+      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) area.blur();
     });
-    wrap.replaceChildren(area, save);
+    area.addEventListener("blur", () => {
+      if (!cancelled && area.value.trim() !== (d.description || "").trim()) {
+        rqUpdateDetail(d.card, { description: area.value });
+      } else {
+        wrap.replaceChildren(view);
+      }
+    });
+    wrap.replaceChildren(area);
+    fit();
     area.focus();
-  });
-  wrap.appendChild(edit);
+  };
+  view.addEventListener("click", startEdit);
+  view.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); startEdit(e); } });
   return wrap;
 }
 
@@ -556,7 +647,7 @@ function rqTagEditor(d, writable) {
   const save = tags => rqUpdateDetail(d.card, { tags });
   d.card.tags.forEach(t => {
     const chip = document.createElement("span");
-    chip.className = "rq-tag";
+    chip.className = rqTagClass(t);
     chip.textContent = t;
     if (writable) {
       const x = document.createElement("button");
@@ -603,9 +694,6 @@ function rqMoreButton(d) {
   b.addEventListener("click", e => {
     e.stopPropagation();
     const items = [];
-    if (c.status === "done") items.push({ label: L("rq.reopen"), onClick: () => rqDo(c, "reopen") });
-    if (c.status === "parked") items.push({ label: L("rq.resume"), onClick: () => rqDo(c, "resume") });
-    else items.push({ label: L("rq.park"), onClick: () => rqDo(c, "park") });
     items.push({ label: L("rq.priorityMenu"), submenu: () => ["high", "normal", "low"].map(p => ({
       label: L("rq.priority." + p), checked: c.priority === p,
       onClick: () => rqUpdateDetail(c, { priority: p }),
@@ -621,6 +709,7 @@ function rqMoreButton(d) {
         el.input.focus();
       }
     } });
+    items.push({ sep: true }, { label: L("rq.delete"), danger: true, onClick: () => rqDo(c, "delete") });
     openMenu(b, items);
   });
   return b;

@@ -1,6 +1,6 @@
 ---
 title: Administration & security
-description: Users and the org chart, system settings, integrations, file storage, and how SuperAgent keeps AI use safe and visible.
+description: Users and the org chart, system settings, integrations, file storage, and how OryxWork keeps AI use safe and visible.
 ---
 
 # Administration & security
@@ -54,7 +54,7 @@ Where file contents are kept: **on the server** (the default) or in **S3-compati
 - **Outside words can't act.** When a SuperAgent handles messages from outside, it only has read-only and inbox tools.
 - **Records.** Run logs per agent, task event streams and spend.
 - **Secrets.** API keys, tokens and app secrets are encrypted at rest, never returned to the browser, and passed to runs through the environment, never the command line.
-- **Per-run access.** Each agent run gets its own short-lived credential for SuperAgent's tools, scoped to the person it works for.
+- **Per-run access.** Each agent run gets its own short-lived credential for OryxWork's tools, scoped to the person it works for.
 
 Not built yet: enterprise approval workflows and isolating what agents run on the server. See the [roadmap](./roadmap).
 

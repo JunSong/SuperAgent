@@ -1,15 +1,15 @@
 ---
 title: 技术架构
-description: SuperAgent 的三层架构、各层之间怎么通信、模型网关,以及一套代码如何同时支持 SaaS 和私有化部署。
+description: OryxWork 的三层架构、各层之间怎么通信、模型网关,以及一套代码如何同时支持 SaaS 和私有化部署。
 ---
 
 # 技术架构
 
 ::: info 目标架构
-本页介绍 SuperAgent 架构的目标形态。当前版本仍是控制面和 Agent CLI 跑在同一台服务器上;隔离的沙箱、多台机器上的 Worker、模型网关正在建设中(见[路线图](./roadmap))。
+本页介绍 OryxWork 架构的目标形态。当前版本仍是控制面和 Agent CLI 跑在同一台服务器上;隔离的沙箱、多台机器上的 Worker、模型网关正在建设中(见[路线图](./roadmap))。
 :::
 
-SuperAgent 不重造 Agent,而是直接驱动官方的 Agent CLI(Claude Code、Codex、Qwen Code、Kimi 等),自己专注公司层面的事:谁来做、在哪里跑、用哪个模型、花了多少、成果归到哪里。Agent 会执行它自己生成的任意命令,所以按不可信对待,架构上把「决定做什么」和「在哪里做」分开。
+OryxWork 不重造 Agent,而是直接驱动官方的 Agent CLI(Claude Code、Codex、Qwen Code、Kimi 等),自己专注公司层面的事:谁来做、在哪里跑、用哪个模型、花了多少、成果归到哪里。Agent 会执行它自己生成的任意命令,所以按不可信对待,架构上把「决定做什么」和「在哪里做」分开。
 
 ## 三层架构
 
@@ -19,7 +19,7 @@ SuperAgent 不重造 Agent,而是直接驱动官方的 Agent CLI(Claude Code、C
 | **Worker**(每台机器一个) | 半可信 | 启停沙箱并限制资源、转发输出、准备工作区、上报心跳 | 数据库凭证、模型 Key、刷新令牌 |
 | **沙箱**(每个员工一个) | 不可信 | 运行 Agent CLI 和 Agent 的命令,保存员工的工作区 | 以上全部 |
 
-![SuperAgent 分层架构](/diagrams/architecture-layers-zh.jpg)
+![OryxWork 分层架构](/diagrams/architecture-layers-zh.jpg)
 
 - **一个控制面服务所有公司。** 所有公司的数据在同一个库里,用公司字段区分。
 - **运行时插件化。** microVM、gVisor、Docker 都可以用来运行沙箱。每个插件声明自己的隔离等级,调度据此决定不同公司能否混放在同一台机器上。
@@ -43,7 +43,7 @@ SuperAgent 不重造 Agent,而是直接驱动官方的 Agent CLI(Claude Code、C
 
 ## 模型网关
 
-所有模型调用都经过控制面里的模型网关,这让 SuperAgent 对模型厂商保持中立:
+所有模型调用都经过控制面里的模型网关,这让 OryxWork 对模型厂商保持中立:
 
 - **以透传为主。** 网关换上真正的 Key、按模型路由、从返回结果里读取 token 用量。工具调用、思考过程、提示缓存都原样保留。
 - **三种协议覆盖各家厂商**:Anthropic Messages、OpenAI Chat Completions、OpenAI Responses。调度会选一个能说上游协议的 CLI。

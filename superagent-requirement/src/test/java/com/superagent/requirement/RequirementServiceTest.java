@@ -211,5 +211,16 @@ class RequirementServiceTest {
         assertThat(service.board("p1", "ada").cards()).extracting(RequirementDtos.Card::key).containsExactly("1");
         assertThat(service.board("p1", "ada").cards().get(0).priority()).isEqualTo("high");
         assertThat(RequirementStatus.PARKED.canMoveTo(RequirementStatus.DOING)).isFalse();
+
+        // A person drags a card anywhere; dragging a proposal is approving it. Deleting takes it off the board.
+        write("p1", "拖过去的提议", true, List.of());
+        service.act("p1", "#3", "ada", "to-done", null);
+        RequirementDtos.Card dragged = service.detail("p1", "#3", "ada").card();
+        assertThat(dragged.status()).isEqualTo("done");
+        assertThat(dragged.needsYou()).isNull();
+        service.act("p1", "#3", "ada", "to-todo", null);
+        assertThat(service.detail("p1", "#3", "ada").card().status()).isEqualTo("todo");
+        service.act("p1", "#3", "ada", "delete", null);
+        assertThat(service.board("p1", "ada").cards()).extracting(RequirementDtos.Card::key).containsExactly("1");
     }
 }

@@ -1,6 +1,6 @@
 ---
 title: 连接与消息
-description: Agent 能用的外部系统、员工如何授权,以及飞书消息如何到达每个人的 SuperAgent。
+description: Agent 能用的外部系统、员工如何授权,以及飞书消息如何到达每个人的 OryxWork。
 ---
 
 # 连接与消息
@@ -11,7 +11,7 @@ description: Agent 能用的外部系统、员工如何授权,以及飞书消息
 
 | 连接 | 用途 | 授权 |
 | --- | --- | --- |
-| **SuperAgent**(内置) | SuperAgent 自带工具:任务、文件、Skills、自动化、团队 | 无需授权。启动时自动识别并自检,接入每一次运行,不可修改 |
+| **OryxWork**(内置) | OryxWork 自带工具:任务、文件、Skills、自动化、团队 | 无需授权。启动时自动识别并自检,接入每一次运行,不可修改 |
 | **飞书** | 消息流向每个人的 SuperAgent | 每位员工关联自己的飞书账号 |
 | **GitHub** | 仓库、Issue、Pull Request | 每位员工用自己的 GitHub 账号授权 |
 | **Gitee** | Gitee 上的仓库 | 每位员工用自己的 Gitee 账号授权,Token 自动续期 |

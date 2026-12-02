@@ -328,7 +328,21 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
             case "reopen" -> transition(b, r, RequirementStatus.DOING, "重开", note, user);
             case "park" -> transition(b, r, RequirementStatus.PARKED, "搁置", note, user);
             case "resume" -> transition(b, r, RequirementStatus.TODO, "恢复", note, user);
-            default -> throw new IllegalArgumentException("不认识的操作：" + action);
+            case "delete" -> {
+                record(r, "DELETED", null, blankToNull(note), null, user);
+                b.source.delete(b.binding, r.key());
+                if (r.needsYou() != null && events != null) { // clears the notice it was waiting on
+                    events.publishEvent(new NoticeEvents.RequirementNeedsYou(r.owner(), projectId, r.key(), r.label(),
+                            r.title(), null, null));
+                }
+                yield r;
+            }
+            default -> {
+                if (!a.startsWith("to-")) {
+                    throw new IllegalArgumentException("不认识的操作：" + action);
+                }
+                yield moveByPerson(b, r, parseStatus(a.substring(3)), note, user);
+            }
         };
         return withTags(next);
     }
@@ -585,6 +599,19 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         record(r, "STATUS", (what == null ? "" : what + "：") + statusName(lower(r.status())) + " → " + statusName(lower(to)),
                 blankToNull(why), null, actor);
         return persist(b, r.withStatus(to));
+    }
+
+    /**
+     * A person dragging a card: any column to any other. Moving it is answering it, so a proposal counts as approved
+     * and whatever it was waiting on is cleared.
+     */
+    private Requirement moveByPerson(Bound b, Requirement r, RequirementStatus to, String why, String user) {
+        if (r.status() == to) {
+            return r;
+        }
+        record(r, "STATUS", "手动：" + statusName(lower(r.status())) + " → " + statusName(lower(to)), blankToNull(why), null, user);
+        Requirement next = r.approved() ? r : r.approve();
+        return persist(b, next.withNeeds(null, null).withStatus(to));
     }
 
     private void record(Requirement r, String action, String detail, String reason, String taskId, String actor) {

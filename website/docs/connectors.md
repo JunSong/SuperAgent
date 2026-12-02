@@ -1,6 +1,6 @@
 ---
 title: Connectors & messages
-description: The outside systems agents can use, how employees authorize them, and how Feishu messages reach each employee's SuperAgent.
+description: The outside systems agents can use, how employees authorize them, and how Feishu messages reach each employee's OryxWork.
 ---
 
 # Connectors & messages
@@ -11,7 +11,7 @@ A connector links the company to an outside system. **Administrators add them; e
 
 | Connector | Used for | Authorization |
 | --- | --- | --- |
-| **SuperAgent** (built in) | SuperAgent's own tools: tasks, files, skills, automations, the team | None. Found automatically at startup, checked, and given to every run. It can't be changed. |
+| **OryxWork** (built in) | OryxWork's own tools: tasks, files, skills, automations, the team | None. Found automatically at startup, checked, and given to every run. It can't be changed. |
 | **Feishu** | Messages to each employee's SuperAgent | Each employee is linked to their Feishu account |
 | **GitHub** | Repositories, issues and pull requests | Each employee authorizes with their own GitHub account |
 | **Gitee** | Repositories on Gitee | Each employee authorizes with their own Gitee account; the token renews itself |

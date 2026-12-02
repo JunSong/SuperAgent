@@ -1,11 +1,11 @@
 ---
 title: Roadmap
-description: What SuperAgent doesn't do yet, and what's coming.
+description: What OryxWork doesn't do yet, and what's coming.
 ---
 
 # Roadmap
 
-SuperAgent iterates fast. This is what isn't built yet, so the rest of the docs only describe what works today.
+OryxWork iterates fast. This is what isn't built yet, so the rest of the docs only describe what works today.
 
 ## Collaboration and continuity
 
@@ -19,7 +19,7 @@ SuperAgent iterates fast. This is what isn't built yet, so the rest of the docs 
 
 ## Cost
 
-- **A model gateway** — every model call goes through one place in SuperAgent, so keys never reach the agents, usage is metered in one place, and a company's own model gateway can sit behind it.
+- **A model gateway** — every model call goes through one place in OryxWork, so keys never reach the agents, usage is metered in one place, and a company's own model gateway can sit behind it.
 
 ## Governance and security
 

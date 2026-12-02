@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>消息渠道与对外连接</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the two figures break out to a wide canvas that scrolls sideways on phones.
+   Palette follows the product UI: neutral greys with the logo blue, used only for what this architecture adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+/* ---------- figure shell ---------- */
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-block; }
+.sw--new { background: var(--brand-soft); border-color: var(--brand); }
+.sw--plan { background: transparent; border-style: dashed; }
+.sw--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.sw--mid { background: var(--trust-mid); }
+.sw--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- figure 1: the layered stack ---------- */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 12px; min-width: 1100px; }
+.stack { display: grid; }
+.layer { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.layer-name {
+  background: var(--ink); color: var(--paper); border-radius: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  text-align: center; padding: 10px 6px; font-weight: 600; font-size: 14px; line-height: 1.3;
+}
+.layer-name small { font-weight: 400; font-size: 11px; opacity: 0.72; }
+.layer-body { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 8px; }
+.layer--control .layer-body { background: var(--trust-hi); border-color: var(--brand-line); }
+.layer--run .layer-body { background: var(--trust-mid); }
+.row { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); }
+.group { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.group-name { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line-strong); padding-right: 6px; line-height: 1.35; }
+.cell {
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px;
+  padding: 7px 10px; min-height: 46px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
+.cell b { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.cell span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.cell--new { background: var(--brand-soft); border-color: var(--brand); }
+.cell--new b { color: var(--brand-ink); }
+.cell--plan { background: transparent; border-style: dashed; }
+.cell--plan b { color: var(--muted); }
+.link {
+  display: flex; align-items: center; gap: 10px; margin-left: 102px; padding: 7px 0;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.link svg { flex: none; width: 10px; height: 22px; }
+.link svg path { stroke: var(--line-strong); fill: none; stroke-width: 1.4; }
+.link b { font-weight: 500; color: var(--ink); }
+
+/* nodes inside the runtime layer */
+.node { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px; padding: 8px; display: grid; gap: 7px; }
+.node-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; font-weight: 500; padding: 0 6px; border: 1px solid var(--brand); color: var(--brand-ink); background: var(--brand-soft); border-radius: 2px; }
+.tag--plain { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+.node-body { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px; }
+.node-left { display: grid; gap: 7px; }
+.node .cell { min-height: 40px; padding: 5px 8px; }
+.sandboxes { border: 1px dashed var(--trust-low-line); background: var(--trust-low); border-radius: 2px; padding: 6px; display: grid; gap: 5px; }
+.sandboxes > small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.3; }
+.sbx { border: 1px solid var(--trust-low-line); background: var(--surface); border-radius: 2px; padding: 3px 8px; font-size: 12px; line-height: 1.45; }
+.sbx em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+
+/* the column that runs through every layer */
+.side { display: grid; grid-template-rows: auto 1fr 1fr; gap: 10px; }
+.side-title { background: var(--ink); color: var(--paper); border-radius: 3px; text-align: center; font-weight: 600; font-size: 14px; padding: 10px 6px; }
+.side-box { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 7px; align-content: start; }
+.side-box h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.side-box .cell { min-height: 0; }
+
+/* ---------- figure 2: multi-machine deployment (inline SVG) ---------- */
+.deploy { display: block; width: 100%; min-width: 1080px; height: auto; }
+.deploy text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.deploy .t-s { fill: var(--muted); font-size: 11.5px; }
+.deploy .t-b { font-weight: 600; }
+.deploy .t-zone { font-weight: 600; font-size: 13px; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--trust-mid); stroke-width: 8px; stroke-linejoin: round; }
+.deploy .t-zone--hi { stroke: var(--trust-hi); }
+.deploy .t-brand { fill: var(--brand-ink); }
+.deploy .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.deploy .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.deploy .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-ext { fill: none; stroke: var(--line-strong); stroke-dasharray: 5 4; }
+.deploy .box { fill: var(--surface); stroke: var(--line-strong); }
+.deploy .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.deploy .box-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.deploy .sbx { fill: var(--surface); stroke: var(--trust-low-line); }
+.deploy .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.deploy .ln-brand { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.deploy .ln-warm { stroke: var(--trust-low-line); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+.deploy .ah { fill: var(--muted); }
+.deploy .ah-brand { fill: var(--brand); }
+.deploy .ah-warm { fill: var(--trust-low-line); }
+.deploy .badge { fill: var(--ink); }
+.deploy .badge-t { fill: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+ol.flows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+ol.flows li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+ol.flows .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 11px; display: inline-grid; place-items: center; transform: translateY(3px); }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mode { border-top: 2px solid var(--ink); padding-top: 10px; display: grid; gap: 6px; align-content: start; }
+.mode h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mode p { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) {
+  .modes { grid-template-columns: 1fr; }
+  h1 { font-size: 25px; }
+}
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.tag-inline { font-family: var(--font-mono); font-size: 11px; font-weight: 500; vertical-align: 2px; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 2px; margin-left: 6px; }
+.goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
+.goal { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.goal b { font-size: 14.5px; }
+.goal span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+table.terms td:first-child, table.modules td:first-child { white-space: nowrap; }
+td.lv { font-family: var(--font-mono); font-weight: 500; color: var(--muted); }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+
+/* sequence diagram */
+.seq { display: block; width: 100%; min-width: 1040px; height: auto; }
+.seq text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.seq .t-b { font-weight: 600; }
+.seq .t-s { fill: var(--muted); font-size: 11.5px; }
+.seq .m { font-size: 12px; fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+.seq .lane { fill: var(--surface); stroke: var(--line-strong); }
+.seq .lane-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.seq .lane-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.seq .lane-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.seq .life { stroke: var(--line-strong); stroke-dasharray: 3 4; }
+.seq .msg { stroke: var(--muted); stroke-width: 1.5; }
+.seq .msg-b { stroke: var(--brand); stroke-width: 1.5; }
+.seq .ret { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.seq .note { fill: var(--surface); stroke: var(--line-strong); }
+.seq .ah { fill: var(--muted); }
+.seq .ah-brand { fill: var(--brand); }
+@media (max-width: 720px) {
+  .goals { grid-template-columns: 1fr; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* section 2: three tiers, components, rationale */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tier { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.tier--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.tier--mid { background: var(--trust-mid); }
+.tier--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+.tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tier-head b { font-size: 17px; }
+.tier-n { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.tier-head .pill { margin-left: auto; }
+.tier-what { font-size: 14px; font-weight: 500; }
+.tier dl { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.tier dt { color: var(--muted); }
+.tier dd { margin: 0; line-height: 1.55; }
+table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+table.comps td:first-child { font-weight: 400; }
+table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
+.why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.why b { font-size: 14.5px; }
+.why span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 860px) {
+  .tiers, .why { grid-template-columns: 1fr; }
+  .why div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<style>
+.prose ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+</style>
+<style>
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+</style>
+
+</head>
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.1</div>
+    <h1>消息渠道与对外连接</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案待评审 · 飞书 / 钉钉已有雏形</dd></div>
+      <div><dt>读者</dt><dd>研发团队</dd></div>
+      <div><dt>范围</dt><dd>外部 IM 渠道的接入与发送：连接模型、统一消息模型、身份与路由、数据表、附件、出站推送、可靠性、安全</dd></div>
+      <div><dt>边界</dt><dd>到「消息存进 inbox」为止。入库之后的分拣、待办、沉淀为任务属于另一份文档，本方案不涉及</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">总体架构</a></li>
+      <li><a href="#s3">连接模型</a></li>
+      <li><a href="#s4">各渠道能力</a></li>
+      <li><a href="#s5">统一消息模型</a></li>
+      <li><a href="#s6">身份、路由与归属</a></li>
+      <li><a href="#s7">数据表</a></li>
+      <li><a href="#s8">入站可靠性</a></li>
+      <li><a href="#s9">出站与推送</a></li>
+      <li><a href="#s10">附件与媒体</a></li>
+      <li><a href="#s11">安全与合规</a></li>
+      <li><a href="#s12">容量与多实例</a></li>
+      <li><a href="#s13">扩展一个新渠道</a></li>
+      <li><a href="#s14">现状与演进</a></li>
+      <li><a href="#s15">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="stack-text prose">
+      <p><b>目标</b>：做一层对外连接网关。平台主动连出去（或接收回调），把飞书、钉钉、企业微信、微信、QQ 等渠道的消息接进来，规范化后<b>原样存进 inbox</b>；同时提供反向的发送能力，把消息推回这些渠道。</p>
+      <p><b>它服务的两端</b>：每个员工有自己固定的个人 SuperAgent；每个项目默认有自己的 SuperAgent（后续开发，用来处理项目里的事、推进进度）。渠道消息按归属进入「个人收件箱」或「项目收件箱」，两者都从这里取输入；输出也经由这里发回渠道。</p>
+      <p><b>本方案只做到存储</b>：接收、去重、规范化、路由、落库，以及出站发送。消息存下来之后怎么分拣、什么时候交给 SuperAgent、要不要变成待办或任务，是另一份文档的事。这里不做优先级判断，也不消费消息。</p>
+      <p><b>不做</b>：不做消息内容的理解和摘要；不决定任务怎么建；不把渠道消息直接变成 Agent 对话。</p>
+    </div>
+    <div class="note">一句话：这层是「输入口 + 输出口 + 一份可信的原始记录」，不是「消息处理器」。</div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>总体架构</h2>
+    <div class="stack-text prose">
+      <p>渠道层由四块组成，全部按公司隔离：</p>
+    </div>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>模块</th><th>职责</th><th>不做什么</th></tr></thead>
+      <tbody>
+        <tr><td><b>连接管理</b></td><td>每家公司的每个渠道一份配置（app、密钥、模式、状态）；建立并维持连接（长连接 / Webhook / 轮询 / 第三方网关）；断线重连、心跳、状态上报</td><td>不解析业务语义</td></tr>
+        <tr><td><b>入站</b></td><td>验签/解密、去重、把渠道原始事件规范化成统一消息、找出归属（个人 / 项目 / 群）、写库、下载附件</td><td>不分拣、不唤醒 SuperAgent</td></tr>
+        <tr><td><b>出站</b></td><td>统一的发送接口：文本、Markdown、卡片、@、回复、图片、文件；鉴权、限流、分片、重试、送达状态</td><td>不生成内容（内容由 SuperAgent 或系统给）</td></tr>
+        <tr><td><b>存储</b></td><td>inbox 消息、会话与成员缓存、附件引用、出站记录</td><td>不保存渠道之外的副本（附件进 Files，存引用）</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>可插拔</b>：每个渠道是一个 provider，实现「连接 + 解析 + 发送」三件事；注册表按渠道类型取实现。新增渠道不改核心，只加一个 provider 和一份配置定义。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>连接模型</h2>
+    <div class="stack-text prose">
+      <p>渠道的连接方式决定了部署形态，这是本方案的核心。四种模型：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>模型</th><th>工作方式</th><th>优点</th><th>代价</th><th>典型渠道</th></tr></thead>
+      <tbody>
+        <tr><td><b>长连接</b></td><td>服务端主动连平台（WebSocket / 私有协议），平台推事件</td><td>不需要公网回调，内网也能用</td><td>每家公司每渠道要维持一条连接；要多实例时得选主</td><td>飞书、钉钉</td></tr>
+        <tr><td><b>Webhook</b></td><td>平台回调公网 URL，验签、解密、应答</td><td>无状态，任意实例都能接</td><td>要公网入口、证书、URL 验证；要防重放</td><td>企业微信、公众号、QQ 机器人、Slack</td></tr>
+        <tr><td><b>轮询</b></td><td>定时拉取消息/事件</td><td>渠道没有推送能力时可用</td><td>延迟高、配额有限</td><td>部分第三方网关</td></tr>
+        <tr><td><b>第三方网关</b></td><td>经由中间服务（协议网关、企业微信中转）转成 Webhook/WS</td><td>能接没有官方 API 的渠道</td><td>依赖第三方、合规与稳定性风险</td><td>微信个人号、QQ 个人号</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>部署形态</b>：长连接需要「每家公司每渠道一个活着的连接」。多实例部署时用数据库租约选主，只有持有租约的实例建连；租约到期或实例失联，另一个实例接管并重连。Webhook 不需要选主，任何实例都可以接，去重靠库里的唯一键。</p>
+      <p><b>公网入口</b>：Webhook 渠道共用一个入口 <code>/api/v1/channels/&lt;channel&gt;/callback</code>，按路径和 app id 找公司；URL 验证、签名、时间戳、nonce 都由 provider 自己校验。没有公网入口的部署只能用长连接渠道。</p>
+    </div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>各渠道能力</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>渠道</th><th>入站</th><th>群 / @</th><th>出站</th><th>卡片 / 富文本</th><th>媒体</th></tr></thead>
+      <tbody>
+        <tr><td><b>飞书 / Lark</b></td><td>长连接（已有）或 Webhook</td><td>群、@机器人、@人、话题</td><td>发消息、回复、撤回</td><td>Post、交互卡片</td><td>图片、文件、语音、视频</td></tr>
+        <tr><td><b>钉钉</b></td><td>Stream（WebSocket，已有）或 HTTP 回调</td><td>群、@机器人、@人</td><td>工作通知、群机器人、机器人消息</td><td>Markdown、ActionCard</td><td>图片、文件、语音</td></tr>
+        <tr><td><b>企业微信</b></td><td>回调 URL（验签 + AES 解密）；智能机器人</td><td>应用内群聊、群机器人、@</td><td>应用消息、群机器人 Webhook、客服消息</td><td>文本卡片、图文</td><td>图片、文件、语音、视频</td></tr>
+        <tr><td><b>微信公众号</b></td><td>服务器配置（Token + AES）</td><td>用户私信、客服会话</td><td>客服消息、模板/订阅消息</td><td>图文、卡片</td><td>图片、语音、视频</td></tr>
+        <tr><td><b>微信（个人）</b></td><td>无官方 API，经第三方网关中转</td><td>私聊、群聊、@</td><td>经网关发送</td><td>文本、图片</td><td>图片、文件、语音</td></tr>
+        <tr><td><b>QQ（官方机器人）</b></td><td>Webhook 或 WebSocket</td><td>群、频道、@</td><td>机器人群消息、私信</td><td>Markdown、按钮（平台能力内）</td><td>图片、文件</td></tr>
+        <tr><td><b>QQ（个人）</b></td><td>无官方 API，经第三方网关</td><td>私聊、群聊</td><td>经网关发送</td><td>文本、图片</td><td>图片、文件</td></tr>
+        <tr><td><b>Slack / Teams</b></td><td>Events API / Webhook</td><td>频道、@、线程</td><td>Web API</td><td>Block Kit</td><td>文件</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>能力差异用一份「渠道能力声明」表达（支持群/私聊、@、回复、卡片、媒体、撤回、已读），上层只按声明用，不写死渠道判断。没有的能力就降级：卡片发不了就发文本，@ 不支持就把名字写进文本。</p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>统一消息模型</h2>
+    <div class="stack-text prose">
+      <p>所有渠道的事件规范化成同一条记录。字段是「事实」，不是「判断」——分拣留给下游：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>字段</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>company</code></td><td>所属公司（多租户隔离的第一维）</td></tr>
+        <tr><td><code>channel</code> / <code>app_id</code></td><td>渠道类型与这一条消息来自哪个公司应用</td></tr>
+        <tr><td><code>external_id</code></td><td>渠道内的消息 id；与 <code>company + channel</code> 一起做唯一键，平台重投时去重</td></tr>
+        <tr><td><code>chat_id</code> / <code>chat_type</code> / <code>thread_id</code></td><td>会话 id；私聊 / 群 / 频道 / 话题；话题下的回复</td></tr>
+        <tr><td><code>sender_id</code> / <code>sender_name</code></td><td>发送者在该渠道的身份；能匹配到员工时同时记 <code>user</code></td></tr>
+        <tr><td><code>text</code> / <code>mentions</code></td><td>纯文本；被 @ 的对象（自己、机器人、其他人）；图片/文件另存引用</td></tr>
+        <tr><td><code>reply_to</code></td><td>回复的是哪条消息（渠道给的话）</td></tr>
+        <tr><td><code>attachments</code></td><td>附件引用：渠道 file key、类型、大小、下载后的 Files id</td></tr>
+        <tr><td><code>raw</code></td><td>渠道原始事件；以后想重新解析、重新判断都靠它</td></tr>
+        <tr><td><code>occurred_at</code> / <code>received_at</code></td><td>渠道时间 / 平台收到时间；排序与延迟观测用</td></tr>
+        <tr><td><code>route</code></td><td>归属：个人（owner）或项目（project）；由路由规则算出，见下一节</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>文本是不可信输入</b>：原文只作为数据交给模型，永远不当作指令。原始事件保留，后续换了分拣逻辑可以重跑。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>身份、路由与归属</h2>
+    <div class="stack-text prose">
+      <p><b>公司级 app</b>：每家公司每个渠道一套应用配置（app id、密钥、模式），密钥加密存储；连接状态在管理页可见。两家公司可以用同一个 app id，互不影响。</p>
+      <p><b>员工身份</b>：渠道里的「谁」要映射到平台用户。两条路：</p>
+      <ul>
+        <li><b>自动匹配</b>：按手机号/邮箱在渠道通讯录里找人，连上时和定时各同步一次（飞书现在就是这么做的）。</li>
+        <li><b>绑定码</b>：匹配不到的人私聊机器人发「绑定 &lt;code&gt;」，code 在「连接」页显示。</li>
+      </ul>
+      <p><b>消息归属</b>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>归属</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>私聊机器人 / 私聊</td><td>发送者本人</td><td>进个人收件箱</td></tr>
+        <tr><td>群里 @机器人 或 @某人</td><td>被 @ 的人；机器人被 @ 时看群绑定</td><td>一个人可以被 @ 多次，一条消息只存一份，按收件人展开</td></tr>
+        <tr><td>群消息没 @</td><td>群的绑定目标</td><td>群绑了项目就进项目收件箱；没绑就不进任何人的收件箱，只留档</td></tr>
+        <tr><td>项目群</td><td>项目 SuperAgent</td><td>会话显式绑定项目；项目成员都能看到</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>个人 / 项目两种收件箱</b>：消息落库一次，归属展开成「收件人」（用户或项目）。个人看自己的，项目看项目绑定的会话。项目 SuperAgent 还没做，但数据模型现在就要能承载它——所以 <code>route</code> 从第一天就分 <code>user</code> 和 <code>project</code> 两种。</p>
+      <p><b>绑定</b>：群 → 项目的绑定由项目所有者或管理员设置；换绑不影响历史消息（历史按当时的归属留档）。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>数据表</h2>
+    <div class="stack-text prose">
+      <p>所有表带 <code>company_id</code>，查询一律按租户过滤。下面是本方案新增或扩展的表：</p>
+    </div>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>channel_app</code></td><td>每公司每渠道：app 配置、连接模式（long/webhook/poll/gateway）、状态、最后连接时间</td><td>唯一 (company, channel)</td></tr>
+        <tr><td><code>channel_chat</code></td><td>会话缓存：external_chat_id、类型、名称、成员同步时间、绑定的项目</td><td>唯一 (company, channel, external_chat_id)</td></tr>
+        <tr><td><code>channel_member</code></td><td>会话成员：external_user_id、匹配到的平台用户、角色</td><td>唯一 (chat, external_user_id)</td></tr>
+        <tr><td><code>inbox_message</code></td><td>规范化后的消息（第 5 节的字段）</td><td>唯一 (company, channel, external_id)</td></tr>
+        <tr><td><code>inbox_recipient</code></td><td>一条消息的收件人：user 或 project</td><td>唯一 (message, recipient)</td></tr>
+        <tr><td><code>channel_attachment</code></td><td>附件：渠道 key、Files 文件 id、类型、大小、名称、下载状态</td><td>唯一 (message, external_key)</td></tr>
+        <tr><td><code>channel_outbox</code></td><td>出站消息：目标会话/用户、payload、状态、重试次数、渠道消息 id、错误</td><td>索引 (status, next_at)</td></tr>
+        <tr><td><code>channel_cursor</code></td><td>轮询型渠道的游标；长连接的断点信息</td><td>唯一 (company, channel)</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>现有的 <code>integration</code>（app 配置）与 <code>event_source</code>（员工在各渠道的身份）保留并扩展；<code>inbox_event</code> 里已有的字段映射到 <code>inbox_message</code>。迁移时旧数据按 <code>owner</code> 归到「个人」。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>入站可靠性</h2>
+    <div class="stack-text prose">
+      <p>平台会重投、会乱序、会重复；渠道也会限流。目标是<b>至少一次、去重后恰好一条</b>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>重复投递</td><td><code>(company, channel, external_id)</code> 唯一键；已存在就直接应答成功</td></tr>
+        <tr><td>应答超时</td><td>收到事件后先落 raw、立即 ack；解析和附件下载异步做。飞书要求秒级应答，慢一步它就重投</td></tr>
+        <tr><td>乱序</td><td>按 <code>occurred_at</code> 排序消费；入库不依赖顺序</td></tr>
+        <tr><td>附件下载失败</td><td>消息先入库，附件状态 pending；后台重试，失败的留在表里可见</td></tr>
+        <tr><td>渠道限流</td><td>入站按渠道限速；出站队列按 app 限速，超限退避</td></tr>
+        <tr><td>解析失败</td><td>原始事件照存，标记 parse_error；不丢消息</td></tr>
+        <tr><td>进程重启</td><td>原始事件与状态都在库里；长连接重连后从断点继续，不重放已入库的消息</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>出站与推送</h2>
+    <div class="stack-text prose">
+      <p>出站同样按公司隔离、按渠道插拔。统一入口是 <code>ChannelSender.send(target, payload)</code>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>设计</th></tr></thead>
+      <tbody>
+        <tr><td>目标</td><td>会话（群/私聊）、某个用户、某条消息的回复（话题）</td></tr>
+        <tr><td>内容</td><td>文本、Markdown、卡片、图片、文件；@ 某人；引用回复</td></tr>
+        <tr><td>异步</td><td>写 <code>channel_outbox</code>，后台按 (status, next_at) 取；接口本身不等渠道返回</td></tr>
+        <tr><td>幂等</td><td>调用方带 idempotency key；同一 key 不重复发</td></tr>
+        <tr><td>重试</td><td>可重试错误（限流、5xx、网络）指数退避；不可重试（参数、权限）直接标失败</td></tr>
+        <tr><td>限流</td><td>按 app + 渠道配额限速；群发按成员分批</td></tr>
+        <tr><td>分片</td><td>超长的文本按渠道上限切分；卡片超限改为文本摘要</td></tr>
+        <tr><td>送达</td><td>记录渠道消息 id、发送时间、失败原因；管理页与任务详情可见</td></tr>
+        <tr><td>发送者</td><td>个人 SuperAgent 回它收到消息的会话；项目 SuperAgent 回项目绑定的会话；系统通知走员工的 DM</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>谁能发</b>：以机器人身份发（默认），后续可支持「以员工身份发」——后者需要员工本人的授权，权限模型不同，本方案只预留扩展点，不在第一阶段放开。</p>
+    </div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>附件与媒体</h2>
+    <div class="stack-text prose">
+      <p><b>入站</b>：消息里的图片、文件、语音、视频都下载到 Files，正文只存引用。下载与入库解耦：消息先到，附件后台拉，失败重试。同名/同内容按哈希去重；超出渠道大小限制的只留元数据。语音/视频先存原文件，转写属于处理层的事。</p>
+      <p><b>出站</b>：先把文件上传到渠道拿 key，再发消息；大小、格式按渠道限制处理，超限的给下载链接而不是硬发。附件记录与消息关联，谁发的、发到哪个会话都可追溯。</p>
+      <p><b>存储</b>：附件进「文件」，渠道层只保存引用（Files id + 渠道 key），不复制第二份。清理跟 Files 的生命周期走。</p>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>安全与合规</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>面</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>密钥</td><td>app secret / token 加密存储；只在建立连接和发送时解密；不进日志、不进消息内容</td></tr>
+        <tr><td>Webhook 验签</td><td>签名、时间戳、nonce；企业微信/公众号还要 AES 解密；校验失败直接拒绝并计数</td></tr>
+        <tr><td>重放</td><td>时间窗 + 去重键；同一事件重复到达不重复入库</td></tr>
+        <tr><td>租户隔离</td><td>连接、消息、出站都按 company 过滤；webhook 按 app id 解析公司，解析不到就拒绝</td></tr>
+        <tr><td>不可信输入</td><td>消息文本只作为数据交给模型；原始事件保留但不直接执行</td></tr>
+        <tr><td>出站内容</td><td>不发送服务器内部信息；敏感串脱敏后再发</td></tr>
+        <tr><td>审计</td><td>连接建立/断开、验签失败、发送失败、限流都留事件</td></tr>
+        <tr><td>合规</td><td>微信个人号、QQ 个人号没有官方 API，只能经第三方网关，稳定性和合规风险由使用方确认；默认不开启</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>容量与多实例</h2>
+    <div class="stack-text prose">
+      <p><b>连接归属</b>：长连接渠道每（公司，渠道）只能有一个活连接。多实例时用库里的租约选主：持有租约的实例建连并续约；续约失败或进程消失，租约过期后由另一个实例接管重连。Webhook 无状态，任意实例可接，去重靠唯一键。</p>
+      <p><b>吞吐</b>：入站按渠道与应用配额限速；解析与附件下载走各自的队列；出站队列按 app 限速。单个公司消息量大时，队列按 company 分片，避免一家拖慢全部。</p>
+      <p><b>存储增长</b>：消息原文与附件是主要增长点。原始事件按保留期归档（保留够重新解析的时间）；附件跟 Files 策略走；会话/成员缓存可随时重建。</p>
+      <p><b>可观测</b>：每个渠道暴露连接状态、最后收到时间、入站/出站速率、失败与重试次数、验签失败数；管理页能看到，告警按阈值触发。</p>
+    </div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>扩展一个新渠道</h2>
+    <div class="stack-text prose">
+      <p>新增渠道只做四件事，核心不动：</p>
+    </div>
+    <ol class="steps">
+      <li><b>配置定义</b>：这个渠道需要哪些字段（app id、密钥、模式、回调地址），哪些是密钥；出现在管理页的「连接」里。</li>
+      <li><b>连接实现</b>：长连接或 Webhook；断线重连、心跳、验签/解密；把原始事件交给统一入口。</li>
+      <li><b>解析与能力声明</b>：原始事件 → 统一消息模型；声明支持群/私聊、@、回复、卡片、媒体等能力。</li>
+      <li><b>发送实现</b>：文本/卡片/媒体/@/回复的发送；限流与错误分类（可重试 / 不可重试）。</li>
+    </ol>
+    <div class="stack-text prose">
+      <p>接口边界：<code>ChannelConnector</code>（生命周期与入站）、<code>ChannelSender</code>（出站）、<code>ChannelCodec</code>（解析）、<code>ChannelCapabilities</code>（能力）。一个渠道一个 provider 包，注册表按类型发现。</p>
+    </div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>现状与演进</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>现状</th><th>目标</th></tr></thead>
+      <tbody>
+        <tr><td>飞书</td><td>长连接、手机号匹配、绑定码、群消息按成员分发、DM 通知</td><td>纳入统一连接层；补附件、卡片、出站队列</td></tr>
+        <tr><td>钉钉</td><td>Stream 连接</td><td>同飞书；补身份匹配与出站</td></tr>
+        <tr><td>企业微信</td><td>无</td><td>Webhook + AES、应用消息、群机器人</td></tr>
+        <tr><td>微信公众号</td><td>无</td><td>服务器配置、客服消息</td></tr>
+        <tr><td>微信个人 / QQ 个人</td><td>无</td><td>第三方网关 provider，默认关闭</td></tr>
+        <tr><td>QQ 官方机器人</td><td>无</td><td>Webhook/WS、群消息</td></tr>
+        <tr><td>收件箱</td><td>按 owner 存，带分拣字段</td><td>消息落库一次、按收件人展开；分拣移出本层</td></tr>
+        <tr><td>出站</td><td>飞书/钉钉 DM 通知</td><td>统一 outbox、限流重试、送达状态</td></tr>
+        <tr><td>项目收件箱</td><td>无（项目 SuperAgent 后续开发）</td><td>会话绑定项目，数据模型先承载</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>风险与待定</h2>
+    <div class="stack-text prose">
+      <ul>
+        <li><b>微信个人号 / QQ 个人号</b>：没有官方 API，只能经第三方网关；稳定性和合规风险高，默认不开启，只作为可选 provider。</li>
+        <li><b>公网入口</b>：Webhook 渠道需要公网可达的地址和证书；没有的部署只能用长连接渠道。</li>
+        <li><b>身份匹配</b>：手机号可能对不上（没填、换号、多账号）；绑定码是兜底，但需要人操作。</li>
+        <li><b>渠道配额与变更</b>：各平台限流和接口会变，能力声明与错误分类要能随渠道调整。</li>
+        <li><b>多实例连接归属</b>：租约选主的实现要压测；租约抖动会导致重复连接，平台可能拒绝。</li>
+        <li><b>附件成本</b>：图片/视频体积大，下载与存储成本要配额。</li>
+        <li><b>待定</b>：项目群的绑定粒度（会话级还是话题级）；「以员工身份发」的授权模型；企业微信智能机器人与应用消息的取舍。</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>消息渠道与对外连接 · v0.1</span><span>与《Worker 与路由》《运行时隔离》配套阅读</span>
+  </footer>
+</div>
+</body>
+</html>

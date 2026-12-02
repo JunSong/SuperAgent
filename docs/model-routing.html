@@ -26,7 +26,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>SuperAgent 选模型策略</h1>
-<blockquote>状态：方案，待确认。文档不和 <code>task-model-routing.md</code> 混用——那是给助手看的项目记忆，本文是给人看的方案。</blockquote>
+<blockquote>状态：已实施（持续调优）。判难度 + 档位、reviewer 档位规则、小改流程已上线；成本与速度仍在调。文档不和 <code>task-model-routing.md</code> 混用——那是给助手看的项目记忆，本文是给人看的方案。</blockquote>
 <blockquote>背景：任务 #104「用量金额货币展示」花了 $10.61。分析发现一半是平台 bug 造成的空转（已修），另一半暴露出现有选模型规则的问题：判官选了便宜的模型被档位规则推翻；审查默认用目录里最贵的模型。本文先如实描述现状，再给出清晰的规则建议。</blockquote>
 
 <h2>一、现在是怎么选模型的</h2>

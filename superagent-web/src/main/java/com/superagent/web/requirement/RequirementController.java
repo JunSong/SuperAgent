@@ -69,7 +69,7 @@ public class RequirementController {
                                                    Authentication auth) {
         projectId = scopeProject(projectId, project);
         requirements.act(projectId, key, auth.getName(), action, body == null ? null : body.note());
-        return "reject".equals(action) ? ApiResponse.ok(null) : ApiResponse.ok(requirements.detail(projectId, key, auth.getName()));
+        return "reject".equals(action) || "delete".equals(action) ?ApiResponse.ok(null) : ApiResponse.ok(requirements.detail(projectId, key, auth.getName()));
     }
 
     private static String scopeProject(String pathProject, String queryProject) {

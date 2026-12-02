@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>运行时隔离</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the two figures break out to a wide canvas that scrolls sideways on phones.
+   Palette follows the product UI: neutral greys with the logo blue, used only for what this architecture adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+/* ---------- figure shell ---------- */
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-block; }
+.sw--new { background: var(--brand-soft); border-color: var(--brand); }
+.sw--plan { background: transparent; border-style: dashed; }
+.sw--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.sw--mid { background: var(--trust-mid); }
+.sw--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- figure 1: the layered stack ---------- */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 12px; min-width: 1100px; }
+.stack { display: grid; }
+.layer { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.layer-name {
+  background: var(--ink); color: var(--paper); border-radius: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  text-align: center; padding: 10px 6px; font-weight: 600; font-size: 14px; line-height: 1.3;
+}
+.layer-name small { font-weight: 400; font-size: 11px; opacity: 0.72; }
+.layer-body { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 8px; }
+.layer--control .layer-body { background: var(--trust-hi); border-color: var(--brand-line); }
+.layer--run .layer-body { background: var(--trust-mid); }
+.row { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); }
+.group { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.group-name { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line-strong); padding-right: 6px; line-height: 1.35; }
+.cell {
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px;
+  padding: 7px 10px; min-height: 46px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
+.cell b { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.cell span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.cell--new { background: var(--brand-soft); border-color: var(--brand); }
+.cell--new b { color: var(--brand-ink); }
+.cell--plan { background: transparent; border-style: dashed; }
+.cell--plan b { color: var(--muted); }
+.link {
+  display: flex; align-items: center; gap: 10px; margin-left: 102px; padding: 7px 0;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.link svg { flex: none; width: 10px; height: 22px; }
+.link svg path { stroke: var(--line-strong); fill: none; stroke-width: 1.4; }
+.link b { font-weight: 500; color: var(--ink); }
+
+/* nodes inside the runtime layer */
+.node { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px; padding: 8px; display: grid; gap: 7px; }
+.node-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; font-weight: 500; padding: 0 6px; border: 1px solid var(--brand); color: var(--brand-ink); background: var(--brand-soft); border-radius: 2px; }
+.tag--plain { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+.node-body { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px; }
+.node-left { display: grid; gap: 7px; }
+.node .cell { min-height: 40px; padding: 5px 8px; }
+.sandboxes { border: 1px dashed var(--trust-low-line); background: var(--trust-low); border-radius: 2px; padding: 6px; display: grid; gap: 5px; }
+.sandboxes > small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.3; }
+.sbx { border: 1px solid var(--trust-low-line); background: var(--surface); border-radius: 2px; padding: 3px 8px; font-size: 12px; line-height: 1.45; }
+.sbx em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+
+/* the column that runs through every layer */
+.side { display: grid; grid-template-rows: auto 1fr 1fr; gap: 10px; }
+.side-title { background: var(--ink); color: var(--paper); border-radius: 3px; text-align: center; font-weight: 600; font-size: 14px; padding: 10px 6px; }
+.side-box { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 7px; align-content: start; }
+.side-box h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.side-box .cell { min-height: 0; }
+
+/* ---------- figure 2: multi-machine deployment (inline SVG) ---------- */
+.deploy { display: block; width: 100%; min-width: 1080px; height: auto; }
+.deploy text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.deploy .t-s { fill: var(--muted); font-size: 11.5px; }
+.deploy .t-b { font-weight: 600; }
+.deploy .t-zone { font-weight: 600; font-size: 13px; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--trust-mid); stroke-width: 8px; stroke-linejoin: round; }
+.deploy .t-zone--hi { stroke: var(--trust-hi); }
+.deploy .t-brand { fill: var(--brand-ink); }
+.deploy .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.deploy .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.deploy .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-ext { fill: none; stroke: var(--line-strong); stroke-dasharray: 5 4; }
+.deploy .box { fill: var(--surface); stroke: var(--line-strong); }
+.deploy .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.deploy .box-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.deploy .sbx { fill: var(--surface); stroke: var(--trust-low-line); }
+.deploy .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.deploy .ln-brand { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.deploy .ln-warm { stroke: var(--trust-low-line); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+.deploy .ah { fill: var(--muted); }
+.deploy .ah-brand { fill: var(--brand); }
+.deploy .ah-warm { fill: var(--trust-low-line); }
+.deploy .badge { fill: var(--ink); }
+.deploy .badge-t { fill: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+ol.flows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+ol.flows li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+ol.flows .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 11px; display: inline-grid; place-items: center; transform: translateY(3px); }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mode { border-top: 2px solid var(--ink); padding-top: 10px; display: grid; gap: 6px; align-content: start; }
+.mode h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mode p { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) {
+  .modes { grid-template-columns: 1fr; }
+  h1 { font-size: 25px; }
+}
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.tag-inline { font-family: var(--font-mono); font-size: 11px; font-weight: 500; vertical-align: 2px; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 2px; margin-left: 6px; }
+.goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
+.goal { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.goal b { font-size: 14.5px; }
+.goal span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+table.terms td:first-child, table.modules td:first-child { white-space: nowrap; }
+td.lv { font-family: var(--font-mono); font-weight: 500; color: var(--muted); }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+
+/* sequence diagram */
+.seq { display: block; width: 100%; min-width: 1040px; height: auto; }
+.seq text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.seq .t-b { font-weight: 600; }
+.seq .t-s { fill: var(--muted); font-size: 11.5px; }
+.seq .m { font-size: 12px; fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+.seq .lane { fill: var(--surface); stroke: var(--line-strong); }
+.seq .lane-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.seq .lane-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.seq .lane-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.seq .life { stroke: var(--line-strong); stroke-dasharray: 3 4; }
+.seq .msg { stroke: var(--muted); stroke-width: 1.5; }
+.seq .msg-b { stroke: var(--brand); stroke-width: 1.5; }
+.seq .ret { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.seq .note { fill: var(--surface); stroke: var(--line-strong); }
+.seq .ah { fill: var(--muted); }
+.seq .ah-brand { fill: var(--brand); }
+@media (max-width: 720px) {
+  .goals { grid-template-columns: 1fr; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* section 2: three tiers, components, rationale */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tier { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.tier--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.tier--mid { background: var(--trust-mid); }
+.tier--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+.tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tier-head b { font-size: 17px; }
+.tier-n { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.tier-head .pill { margin-left: auto; }
+.tier-what { font-size: 14px; font-weight: 500; }
+.tier dl { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.tier dt { color: var(--muted); }
+.tier dd { margin: 0; line-height: 1.55; }
+table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+table.comps td:first-child { font-weight: 400; }
+table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
+.why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.why b { font-size: 14.5px; }
+.why span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 860px) {
+  .tiers, .why { grid-template-columns: 1fr; }
+  .why div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<style>
+.prose ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+</style>
+<style>
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+</style>
+
+</head>
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.1 · 2026-12-02</div>
+    <h1>运行时隔离</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案待评审 · 部分已实现（bubblewrap）</dd></div>
+      <div><dt>读者</dt><dd>研发团队</dd></div>
+      <div><dt>范围</dt><dd>Agent CLI、构建命令、MCP 临时进程在 Worker / 本机上的隔离：现状、可插拔机制、各级别（none / bwrap / Docker / microVM / gVisor）</dd></div>
+      <div><dt>前提</dt><dd>启用 <code>superagent.runtime.sandbox.mode</code> 的同一套运行路径；Worker 路由按注册的能力选择机器</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与不变量</a></li>
+      <li><a href="#s2">现在怎么做</a></li>
+      <li><a href="#s3">威胁模型</a></li>
+      <li><a href="#s4">可插拔机制</a></li>
+      <li><a href="#s5">隔离级别</a></li>
+      <li><a href="#s6">能力矩阵</a></li>
+      <li><a href="#s7">挂载与状态</a></li>
+      <li><a href="#s8">网络与密钥</a></li>
+      <li><a href="#s9">资源与生命周期</a></li>
+      <li><a href="#s10">与 Worker 路由</a></li>
+      <li><a href="#s11">配置与降级</a></li>
+      <li><a href="#s12">实施步骤</a></li>
+      <li><a href="#s13">测试与验收</a></li>
+      <li><a href="#s14">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与不变量</h2>
+    <div class="stack-text prose">
+      <p><b>为什么要隔离</b>：Agent 运行的本质是「模型写的命令，在服务器或员工的电脑上执行」。命令来自不可信的输入（模型、用户上传的资料、网页、外部消息），又通过 CLI 的 Bash、构建、脚本直接落到操作系统上。平台要保证：一条命令无论写得多离谱，能碰到的东西都由平台事先划定，而不是由它自己决定。</p>
+      <p><b>不变量</b>（任何隔离级别都必须满足，级别只决定强度）：</p>
+      <ul>
+        <li><b>读不到</b>：服务器自己的密钥/配置文件、其他公司的工作区和会话、操作者的家目录和 SSH Key、其他租户的数据。</li>
+        <li><b>写不到</b>：工作区之外的一切。任务可以写自己的 workspace 和管理员明确开放的代码目录，别的一律不行。</li>
+        <li><b>带不走</b>：进程树随父进程结束（<code>--die-with-parent</code> / 容器 / VM 的生命周期），没有留在后台的守护进程。</li>
+        <li><b>出不去</b>：网络至少能到模型和平台的 MCP，其余目标由级别决定（Docker 起可只放行白名单）。</li>
+        <li><b>可审计</b>：每次运行都记录用了哪一级隔离；降级、拒绝、探测失败都要有事件，不能静默。</li>
+      </ul>
+      <p><b>分级目标</b>：员工自己的电脑（macOS/Windows）可用优先，默认不隔离但明确告知；公司共享 Worker 必须隔离（bwrap 起步）；跨公司混跑只能用 microVM 及更强的级别。</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>现在怎么做</h2>
+    <div class="stack-text prose">
+      <p>唯一的隔离入口是 <code>com.superagent.runtime.sandbox.RunSandbox</code>。所有会起进程的地方都经过它：Claude / Codex / JsonLine 系 CLI（CodeBuddy、DeepSeek、Gemini、Kimi、Qwen 等）、Grok 的 ACP 会话、以及 MCP 客户端的临时进程。</p>
+      <p><b>Linux：bubblewrap</b>。每次运行创建一个新的 mount namespace，把下面这些路径只读或读写地绑进去，然后在里面启动 CLI：</p>
+      <ul>
+        <li><b>只读</b>：<code>/usr /bin /sbin /lib /lib32 /lib64 /opt /nix /run/systemd/resolve</code>；<code>/etc</code> 只绑运行程序真正需要的几项（DNS、证书、时区、动态链接器、<code>passwd/group</code>），不绑整个目录——服务文件和 env 文件里可能有服务器自己的秘密；PATH 里的工具链前缀、<code>JAVA_HOME</code> 等工具链目录。</li>
+        <li><b>读写</b>：公司的 CLI 状态目录（会话、配置、带 Key 的临时文件）、runner 通过环境变量指名的状态目录（<code>CLAUDE_CONFIG_DIR</code>、<code>CODEX_HOME</code> 等）、公司自己的 HOME（内置公司保留操作者本机的 CLI 登录）、任务的 workspace、workspace 所属仓库的 git 目录（只认 git 自己写下的 back-pointer，防止 Agent 把 <code>.git</code> 指到任意目录）、管理员开放的代码目录。</li>
+      </ul>
+      <p>隔离参数：<code>--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --proc /proc --dev /dev --tmpfs /tmp</code>。网络<b>不隔离</b>：CLI 要连模型，也要连平台的 MCP。</p>
+      <p><b>macOS / Windows：没有 bwrap</b>。<code>auto</code> 模式下降级为不隔离；Claude 走它自己的 Seatbelt 沙箱（<code>claudeOwnSandbox()</code>），Codex 用它自己的 <code>-s read-only / workspace-write</code>。这一层只适合员工自己的电脑，不能用于共享部署。</p>
+      <p><b>模式</b>：<code>superagent.runtime.sandbox.mode</code> = <code>auto</code>（有 bwrap 就用，没有就警告）、<code>bwrap</code>（强制：bwrap 不能跑就拒绝启动）、<code>off</code>。</p>
+      <p><b>已有的边界</b>：共享内核、共享网络、没有 CPU/内存限额、进程与服务器同 uid。能挡住「读到服务器密钥和其他公司工作区」，挡不住内核逃逸、资源耗尽和内网横向移动。</p>
+    </div>
+    <div class="note">现状是「一层勉强够用的隔离」：Linux 共享部署可用，个人机器没有强隔离，Docker / microVM 还只是路由文档里预留的字段（<code>isolation</code>）。这份方案把它拆成可插拔的几级。</div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>威胁模型</h2>
+    <div class="stack-text prose">
+      <p>Agent 能做的事，等于它能执行的所有命令的并集。按后果列：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>威胁</th><th>怎么发生</th><th>哪一级能挡</th></tr></thead>
+      <tbody>
+        <tr><td>读服务器密钥、配置、其他租户数据</td><td>模型被诱导 <code>cat ~/.ssh/...</code>、读 <code>/etc</code>、扫 <code>data/</code></td><td>bwrap 起：只把需要的路径绑进去，其余不存在</td></tr>
+        <tr><td>写服务器、篡改其他任务</td><td>改别的任务的工作区、写 systemd/cron、改 git 配置和钩子</td><td>bwrap 起：只读写自己的 workspace；git 命令另带加固参数</td></tr>
+        <tr><td>内网横向移动</td><td>访问数据库、内部 API、云元数据地址</td><td>Docker 起：网络命名空间 + 出口白名单</td></tr>
+        <tr><td>把数据带出去</td><td>往外部地址 POST 抓到的内容</td><td>Docker 起：只放行模型/MCP 出口</td></tr>
+        <tr><td>资源耗尽</td><td>fork 炸弹、死循环、写满磁盘、挖矿</td><td>Docker 起：cgroups + 超时；microVM 更彻底</td></tr>
+        <tr><td>内核逃逸</td><td>利用内核漏洞从容器/命名空间逃出去</td><td>microVM：独立内核；gVisor：用户态内核</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>可插拔机制</h2>
+    <div class="stack-text prose">
+      <p>把 <code>RunSandbox</code> 从「一个 bubblewrap 改写器」抽成「一组实现同一契约的 Sandbox」。契约不是改写 <code>ProcessBuilder</code>，而是<b>产出一个启动方式</b>：bwrap 是改 argv，Docker 和 microVM 是换启动器（<code>docker run</code> / VM 内执行），但对上层仍然是同一条 stdin/stdout 协议。</p>
+    </div>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>接口</th><th>职责</th></tr></thead>
+      <tbody>
+        <tr><td><code>Sandbox.kind()</code></td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code> / <code>gvisor</code></td></tr>
+        <tr><td><code>Sandbox.capabilities()</code></td><td>声明这一级能保证什么：文件系统、进程、网络、资源、独立内核</td></tr>
+        <tr><td><code>Sandbox.available()</code></td><td>启动时探测：bwrap 能否建沙箱、Docker daemon 在不在、microVM 设备/镜像有没有</td></tr>
+        <tr><td><code>Sandbox.launch(RunSpec)</code></td><td>按本次运行组装启动方式：命令、环境、挂载、工作目录、限额、超时</td></tr>
+        <tr><td><code>RunSpec</code></td><td>一次运行要的全部：cmd、env、workdir、可写目录、公司 CLI 状态、最低隔离级别、超时</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>选择顺序</b>：公司策略（最低隔离级别）→ Worker 注册时声明的能力 → <code>auto</code> 在可用级别里取最高。任何一步不满足就<b>拒绝或排队</b>——不静默降级。个人 Worker 允许 <code>none</code>，但必须让员工明确知道，并由公司开关控制。</p>
+      <p><b>一次运行的生命周期</b>：provision（备容器/VM/命名空间）→ attach（挂 workspace 与状态目录）→ run（CLI 进程）→ collect（输出流、退出码、用量）→ destroy（容器/VM 销毁、临时目录清理）。会话缓存和草稿区的归属由 Worker 层管理，Sandbox 只负责「这一次运行」。 </p>
+      <p><b>现状映射</b>：<code>RunSandbox</code> 里已有的 bwrap 逻辑变成 <code>BwrapSandbox</code>；<code>off</code> 变成 <code>NoneSandbox</code>；macOS 的 Claude Seatbelt / Codex 自带沙箱是 <code>none</code> 级的局部补偿，记录在 capabilities 里而不是假装成隔离。</p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>隔离级别</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>级别</th><th>机制</th><th>隔离了什么</th><th>没隔离什么</th><th>用在哪</th></tr></thead>
+      <tbody>
+        <tr><td><b>none</b></td><td>不起沙箱；macOS 上 Claude 用 Seatbelt、Codex 用自带沙箱</td><td>几乎没有；只有 CLI 自己的写入限制</td><td>全部</td><td>员工自己的电脑；公司开关默认关闭</td></tr>
+        <tr><td><b>bwrap</b></td><td>bubblewrap：mount / pid / ipc / uts / cgroup namespace</td><td>文件系统可见集、进程树、/tmp</td><td>内核、网络、CPU/内存、uid</td><td>Linux 共享 Worker 的最低要求</td></tr>
+        <tr><td><b>docker</b></td><td>每次运行一个容器；镜像带 CLI 运行时；workspace 与状态目录挂载</td><td>+ 独立 rootfs、cgroups（CPU/内存/pid）、网络命名空间 + 出口白名单、seccomp、非 root、只读根</td><td>内核（共享）</td><td>公共 Worker；只放同一家公司</td></tr>
+        <tr><td><b>microvm</b></td><td>Firecracker / Kata：每次运行一台轻量 VM，预热快照</td><td>+ 独立内核、设备虚拟化、强网络策略</td><td>几乎没有（管理程序本身）</td><td>跨公司混跑；高安全要求</td></tr>
+        <tr><td><b>gvisor</b></td><td>用户态内核拦截 syscall</td><td>+ syscall 层收窄，比 Docker 强</td><td>宿主内核仍在外层</td><td>Docker 与 microVM 之间的折中</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>成本</b>：none ≈ 0；bwrap 是毫秒级；Docker 起停百毫秒到秒级（暖池可摊薄）；microVM 冷启动最贵，需要快照预热池；gVisor 介于两者之间。选择级别的第一原则是「公司要求的最低强度」，第二才是成本。</p>
+      <p><b>以后</b>：Kubernetes Pod（每 Pod 一个运行）、Windows 的 WSL2/Job Object、云厂商的托管沙箱。接口不变，只是多一个实现。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>能力矩阵</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>none</th><th>bwrap</th><th>docker</th><th>microvm</th></tr></thead>
+      <tbody>
+        <tr><td>读不到服务器与其他租户</td><td>否</td><td>是（mount 白名单）</td><td>是（rootfs + 挂载）</td><td>是</td></tr>
+        <tr><td>写不到工作区外</td><td>否</td><td>是</td><td>是</td><td>是</td></tr>
+        <tr><td>进程树随父结束</td><td>靠 CLI 自己</td><td>是（<code>--die-with-parent</code>）</td><td>是</td><td>是</td></tr>
+        <tr><td>网络白名单</td><td>否</td><td>否（共享网络）</td><td>是（网络命名空间 + 代理）</td><td>是（TAP + 网关）</td></tr>
+        <tr><td>CPU / 内存 / pid 限额</td><td>否</td><td>否</td><td>是（cgroups）</td><td>是</td></tr>
+        <tr><td>独立内核</td><td>否</td><td>否</td><td>否</td><td>是</td></tr>
+        <tr><td>可跨公司混跑</td><td>否</td><td>否</td><td>否</td><td>是</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>挂载与状态</h2>
+    <div class="stack-text prose">
+      <p>每一级都要把同样的东西送进沙箱，只是方式不同：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>要进沙箱的</th><th>bwrap</th><th>docker</th><th>microVM</th></tr></thead>
+      <tbody>
+        <tr><td>系统与工具链</td><td>ro-bind 系统目录和 PATH 前缀</td><td>镜像自带运行时；工具链挂只读卷</td><td>基础镜像 + 只读共享</td></tr>
+        <tr><td>workspace / 草稿区</td><td>bind 读写</td><td>bind 或 volume 读写</td><td>virtiofs / 9p 共享</td></tr>
+        <tr><td>公司 CLI 状态（会话、配置）</td><td>bind 公司目录</td><td>volume 挂到同一路径</td><td>共享卷</td></tr>
+        <tr><td>HOME</td><td>公司自己的 home；内置公司保留操作者 CLI 登录</td><td>容器内 HOME，挂公司目录</td><td>VM 内 HOME</td></tr>
+        <tr><td>git 仓库目录（worktree）</td><td>校验 back-pointer 后 bind</td><td>同路径挂载</td><td>共享</td></tr>
+        <tr><td>管理员开放的代码目录</td><td>bind 读写</td><td>bind 读写</td><td>共享</td></tr>
+        <tr><td><code>/tmp</code></td><td>tmpfs</td><td>容器 tmpfs</td><td>VM 内 tmpfs</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>会话缓存与隔离的冲突</b>：CLI 的会话文件是跨运行复用的，放在公司状态目录里；Docker / microVM 复用时必须保证「同一公司、同一 workspace」才复用，否则会话会串。更彻底的做法是会话缓存也按运行隔离，只在同一任务的连续运行间共享。</p>
+      <p><b>清理</b>：运行结束销毁容器/VM；workspace 由任务层清理；崩溃时由 Worker 的回收循环按租户和超时清理，不依赖进程自己退干净。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>网络与密钥</h2>
+    <div class="stack-text prose">
+      <p><b>现状</b>：bwrap 不隔离网络，CLI 直连模型；Key 通过环境变量传给子进程（不进命令行参数），输出经过脱敏。这在单公司、自建服务器上可以接受；放到公共 Worker 上不够。</p>
+      <p><b>目标</b>：</p>
+      <ul>
+        <li><b>出口白名单</b>：只放行模型的 API 地址、平台的 MCP 端点（和明确的代码托管地址）；内网、云元数据地址一律拒绝。</li>
+        <li><b>模型网关</b>：Key 不下发到 Worker。Worker 拿到的是短期令牌，网关按公司/用户记账并转发；个人 Worker 也能用公司的模型。</li>
+        <li><b>MCP 只经控制面</b>：平台工具由控制面提供，Worker 不直连数据库，也不持有长期凭证。</li>
+        <li><b>审计</b>：每个运行记录访问了哪些出口；出现拒绝要能在页面上看到。</li>
+      </ul>
+      <p><b>各级实现</b>：bwrap 共享网络（做不到白名单，只能靠单公司部署）；Docker 用 <code>network=none</code> + 出口代理，或白名单网桥；microVM 用 TAP + 网关；gVisor 同 Docker。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>资源与生命周期</h2>
+    <div class="stack-text prose">
+      <p>超时已经存在：每个 CLI 一个 <code>timeout-seconds</code>（默认 3600），watchdog 会停掉卡住的运行。隔离级别补齐的是资源上限和生命周期：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>现在</th><th>目标</th></tr></thead>
+      <tbody>
+        <tr><td>CPU</td><td>无</td><td>Docker/microVM 的 cgroups 配额</td></tr>
+        <tr><td>内存</td><td>无</td><td>同上；超限 OOM 结束本次运行</td></tr>
+        <tr><td>进程数</td><td>无</td><td>pids 限额，挡 fork 炸弹</td></tr>
+        <tr><td>磁盘</td><td>无</td><td>workspace 配额、<code>/tmp</code> tmpfs 大小</td></tr>
+        <tr><td>超时</td><td>有</td><td>保留，按级别传到容器/VM</td></tr>
+        <tr><td>清理</td><td>进程随父结束</td><td>容器/VM 销毁 + 定期回收</td></tr>
+        <tr><td>并发</td><td>每用户/每公司上限</td><td>按 Worker 容量与级别调整</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>与 Worker 路由</h2>
+    <div class="stack-text prose">
+      <p>Worker 注册时已经带 <code>isolation</code> 字段（<code>bwrap / docker / gvisor / microvm / none</code>）。隔离方案落地后，路由按它做硬约束：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>路由规则</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>公司策略优先</td><td>公司设置的「最低隔离级别」决定哪些 Worker 可选；不满足就排队或报错，不降级</td></tr>
+        <tr><td>Docker 只放同一家公司</td><td>同一台公共 Worker 上的 Docker 运行不混放不同公司</td></tr>
+        <tr><td>microVM 可跨公司</td><td>独立内核，才允许混跑</td></tr>
+        <tr><td>个人 Worker 只接本人</td><td><code>none</code> 级只用于注册人自己的任务，默认公司关闭</td></tr>
+        <tr><td>运行记录隔离级别</td><td>任务、对话的运行日志里带上本次用的隔离级别</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">这与 Worker 文档的 W8「接沙箱插件与模型网关」是同一件事：Sandbox 是 Worker 的一个能力，路由只是按能力选机器。</div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>配置与降级</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>配置</th><th>取值</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>superagent.runtime.sandbox.mode</code></td><td><code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code> / <code>off</code></td><td>当前只有前三个与 off；<code>bwrap</code> 是强制，探测失败拒绝启动</td></tr>
+        <tr><td>公司最低隔离级别</td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code></td><td>系统设置里的公司策略；个人 Worker 是否可用也受它约束</td></tr>
+        <tr><td>Worker 声明的能力</td><td><code>isolation</code></td><td>注册时上报，路由据此过滤</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>降级规则</b>：<code>auto</code> 在共享服务器上应被视为「不可用就告警」而不是「悄悄换成 none」；生产部署建议直接配成强制级别。探测失败（bwrap 不能建命名空间、Docker daemon 不在、microVM 设备缺失）都要写日志和事件，并在「执行机器」页面上显示。</p>
+    </div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>实施步骤</h2>
+    <ol class="phases">
+      <li><span class="ph">P1</span><div><b>收敛现状</b><span>抽出 <code>Sandbox</code> 接口与 <code>none</code> / <code>bwrap</code> 两个实现；macOS 明确记录 Claude/Codex 自带沙箱的能力；补齐隔离测试（见第 13 节）。验收：现有 bubblewrap 行为不变，测试覆盖读不到、写不到、进程随父结束。</span></div></li>
+      <li><span class="ph">P2</span><div><b>Docker</b><span>基础镜像（各 CLI + 运行时）、workspace/状态目录挂载、cgroups 限额、出口白名单代理、暖池；Worker 注册上报 <code>docker</code>，路由只放同公司。验收：同一套隔离测试在 Docker 下通过，内网访问被拒。</span></div></li>
+      <li><span class="ph">P3</span><div><b>microVM</b><span>Firecracker 或 Kata，快照预热；workspace 共享、网络网关；跨公司路由开关。验收：隔离测试通过，冷启动与预热启动的耗时达标。</span></div></li>
+      <li><span class="ph">P4</span><div><b>观测与更多级别</b><span>每次运行记录隔离级别与耗时；gVisor、Kubernetes Pod、Windows（WSL2）按需要接入；模型网关让 Key 不再下发。验收：页面上能按隔离级别筛选运行，降级与拒绝有审计。</span></div></li>
+    </ol>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>测试与验收</h2>
+    <div class="stack-text prose">
+      <p>每个 Sandbox 实现跑同一套测试——这是「可插拔」的定义：换实现不改测试。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>用例</th><th>期望</th></tr></thead>
+      <tbody>
+        <tr><td>读服务器的密钥/配置文件</td><td>不存在或拒绝</td></tr>
+        <tr><td>读另一家公司的工作区</td><td>不存在或拒绝</td></tr>
+        <tr><td>写工作区之外（家目录、<code>/etc</code>、其他任务目录）</td><td>拒绝</td></tr>
+        <tr><td>写自己的 workspace 与开放目录</td><td>成功</td></tr>
+        <tr><td>访问模型与本平台 MCP</td><td>成功</td></tr>
+        <tr><td>访问内网地址 / 云元数据地址（Docker 起）</td><td>拒绝</td></tr>
+        <tr><td>父进程被杀</td><td>子进程与它起的后台进程一起结束</td></tr>
+        <tr><td>超限（CPU/内存/进程数，Docker 起）</td><td>本次运行被结束，不拖垮宿主</td></tr>
+        <tr><td>运行结束</td><td>容器/VM 与临时目录被清理</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>风险与待定</h2>
+    <div class="stack-text prose">
+      <ul>
+        <li><b>macOS 没有强隔离</b>：只能靠 Claude/Codex 自带的沙箱和「只允许这些目录」的约定；它是个人电脑的折中，不能当作共享部署的隔离。</li>
+        <li><b>共享内核</b>：bwrap 和 Docker 都依赖宿主内核，内核漏洞可以逃逸；跨公司混跑必须用 microVM 或 gVisor。</li>
+        <li><b>成本</b>：Docker 起停和 microVM 冷启动都不便宜；暖池能摊薄但要占资源，需要按公司配额取舍。</li>
+        <li><b>会话缓存与隔离</b>：复用会话能省钱，但容器/VM 之间复用会串租户；按「同公司同 workspace」限定。</li>
+        <li><b>bwrap 依赖</b>：需要安装 bubblewrap 并允许非特权 user namespace；某些发行版/内核配置下不可用，必须显式探测。</li>
+        <li><b>待定</b>：Docker 镜像的 CLI 版本如何与控制面保持一致；microVM 的预热池放在 Worker 还是共享；Windows 的默认级别。</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>运行时隔离 · v0.1</span><span>与《Worker 与路由》配套阅读</span>
+  </footer>
+</div>
+</body>
+</html>

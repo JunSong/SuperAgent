@@ -1,6 +1,6 @@
 ---
 title: Models & cost
-description: The coding-agent CLIs SuperAgent runs, the company's API keys, how models are chosen and where the money goes.
+description: The coding-agent CLIs OryxWork runs, the company's API keys, how models are chosen and where the money goes.
 ---
 
 # Models & cost
@@ -13,7 +13,7 @@ On the Models page, administrators manage the coding-agent CLIs that do the work
 
 <Shot name="models" alt="The coding CLIs: install, upgrade and the models that work" />
 
-- **Install and upgrade** with one click, from each vendor's official package. A server without Node.js gets a private copy installed for SuperAgent.
+- **Install and upgrade** with one click, from each vendor's official package. A server without Node.js gets a private copy installed for OryxWork.
 - **Model list** — fetched from each CLI and its keys, and checked with a real request, so the list shows what actually works.
 - **Supported**: Claude Code, OpenAI Codex, DeepSeek Harness, Kimi Code, Qwen Code, Grok Build, CodeBuddy Code, Gemini CLI, MiniMax Code, and GLM through Claude Code.
 
@@ -32,7 +32,7 @@ Each CLI has a pool of endpoints and keys, in priority order:
 
 ## How models are chosen
 
-SuperAgent doesn't tie the company to one model vendor. Every model the company has keys for can be used, and each piece of work goes to the one that fits it.
+OryxWork doesn't tie the company to one model vendor. Every model the company has keys for can be used, and each piece of work goes to the one that fits it.
 
 - **Chats** use the company's **default model** (Admin → System Settings → Basic). If it fails with a model problem (a bad key, no quota, the endpoint down), the chat moves to the next model on the backup list without the user noticing, and goes back once the default recovers. Administrators are told when that happens.
 - **Tasks pick their own model.** Before a task runs, the default model judges how hard it is, and the task gets the **cheapest model that can do it**. If it fails, it moves up a level. The task's **Model choice** tab shows what was picked and why.

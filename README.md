@@ -1,9 +1,11 @@
 
 <p align="center">
-  <img src="docs/images/oryxwork-mark.svg" alt="OryxWork" width="96" />
+  <img src="docs/images/oryxwork-mark.svg" alt="OryxWork" width="88" />
+  <br />
+  <b>OryxWork</b>
 </p>
 
-**OryxWork — AI collaborative work system for companies.** Everyone works with AI in one system, and the work becomes the company's assets. Open source and self-hosted.
+**AI collaborative work system for companies.** Everyone works with AI in one system, and the work becomes the company's assets. Open source and self-hosted.
 
 [Website](https://oryx-labs.github.io/SuperAgent/) · [Live demo](http://superagent.robustmq.com) · [中文](https://oryx-labs.github.io/SuperAgent/zh/)
 
@@ -26,7 +28,7 @@ Also: tasks as plugins (coding with verification, review and PR; complex tasks s
 A trusted **control plane** (interface, business logic, scheduling, data, secrets) and agents that run apart from it. Today everything runs on one server, each run confined with bubblewrap on Linux. Next: **Workers** that register with the control plane and take runs, on cloud machines or on employees' own computers; then per-employee sandboxes and a model gateway.
 
 <p align="center">
-  <img src="docs/images/architecture-layers-en.jpg" alt="SuperAgent layered architecture" width="100%" />
+  <img src="docs/images/architecture-layers-en.jpg" alt="OryxWork layered architecture" width="100%" />
 </p>
 
 Design documents (HTML, open in a browser): [core thesis](docs/prd/superagent-core-thesis.html) · [product thinking](docs/prd/superagent-product-thinking.html) · [architecture](docs/prd/superagent-architecture.html) · [task plugins](docs/superagent-plugins.html) · [Workers and routing](docs/superagent-worker-router.html) · [runtime sandbox](docs/prd/superagent-runtime-sandbox.html) · [cost reduction](docs/superagent-cost-reduction.html)

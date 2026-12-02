@@ -1,11 +1,11 @@
 ---
 title: 快速开始
-description: 用 Docker 或发布包为公司部署 SuperAgent,完成设置,把第一项工作跑通。
+description: 用 Docker 或发布包为公司部署 OryxWork,完成设置,把第一项工作跑通。
 ---
 
 # 快速开始
 
-SuperAgent 是自托管的:部署在你们自己的服务器上,配合 MySQL 使用。每个[版本](https://github.com/oryx-labs/SuperAgent/releases)都提供 Docker 镜像和发布包。
+OryxWork 是自托管的:部署在你们自己的服务器上,配合 MySQL 使用。每个[版本](https://github.com/oryx-labs/SuperAgent/releases)都提供 Docker 镜像和发布包。
 
 ## 方式一:Docker(推荐)
 
@@ -16,7 +16,7 @@ cp docker/.env.example docker/.env      # 设置管理员密码和 MySQL 密码
 docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
 ```
 
-这会在 `http://<host>:18080` 启动 SuperAgent 和 MySQL。如果服务器不能直接访问模型 API,在 `docker/.env` 里设置 `HTTPS_PROXY`。
+这会在 `http://<host>:18080` 启动 OryxWork 和 MySQL。如果服务器不能直接访问模型 API,在 `docker/.env` 里设置 `HTTPS_PROXY`。
 
 ## 方式二:发布包
 

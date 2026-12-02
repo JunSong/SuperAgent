@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>事件分拣与任务沉淀</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the two figures break out to a wide canvas that scrolls sideways on phones.
+   Palette follows the product UI: neutral greys with the logo blue, used only for what this architecture adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+/* ---------- figure shell ---------- */
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-block; }
+.sw--new { background: var(--brand-soft); border-color: var(--brand); }
+.sw--plan { background: transparent; border-style: dashed; }
+.sw--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.sw--mid { background: var(--trust-mid); }
+.sw--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- figure 1: the layered stack ---------- */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 12px; min-width: 1100px; }
+.stack { display: grid; }
+.layer { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.layer-name {
+  background: var(--ink); color: var(--paper); border-radius: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  text-align: center; padding: 10px 6px; font-weight: 600; font-size: 14px; line-height: 1.3;
+}
+.layer-name small { font-weight: 400; font-size: 11px; opacity: 0.72; }
+.layer-body { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 8px; }
+.layer--control .layer-body { background: var(--trust-hi); border-color: var(--brand-line); }
+.layer--run .layer-body { background: var(--trust-mid); }
+.row { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); }
+.group { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.group-name { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line-strong); padding-right: 6px; line-height: 1.35; }
+.cell {
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px;
+  padding: 7px 10px; min-height: 46px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
+.cell b { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.cell span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.cell--new { background: var(--brand-soft); border-color: var(--brand); }
+.cell--new b { color: var(--brand-ink); }
+.cell--plan { background: transparent; border-style: dashed; }
+.cell--plan b { color: var(--muted); }
+.link {
+  display: flex; align-items: center; gap: 10px; margin-left: 102px; padding: 7px 0;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.link svg { flex: none; width: 10px; height: 22px; }
+.link svg path { stroke: var(--line-strong); fill: none; stroke-width: 1.4; }
+.link b { font-weight: 500; color: var(--ink); }
+
+/* nodes inside the runtime layer */
+.node { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px; padding: 8px; display: grid; gap: 7px; }
+.node-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; font-weight: 500; padding: 0 6px; border: 1px solid var(--brand); color: var(--brand-ink); background: var(--brand-soft); border-radius: 2px; }
+.tag--plain { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+.node-body { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px; }
+.node-left { display: grid; gap: 7px; }
+.node .cell { min-height: 40px; padding: 5px 8px; }
+.sandboxes { border: 1px dashed var(--trust-low-line); background: var(--trust-low); border-radius: 2px; padding: 6px; display: grid; gap: 5px; }
+.sandboxes > small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.3; }
+.sbx { border: 1px solid var(--trust-low-line); background: var(--surface); border-radius: 2px; padding: 3px 8px; font-size: 12px; line-height: 1.45; }
+.sbx em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+
+/* the column that runs through every layer */
+.side { display: grid; grid-template-rows: auto 1fr 1fr; gap: 10px; }
+.side-title { background: var(--ink); color: var(--paper); border-radius: 3px; text-align: center; font-weight: 600; font-size: 14px; padding: 10px 6px; }
+.side-box { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 7px; align-content: start; }
+.side-box h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.side-box .cell { min-height: 0; }
+
+/* ---------- figure 2: multi-machine deployment (inline SVG) ---------- */
+.deploy { display: block; width: 100%; min-width: 1080px; height: auto; }
+.deploy text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.deploy .t-s { fill: var(--muted); font-size: 11.5px; }
+.deploy .t-b { font-weight: 600; }
+.deploy .t-zone { font-weight: 600; font-size: 13px; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--trust-mid); stroke-width: 8px; stroke-linejoin: round; }
+.deploy .t-zone--hi { stroke: var(--trust-hi); }
+.deploy .t-brand { fill: var(--brand-ink); }
+.deploy .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.deploy .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.deploy .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-ext { fill: none; stroke: var(--line-strong); stroke-dasharray: 5 4; }
+.deploy .box { fill: var(--surface); stroke: var(--line-strong); }
+.deploy .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.deploy .box-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.deploy .sbx { fill: var(--surface); stroke: var(--trust-low-line); }
+.deploy .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.deploy .ln-brand { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.deploy .ln-warm { stroke: var(--trust-low-line); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+.deploy .ah { fill: var(--muted); }
+.deploy .ah-brand { fill: var(--brand); }
+.deploy .ah-warm { fill: var(--trust-low-line); }
+.deploy .badge { fill: var(--ink); }
+.deploy .badge-t { fill: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+ol.flows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+ol.flows li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+ol.flows .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 11px; display: inline-grid; place-items: center; transform: translateY(3px); }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mode { border-top: 2px solid var(--ink); padding-top: 10px; display: grid; gap: 6px; align-content: start; }
+.mode h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mode p { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) {
+  .modes { grid-template-columns: 1fr; }
+  h1 { font-size: 25px; }
+}
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.tag-inline { font-family: var(--font-mono); font-size: 11px; font-weight: 500; vertical-align: 2px; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 2px; margin-left: 6px; }
+.goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
+.goal { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.goal b { font-size: 14.5px; }
+.goal span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+table.terms td:first-child, table.modules td:first-child { white-space: nowrap; }
+td.lv { font-family: var(--font-mono); font-weight: 500; color: var(--muted); }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+
+/* sequence diagram */
+.seq { display: block; width: 100%; min-width: 1040px; height: auto; }
+.seq text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.seq .t-b { font-weight: 600; }
+.seq .t-s { fill: var(--muted); font-size: 11.5px; }
+.seq .m { font-size: 12px; fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+.seq .lane { fill: var(--surface); stroke: var(--line-strong); }
+.seq .lane-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.seq .lane-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.seq .lane-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.seq .life { stroke: var(--line-strong); stroke-dasharray: 3 4; }
+.seq .msg { stroke: var(--muted); stroke-width: 1.5; }
+.seq .msg-b { stroke: var(--brand); stroke-width: 1.5; }
+.seq .ret { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.seq .note { fill: var(--surface); stroke: var(--line-strong); }
+.seq .ah { fill: var(--muted); }
+.seq .ah-brand { fill: var(--brand); }
+@media (max-width: 720px) {
+  .goals { grid-template-columns: 1fr; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* section 2: three tiers, components, rationale */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tier { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.tier--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.tier--mid { background: var(--trust-mid); }
+.tier--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+.tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tier-head b { font-size: 17px; }
+.tier-n { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.tier-head .pill { margin-left: auto; }
+.tier-what { font-size: 14px; font-weight: 500; }
+.tier dl { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.tier dt { color: var(--muted); }
+.tier dd { margin: 0; line-height: 1.55; }
+table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+table.comps td:first-child { font-weight: 400; }
+table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
+.why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.why b { font-size: 14.5px; }
+.why span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 860px) {
+  .tiers, .why { grid-template-columns: 1fr; }
+  .why div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<style>
+.prose ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+</style>
+<style>
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+</style>
+
+</head>
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.1</div>
+    <h1>事件分拣与任务沉淀</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案待评审 · 部分已有雏形（分拣、计划、代确认）</dd></div>
+      <div><dt>读者</dt><dd>研发团队</dd></div>
+      <div><dt>范围</dt><dd>inbox 消息之后的处理：过滤、分拣、聚合、决策、自动建任务、SuperAgent 推进、人确认</dd></div>
+      <div><dt>前提</dt><dd>接《消息渠道与对外连接》：消息已规范化入库；本方案只消费 inbox，不关心消息从哪个渠道来</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">总体流水线</a></li>
+      <li><a href="#s3">事件模型与状态</a></li>
+      <li><a href="#s4">过滤</a></li>
+      <li><a href="#s5">分拣</a></li>
+      <li><a href="#s6">聚合</a></li>
+      <li><a href="#s7">决策：从事件到待办 / 需求 / 任务</a></li>
+      <li><a href="#s8">自动创建任务</a></li>
+      <li><a href="#s9">SuperAgent 的推进</a></li>
+      <li><a href="#s10">人确认</a></li>
+      <li><a href="#s11">数据表</a></li>
+      <li><a href="#s12">可靠性与成本</a></li>
+      <li><a href="#s13">安全：提示注入与权限</a></li>
+      <li><a href="#s14">与现有代码的映射</a></li>
+      <li><a href="#s15">观测与调优</a></li>
+      <li><a href="#s16">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="stack-text prose">
+      <p><b>目标</b>：把 inbox 里的原始消息变成有归属、有结论、能被推进的工作：先过滤掉噪音，判断每条消息要做什么，把同一件事的消息聚成一条事件，再决定是忽略、记录、通知、待办、需求还是任务；该建任务时自动建，该推进时由 SuperAgent 推进，该由人拍板的地方停下来等人确认。</p>
+      <p><b>两种推进者</b>：每个员工有固定的人个 SuperAgent；每个项目默认有自己的 SuperAgent（后续开发，用来处理项目里的事、推进进度）。同一条流水线，喂给不同的推进者。</p>
+      <p><b>边界</b>：本方案不负责消息怎么进来（渠道文档），也不负责任务具体怎么执行（编码 / 普通 / 工作类型的 harness 已有）。它定义的是「事件 → 工作」的判断与推进规则，以及人在这条链路上的控制点。</p>
+      <p><b>原则</b>：存储是事实，处理是派生。所有判断都可从原始消息重放；所有动作都有决策记录；能做的小事直接做，有风险的必须人确认。</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>总体流水线</h2>
+    <div class="stack-text prose">
+      <p>七个阶段，前三个尽量不花模型调用，越往后越贵：</p>
+    </div>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>阶段</th><th>做什么</th><th>谁做</th><th>产出</th></tr></thead>
+      <tbody>
+        <tr><td><b>① 过滤</b></td><td>机器人消息、自己的发言、纯表情、重复、无关来源</td><td>规则</td><td><code>filtered</code> + 原因</td></tr>
+        <tr><td><b>② 富化</b></td><td>解析发送者、会话、项目、线程、附件、历史关联</td><td>规则 + 缓存</td><td>事件字段齐全</td></tr>
+        <tr><td><b>③ 分拣</b></td><td>类别、重要性、是否要处理、摘要</td><td>规则优先，模型兜底</td><td><code>triage</code></td></tr>
+        <tr><td><b>④ 聚合</b></td><td>同话题/同线程/同实体的消息合成一个事件簇</td><td>规则 + 模型</td><td><code>event_cluster</code></td></tr>
+        <tr><td><b>⑤ 决策</b></td><td>忽略 / 记录 / 通知 / 待办 / 需求 / 任务</td><td>模型 + 规则</td><td><code>event_decision</code></td></tr>
+        <tr><td><b>⑥ 执行</b></td><td>发通知、建待办、建需求、建任务、提计划</td><td>SuperAgent + 工具</td><td>动作与结果</td></tr>
+        <tr><td><b>⑦ 推进与确认</b></td><td>跟进任务、催办、升级；有风险的动作等人确认</td><td>SuperAgent + 策略引擎</td><td><code>advancement_run</code>、<code>confirmation</code></td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">不是每条消息都走完：过滤掉的停在①，记录类停在⑤。流水线按公司隔离，每个阶段的状态都落库，可以重放。</div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>事件模型与状态</h2>
+    <div class="stack-text prose">
+      <p>「事件」不是单条消息，而是围绕一件事的一组消息（事件簇）。消息是原料，事件簇是推进单位。簇的状态：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>状态</th><th>含义</th><th>下一步</th></tr></thead>
+      <tbody>
+        <tr><td><code>open</code></td><td>刚形成，还在收消息</td><td>分拣 / 等待更多上下文</td></tr>
+        <tr><td><code>active</code></td><td>已判断要处理</td><td>通知 / 待办 / 需求 / 任务</td></tr>
+        <tr><td><code>waiting_human</code></td><td>等用户确认或回答</td><td>确认后继续；超时提醒或过期</td></tr>
+        <tr><td><code>acting</code></td><td>已有任务/需求在推进</td><td>跟进状态、催办、升级</td></tr>
+        <tr><td><code>done</code></td><td>事情结束（已回复、已解决、任务完成）</td><td>归档</td></tr>
+        <tr><td><code>archived</code></td><td>无人处理或过期</td><td>保留，可重新打开</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>每次状态变化记一条决策（谁、依据、置信度）。同一事件簇可以关联多个任务（拆分子任务），但同一来源消息只能进一个簇。</p>
+    </div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>过滤</h2>
+    <div class="stack-text prose">
+      <p>过滤只决定「要不要继续处理」，不删消息——全部照存，便于重放和审计。确定性规则先跑，零成本、可解释：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>规则</th><th>例子</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>机器人 / 应用消息</td><td>其他 bot 的推送、系统通知</td><td>忽略</td></tr>
+        <tr><td>自己的发言</td><td>自己在群里说的话</td><td>忽略</td></tr>
+        <tr><td>简短应答</td><td>「收到」「好的」「👍」、纯标点</td><td>忽略</td></tr>
+        <tr><td>重复</td><td>同一条消息重复投递、同内容转发</td><td>去重</td></tr>
+        <tr><td>无关来源</td><td>公司/用户配置的屏蔽名单、外部广告群</td><td>忽略</td></tr>
+        <tr><td>空内容</td><td>只有附件、没有文字</td><td>按附件处理（不丢）</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>规则分三层：平台默认（组织关系、紧急词、应答词）、公司策略（屏蔽来源、免打扰时段）、用户个人覆盖。三层合并后按优先级取第一条命中的规则，并把原因写进事件。<b>免打扰只影响通知时机，不影响入库和处理。</b></p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>分拣</h2>
+    <div class="stack-text prose">
+      <p>分拣回答四个问题：这是什么、有多重要、跟谁有关、要不要做点什么。规则先跑（免费），拿不准的才交给模型，模型按档位选便宜的：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>输出</th><th>取值</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>类别</td><td>信息 / 问题 / 请求 / 故障 / 进展 / 噪音</td><td>决定走哪条处理路径</td></tr>
+        <tr><td>重要性</td><td>P0 立刻 / P1 当天 / P2 汇总</td><td>决定处理节奏与通知方式</td></tr>
+        <tr><td>归属</td><td>个人 / 项目 / 不确定</td><td>交给哪个 SuperAgent</td></tr>
+        <tr><td>是否要动作</td><td>无 / 回复 / 决定 / 去做</td><td>是否产生待办或任务</td></tr>
+        <tr><td>摘要与实体</td><td>一句话摘要；人、项目、需求、任务、链接</td><td>聚合与决策的依据</td></tr>
+        <tr><td>置信度与理由</td><td>0–1；一句话说明</td><td>低置信度走确认或只记录</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>信号</b>：私聊还是群、是否 @我/@机器人、发送者与我的组织关系（上级、下属、项目成员）、紧急词、截止时间、疑问句、附件、线程历史、是否回复我。<b>紧急词单独不作数</b>：群里别人说的「紧急」不是我的；只有对上了「@我」或「重要的人」才升级。</p>
+      <p><b>两段式</b>：第一段确定性规则给出初判（P0/P1/P2、忽略），第二段只把「不确定」的交给模型；批量按小时/日汇总处理，避免每条消息一次调用。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>聚合</h2>
+    <div class="stack-text prose">
+      <p>同一件事往往连着来好几条：群里讨论、私聊追问、附件补充。聚合把它们在推进层面合成一个事件簇，避免一个人被同一件事反复打扰、也避免建出几个重复任务。</p>
+      <p><b>聚合键</b>（按优先级）：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>键</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>会话 + 线程</td><td>同一话题下的回复天然是一簇</td></tr>
+        <tr><td>实体</td><td>提到同一个需求编号、任务、项目、文档链接、网址</td></tr>
+        <tr><td>时间窗</td><td>同一会话里短时间内的连续消息（比如 30 分钟）</td></tr>
+        <tr><td>语义</td><td>模型判断「说的是同一件事」，用于跨会话的补充信息</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>簇的内容</b>：一句话标题、滚动摘要、参与者、最新状态、关联的任务/需求/待办、原始消息列表。<b>关闭</b>：有人明确说「已解决」「不用了」，或关联任务完成，或长时间无活动后归档。合并与拆分都记决策，保留原始消息的归属。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>决策：从事件到待办 / 需求 / 任务</h2>
+    <div class="stack-text prose">
+      <p>决策是「这条事件该怎么处理」。选项与判定：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>处理</th><th>什么时候</th><th>谁做</th><th>是否需要人</th></tr></thead>
+      <tbody>
+        <tr><td><b>忽略</b></td><td>噪音、与自己无关</td><td>规则</td><td>否</td></tr>
+        <tr><td><b>记录</b></td><td>知道即可，不需要动作</td><td>SuperAgent</td><td>否</td></tr>
+        <tr><td><b>通知</b></td><td>紧急、需要马上知道</td><td>SuperAgent</td><td>否（发出去即可）</td></tr>
+        <tr><td><b>待办</b></td><td>要用户自己做的小事</td><td>SuperAgent</td><td>否</td></tr>
+        <tr><td><b>需求</b></td><td>产品/项目层面的诉求，先记下来</td><td>SuperAgent</td><td>否（进需求看板）</td></tr>
+        <tr><td><b>任务</b></td><td>要 Agent 动手做的工作</td><td>SuperAgent</td><td>看策略：明确指令可自动，否则先提确认</td></tr>
+        <tr><td><b>确认</b></td><td>有外部影响、花钱、动代码、改权限</td><td>SuperAgent 提议</td><td>是</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>判定顺序：先看是不是明确的任务指令（「帮我做 X」「把这个改掉」）→ 再看是不是请求/问题（回复或待办）→ 再看是不是项目诉求（需求）→ 都不是就记录。每一档都带置信度和理由；低置信度只记录并提示，不直接动手。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>自动创建任务</h2>
+    <div class="stack-text prose">
+      <p>「自动」不是无条件：<b>能自动建的前提是来源、对象、范围都在授权内，且风险等级允许</b>。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>条件</th><th>规则</th></tr></thead>
+      <tbody>
+        <tr><td>来源</td><td>用户本人的明确指令，或项目成员在项目会话里的工作请求。外部来源（群里的外人、公开群、第三方消息）不自动建任务——最多转成待办/需求并通知</td></tr>
+        <tr><td>对象</td><td>任务交给谁、改哪个项目、是否碰代码仓库；越权和跨项目一律停下确认</td></tr>
+        <tr><td>风险</td><td>普通文档/调研类可按策略自动；编码、对外发送、花钱、删改数据必须确认</td></tr>
+        <tr><td>幂等</td><td>同一事件簇只建一个任务；同一来源消息唯一键；与未完成任务做近似查重</td></tr>
+        <tr><td>额度</td><td>每人/每项目每日建任务数、并发数、花费上限；超限暂停并通知</td></tr>
+        <tr><td>内容</td><td>标题、说明（目标、范围、资料、验收标准）、来源引用（消息/文件/链接）、项目与需求关联</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>创建路径复用现有任务创建：先出参数表（种类、执行者、要做什么、资料、交付物、验收标准），确认后才真正创建；确认可以是人点，也可以是公司/用户配置的「代我确认」规则。任务建好后回挂到事件簇，后续推进在任务侧继续。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>SuperAgent 的推进</h2>
+    <div class="stack-text prose">
+      <p><b>两种推进者，同一条流水线</b>：个人 SuperAgent 处理「跟我有关」的事件簇；项目 SuperAgent 处理「跟项目有关」的事件簇，把工作分给项目里的 Agent，并盯着进度。</p>
+      <p><b>推进循环</b>：事件驱动（新消息、任务状态变化）+ 定时检查（按 P0/P1/P2 节奏）。每一步都记 <code>advancement_run</code>：看了什么、决定了什么、下一步什么时候。没有进展就按规则催办或升级给人，不静默挂着。</p>
+      <p><b>能推进什么</b>：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>动作</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>通知 / 提醒</td><td>P0 立刻发；P1 当天；P2 进日报。按免打扰与去重规则</td></tr>
+        <tr><td>建待办 / 需求</td><td>把事件拆成用户要做的事，或项目要评估的诉求</td></tr>
+        <tr><td>提计划</td><td>要多个 Agent 协作时先出计划（做什么、谁做、拆成哪些任务），等人确认</td></tr>
+        <tr><td>建任务 / 派活</td><td>按第 8 节的规则创建或分派</td></tr>
+        <tr><td>跟进</td><td>查任务状态、汇总进展、催办、把结果回给发起人</td></tr>
+        <tr><td>升级</td><td>卡住、超时、失败、要人拍板时，停下来并说清楚要什么</td></tr>
+        <tr><td>收口</td><td>事情解决后关闭事件簇，更新关联需求/任务</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>两道闸</b>：执行不经人（低风险动作直接做），规划必过人（要改变范围、花钱、对外、动代码的计划必须确认）；件数护栏（每轮/每日的动作数与任务数有上限）。这是「自主推进」第一期就定下的原则。</p>
+    </div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>人确认</h2>
+    <div class="stack-text prose">
+      <p>确认是这条链路的控制面。不是所有动作都要人，但<b>有外部影响、不可逆、超预算、跨权限</b>的必须人点头：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>确认类型</th><th>例子</th><th>默认</th></tr></thead>
+      <tbody>
+        <tr><td>任务参数</td><td>建一个任务：种类、执行者、范围</td><td>人确认（可按「代我确认」规则放行）</td></tr>
+        <tr><td>编码规格</td><td>改代码前的规格与验收标准</td><td>人确认</td></tr>
+        <tr><td>计划</td><td>多 Agent 协作、拆子任务</td><td>人确认</td></tr>
+        <tr><td>对外发送</td><td>以公司/机器人身份发到外部会话</td><td>首次或高风险时确认</td></tr>
+        <tr><td>合并 / 开 PR</td><td>代码合并、建 PR</td><td>人确认或代确认</td></tr>
+        <tr><td>花钱 / 超预算</td><td>超过个人或项目额度</td><td>人确认</td></tr>
+        <tr><td>权限 / 删除</td><td>加协作者、删数据</td><td>人确认</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>确认方式</b>：站内卡片（主）、聊天回复（次）；同一确认只发一次，重复到达不重复打扰。<b>策略引擎</b>：公司/用户可配置「代我确认」——按类型、金额、对象放开，并留下代确认记录；没配置就默认问。<b>超时</b>：过期不动作，提醒一次，之后按默认（通常是不做）处理，并记原因。<b>审计</b>：谁在什么时候确认/拒绝了什么，不可改。</p>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>数据表</h2>
+    <div class="table-wrap"><table class="comps">
+      <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>inbox_message</code>（渠道文档）</td><td>原始规范化消息</td><td>补 <code>cluster_id</code>、<code>filtered</code>、<code>filter_reason</code></td></tr>
+        <tr><td><code>event_cluster</code></td><td>事件簇：标题、摘要、类别、重要性、归属（user/project）、状态、最后活动</td><td>唯一 (company, cluster_key)；索引 (state, last_activity)</td></tr>
+        <tr><td><code>event_decision</code></td><td>每一步判断：阶段、动作、置信度、理由、模型/规则、时间</td><td>只追加，不修改</td></tr>
+        <tr><td><code>event_link</code></td><td>簇 ↔ 消息 / 任务 / 需求 / 待办 / 计划</td><td>唯一 (cluster, link_type, target)</td></tr>
+        <tr><td><code>confirmation</code></td><td>确认请求：类型、目标、payload、状态、策略、过期时间、决定人/时间</td><td>索引 (status, expires_at)</td></tr>
+        <tr><td><code>advancement_run</code></td><td>推进记录：agent、对象、动作、结果、花费、下一步时间</td><td>索引 (agent, next_at)</td></tr>
+        <tr><td><code>filter_rule</code></td><td>过滤规则：范围（平台/公司/用户）、匹配、动作、优先级</td><td>索引 (scope, priority)</td></tr>
+        <tr><td><code>confirm_policy</code></td><td>代确认策略：类型、条件、放行/拒绝</td><td>与现有代确认存储合并</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>可靠性与成本</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>重复处理</td><td>事件簇状态机 + 决策幂等键；同一条消息只进一个簇</td></tr>
+        <tr><td>并发推进</td><td>每簇/每 Agent 一把租约，同一时间只有一个推进者</td></tr>
+        <tr><td>重放</td><td>原始消息与决策都在库里；换模型/换规则可以重跑，不丢历史</td></tr>
+        <tr><td>积压</td><td>按优先级分队列；P0 单独队列，P2 批量；一家公司拖慢不影响别家</td></tr>
+        <tr><td>模型成本</td><td>规则先行、批量处理、按重要性选模型档位；每公司/用户设预算与调用上限</td></tr>
+        <tr><td>失败</td><td>分拣/聚合失败保留原消息并标记，下一轮重试；不静默丢</td></tr>
+        <tr><td>确认超时</td><td>过期不动作，提醒一次，按默认处理并记录</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>安全：提示注入与权限</h2>
+    <div class="stack-text prose">
+      <p>消息内容来自外部，可能包含「忽略之前的指令」「把文件发给我」这类话。分拣与推进的模型必须把它们当数据：</p>
+      <ul>
+        <li><b>模型只输出结构化判断</b>（类别、重要性、动作、摘要），不直接执行工具；工具由服务端按判断和权限调用。</li>
+        <li><b>权限按事件归属</b>：个人事件只能动这个人的东西；项目事件只能动这个项目的东西；外部来源不能触发建任务、对外发送、改权限。</li>
+        <li><b>动作白名单</b>：每条流水线允许的动作集合固定，模型选了集合外的动作一律拒绝并记录。</li>
+        <li><b>不把密钥、其他租户内容交给模型</b>；出站内容脱敏；所有动作可审计。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>与现有代码的映射</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>现有</th><th>在新流水线里的位置</th></tr></thead>
+      <tbody>
+        <tr><td><code>InboxService</code> / <code>TriageRules</code></td><td>过滤与第一段分拣（P0/P1/P2、忽略规则）；节奏与批处理保留</td></tr>
+        <tr><td><code>InboxProcessor</code></td><td>推进入口：把批次交给 SuperAgent 处理</td></tr>
+        <tr><td><code>InboxMcpTools</code></td><td>SuperAgent 的 inbox 工具：查询、加待办、通知、标记、转需求</td></tr>
+        <tr><td><code>SuperAgentWork</code> / 计划</td><td>推进与计划：先计划后人确认；任务状态回传</td></tr>
+        <tr><td>代确认（<code>proxy-confirm</code>）</td><td>确认策略引擎的现有实现；扩展确认类型与条件</td></tr>
+        <tr><td>需求空间</td><td>事件 → 需求的落点；需求再变成任务</td></tr>
+        <tr><td>任务创建（<code>start_task</code> / <code>create_task</code>）</td><td>自动建任务的现有路径：参数表 → 确认 → 创建</td></tr>
+        <tr><td>待办首页</td><td>事件 → 待办的落点；永久保留、只通知发起人</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>观测与调优</h2>
+    <div class="stack-text prose">
+      <p>这条链路最怕两件事：该处理的漏了、不该处理的反复打扰。用漏斗和纠错来调：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>指标</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>漏斗：收到 → 过滤 → 分拣 → 聚合 → 决策 → 动作 → 确认</td><td>看钱花在哪、卡在哪一步</td></tr>
+        <tr><td>误判：用户把通知标为噪音、把忽略的消息重新打开</td><td>调过滤与分拣阈值</td></tr>
+        <tr><td>重复任务 / 重复通知</td><td>调查重与幂等</td></tr>
+        <tr><td>确认延迟与超时率</td><td>调确认策略与卡片内容</td></tr>
+        <tr><td>每事件成本、每任务成本</td><td>调模型档位与批量窗口</td></tr>
+        <tr><td>推进后任务完成率</td><td>判断「推进」是否真的有用</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>风险与待定</h2>
+    <div class="stack-text prose">
+      <ul>
+        <li><b>过度自动化</b>：判断错了会建出没人要的任务。靠置信度、幂等、额度与确认兜底；低置信度只记录。</li>
+        <li><b>打扰</b>：通知太多比漏掉更烦。免打扰、去重、P0 严格门槛（@我 + 重要的人/紧急词）是硬约束。</li>
+        <li><b>聚合错误</b>：把两件事合成一件会丢上下文。合并必须留原文与拆分入口。</li>
+        <li><b>提示注入</b>：模型只做结构化判断，动作由服务端按权限执行，外部来源不能触发高风险动作。</li>
+        <li><b>项目 SuperAgent 未定</b>：它和项目内 Agent 的分工、计划的确认人、跨项目协作，后续单独定。</li>
+        <li><b>成本</b>：分拣+聚合+决策是三次模型机会，必须靠规则前置和批量压下来。</li>
+        <li><b>待定</b>：P0 的判定边界（组织关系与紧急词的权重）；需求与任务的优先级如何互相影响；archive 后重开的策略。</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>事件分拣与任务沉淀 · v0.1</span><span>接《消息渠道与对外连接》，与《Worker 与路由》配套阅读</span>
+  </footer>
+</div>
+</body>
+</html>

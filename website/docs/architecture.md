@@ -1,15 +1,15 @@
 ---
 title: Architecture
-description: SuperAgent's three layers, how they talk, the model gateway, and how one codebase serves both SaaS and self-hosted deployments.
+description: OryxWork's three layers, how they talk, the model gateway, and how one codebase serves both SaaS and self-hosted deployments.
 ---
 
 # Architecture
 
 ::: info Target architecture
-This page describes where SuperAgent's architecture is going. Today's release runs the control plane and the agent CLIs on one server; isolated sandboxes, Workers on several machines and the model gateway are being built (see the [roadmap](./roadmap)).
+This page describes where OryxWork's architecture is going. Today's release runs the control plane and the agent CLIs on one server; isolated sandboxes, Workers on several machines and the model gateway are being built (see the [roadmap](./roadmap)).
 :::
 
-SuperAgent doesn't rebuild agents. It drives the official agent CLIs (Claude Code, Codex, Qwen Code, Kimi and more) and works at the company level: who does the work, where it runs, which model it uses, what it costs and where the results go. Because an agent runs whatever commands it comes up with, it is treated as untrusted, and the architecture keeps deciding apart from doing.
+OryxWork doesn't rebuild agents. It drives the official agent CLIs (Claude Code, Codex, Qwen Code, Kimi and more) and works at the company level: who does the work, where it runs, which model it uses, what it costs and where the results go. Because an agent runs whatever commands it comes up with, it is treated as untrusted, and the architecture keeps deciding apart from doing.
 
 ## Three layers
 
@@ -19,7 +19,7 @@ SuperAgent doesn't rebuild agents. It drives the official agent CLIs (Claude Cod
 | **Worker** (one per machine) | Semi-trusted | Starts and stops sandboxes with resource limits, relays their output, prepares workspaces, reports heartbeats | Database credentials, model keys, refresh tokens |
 | **Sandbox** (one per employee) | Untrusted | Runs the agent CLI and the agent's commands, holds the employee's workspace | All of the above |
 
-![SuperAgent layered architecture](/diagrams/architecture-layers-en.jpg)
+![OryxWork layered architecture](/diagrams/architecture-layers-en.jpg)
 
 - **One control plane serves every company.** All companies' data is in one database, separated by a company column.
 - **The runtime is a plugin.** microVM, gVisor and Docker can all run sandboxes. Each declares its isolation level, and the scheduler decides from it whether companies can share a machine.
@@ -43,7 +43,7 @@ Only five kinds of traffic are allowed at run time. The control plane never conn
 
 ## Model gateway
 
-Every model call goes through the gateway in the control plane, which keeps SuperAgent neutral about model vendors:
+Every model call goes through the gateway in the control plane, which keeps OryxWork neutral about model vendors:
 
 - **Mostly a pass-through.** It swaps in the real key, routes by model and reads token usage from the response. Tool calls, reasoning and prompt caching stay intact.
 - **Three protocols cover the vendors**: Anthropic Messages, OpenAI Chat Completions and OpenAI Responses. The scheduler picks a CLI that speaks what the upstream supports.

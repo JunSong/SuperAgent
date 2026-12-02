@@ -6,8 +6,8 @@ const github = 'https://github.com/oryx-labs/SuperAgent'
 const demo = 'http://superagent.robustmq.com'
 
 export default defineConfig({
-  title: 'SuperAgent',
-  titleTemplate: ':title — SuperAgent',
+  title: 'OryxWork',
+  titleTemplate: ':title — OryxWork',
   description:
     'AI collaborative work system for companies, not personal assistants. Everyone works with AI in one system, and the work becomes company assets.',
   base,
@@ -25,18 +25,18 @@ export default defineConfig({
         href: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap',
       },
     ],
-    ['meta', { name: 'author', content: 'SuperAgent' }],
+    ['meta', { name: 'author', content: 'OryxWork' }],
     [
       'meta',
       {
         name: 'keywords',
         content:
-          'SuperAgent, enterprise AI, self-hosted AI, AI work platform, AI governance, model routing, agents, organizational knowledge, MCP',
+          'OryxWork, enterprise AI, self-hosted AI, AI work platform, AI governance, model routing, agents, organizational knowledge, MCP',
       },
     ],
     ['meta', { name: 'robots', content: 'index, follow' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:site_name', content: 'SuperAgent' }],
+    ['meta', { property: 'og:site_name', content: 'OryxWork' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
   ],
 
@@ -56,8 +56,8 @@ export default defineConfig({
             {
               text: 'Introduction',
               items: [
-                { text: 'What is SuperAgent', link: '/docs/what' },
-                { text: 'Why SuperAgent', link: '/docs/why' },
+                { text: 'What is OryxWork', link: '/docs/what' },
+                { text: 'Why OryxWork', link: '/docs/why' },
                 { text: 'Architecture', link: '/docs/architecture' },
               ],
             },
@@ -107,8 +107,8 @@ export default defineConfig({
             {
               text: '介绍',
               items: [
-                { text: 'SuperAgent 是什么', link: '/zh/docs/what' },
-                { text: '为什么选 SuperAgent', link: '/zh/docs/why' },
+                { text: 'OryxWork 是什么', link: '/zh/docs/what' },
+                { text: '为什么选 OryxWork', link: '/zh/docs/why' },
                 { text: '技术架构', link: '/zh/docs/architecture' },
               ],
             },
@@ -147,8 +147,8 @@ export default defineConfig({
   },
 
   themeConfig: {
-    siteTitle: false, // logo image already contains the SuperAgent wordmark
-    logo: '/logo.png',
+    siteTitle: 'OryxWork',
+    logo: '/logo.svg', // the oryx mark; the title text beside it is the wordmark
     socialLinks: [{ icon: 'github', link: github }],
   },
 

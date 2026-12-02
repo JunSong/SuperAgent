@@ -1,13 +1,13 @@
 ---
 title: Capability map
-description: Everything SuperAgent can do today, organized by what it gives the company.
+description: Everything OryxWork can do today, organized by what it gives the company.
 ---
 
 # Capability map
 
-SuperAgent is built from the company's side: the company and its employees, not one person and an assistant. This page is the overview. Each area links to a page with the details.
+OryxWork is built from the company's side: the company and its employees, not one person and an assistant. This page is the overview. Each area links to a page with the details.
 
-![SuperAgent capabilities](/diagrams/capabilities-en.svg)
+![OryxWork capabilities](/diagrams/capabilities-en.svg)
 
 ## By what the company gets
 
@@ -37,7 +37,7 @@ SuperAgent is built from the company's side: the company and its employees, not 
 
 ## Supported models
 
-SuperAgent drives coding-agent CLIs and runs them on the company's keys:
+OryxWork drives coding-agent CLIs and runs them on the company's keys:
 
 | CLI | Runs work | Notes |
 | --- | --- | --- |

@@ -29,7 +29,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>SuperAgent 需求空间技术方案</h1>
-<blockquote>版本：2026-12-01 · 状态：设计稿，未实施 · 相关：《自主推进 — 第一期 PRD》（文件 cf7790db）、<a href="superagent-plugins.html">任务插件化技术方案</a></blockquote>
+<blockquote>版本：2026-12-01 · 状态：第一版已实施（需求=标题+说明+状态；看板、待办转需求、任务挂需求、可插拔来源已上线；其余见下文） · 相关：《自主推进 — 第一期 PRD》（文件 cf7790db）、<a href="superagent-plugins.html">任务插件化技术方案</a></blockquote>
 
 <h2>概述</h2>
 <p>需求空间是项目里「要做的事」的列表，按 AI 来用重新设计。人对一条需求只关心两件事：做什么，做完了没有。所以一条需求只有一个标题、一段说明和一个状态；起草说明、拆任务、推进、核对做没做完都由 Agent 来，人只在 Agent 需要他的时候点一下。它也是自主推进的底座：没有需求列表，SuperAgent 就不知道接下来该做什么。</p>
@@ -274,6 +274,7 @@ public record SourceBinding(String projectId, String sourceKey, String connector
 <p>需求存在本地 MySQL，所有能力都开，是自主推进唯一支持的来源。编号按项目自增，用项目上的计数器在事务里分配，不用全局序列。</p>
 
 <h3>外部来源</h3>
+<blockquote>2026-12-02 更新：外部来源改为按公司配置、通过 MCP 能力发现接入，下面的授权和调用方式由<a href="superagent-requirement-mcp.html">《需求空间接入外部需求系统（MCP）技术方案》</a>取代。</blockquote>
 <ul>
 <li><b>不复制数据</b>：读和写都实时走外部系统，本地只缓存 30 秒（看板轮询不打爆对方接口）。理由：双写一致性在第一期验证不了，而且外部工具本来就是那家公司的事实来源。</li>
 <li><b>状态映射</b>：对方的工作流状态映射到我们的四个状态上，映射表存在绑定里，管理员在设置时确认一次。映射不上的状态归到「进行中」并在卡片上显示原名。</li>
