@@ -34,7 +34,7 @@ const skel = {
   actions: document.getElementById("skActions"),
   edit: document.getElementById("skEditBtn"),
   del: document.getElementById("skDeleteBtn"),
-  view: document.getElementById("skView"),
+  view: document.getElementById("skDetail"),
   form: document.getElementById("skForm"),
   name: document.getElementById("sfName"),
   category: document.getElementById("sfCategory"),

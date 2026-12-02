@@ -28,7 +28,7 @@ import static com.superagent.runtime.mcp.McpTools.tool;
 @Component
 class SuperAgentTaskTools implements McpToolProvider {
 
-    static final List<String> TOOLS = List.of("mcp__superagent__start_task");
+    static final List<String> TOOLS = List.of("mcp__superagent__start_task", "mcp__superagent__coding_targets");
 
     private final SuperAgentService superAgent;
 
@@ -49,8 +49,14 @@ class SuperAgentTaskTools implements McpToolProvider {
                         req("kind", "string", com.superagent.task.TaskKinds.DESCRIPTION),
                         opt("work_type", "string", com.superagent.task.TaskKinds.WORK_TYPE_DESCRIPTION),
                         opt("member_id", "string", "交给哪位现有成员（用 list_team 查），他的人设和技能会带上；没有合适的就不填，直接作为独立任务执行"),
+                        opt("repo", "string", "编码任务的代码位置：coding_targets 列出的仓库（本地路径或 https 地址）；交给项目的主 Agent 时只能用本项目登记的仓库，项目只有一个仓库可以不填"),
+                        opt("branch", "string", "编码任务从哪个分支开始；不填用默认分支"),
+                        opt("delivery", "string", "编码任务的交付方式：merge 或 pr；不填用默认方式"),
                         opt("after", "string", com.superagent.task.TaskWaits.DESCRIPTION)),
-                "title", "brief", "kind"));
+                "title", "brief", "kind"),
+                tool("coding_targets", "列出编码任务可以用的代码位置：本项目的仓库（交给项目的主 Agent 时）、允许的本地目录和仓库、最近用过的、已授权的平台。"
+                                + "列编码任务的参数表之前调用。",
+                        props(opt("member_id", "string", "打算交给哪位成员；不填则是独立任务")), (String[]) null));
     }
 
     @Override
@@ -59,16 +65,24 @@ class SuperAgentTaskTools implements McpToolProvider {
         if (superAgent.isBackground(grant) || grant.sessionId() == null) {
             throw new McpToolException("开始任务只能在和用户的聊天里进行");
         }
+        if ("coding_targets".equals(name)) {
+            try {
+                return McpToolResult.ok(superAgent.codingTargets(user, strOrNull(args, "member_id")));
+            } catch (IllegalArgumentException | NotFoundException e) {
+                throw new McpToolException(e.getMessage());
+            }
+        }
         if (!"start_task".equals(name)) {
             throw new McpToolException("Unknown tool: " + name);
         }
+        String kind = com.superagent.task.TaskKinds.require(args);
         try {
             return McpToolResult.ok("任务已开始（id " + superAgent.startTask(user, strOrNull(args, "member_id"),
-                    require(args, "title"), require(args, "brief"), grant.messageId(), com.superagent.task.TaskKinds.require(args),
-                    com.superagent.task.TaskWaits.parse(args), com.superagent.task.TaskKinds.genre(args))
+                    require(args, "title"), require(args, "brief"), grant.messageId(), kind,
+                    com.superagent.task.TaskWaits.parse(args), com.superagent.task.TaskKinds.genre(args), CodeSpec.of(args))
                     + "）。聊天里会自动出现任务卡片（任务名和执行成员，可点击跳转）；用一两句话告诉用户开始了，提到任务名和交给了谁，然后结束这一轮，不要等它做完。");
         } catch (IllegalArgumentException | NotFoundException e) {
-            throw new McpToolException(e.getMessage());
+            throw new McpToolException(e.getMessage() + ("coding".equals(kind) ? CodeSpec.NOT_AS_GENERAL : ""));
         }
     }
 }

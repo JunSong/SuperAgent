@@ -396,6 +396,11 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public boolean isLead(String agentId) {
+        return projectOfAgent(agentId).filter(pid -> agentId.equals(leadOf(pid))).isPresent();
+    }
+
+    @Override
     public boolean archived(String agentId) {
         return projectOfAgent(agentId).flatMap(store::find).map(Project::archived).orElse(false);
     }
@@ -479,6 +484,11 @@ public class ProjectService implements ProjectAccess {
     @Override
     public Map<String, String> projectsOfKind(ProjectItemKind kind) {
         return kind == null ? Map.of() : items.projectsOfKind(kind);
+    }
+
+    @Override
+    public List<ProjectRepo> reposOfTask(String taskId) {
+        return projectOfTask(taskId).map(context::repos).orElse(List.of());
     }
 
     @Override

@@ -20,6 +20,9 @@ public interface ProjectAccess {
     /** The project this agent is the lead of, if any (a project has one agent: its lead). */
     Optional<String> projectOfAgent(String agentId);
 
+    /** Whether the agent is its project's lead; a project may hold other agents too (older data). */
+    boolean isLead(String agentId);
+
     /** Whether the agent is in an archived project (then it is read-only). */
     boolean archived(String agentId);
 
@@ -58,6 +61,9 @@ public interface ProjectAccess {
 
     /** Repositories of the project the agent is in (empty when it's in none). */
     List<ProjectRepo> reposOfAgent(String agentId);
+
+    /** Repositories of the project the task was made in (empty when it was made in none). */
+    List<ProjectRepo> reposOfTask(String taskId);
 
     /**
      * The project's shared context (brief, index of its files and repositories, memory) for a run of this agent, or

@@ -237,6 +237,31 @@ class TaskServiceTest {
     }
 
     @Test
+    void anAnswerNamesTheQuestionItAnswersAndCountsOnce() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AtomicInteger turn = new AtomicInteger();
+        TaskService service = service(new FakeRunner(() ->
+                turn.getAndIncrement() == 0 ? "NEEDS_CONFIRMATION: 用哪个数据库？" : "已完成。"), tasks);
+        String id = service.create(brief("Ambiguous task")).id();
+        awaitStatus(tasks, id, "NEEDS_CONFIRMATION");
+
+        var card = service.cards(List.of(id, "gone"), "tester").get(0);
+        assertThat(card.mine()).isTrue();
+        assertThat(card.question().text()).isEqualTo("用哪个数据库？");
+        assertThat(service.cards(List.of(id), "someone")).isEmpty(); // not theirs, and in no project of theirs
+        assertThatThrownBy(() -> service.reply(id, "someone", card.question().id(), "MySQL", List.of(), List.of()))
+                .isInstanceOf(TaskNotFoundException.class);
+        assertThatThrownBy(() -> service.reply(id, "tester", "an-older-question", "MySQL", List.of(), List.of()))
+                .isInstanceOf(TaskQuestionChangedException.class).hasMessageContaining("已经更新");
+
+        service.reply(id, "tester", card.question().id(), "用 MySQL", List.of(), List.of());
+        assertThatThrownBy(() -> service.reply(id, "tester", card.question().id(), "用 Postgres", List.of(), List.of()))
+                .isInstanceOf(TaskQuestionChangedException.class).hasMessageContaining("已经回复过");
+        awaitStatus(tasks, id, "DONE");
+        assertThat(service.cards(List.of(id), "tester").get(0).question()).isNull();
+    }
+
+    @Test
     void sendMessageToRunningTaskIsRejected() throws Exception {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         // Runner blocks so the task stays RUNNING while we poke it.

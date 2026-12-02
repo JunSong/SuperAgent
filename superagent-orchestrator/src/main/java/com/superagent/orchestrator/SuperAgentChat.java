@@ -19,11 +19,13 @@ class SuperAgentChat implements AgentTurnCustomizer {
     private final SuperAgentService service;
     private final McpGrants grants;
     private final int teamLimit;
+    private final WaitingTasks waiting;
 
-    SuperAgentChat(SuperAgentService service, McpGrants grants,
+    SuperAgentChat(SuperAgentService service, McpGrants grants, WaitingTasks waiting,
                    @Value("${superagent.superagent.team-limit:6}") int teamLimit) {
         this.service = service;
         this.grants = grants;
+        this.waiting = waiting;
         this.teamLimit = Math.max(1, teamLimit);
     }
 
@@ -64,6 +66,7 @@ class SuperAgentChat implements AgentTurnCustomizer {
             posts.forEach(p -> sb.append("- ").append(p.replace("\n", "\n  ")).append("\n"));
             sb.append("\n");
         }
+        sb.append(waiting.section(service.workIds(agent.owner()), agent.owner()));
         sb.append(service.statusLines(agent.owner())).append("\n").append(SuperAgentPrompts.TURN_CHECK)
                 .append("\n## 用户说\n").append(userPrompt);
         return sb.toString();

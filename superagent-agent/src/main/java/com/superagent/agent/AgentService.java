@@ -322,7 +322,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         if (agent.isSuper()) {
             throw new IllegalArgumentException("SuperAgent can't be deleted");
         }
-        if (projects != null && projects.projectOfAgent(id).isPresent()) {
+        if (projects != null && projects.isLead(id)) {
             throw new IllegalArgumentException("这是项目的主 Agent，跟着项目走，不能单独删除");
         }
         store.update(agent.deleted());

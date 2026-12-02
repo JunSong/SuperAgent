@@ -180,6 +180,13 @@ public class CodingHarness implements TaskHarness {
         HarnessState s = run.state();
         String given = answer == null ? null : repoIn(answer);
         if (given != null && !given.equals(s.repo)) { // the user said where the code is
+            List<String> own = run.host().projectRepos(run.task());
+            if (own != null && own.stream().noneMatch(r -> sameRepo(r, given))) {
+                run.waitFor(step, "这个任务属于项目，只能用项目登记的仓库，不能用 " + given + "。项目的仓库："
+                        + (own.isEmpty() ? "还没有登记，请项目负责人先在项目里添加" : String.join("、", own))
+                        + "\n\n👉 下一步：回复要用哪一个");
+                return;
+            }
             s.repo = given;
             s.mode = Workspace.isRemote(given) ? "remote" : "local";
             s.delivery = delivery(null, s.mode);
@@ -613,6 +620,10 @@ public class CodingHarness implements TaskHarness {
      */
     private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) throws IOException {
         HarnessState s = run.state();
+        if (answer != null && !CodingPrompts.goesOn(answer)) {
+            notGoingOn(run, step, answer);
+            return;
+        }
         if (answer != null && !CodingPrompts.bareApproval(answer)) {
             s.conflictHint = answer;
         }
@@ -682,6 +693,30 @@ public class CodingHarness implements TaskHarness {
         run.finish(output(run.task(), s));
     }
 
+    /** Whether a reply lets the task go on as it proposed, wherever it stopped. */
+    public static boolean approving(String reply) {
+        return CodingPrompts.approves(reply) || CodingPrompts.goesOn(reply);
+    }
+
+    /** Whether it says to hold on, or asks something. */
+    public static boolean holding(String reply) {
+        return CodingPrompts.holds(reply);
+    }
+
+    /**
+     * Whether what someone adds to the user's words may go along at this stop: only where words are changes to make,
+     * never where they choose the repository or let a merge go on.
+     */
+    public static boolean takesNote(String waitingOn) {
+        return List.of(SPEC, DEVELOP, VERIFY, REVIEW, ACCEPT).contains(waitingOn);
+    }
+
+    /** A reply that isn't a go-ahead touches nothing: what it would have done can't be taken back. */
+    private static void notGoingOn(HarnessRun run, HarnessState.Step step, String answer) {
+        run.waitFor(step, "没有合并，也没有改动 " + run.state().baseBranch + "：你的回复（「" + firstLine(answer) + "」）没有说要继续。"
+                + "\n\n👉 下一步：回复「继续」，或说明怎么处理（比如：继续，以 " + run.state().baseBranch + " 为准）");
+    }
+
     // --- resolving conflicts ---
 
     /** The rebase before merging conflicted: a 「解决冲突」 step goes in before delivery (again, if there was one). */
@@ -714,6 +749,10 @@ public class CodingHarness implements TaskHarness {
      */
     private void resolve(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
         HarnessState s = run.state();
+        if (answer != null && CodingPrompts.holds(answer)) {
+            notGoingOn(run, step, answer);
+            return;
+        }
         if (answer != null && !CodingPrompts.bareApproval(answer)) {
             s.conflictHint = answer;
         }
@@ -1057,6 +1096,11 @@ public class CodingHarness implements TaskHarness {
 
     private static String seconds(long ms) {
         return ms < 60_000 ? String.format("%.1fs", ms / 1000.0) : (ms / 60_000) + "m" + (ms % 60_000 / 1000) + "s";
+    }
+
+    private static boolean sameRepo(String a, String b) {
+        java.util.function.UnaryOperator<String> bare = r -> r.strip().replaceAll("/+$", "").replaceAll("\\.git$", "");
+        return bare.apply(a).equals(bare.apply(b));
     }
 
     /** A repository named in a reply: an absolute path or a git address. */

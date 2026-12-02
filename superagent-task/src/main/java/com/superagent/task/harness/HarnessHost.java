@@ -161,6 +161,16 @@ public interface HarnessHost {
         return java.util.Optional.empty();
     }
 
+    /** How the work is coming along: in the task's own log only, the chat it came from isn't told each round. */
+    default void progressNote(Task task, String text) {
+        tell(task, text);
+    }
+
+    /** Where the repositories registered in the task's project are; null when it was made in none. */
+    default java.util.List<String> projectRepos(Task task) {
+        return null;
+    }
+
     /** What the platform spent on the task outside an agent turn (a transcription), added to its cost. */
     default void spent(Task task, BigDecimal usd) {
     }

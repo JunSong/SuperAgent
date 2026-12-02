@@ -35,6 +35,7 @@ import com.superagent.core.chat.ChatStore;
 import com.superagent.core.chat.MessageRole;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.task.Task;
+import com.superagent.core.task.TaskKind;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.core.task.TaskStore;
 import com.superagent.skills.SkillService;
@@ -114,7 +115,7 @@ public class SuperAgentService {
             .filter(t -> !t.equals("mcp__superagent__" + SuperAgentTools.TELL_USER)),
             Stream.of(SuperAgentCollabTools.TOOLS, SuperAgentTaskTools.TOOLS, McpGrants.SUPER_FILE_TOOLS, McpGrants.SKILL_TOOLS,
                     McpGrants.SKILL_CHAT_TOOLS, McpGrants.DOC_READ_TOOLS, com.superagent.agent.AgentSkillMcpTools.TOOLS,
-                    SuperAgentAutomationTools.TOOLS, McpGrants.WORKTYPE_TOOLS).flatMap(List::stream)).toList();
+                    SuperAgentAutomationTools.TOOLS, McpGrants.WORKTYPE_TOOLS, List.of("mcp__superagent__task_reply")).flatMap(List::stream)).toList();
 
     /** Marks a delivery of received messages; such rounds can't touch the team or its tasks. */
     static final String EXTERNAL = "【外部消息】";
@@ -312,7 +313,7 @@ public class SuperAgentService {
     void tick(Instant now) {
         for (SuperAgentState s : states.list()) {
             try {
-                reportTrackedTasks(s.owner());
+                followUp(s.owner());
                 maybeStartRound(s.owner(), now);
             } catch (RuntimeException e) {
                 // One user's broken state must not stop everyone else's SuperAgent.
@@ -490,41 +491,69 @@ public class SuperAgentService {
         return sb.toString();
     }
 
-    /**
-     * Follows up the work still open: a task that finished, failed or needs a decision is reported into the
-     * inbox (so the next round tells the user) and recorded in the work history, once per change.
-     */
-    private void reportTrackedTasks(String owner) {
+    /** A task it assigned moved on: the record follows, and the chat hears once how it ended. */
+    @EventListener
+    public void onTaskStatus(com.superagent.core.notice.NoticeEvents.TaskStatusChanged e) {
+        // A failure that will be retried is still work under way.
+        String status = e.retrying() ? SuperAgentWork.RUNNING : e.status();
+        track(e.taskId(), status, e.result() != null ? e.result() : e.error());
+    }
+
+    /** What an event missed (the server went down between the two): open work whose task settled a while ago. */
+    private void followUp(String owner) {
+        for (SuperAgentWork w : works.list(owner).stream().filter(SuperAgentWork::open).toList()) {
+            Task t = tasks.findTask(w.taskId()).orElse(null);
+            if (t == null) {
+                track(w.taskId(), status(TaskStatus.DELETED), null);
+            } else if (!SuperAgentInbox.workStatus(status(t.status())).equals(w.status())
+                    && (t.updatedAt() == null || t.updatedAt().isBefore(Instant.now().minus(EVENT_GRACE)))) {
+                taskService.cards(List.of(t.id()), owner).stream().findFirst().ifPresentOrElse(
+                        c -> track(c.id(), c.retrying() ? SuperAgentWork.RUNNING : c.status(),
+                                "done".equals(c.status()) ? lastAgentText(c.id()) : t.error()),
+                        () -> track(w.taskId(), status(TaskStatus.DELETED), null));
+            }
+        }
+    }
+
+    private static final Duration EVENT_GRACE = Duration.ofSeconds(30);
+
+    private void track(String taskId, String taskStatus, String text) {
         synchronized (stateLock) {
-            SuperAgentState s = states.find(owner).orElse(null);
-            if (s == null) {
+            SuperAgentWork w = works.find(taskId).orElse(null);
+            String status = SuperAgentInbox.workStatus(taskStatus);
+            if (w == null || status.equals(w.status())) {
                 return;
             }
-            List<SuperAgentWork> open = works.list(owner).stream().filter(SuperAgentWork::open).toList();
-            if (open.isEmpty()) {
+            String summary = status.equals(SuperAgentWork.RUNNING) ? null : summary(text);
+            works.save(w.withStatus(status, summary, SuperAgentInbox.over(status) ? Instant.now() : null));
+            event(taskId, w.owner(), status, summary);
+            Agent sa = agents.findSuperAgent(w.owner()).orElse(null);
+            if (sa == null) {
                 return;
             }
-            String sessionId = backgroundSession(agents.require(s.agentId(), owner)).id();
-            for (SuperAgentWork w : open) {
-                Optional<Task> task = tasks.findTask(w.taskId());
-                TaskStatus status = task.map(Task::status).orElse(TaskStatus.DELETED);
-                // The inbox rules speak task statuses; an open work item has only ever reported a question.
-                String reported = SuperAgentWork.NEEDS_CONFIRMATION.equals(w.status())
-                        ? TaskStatus.NEEDS_CONFIRMATION.name() : null;
-                SuperAgentInbox.Watch watch = SuperAgentInbox.watch(status, reported);
-                if (watch == SuperAgentInbox.Watch.KEEP) {
-                    continue;
-                }
-                if (watch != SuperAgentInbox.Watch.DROP) {
-                    note(sessionId, report(w, status, task.orElse(null)));
-                    logSuper(owner, status == TaskStatus.ERROR ? "warn" : "info", "收到任务结果：「" + w.title() + "」"
-                            + status(status) + "（成员 " + w.memberName() + "）", w.taskId());
-                }
-                boolean finished = watch != SuperAgentInbox.Watch.REPORT_AND_KEEP;
-                String summary = outcome(w.taskId(), status, task.orElse(null));
-                works.save(w.withStatus(status(status), summary, finished ? Instant.now() : null));
-                event(w.taskId(), owner, status(status), summary);
+            String ended = SuperAgentInbox.ended(w.title(), w.memberName(), status, text == null ? null : clip(text.strip()));
+            if (ended != null) {
+                chats.appendMessage(new ChatMessage(UUID.randomUUID().toString(), sessionId(sa), MessageRole.ASSISTANT, ended,
+                        Instant.now(), com.superagent.agent.chat.ChatTaskResults.AUTHOR_PREFIX + taskId));
             }
+            tellBackground(w, sa, status, text);
+        }
+    }
+
+    /**
+     * The user sees the task itself; the background only hears of what it can act on: a question that isn't a coding
+     * task's, or a result its approved plan may go on from.
+     */
+    private void tellBackground(SuperAgentWork w, Agent sa, String status, String text) {
+        boolean asks = SuperAgentWork.NEEDS_CONFIRMATION.equals(status)
+                && tasks.findTask(w.taskId()).filter(t -> TaskKind.fromStorage(t.flow()) != TaskKind.CODING).isPresent();
+        boolean planned = SuperAgentInbox.over(status) && w.planId() != null && states.find(w.owner())
+                .filter(s -> w.planId().equals(s.planId()) && SuperAgentState.PLAN_APPROVED.equals(s.planStatus())).isPresent();
+        if (asks || planned) {
+            note(backgroundSession(sa).id(), "任务「" + w.title() + "」（" + w.taskId() + "，成员 " + w.memberName() + "）现在是 " + status
+                    + (text == null || text.isBlank() ? "" : "：\n" + clip(text.strip()))
+                    + "\n（平台已经把它显示给用户，不要用 tell_user 再说一遍"
+                    + (asks ? "；你能自己判断的小问题可以用 reply_task 回复它）" : "；已确认的计划里还有接下来要派的任务就派出去）"));
         }
     }
 
@@ -533,13 +562,8 @@ public class SuperAgentService {
     }
 
     /** A short snapshot of how a task ended (or what it asks), for the history; the task has the rest. */
-    private String outcome(String taskId, TaskStatus status, Task task) {
-        String text = switch (status) {
-            case DONE, NEEDS_CONFIRMATION -> lastAgentText(taskId);
-            case ERROR -> task != null && task.error() != null ? task.error() : "未知错误";
-            default -> null;
-        };
-        if (text == null) {
+    private static String summary(String text) {
+        if (text == null || text.isBlank()) {
             return null;
         }
         String flat = text.replaceAll("\\s+", " ").strip();
@@ -548,18 +572,6 @@ public class SuperAgentService {
 
     private void event(String taskId, String owner, String kind, String detail) {
         works.appendEvent(new SuperAgentWorkEvent(UUID.randomUUID().toString(), taskId, owner, kind, detail, Instant.now()));
-    }
-
-    private String report(SuperAgentWork t, TaskStatus status, Task task) {
-        String head = "任务「" + t.title() + "」（" + t.taskId() + "，成员 " + t.memberName() + "）";
-        return switch (status) {
-            case DONE -> head + "已完成。产出：\n" + clip(lastAgentText(t.taskId()));
-            case NEEDS_CONFIRMATION -> head + "需要确认：\n" + clip(lastAgentText(t.taskId()))
-                    + "\n（可用 reply_task 回复它，或向用户转述问题）";
-            case ERROR -> head + "失败：" + (task != null && task.error() != null ? task.error() : "未知错误");
-            case STOPPED -> head + "已被停止。";
-            default -> head + "已被删除。";
-        };
     }
 
     private String lastAgentText(String taskId) {
@@ -695,15 +707,15 @@ public class SuperAgentService {
 
     /** Starts a task run by {@code memberId} under a confirmed plan. */
     String assign(String owner, String memberId, String title, String brief) {
-        return assign(owner, memberId, title, brief, null, null, List.of());
+        return assign(owner, memberId, title, brief, null, null, List.of(), CodeSpec.NONE);
     }
 
     /** {@code messageId}: the chat reply that hands it out, for its card there (null from a background round). */
     /** {@code after}: the tasks it waits for before it starts (ids the user can see). */
     String assign(String owner, String memberId, String title, String brief, String messageId, String kind,
-                  List<String> after) {
+                  List<String> after, CodeSpec code) {
         requireApproved(owner);
-        return dispatch(owner, member(owner, memberId), title, brief, messageId, kind, after, null);
+        return dispatch(owner, member(owner, memberId), title, brief, messageId, kind, after, null, code);
     }
 
     /** Starts what the user just agreed to in the chat: by a member if one was named, else on its own. */
@@ -714,14 +726,19 @@ public class SuperAgentService {
     /** {@code kind}: coding or general (null = general unless it names a repository, see TaskService). */
     String startTask(String owner, String memberId, String title, String brief, String messageId, String kind,
                      List<String> after) {
-        return startTask(owner, memberId, title, brief, messageId, kind, after, null);
+        return startTask(owner, memberId, title, brief, messageId, kind, after, null, CodeSpec.NONE);
     }
 
-    /** {@code workType}: for kind worktype, the work type it runs by. */
+    /** {@code workType}: for kind worktype, the work type it runs by. {@code code}: where a coding task works. */
     String startTask(String owner, String memberId, String title, String brief, String messageId, String kind,
-                     List<String> after, String workType) {
+                     List<String> after, String workType, CodeSpec code) {
         return dispatch(owner, memberId == null || memberId.isBlank() ? null : member(owner, memberId), title, brief,
-                messageId, kind, after, workType);
+                messageId, kind, after, workType, code);
+    }
+
+    /** Where coding tasks can work, for {@code memberId} (null: no member), who must be one the user commands. */
+    String codingTargets(String owner, String memberId) {
+        return taskService.codingTargets(owner, memberId == null || memberId.isBlank() ? null : member(owner, memberId).id());
     }
 
     /** The user's tasks as the task list shows them, with what each waits for. */
@@ -734,10 +751,11 @@ public class SuperAgentService {
     }
 
     private String dispatch(String owner, Agent m, String title, String brief, String messageId, String kind,
-                            List<String> after, String workType) {
+                            List<String> after, String workType, CodeSpec asked) {
         if (title == null || title.isBlank() || brief == null || brief.isBlank()) {
             throw new IllegalArgumentException("A task needs a title and a brief");
         }
+        CodeSpec code = CodeSpec.forMember(projects, owner, m == null ? null : m.id(), kind, asked);
         String model = settings.agentDefaultModel(); // a stand-in: the task's model is chosen for it before it runs
         // The member's character and memory ride along with the task itself (TaskDoers), not in the brief.
         String fullBrief = (m == null ? "" : "你是团队成员「" + m.name() + "」，由 SuperAgent 分派本任务。\n\n")
@@ -747,8 +765,8 @@ public class SuperAgentService {
         // it), and later the result, as for the tasks it sets off itself.
         String memberSession = m == null ? null : chatService.currentSessionId(m.id());
         String noteId = memberSession == null ? null : UUID.randomUUID().toString();
-        String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", null, null, null,
-                model, providers.cliFor(model).orElse(null), kind, null, null, null, after, workType), owner, m == null ? null : m.id(),
+        String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", code.repo(), code.branch(), null,
+                model, providers.cliFor(model).orElse(null), kind, null, null, code.delivery(), after, workType), owner, m == null ? null : m.id(),
                 memberSession, noteId).id();
         if (noteId != null) {
             chats.appendMessage(new ChatMessage(noteId, memberSession, MessageRole.ASSISTANT,
@@ -769,14 +787,26 @@ public class SuperAgentService {
         return taskId;
     }
 
-    /** Answers a task it assigned that is waiting for a decision. */
+    /**
+     * Answers a task it assigned that is waiting for a decision. Never a coding task: a plain reply passes its gates
+     * (the spec, a failed review, conflicts, delivery) or moves it to another repository, so those are the user's own.
+     */
     void replyToTask(String owner, String taskId, String content) {
         if (works.find(taskId).filter(w -> w.owner().equals(owner)).isEmpty()) {
             throw new IllegalArgumentException("Not a task you assigned: " + taskId);
         }
+        if (tasks.findTask(taskId).filter(t -> TaskKind.fromStorage(t.flow()) == TaskKind.CODING).isPresent()) {
+            throw new IllegalArgumentException("编码任务的确认只能是用户本人的话：他在对话里说了就用 task_reply 转他的原话，没说就告诉他任务在等什么、你的建议，请他打开任务回复");
+        }
         taskService.sendMessage(taskId, owner, content);
         works.find(taskId).ifPresent(w -> works.save(w.withStatus(SuperAgentWork.RUNNING, null, null)));
         event(taskId, owner, "replied", content.length() <= SUMMARY_CHARS ? content : content.substring(0, SUMMARY_CHARS) + "…");
+    }
+
+    /** The tasks it handed out, newest first. */
+    List<String> workIds(String owner) {
+        return works.list(owner).stream().sorted(Comparator.comparing(SuperAgentWork::assignedAt, Comparator.reverseOrder()))
+                .map(SuperAgentWork::taskId).toList();
     }
 
     /** Work still open (running or waiting for a decision). */
@@ -836,7 +866,7 @@ public class SuperAgentService {
             String status = open ? SuperAgentWork.RUNNING : status(t.status());
             Instant finished = open ? null : (t.finishedAt() != null ? t.finishedAt() : t.updatedAt());
             works.save(new SuperAgentWork(t.id(), t.createdBy(), null, t.title(), memberId, member, status,
-                    open ? null : outcome(t.id(), t.status(), t), t.createdAt(), finished, Instant.now()));
+                    open ? null : summary(t.status() == TaskStatus.DONE ? lastAgentText(t.id()) : t.error()), t.createdAt(), finished, Instant.now()));
             works.appendEvent(new SuperAgentWorkEvent(UUID.randomUUID().toString(), t.id(), t.createdBy(), "assigned",
                     "派给 " + member + "（补录）", t.createdAt()));
             if (!open) {
@@ -891,7 +921,7 @@ public class SuperAgentService {
     }
 
     /**
-     * What the background posted into the chat since the chat last answered, oldest first: the chat's own CLI
+     * What the background and the tasks posted into the chat since the chat last answered, oldest first: the chat's own CLI
      * conversation never saw these, so its next turn is told.
      */
     List<String> backgroundPostsSinceLastReply(String sessionId) {
@@ -902,10 +932,14 @@ public class SuperAgentService {
             if (m.role() != MessageRole.ASSISTANT) {
                 continue;
             }
-            if (!BACKGROUND_AUTHOR.equals(m.author())) {
+            String task = com.superagent.agent.chat.ChatTaskResults.AUTHOR_PREFIX;
+            if (m.author() != null && m.author().startsWith(task)) {
+                posts.add(0, "（任务 " + m.author().substring(task.length()) + "）" + m.content());
+            } else if (BACKGROUND_AUTHOR.equals(m.author())) {
+                posts.add(0, m.content());
+            } else {
                 break;
             }
-            posts.add(0, m.content());
         }
         return posts;
     }

@@ -2,7 +2,6 @@ package com.superagent.orchestrator;
 
 import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.MessageRole;
-import com.superagent.core.task.TaskStatus;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -46,15 +45,13 @@ class SuperAgentInboxTest {
     }
 
     @Test
-    void assignedTasksAreReportedOncePerChangeAndDroppedWhenSettled() {
-        assertThat(SuperAgentInbox.watch(TaskStatus.RUNNING, null)).isEqualTo(SuperAgentInbox.Watch.KEEP);
-        // A question is reported once and still watched, since the task can go on to finish.
-        assertThat(SuperAgentInbox.watch(TaskStatus.NEEDS_CONFIRMATION, null))
-                .isEqualTo(SuperAgentInbox.Watch.REPORT_AND_KEEP);
-        assertThat(SuperAgentInbox.watch(TaskStatus.NEEDS_CONFIRMATION, "NEEDS_CONFIRMATION"))
-                .isEqualTo(SuperAgentInbox.Watch.KEEP);
-        assertThat(SuperAgentInbox.watch(TaskStatus.DONE, "NEEDS_CONFIRMATION"))
-                .isEqualTo(SuperAgentInbox.Watch.REPORT_AND_DROP);
-        assertThat(SuperAgentInbox.watch(TaskStatus.DELETED, null)).isEqualTo(SuperAgentInbox.Watch.REPORT_AND_DROP);
+    void anAssignedTaskThatMovesOnIsFollowedAndItsEndIsTold() {
+        assertThat(SuperAgentInbox.workStatus("pending")).isEqualTo("running");
+        assertThat(SuperAgentInbox.workStatus("needs_confirmation")).isEqualTo("needs_confirmation");
+        assertThat(SuperAgentInbox.workStatus("error")).isEqualTo("error");
+        assertThat(SuperAgentInbox.ended("登录", "开发", "done", "已合并")).contains("登录", "完成", "已合并");
+        assertThat(SuperAgentInbox.ended("登录", "开发", "error", "boom")).contains("失败", "boom");
+        assertThat(SuperAgentInbox.ended("登录", "开发", "needs_confirmation", "规格")).isNull(); // the card asks
+        assertThat(SuperAgentInbox.ended("登录", "开发", "stopped", null)).isNull();
     }
 }

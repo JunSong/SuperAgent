@@ -151,7 +151,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** Task and automation tools exposed by SuperAgent's own MCP server, allowlisted so the chat agent may call them. */
     private static final List<String> SUPERAGENT_MCP_TOOLS = List.of(
             "mcp__superagent__create_task", "mcp__superagent__list_tasks", "mcp__superagent__get_task",
-            "mcp__superagent__send_task_message", "mcp__superagent__stop_task", "mcp__superagent__delete_task",
+            "mcp__superagent__send_task_message", "mcp__superagent__task_reply", "mcp__superagent__stop_task", "mcp__superagent__delete_task",
             "mcp__superagent__create_automation", "mcp__superagent__list_automations",
             "mcp__superagent__get_automation", "mcp__superagent__update_automation",
             "mcp__superagent__set_automation_enabled", "mcp__superagent__run_automation_now",
@@ -1076,7 +1076,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             tools.addAll(com.superagent.platform.connector.ConnectorService.toolPatterns(connected));
         }
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
-                : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt) : prompt;
+                : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
         AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), sent, model,
                 tools, skipPermissions && (special == null || special.runsCommands(emitter.agent())), McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
                 systemPrompt, attached, agentMemory, runCredential);

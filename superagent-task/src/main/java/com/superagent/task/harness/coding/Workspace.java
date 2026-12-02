@@ -166,13 +166,27 @@ final class Workspace {
      */
     boolean commitAll(HarnessState s, String message) {
         Path dir = Path.of(s.dir);
-        git.text(dir, "add", "-A", "--", ".", EXCLUDE_PLATFORM);
-        keepPlatformFolderAsBase(dir, s.baseSha);
+        stageAll(dir, s.baseSha);
         if (git.git(dir, "diff", "--cached", "--quiet").ok()) {
             return false;
         }
         git.text(dir, "-c", "user.name=" + AGENT_NAME, "-c", "user.email=" + AGENT_EMAIL, "commit", "-q", "-m", message);
         return true;
+    }
+
+    /**
+     * Stages everything but the platform's folder, which stays as {@code base} has it. Where the repository ignores the
+     * folder, it isn't excluded by name: git takes that for adding an ignored path and fails (as soon as the folder is
+     * there). It needn't be: ignored files aren't added, and what is tracked there is put back.
+     */
+    private void stageAll(Path dir, String base) {
+        boolean ignored = git.git(dir, "check-ignore", "-q", "--no-index", PLATFORM_DIR).ok();
+        if (ignored) {
+            git.text(dir, "add", "-A");
+        } else {
+            git.text(dir, "add", "-A", "--", ".", EXCLUDE_PLATFORM);
+        }
+        keepPlatformFolderAsBase(dir, base);
     }
 
     /**
@@ -545,7 +559,7 @@ final class Workspace {
         if (!rebasing(s)) {
             return finished(s); // the agent ran it itself
         }
-        git.text(dir, "add", "-A", "--", ".", EXCLUDE_PLATFORM);
+        stageAll(dir, "HEAD"); // what is being rebased onto
         boolean empty = git.git(dir, "diff", "--cached", "--quiet").ok();
         Git.Result r = git.git(dir, 600, Map.of("GIT_EDITOR", "true"), "-c", "user.name=" + AGENT_NAME, "-c",
                 "user.email=" + AGENT_EMAIL, "rebase", empty ? "--skip" : "--continue");
