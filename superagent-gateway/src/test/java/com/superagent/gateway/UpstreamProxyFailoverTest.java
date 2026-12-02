@@ -109,6 +109,8 @@ class UpstreamProxyFailoverTest {
         stub.stop(0);
         CountDownLatch secondFinished = new CountDownLatch(1);
         CountDownLatch firstBodyStarted = new CountDownLatch(1);
+        // Stub may observe secondFinished / cancel after forward() already returned — wait before asserting.
+        CountDownLatch holdObserved = new CountDownLatch(1);
         AtomicBoolean firstStillOpenWhenSecondDone = new AtomicBoolean();
         AtomicBoolean firstCancelledDuringHold = new AtomicBoolean();
         List<String> auths = new ArrayList<>();
@@ -142,6 +144,8 @@ class UpstreamProxyFailoverTest {
                     firstCancelledDuringHold.set(true);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } finally {
+                    holdObserved.countDown();
                 }
                 try {
                     exchange.close();
@@ -191,8 +195,10 @@ class UpstreamProxyFailoverTest {
         assertThat(firstBodyStarted.await(1, TimeUnit.SECONDS))
                 .as("hung 401 response body must have started (or been cancelled mid-write)")
                 .isTrue();
+        assertThat(holdObserved.await(2, TimeUnit.SECONDS))
+                .as("hung stub must publish hold/cancel evidence after spare finished")
+                .isTrue();
         // Cancel-not-drain: spare finishes while first is still held, or client already aborted the hold.
-        // Under CI load, cancelUpstream can close the socket before await observes secondFinished.
         assertThat(firstStillOpenWhenSecondDone.get() || firstCancelledDuringHold.get())
                 .as("spare key must finish while first attempt is still held or already cancelled; "
                         + "stillOpen=%s cancelled=%s elapsedMs=%s",
