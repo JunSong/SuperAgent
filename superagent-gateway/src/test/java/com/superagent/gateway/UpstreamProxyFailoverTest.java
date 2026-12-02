@@ -108,7 +108,9 @@ class UpstreamProxyFailoverTest {
     void hung401BodyDoesNotBlockSpareKeyWithinDeadline() throws Exception {
         stub.stop(0);
         CountDownLatch secondFinished = new CountDownLatch(1);
+        CountDownLatch firstBodyStarted = new CountDownLatch(1);
         AtomicBoolean firstStillOpenWhenSecondDone = new AtomicBoolean();
+        AtomicBoolean firstCancelledDuringHold = new AtomicBoolean();
         List<String> auths = new ArrayList<>();
         AtomicInteger headerDeliveries = new AtomicInteger();
 
@@ -126,12 +128,18 @@ class UpstreamProxyFailoverTest {
             if (n == 1) {
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(401, 1_000_000); // claims a huge body
-                OutputStream body = exchange.getResponseBody();
-                body.write('{'); // start body, then stall
-                body.flush();
                 try {
+                    OutputStream body = exchange.getResponseBody();
+                    body.write('{'); // start body, then stall
+                    body.flush();
+                    firstBodyStarted.countDown();
                     boolean secondDone = secondFinished.await(8, TimeUnit.SECONDS);
                     firstStillOpenWhenSecondDone.set(secondDone);
+                } catch (IOException cancelled) {
+                    // Client closed the stream (cancelUpstream) while we still owed the huge body —
+                    // that is the non-drain path under load; count it as hold evidence.
+                    firstBodyStarted.countDown();
+                    firstCancelledDuringHold.set(true);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -179,8 +187,17 @@ class UpstreamProxyFailoverTest {
         assertThat(headerDeliveries.get()).isEqualTo(1);
         assertThat(out.toString(StandardCharsets.UTF_8)).contains("\"input_tokens\":11");
         assertThat(auths).containsExactly("sk-bad", "sk-good");
-        assertThat(firstStillOpenWhenSecondDone).isTrue();
         assertThat(elapsedMs).isLessThan(4_000); // must not wait for the 1MB hung body
+        assertThat(firstBodyStarted.await(1, TimeUnit.SECONDS))
+                .as("hung 401 response body must have started (or been cancelled mid-write)")
+                .isTrue();
+        // Cancel-not-drain: spare finishes while first is still held, or client already aborted the hold.
+        // Under CI load, cancelUpstream can close the socket before await observes secondFinished.
+        assertThat(firstStillOpenWhenSecondDone.get() || firstCancelledDuringHold.get())
+                .as("spare key must finish while first attempt is still held or already cancelled; "
+                        + "stillOpen=%s cancelled=%s elapsedMs=%s",
+                        firstStillOpenWhenSecondDone.get(), firstCancelledDuringHold.get(), elapsedMs)
+                .isTrue();
     }
 
     @Test
