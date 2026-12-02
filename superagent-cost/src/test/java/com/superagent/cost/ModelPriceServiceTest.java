@@ -36,7 +36,8 @@ class ModelPriceServiceTest {
         when(providers.cliFor(any())).thenReturn(Optional.of("claude"));
         SystemSettingStore store = new SystemSettingStore() {
             @Override public Map<String, String> all() { return new HashMap<>(rows); }
-            @Override public void put(String key, String value) { if (value == null) rows.remove(key); else rows.put(key, value); }
+            // As the JDBC store does: unset is kept as a blank value, not a missing row.
+            @Override public void put(String key, String value) { rows.put(key, value == null ? "" : value); }
         };
         prices = new ModelPriceService(null, providers, store, "http://unused", 600);
     }

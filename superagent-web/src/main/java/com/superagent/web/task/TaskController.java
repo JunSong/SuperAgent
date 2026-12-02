@@ -118,24 +118,12 @@ public class TaskController {
         return ApiResponse.ok(taskService.detail(id, auth.getName()));
     }
 
-    /** One changed file's diff in a coding task (the detail lists the files; each diff is fetched when opened). */
-    @GetMapping(ApiPaths.TASKS + "/{id}/diff")
-    public ApiResponse<String> diff(@PathVariable String id, @org.springframework.web.bind.annotation.RequestParam String path,
+    /** A piece of a task's flow record fetched when the page opens it (a coding task's diff of one file: part=diff, arg=path). */
+    @GetMapping(ApiPaths.TASKS + "/{id}/parts/{part}")
+    public ApiResponse<String> part(@PathVariable String id, @PathVariable String part,
+                                    @org.springframework.web.bind.annotation.RequestParam(required = false) String arg,
                                     Authentication auth) {
-        return ApiResponse.ok(taskService.harnessDiff(id, auth.getName(), path));
-    }
-
-    @GetMapping(ApiPaths.TASKS + "/{id}/subtitle")
-    public ApiResponse<com.superagent.api.task.SubtitleDto> subtitle(@PathVariable String id, Authentication auth) {
-        return ApiResponse.ok(taskService.subtitle(id, auth.getName()));
-    }
-
-    /** The owner fixes one disputed span of a subtitle task: {@code {"text": "…"}}. */
-    @PutMapping(ApiPaths.TASKS + "/{id}/subtitle/disputes/{spanId}")
-    public ApiResponse<com.superagent.api.task.SubtitleDto> fixSubtitle(@PathVariable String id, @PathVariable String spanId,
-                                                                    @RequestBody java.util.Map<String, String> body,
-                                                                    Authentication auth) {
-        return ApiResponse.ok(taskService.fixSubtitle(id, auth.getName(), spanId, body.get("text")));
+        return ApiResponse.ok(taskService.harnessPart(id, auth.getName(), part, arg));
     }
 
     @GetMapping(ApiPaths.TASKS + "/{id}/events")
@@ -163,7 +151,7 @@ public class TaskController {
     @PostMapping(ApiPaths.TASKS + "/{id}/messages")
     public ApiResponse<Void> sendMessage(@PathVariable String id, @RequestBody SendMessageRequest request,
                                          Authentication auth) {
-        taskService.reply(id, auth.getName(), request.questionId(), request.content(), request.images(), request.fileIds());
+        taskService.sendMessage(id, auth.getName(), request.content(), request.images(), request.fileIds());
         return ApiResponse.empty();
     }
 
@@ -178,6 +166,12 @@ public class TaskController {
     public ApiResponse<Void> stop(@PathVariable String id, Authentication auth) {
         taskService.stop(id, auth.getName());
         return ApiResponse.empty();
+    }
+
+    /** A failed or stopped task goes on from where it stopped, as the same task. */
+    @PostMapping(ApiPaths.TASKS + "/{id}/resume")
+    public ApiResponse<TaskDto> resume(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(taskService.resume(id, auth.getName()));
     }
 
     /** "Don't wait, run it": a task waiting for others starts on the scheduler's next pass. */

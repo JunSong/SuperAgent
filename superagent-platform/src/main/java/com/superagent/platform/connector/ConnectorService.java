@@ -477,7 +477,7 @@ public class ConnectorService {
         // Each employee's own GitLab token (any host: the company's own GitLab or gitlab.com). Coding tasks push their
         // branch and open the merge request with it, as that employee; it starts no MCP server of its own.
         seedOnce(GITLAB_ID, new Connector(GITLAB_ID, "GitLab",
-                "编码任务用你自己的 GitLab 身份推送分支、创建 Merge Request（公司自建的 GitLab 和 gitlab.com 都行）。"
+                "任务用你自己的 GitLab 身份推送分支、创建 Merge Request（公司自建的 GitLab 和 gitlab.com 都行）。"
                         + "在 GitLab 的「偏好设置 → 访问令牌」里建一个带 api、write_repository 权限的个人访问令牌，粘贴到这里。",
                 ConnectorKind.MCP, ConnectorAuthMethod.PERSONAL_TOKEN, true, ConnectorTransport.HTTP, null, null, now, now));
         // App identity, not each employee's: off until an administrator turns it on knowingly.

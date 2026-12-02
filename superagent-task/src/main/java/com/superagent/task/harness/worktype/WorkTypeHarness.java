@@ -2,11 +2,11 @@ package com.superagent.task.harness.worktype;
 
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
-import com.superagent.task.harness.HarnessHost;
-import com.superagent.task.harness.HarnessRun;
-import com.superagent.task.harness.HarnessState;
-import com.superagent.task.harness.HarnessState.Status;
-import com.superagent.task.harness.TaskHarness;
+import com.superagent.plugin.api.HarnessHost;
+import com.superagent.plugin.api.HarnessRun;
+import com.superagent.plugin.api.HarnessState;
+import com.superagent.plugin.api.HarnessState.Status;
+import com.superagent.plugin.api.TaskHarness;
 import com.superagent.task.harness.general.GeneralPrompts;
 import com.superagent.task.harness.general.OutputChecks;
 import com.superagent.worktypes.WorkType;
@@ -49,12 +49,29 @@ public class WorkTypeHarness implements TaskHarness {
     private static final int STANDARD_CHARS = 16_000, NOTES_CHARS = 60_000;
     static final String EVIDENCE_FILE = "证据.md", EVIDENCE_TEXT = "wt.evidence";
 
-    private java.util.function.Function<String, com.superagent.task.harness.article.ArticleChecks.LinkStatus> linkProbe =
-            new com.superagent.task.harness.article.LinkProbe();
+    /** The checks and review perspectives the plugins bring (the writing plugin's, for written documents). */
+    private List<com.superagent.plugin.api.CheckProvider> checkProviders = List.of();
+    private List<com.superagent.plugin.api.ReviewerProvider> reviewerProviders = List.of();
 
-    /** For tests: how links are checked. */
-    void setLinkProbe(java.util.function.Function<String, com.superagent.task.harness.article.ArticleChecks.LinkStatus> probe) {
-        this.linkProbe = probe;
+    @Autowired(required = false)
+    public void setCheckProviders(List<com.superagent.plugin.api.CheckProvider> providers) {
+        this.checkProviders = List.copyOf(providers);
+    }
+
+    @Autowired(required = false)
+    public void setReviewerProviders(List<com.superagent.plugin.api.ReviewerProvider> providers) {
+        this.reviewerProviders = List.copyOf(providers);
+    }
+
+    /** The review perspective by its name; null when no plugin brings it (the review takes none in particular). */
+    private com.superagent.plugin.api.Reviewer reviewer(String name) {
+        return name == null ? null : reviewerProviders.stream().flatMap(p -> p.reviewers().stream())
+                .filter(r -> r.name().equals(name)).findFirst().orElse(null);
+    }
+
+    private String roleName(String name) {
+        com.superagent.plugin.api.Reviewer r = reviewer(name);
+        return r == null ? name : r.label();
     }
 
     private WorkTypeService workTypes; // null in tests that don't use work types
@@ -237,7 +254,7 @@ public class WorkTypeHarness implements TaskHarness {
         s.data.put(WorkTypePrompts.OUT + step.key, turn.text());
         s.reply = turn.text();
         if (def.evidence()) {
-            List<HarnessState.Article.Evidence> log = evidence(run, turn.text());
+            List<com.superagent.plugin.api.Evidence> log = evidence(run, turn.text());
             if (log.isEmpty()) {
                 HarnessHost.Turn again = turn(run, WorkTypePrompts.EVIDENCE_AGAIN, step.key);
                 if (again.cancelled()) {
@@ -332,11 +349,11 @@ public class WorkTypeHarness implements TaskHarness {
         boolean passed = true;
         boolean first = true;
         for (String role : roles) {
-            run.note("独立评审" + (role == null ? "" : "（" + WorkTypePrompts.roleName(role) + "）") + "：新会话"
+            run.note("独立评审" + (role == null ? "" : "（" + roleName(role) + "）") + "：新会话"
                     + (checker == null ? "" : " · " + checker));
             // A new conversation for every perspective: none sees how the work came about, or what another reviewer said.
             HarnessHost.Turn turn = run.reviewTurn(model, GeneralPrompts.check(task.title(), s, produced, s.reply)
-                    + WorkTypePrompts.role(role, s.repoRoot, notes(run)) + WorkTypePrompts.review(w, def),
+                    + WorkTypePrompts.role(reviewer(role), s.repoRoot, notes(run)) + WorkTypePrompts.review(w, def),
                     UUID.randomUUID().toString(), step.key);
             if (turn.cancelled()) {
                 run.stopped(step);
@@ -346,14 +363,14 @@ public class WorkTypeHarness implements TaskHarness {
             criteria = both(criteria, r.criteria(), first);
             first = false;
             passed &= r.passed();
-            String prefix = role == null ? "" : "【" + WorkTypePrompts.roleName(role) + "】";
+            String prefix = role == null ? "" : "【" + roleName(role) + "】";
             r.issues().forEach(i -> issues.add(prefix + i));
         }
         GeneralPrompts.Review r = new GeneralPrompts.Review(criteria, passed ? "PASS" : "FAIL", passed, issues);
         s.criteria = r.criteria();
         List<HarnessState.CheckRound> checks = new ArrayList<>(s.checks);
         checks.add(new HarnessState.CheckRound(s.round, Instant.now(), r.passed(), List.of(), r.verdict(),
-                checker + (def.reviewers().isEmpty() ? "" : " · " + String.join("、", def.reviewers().stream().map(WorkTypePrompts::roleName).toList())),
+                checker + (def.reviewers().isEmpty() ? "" : " · " + String.join("、", def.reviewers().stream().map(this::roleName).toList())),
                 r.issues()));
         s.checks = checks;
         run.save();
@@ -421,17 +438,21 @@ public class WorkTypeHarness implements TaskHarness {
         }
         Path ws = workspace(run);
         java.util.Set<String> delivered = new java.util.HashSet<>(produced.stream().map(HarnessHost.Produced::name).toList());
-        com.superagent.task.harness.article.GenrePack pack = new com.superagent.task.harness.article.GenrePack(w.name(), KIND,
-                hasEvidence(w) ? com.superagent.task.harness.article.GenrePack.INVESTIGATE : com.superagent.task.harness.article.GenrePack.COLLECT,
-                w.repo() == WorkType.Repo.REQUIRED, 0, Integer.MAX_VALUE, def.sections(), def.checks(), List.of(), null, 5, 0,
-                def.standards(), List.of());
-        com.superagent.task.harness.article.ArticleChecks.Result r = com.superagent.task.harness.article.ArticleChecks.run(
-                new com.superagent.task.harness.article.ArticleChecks.Input(null, List.of(), document, Map.of(), notes(run),
-                        p -> delivered.contains(Path.of(p).getFileName().toString()) || (ws != null && Files.exists(ws.resolve(p).normalize())),
-                        linkProbe, new com.superagent.task.harness.article.ArticleChecks.Tech(pack, evidence(run, null),
-                        s.repoRoot == null ? null : Path.of(s.repoRoot)), run.host().styleLexicon()));
-        r.items().forEach(i -> out.add(new HarnessState.PlatformCheck(i.check(), !i.failed(),
-                (i.where() == null ? "" : i.where() + "：") + i.note(), "WARN".equalsIgnoreCase(i.level()))));
+        com.superagent.plugin.api.CheckInput in = new com.superagent.plugin.api.CheckInput(w.name(), document, notes(run),
+                p -> delivered.contains(Path.of(p).getFileName().toString()) || (ws != null && Files.exists(ws.resolve(p).normalize())),
+                evidence(run, null), s.repoRoot == null ? null : Path.of(s.repoRoot), def.sections(), def.standards(), hasEvidence(w),
+                w.repo() == WorkType.Repo.REQUIRED, run.host().styleLexicon());
+        // Each plugin runs the ones of the step's checks it brings; a name no plugin brings any more is said so.
+        java.util.Set<String> left = new java.util.LinkedHashSet<>(def.checks());
+        for (com.superagent.plugin.api.CheckProvider provider : checkProviders) {
+            java.util.Set<String> mine = new java.util.LinkedHashSet<>(left);
+            mine.retainAll(provider.checks().keySet());
+            if (!mine.isEmpty()) {
+                out.addAll(provider.run(mine, in));
+                left.removeAll(mine);
+            }
+        }
+        left.forEach(name -> out.add(new HarnessState.PlatformCheck(name, true, "没有装提供这项检查的插件，跳过", true)));
         return out;
     }
 
@@ -465,12 +486,12 @@ public class WorkTypeHarness implements TaskHarness {
     }
 
     /** The evidence log: notes/证据.md in the workspace, else what the agent answered ({@code answer}). */
-    private static List<HarnessState.Article.Evidence> evidence(HarnessRun run, String answer) {
+    private static List<com.superagent.plugin.api.Evidence> evidence(HarnessRun run, String answer) {
         Path ws = workspace(run);
         Path file = ws == null ? null : ws.resolve("notes").resolve(EVIDENCE_FILE);
         try {
             if (file != null && Files.exists(file)) {
-                List<HarnessState.Article.Evidence> log = com.superagent.task.harness.article.EvidenceLog.parse(Files.readString(file));
+                List<com.superagent.plugin.api.Evidence> log = com.superagent.plugin.api.EvidenceLog.parse(Files.readString(file));
                 if (!log.isEmpty()) {
                     return log;
                 }
@@ -480,7 +501,7 @@ public class WorkTypeHarness implements TaskHarness {
         }
         String kept = run.state().data.get(EVIDENCE_TEXT);
         String text = answer != null ? answer : kept;
-        List<HarnessState.Article.Evidence> log = text == null ? List.of() : com.superagent.task.harness.article.EvidenceLog.parse(text);
+        List<com.superagent.plugin.api.Evidence> log = text == null ? List.of() : com.superagent.plugin.api.EvidenceLog.parse(text);
         if (answer != null && !log.isEmpty()) {
             run.state().data.put(EVIDENCE_TEXT, answer);
         }

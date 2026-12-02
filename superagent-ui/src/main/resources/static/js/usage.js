@@ -30,7 +30,7 @@ let usScope = "me"; // "all" on the admin's company page (set by setView)
 let usKind = "agents";
 let usLast = null; // the summary on screen
 const US_SOURCES = ["task", "chat", "superagent", "superagent_background", "model_choice", "memory", "file_tags",
-  "task_tags", "session_handoff", "transcribe"];
+  "task_tags", "session_handoff", "transcribe", "requirement"];
 
 const usNum = n => Number(n || 0).toLocaleString();
 /** Tokens in tables, in 万 (w): 1,074,193,564 → 107,419w; under 10,000 as they are. */
@@ -46,27 +46,59 @@ function usVendor(model) {
   return ["claude", "gpt", "deepseek", "glm", "kimi", "qwen", "gemini", "minimax"].find(v => m.includes(v))
     || (/opus|sonnet|haiku/.test(m) ? "claude" : /codex|o\d/.test(m) ? "gpt" : "other");
 }
-/** Models as chips, each in its maker's colour. */
+/** Models as chips, each in its maker's colour: the first by default, the rest in a popup behind a “+N”. */
 function usModels(list) {
   const box = document.createElement("span");
   box.className = "us-models";
   if (!list || !list.length) { box.textContent = "—"; return box; }
-  list.forEach(m => {
+  const chip = m => {
     const c = document.createElement("span");
     c.className = "us-model us-model--" + usVendor(m);
     c.textContent = m;
-    box.appendChild(c);
-  });
+    return c;
+  };
+  box.appendChild(chip(list[0]));
+  if (list.length > 1) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "us-model us-model--more";
+    more.textContent = "+" + (list.length - 1);
+    more.title = list.join("\n");
+    more.addEventListener("click", e => {
+      e.stopPropagation(); // the row behind it is a link
+      kbOpenModal({
+        title: L("us.colModel"),
+        submit: L("common.close"),
+        message: list.join("\n"),
+        action: () => {},
+      });
+      document.getElementById("kbModalMsg").style.whiteSpace = "pre-line";
+    });
+    box.appendChild(more);
+  }
   return box;
 }
 /** A token count short enough for a card: 1.2M, 35.3K. */
 const usShort = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K" : String(n);
-/** An estimate in USD; small amounts keep their digits; * when some model had no price. */
+/**
+ * The company's currency for showing money, from the last usage response (the server converts: a total carries its
+ * displayAmount, any other USD figure is shown times displayRate).
+ */
+let usDisplay = { currency: "USD", rate: 1 };
+function usTakeDisplay(d) {
+  if (d && d.displayCurrency) usDisplay = { currency: d.displayCurrency, rate: d.displayRate ?? 1 };
+  return d;
+}
+const usSymbol = c => c === "CNY" ? "¥" : "$";
+const usZero = () => usSymbol(usDisplay.currency) + "0";
+/** An estimate; small amounts keep their digits; * when some model had no price. */
 function usCost(t) {
-  if (!t.total) return "$0";
+  if (!t.total) return usZero();
   if (t.costUsd == null) return "—";
-  const v = t.costUsd;
-  return "$" + (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toFixed(4)) + (t.costPartial ? "*" : "");
+  const own = t.displayAmount != null && t.displayCurrency;
+  const v = own ? t.displayAmount : t.costUsd * usDisplay.rate;
+  return usSymbol(own ? t.displayCurrency : usDisplay.currency)
+    + (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toFixed(4)) + (t.costPartial ? "*" : "");
 }
 const usSource = s => US_SOURCES.includes(s) ? L("us.src." + s) : s;
 
@@ -77,7 +109,8 @@ async function loadUsage() {
   usEl.sub.textContent = L(company ? "us.companySub" : "us.sub");
   let s;
   try { s = await api.usage(usScope, usEl.period.value); } catch (e) { showToast(e.message, true); return; }
-  usLast = s;
+  usLast = usTakeDisplay(s);
+  if (typeof usRenderQuota === "function") usRenderQuota();
   const t = s.total;
   // What the period cost, up front: the estimate and the tokens behind it.
   usEl.hero.replaceChildren();
@@ -87,29 +120,24 @@ async function loadUsage() {
     { period: usEl.period.selectedOptions[0].textContent });
   const big = document.createElement("div");
   big.className = "us-hero__cost";
-  big.textContent = t.total ? usCost(t) : "$0";
+  big.textContent = t.total ? usCost(t) : usZero();
   const info = document.createElement("span");
   info.className = "us-info";
   info.textContent = "ⓘ";
-  info.title = L("us.note") + (t.costPartial ? "\n" + L("us.partial") : "");
+  info.title = L("us.note") + (t.costPartial ? "\n" + L("us.partial") + "\n" + L("us.partialNote") : "");
   big.appendChild(info);
   const tokens = document.createElement("div");
   tokens.className = "us-hero__tokens";
   tokens.textContent = L("us.heroTokens", { n: usNum(t.total) });
   usEl.hero.append(what, big, tokens);
-  if (t.costPartial) { // say it in words: a bare * is easy to miss and hard to read
-    const note = document.createElement("div");
-    note.className = "us-hero__partial";
-    note.textContent = L("us.partialNote");
-    usEl.hero.appendChild(note);
-  }
-  const card = (value, label, sub) => {
+  const card = (value, label, sub, tip) => {
     const c = document.createElement("div");
     c.className = "stat-card";
     c.innerHTML = '<span class="stat-card__value"></span><span class="stat-card__label"></span>' + (sub ? '<span class="stat-card__sub"></span>' : "");
     c.querySelector(".stat-card__value").textContent = value;
     c.querySelector(".stat-card__label").textContent = label;
     if (sub) c.querySelector(".stat-card__sub").textContent = sub;
+    if (tip) c.title = tip;
     return c;
   };
   const a = s.analysis || {};
@@ -134,10 +162,9 @@ async function loadUsage() {
   usEl.cards.replaceChildren(
     card(usCost(s.agentTotal), L("us.cardChat"), L("us.cardChatSub", { n: usNum(m.replies || 0), avg: money(m.costPerReply) })),
     card(usCost(s.taskTotal), L("us.kindTasks"), L("us.cardTaskSub", { n: usNum(m.tasks || 0), avg: money(m.costPerTask) })),
-    card(Math.round(100 * (m.cacheHitRate || 0)) + "%", L("us.cardCache"), L("us.cardCacheSub")),
-    card(Math.round(100 * (m.advancedShare || 0)) + "%", L("us.cardAdvanced"), L("us.cardAdvancedSub")),
+    card(Math.round(100 * (m.cacheHitRate || 0)) + "%", L("us.cardCache"), null, L("us.cardCacheSub")),
+    card(Math.round(100 * (m.advancedShare || 0)) + "%", L("us.cardAdvanced"), null, L("us.cardAdvancedSub")),
     ...(company ? [card(usCost(s.systemTotal), L("us.kindSystem"), L("us.runs", { n: usNum(s.systemTotal.runs) }))] : []));
-  usRenderInsights(a.insights || []);
   usRenderWhere();
   usRenderTop(a.top || []);
   usEl.chartBox.hidden = !s.byDay.length; // nothing to draw: no empty chart
@@ -207,31 +234,6 @@ function usLead(s) {
   return L(pick.kind === "agent" ? "us.leadAgent" : "us.leadTask", { pct: usPct(pick.x.costUsd / all), name });
 }
 
-function usRenderInsights(list) {
-  const box = document.getElementById("usInsightsBox");
-  const ul = document.getElementById("usInsights");
-  box.hidden = !list.length;
-  ul.replaceChildren(...list.map(i => {
-    const li = document.createElement("li");
-    li.className = "us-insight us-insight--" + i.code;
-    const head = document.createElement("div");
-    head.className = "us-insight__head";
-    const what = document.createElement("strong");
-    what.textContent = L("us.ins." + i.code, { n: usNum(i.count), detail: i.detail || "" });
-    const fig = document.createElement("span");
-    fig.className = "us-insight__fig";
-    fig.textContent = [i.costUsd != null ? usCost({ total: 1, costUsd: i.costUsd }) : null,
-      i.code === "cache_churn" ? L("us.insWrites", { pct: usPct(i.share) }) : L("us.insShare", { pct: usPct(i.share) }),
-      i.savingUsd ? L("us.insSaving", { usd: usCost({ total: 1, costUsd: i.savingUsd }) }) : null].filter(Boolean).join(" · ");
-    head.append(what, fig);
-    const how = document.createElement("p");
-    how.className = "us-insight__how";
-    how.textContent = L("us.insHow." + i.code, { detail: i.detail || "" });
-    li.append(head, how);
-    return li;
-  }));
-}
-
 let usWhereDim = "source";
 let usWhereScope = null; // the scope the dimension was picked for: the company view opens on projects
 const US_DIMS = ["source", "agent", "task", "model", "project", "person"];
@@ -299,22 +301,38 @@ function usRenderTop(list) {
     title.className = "us-spend__title";
     title.textContent = sp.kind === "task"
       ? (sp.taskTitle || L("us.goneTask")) + (sp.step ? " · " + usStepName(sp.step) : "")
-      : L("us.spendReply", { agent: sp.agentName || L("us.noAgent") });
-    const sub = document.createElement("span");
-    sub.className = "us-spend__sub";
-    sub.textContent = [formatDateTime(sp.at), usScope === "all" ? sp.userName : null,
+      : sp.kind === "agent" ? (sp.agentName || L("us.noAgent")) : L("us.spendReply", { agent: sp.agentName || L("us.noAgent") });
+    const when = document.createElement("span");
+    when.className = "us-spend__when";
+    when.textContent = formatDateTime(sp.at);
+    // The counts behind the cost are the hover tip, not another line in the row.
+    const detail = [
       sp.requests ? L("us.lineRequests", { n: sp.requests }) : null, sp.toolCalls ? L("us.lineTools", { n: sp.toolCalls }) : null,
-      sp.contextTokens ? L("us.lineContext", { n: usShort(sp.contextTokens) }) : null, (sp.models || []).join(", ")]
-      .filter(Boolean).join(" · ");
-    const text = document.createElement("span");
-    text.className = "us-spend__text";
-    text.append(title, sub);
+      sp.contextTokens ? L("us.lineContext", { n: usShort(sp.contextTokens) }) : null].filter(Boolean).join(" · ");
+    if (detail) when.title = detail;
+    const models = document.createElement("span");
+    models.className = "us-spend__models";
+    models.appendChild(usModels(sp.models || []));
     const cost = document.createElement("span");
     cost.className = "us-spend__cost";
     cost.textContent = usCost({ total: sp.total, costUsd: sp.costUsd });
-    main.append(text, cost);
-    main.addEventListener("click", () => sp.kind === "task" && sp.taskId ? (setView("tasks"), openTask(sp.taskId))
-      : sp.agentId ? usOpenAgent(sp.agentId, sp.messageId) : null);
+    main.append(title);
+    if (usScope === "all" && sp.userName) {
+      const who = document.createElement("span");
+      who.className = "us-spend__user";
+      who.textContent = sp.userName;
+      main.appendChild(who);
+    }
+    main.append(when, models, cost);
+    main.addEventListener("click", () => {
+      if (sp.kind === "task" && sp.taskId) {
+        // Open the task on its cost tab: that is what the row is about.
+        setView("tasks");
+        openTask(sp.taskId).then(() => setTaskTab("usage"));
+      } else if (sp.agentId) {
+        usOpenAgent(sp.agentId, sp.messageId);
+      }
+    });
     li.appendChild(main);
     const why = (sp.reasons || []).filter(r => US_REASON.includes(r));
     if (why.length) {
@@ -357,21 +375,20 @@ function usRenderDetail() {
     // The background's own checks, per kind and model: what keeping the model statuses current costs.
     usEl.detail.replaceChildren(usTable(null, s.system || [], {
       textCols: 1,
-      head: [L("us.colCheck"), L("us.colModel"), L("us.input"), L("us.cacheRead"), L("us.output"), L("us.colTotal"),
-        L("us.cost"), L("us.colRuns"), L("us.colLast")],
-      cells: r => { const [kind, model] = r.key.split("|"); return [L("us.src." + kind), usModels(model ? [model] : []), usW(r.input),
-        usW(r.cacheRead), usW(r.output), usW(r.total), usCost(r), usNum(r.runs), r.lastAt ? relativeTime(r.lastAt) : "—"]; },
+      head: [L("us.colCheck"), L("us.colModel"), L("us.cost"), L("us.input"), L("us.colCache"), L("us.output"),
+        L("us.colTotal"), L("us.colRuns"), L("us.colLast")],
+      cells: r => { const [kind, model] = r.key.split("|"); return [L("us.src." + kind), usModels(model ? [model] : []),
+        usCost(r), usW(r.input), usCacheCell(r), usOutputCell(r), usW(r.total), usNum(r.runs), r.lastAt ? relativeTime(r.lastAt) : "—"]; },
     }));
     return;
   }
   if (usKind === "projects") {
     usEl.detail.replaceChildren(usTable(null, s.byProject || [], {
       textCols: 1,
-      head: [L("us.colProject"), L("us.colModel"), L("us.input"), L("us.cacheRead"), L("us.cacheWrite"),
-        L("us.output"), L("us.reasoning"), L("us.colTotal"), L("us.cost"), L("us.colRuns"), L("us.colLast")],
-      cells: r => [r.key ? (r.label || L("us.hiddenProject")) : L("us.noProject"), (r.models || []).join(", ") || "—",
-        usNum(r.input), usNum(r.cacheRead), usNum(r.cacheWrite), usNum(r.output), usNum(r.reasoning),
-        usNum(r.total), usCost(r), usNum(r.runs), r.lastAt ? relativeTime(r.lastAt) : "—"],
+      head: [L("us.colProject"), L("us.colModel"), L("us.cost"), L("us.input"), L("us.colCache"), L("us.output"),
+        L("us.colTotal"), L("us.colRuns"), L("us.colLast")],
+      cells: r => [r.key ? (r.label || L("us.hiddenProject")) : L("us.noProject"), usModels(r.models), usCost(r),
+        usNum(r.input), usCacheCell(r), usOutputCell(r), usNum(r.total), usNum(r.runs), r.lastAt ? relativeTime(r.lastAt) : "—"],
     }));
     return;
   }
@@ -379,12 +396,27 @@ function usRenderDetail() {
   const rows = agents ? s.agents : s.tasks;
   usEl.detail.replaceChildren(usTable(null, rows, {
     textCols: 1,
-    head: [L(agents ? "us.colAgent" : "us.colTask"), L("us.colModel"), L("us.input"), L("us.cacheRead"), L("us.cacheWrite"),
-      L("us.output"), L("us.reasoning"), L("us.colTotal"), L("us.cost"), L("us.colRuns"), L("us.colLast")],
-    cells: r => [usLink(r, agents), usModels(r.models), usW(r.input), usW(r.cacheRead),
-      usW(r.cacheWrite), usW(r.output), usW(r.reasoning), usW(r.total), usCost(r), usNum(r.runs),
-      r.lastAt ? relativeTime(r.lastAt) : "—"],
+    head: [L(agents ? "us.colAgent" : "us.colTask"), L("us.colModel"), L("us.cost"), L("us.input"),
+      L("us.colCache"), L("us.output"), L("us.colTotal"), L("us.colRuns"), L("us.colLast")],
+    cells: r => [usLink(r, agents), usModels(r.models), usCost(r), usW(r.input),
+      usCacheCell(r), usOutputCell(r), usW(r.total), usNum(r.runs), r.lastAt ? relativeTime(r.lastAt) : "—"],
   }));
+}
+
+/** Cache read and write in one column; the split is the hover tip. */
+function usCacheCell(r) {
+  const s = document.createElement("span");
+  s.textContent = usW(r.cacheRead + r.cacheWrite);
+  s.title = L("us.cacheRead") + " " + usNum(r.cacheRead) + "\n" + L("us.cacheWrite") + " " + usNum(r.cacheWrite);
+  return s;
+}
+
+/** Output, with what the model thought on hover (thinking is part of the total, not of output). */
+function usOutputCell(r) {
+  const s = document.createElement("span");
+  s.textContent = usW(r.output);
+  if (r.reasoning) s.title = L("us.reasoning") + " " + usNum(r.reasoning);
+  return s;
 }
 
 /** The row's name, opening the agent's chat or the task when there's one to open. */
@@ -501,7 +533,7 @@ usEl.kinds.addEventListener("click", e => {
 async function loadTaskUsage(taskId) {
   const box = document.getElementById("taskUsage");
   let u;
-  try { u = await api.taskUsage(taskId); } catch (e) { return; }
+  try { u = usTakeDisplay(await api.taskUsage(taskId)); } catch (e) { return; }
   if (task.id !== taskId) return; // another task was opened meanwhile
   box.replaceChildren();
   if (!u.rows.length) {
@@ -514,7 +546,9 @@ async function loadTaskUsage(taskId) {
   const t = u.total;
   const sum = document.createElement("p");
   sum.className = "task-usage__sum";
-  sum.textContent = L("us.taskSum", { total: usNum(t.total), input: usNum(t.input), read: usNum(t.cacheRead),
+  // The line says the two numbers that matter; the token split is the hover tip.
+  sum.textContent = L("us.taskSumShort", { total: usNum(t.total), cost: usCost(t) });
+  sum.title = L("us.taskSum", { total: usNum(t.total), input: usNum(t.input), read: usNum(t.cacheRead),
     write: usNum(t.cacheWrite), output: usNum(t.output), cost: usCost(t) });
   const info = document.createElement("span");
   info.className = "us-info";
@@ -566,11 +600,14 @@ function usReplyLine(t) {
   const line = document.createElement("div");
   line.className = "us-line";
   const calls = Math.max(t.requests || 0, t.toolCalls || 0);
-  const bits = [t.costUsd == null ? L("us.noPrice") : usCost({ total: t.total, costUsd: t.costUsd }) + (t.costPartial ? "*" : "")];
+  const bits = [t.costUsd == null ? L("us.noPrice") : usCost({ total: t.total, costUsd: t.costUsd, displayAmount: t.displayAmount, displayCurrency: t.displayCurrency })
+    + (t.costPartial ? "*" : "")];
   if (t.requests) bits.push(L("us.lineRequests", { n: t.requests }));
   if (t.toolCalls) bits.push(L("us.lineTools", { n: t.toolCalls }));
   if (t.contextTokens) bits.push(L("us.lineContext", { n: usShort(t.contextTokens) }));
   bits.push(usShort(t.total) + " tokens");
+  const parts = usReplyParts(t.parts);
+  if (parts.most) bits.push(parts.most);
   const main = document.createElement("span");
   main.textContent = bits.join(" · ");
   line.appendChild(main);
@@ -585,8 +622,22 @@ function usReplyLine(t) {
     w.textContent = why.join(" ");
     line.appendChild(w);
   }
-  line.title = (t.models || []).join(", ");
+  line.title = [(t.models || []).join(", "), ...parts.lines].filter(Boolean).join("\n");
   return line;
+}
+
+/** Where a reply's money went, by kind of token: one line each for the tooltip, and the biggest share. */
+function usReplyParts(p) {
+  if (!p) return { lines: [], most: null };
+  const rows = [["input", p.input, p.inputUsd], ["cacheWrite", p.cacheWrite, p.cacheWriteUsd],
+    ["cacheRead", p.cacheRead, p.cacheReadUsd], ["output", p.output, p.outputUsd]];
+  const lines = rows.filter(r => r[1]).map(([k, n, usd]) =>
+    L("us.part." + k) + "：" + usShort(n) + (usd == null ? "" : " · " + usCost({ total: 1, costUsd: usd })));
+  const sum = rows.reduce((s, r) => s + (r[2] || 0), 0);
+  const top = rows.reduce((a, b) => (b[2] || 0) > (a[2] || 0) ? b : a);
+  const most = sum > 0 && top[2] / sum >= 0.5
+    ? L("us.partMost", { part: L("us.part." + top[0]), pct: usPct(top[2] / sum) }) : null;
+  return { lines, most };
 }
 
 async function attachReplyUsage(agentId) {

@@ -523,11 +523,12 @@ ael2.form.addEventListener("submit", async e => {
 // (now that admin visibility is known) so a refresh stays on the same page.
 initAuth().then(async ok => {
   if (!ok) return;
-  await loadSystemSettings();  // before agents, so the agent panel shows the effective model
+  await Promise.all([loadSystemSettings(), loadPluginScripts()]);  // settings before agents: the panel shows the effective model
   const firstView = initialView();
   loadAgents(firstView !== "projects"); // the Projects page picks the agent its conversation is with
   setView(firstView);
   if (todoPane.hidden) api.listNotices().then(list => { notices = list || []; updateTodoBadge(); }).catch(() => {});
+  refreshQuota();
 });
 
 // Tasks | Scheduled tasks: two tabs of one page, each its own view (and URL hash).

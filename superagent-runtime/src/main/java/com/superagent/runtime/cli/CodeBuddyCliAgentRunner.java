@@ -86,7 +86,7 @@ public class CodeBuddyCliAgentRunner extends JsonLineCliRunner {
         }
         String mcp = mcpConfig(request);
         if (mcp != null) {
-            Path file = Files.createTempFile("superagent-codebuddy-mcp-", ".json");
+            Path file = CliHomes.tempFile("superagent-codebuddy-mcp-", ".json");
             cleanup.add(file);
             Files.writeString(file, mcp);
             cmd.addAll(List.of("--strict-mcp-config", "--mcp-config", file.toString()));

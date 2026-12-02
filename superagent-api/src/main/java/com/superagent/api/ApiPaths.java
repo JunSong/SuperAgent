@@ -28,6 +28,8 @@ public final class ApiPaths {
     /** Work files: what agents produced (documents, images, videos). */
     public static final String FILES = V1 + "/files";
     public static final String PROJECTS = V1 + "/projects";
+    public static final String REQUIREMENTS = V1 + "/requirements";
+    public static final String REQUIREMENT_SOURCES = V1 + "/requirement-sources";
     /** How the company's and each project's names and terms are written (subtitles spell by it). */
     public static final String GLOSSARY = V1 + "/glossary";
     public static final String FILE_FOLDERS = FILES + "/folders";

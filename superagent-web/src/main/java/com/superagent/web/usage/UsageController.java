@@ -61,6 +61,26 @@ public class UsageController {
         return ApiResponse.ok(summary(null, period, tz));
     }
 
+    /** Every person in the company by what they spent in the period, a page at a time (admins). */
+    @GetMapping(ApiPaths.ADMIN_USAGE + "/people")
+    public ApiResponse<UsageDtos.PeoplePage> people(@RequestParam(defaultValue = "month") String period,
+                                                    @RequestParam(required = false) String tz,
+                                                    @RequestParam(defaultValue = "1") int page,
+                                                    @RequestParam(defaultValue = "20") int size) {
+        ZoneId zone = zone(tz);
+        return ApiResponse.ok(usage.people(start(period, zone), Instant.now().plus(1, ChronoUnit.MINUTES), page, size));
+    }
+
+    /** Every model by what was spent on it in the period, a page at a time (admins). */
+    @GetMapping(ApiPaths.ADMIN_USAGE + "/models")
+    public ApiResponse<UsageDtos.ModelsPage> models(@RequestParam(defaultValue = "month") String period,
+                                                    @RequestParam(required = false) String tz,
+                                                    @RequestParam(defaultValue = "1") int page,
+                                                    @RequestParam(defaultValue = "20") int size) {
+        ZoneId zone = zone(tz);
+        return ApiResponse.ok(usage.models(start(period, zone), Instant.now().plus(1, ChronoUnit.MINUTES), page, size));
+    }
+
     /** Every record of the period as CSV: the caller's own. */
     @GetMapping(ApiPaths.USAGE + "/export")
     public org.springframework.http.ResponseEntity<byte[]> exportMine(@RequestParam(defaultValue = "month") String period,

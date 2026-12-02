@@ -1,7 +1,7 @@
 package com.superagent.task.harness.worktype;
 
-import com.superagent.task.harness.HarnessHost;
-import com.superagent.task.harness.HarnessState;
+import com.superagent.plugin.api.HarnessHost;
+import com.superagent.plugin.api.HarnessState;
 import com.superagent.worktypes.WorkType;
 
 import java.util.Comparator;
@@ -42,32 +42,17 @@ final class WorkTypePrompts {
     static final String EVIDENCE_AGAIN = "notes/证据.md 里没有找到证据条目。请按 `### E1 | 类型 | 要点` 的格式把这一步的发现写进 notes/证据.md，"
             + "每条下面写看到了什么，然后用一句话说明记了几条。";
 
-    /** What each review perspective looks at; the ones that check facts also get the notes. */
-    private static final Map<String, String> ROLES = Map.of(
-            "editor", "编辑：结构顺不顺、读者能不能读下去、有没有凑篇幅的话和套话、有没有评价文档自己的话",
-            "architect", "架构评审：方案和现状是否一致、备选方案是不是稻草人、风险有没有漏、技术上的说法站不站得住",
-            "fact_checker", "事实核查：文中的数字、名字、引语、因果判断有没有出处，和下面的笔记对不对得上；对不上的算不满足",
-            "verifier", "复核：技术说法有没有证据撑着，证据编号对不对得上证据日志，对代码的说法和代码一致吗",
-            "reader", "目标读者：读完能不能明白要点，哪里看不懂、哪里读不下去",
-            "implementer", "要照它动手或拍板的人：能不能直接开始，有哪些问题必须先问作者；挡路的问题超过 5 个算不满足");
-    private static final Map<String, String> ROLE_NAMES = Map.of("editor", "编辑", "architect", "架构评审", "fact_checker", "事实核查",
-            "verifier", "复核", "reader", "读者", "implementer", "实施者");
-
-    static String roleName(String role) {
-        return ROLE_NAMES.getOrDefault(role, role);
-    }
-
     /** The perspective a reviewer takes (null: none in particular), with what it may look at. */
-    static String role(String role, String repoRoot, String notes) {
+    static String role(com.superagent.plugin.api.Reviewer role, String repoRoot, String notes) {
         if (role == null) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("\n\n## 你这次的角度：").append(ROLES.getOrDefault(role, role)).append("\n")
+        StringBuilder sb = new StringBuilder("\n\n## 你这次的角度：").append(role.perspective()).append("\n")
                 .append("逐条判断验收标准时，从这个角度看；这个角度发现的问题，写进不满足那一条的依据里。\n");
-        if (repoRoot != null && (role.equals("architect") || role.equals("verifier"))) {
+        if (repoRoot != null && role.readsRepo()) {
             sb.append("需要核对时，可以只读地查看代码仓库 ").append(repoRoot).append("（只用只读命令，不修改任何文件）。\n");
         }
-        if (notes != null && !notes.isBlank() && (role.equals("fact_checker") || role.equals("verifier"))) {
+        if (notes != null && !notes.isBlank() && role.seesNotes()) {
             sb.append("\n## 作者的笔记和证据（核对用）\n").append(notes.length() > 30_000 ? notes.substring(0, 30_000) : notes).append("\n");
         }
         return sb.toString();

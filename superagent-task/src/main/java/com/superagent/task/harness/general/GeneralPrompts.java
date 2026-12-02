@@ -1,11 +1,11 @@
 package com.superagent.task.harness.general;
 
 import com.superagent.core.task.Task;
-import com.superagent.task.harness.HarnessHost.Produced;
-import com.superagent.task.harness.HarnessState;
-import com.superagent.task.harness.HarnessState.CheckRound;
-import com.superagent.task.harness.HarnessState.Criterion;
-import com.superagent.task.harness.HarnessState.Deliverable;
+import com.superagent.plugin.api.HarnessHost.Produced;
+import com.superagent.plugin.api.HarnessState;
+import com.superagent.plugin.api.HarnessState.CheckRound;
+import com.superagent.plugin.api.HarnessState.Criterion;
+import com.superagent.plugin.api.HarnessState.Deliverable;
 
 import java.util.ArrayList;
 import java.util.List;

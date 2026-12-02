@@ -1,9 +1,9 @@
 package com.superagent.task.harness.general;
 
-import com.superagent.task.harness.HarnessHost.Materials;
-import com.superagent.task.harness.HarnessHost.Produced;
-import com.superagent.task.harness.HarnessState.Deliverable;
-import com.superagent.task.harness.HarnessState.PlatformCheck;
+import com.superagent.plugin.api.HarnessHost.Materials;
+import com.superagent.plugin.api.HarnessHost.Produced;
+import com.superagent.plugin.api.HarnessState.Deliverable;
+import com.superagent.plugin.api.HarnessState.PlatformCheck;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

@@ -1,6 +1,6 @@
 package com.superagent.task.harness.worktype;
 
-import com.superagent.task.harness.HarnessState;
+import com.superagent.plugin.api.HarnessState;
 import com.superagent.worktypes.WorkTypes;
 
 /** A work type run's starting state from its text, for tests outside this package. */

@@ -35,6 +35,11 @@ final class TenantSchema {
         jdbc.execute(ddl);
     }
 
+    static boolean hasColumn(JdbcTemplate jdbc, String table, String column) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE LOWER(table_schema) = LOWER(SCHEMA())"
+                + " AND LOWER(table_name) = ? AND LOWER(column_name) = ?", Integer.class, table, column) > 0;
+    }
+
     // Probing with queries rather than JDBC metadata works the same on MySQL, H2 and ClickHouse.
     private static boolean isLegacy(JdbcTemplate jdbc, String table) {
         try {

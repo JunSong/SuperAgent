@@ -9,17 +9,31 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <a class="brand__home" href="#todo" id="brandHome" data-i18n-title="brand.home" aria-label="Home">
-        <img class="brand__logo" id="brandLogo" src="/api/v1/branding/logo" alt="Logo" />
+      <a class="brand__home" href="#todo" id="brandHome" data-i18n-title="brand.home" aria-label="OryxWork">
+        <!-- TEMP: OryxWork brand preview, revert or make permanent after review -->
+        <svg class="brand__mark" viewBox="22 12 84 106" aria-hidden="true">
+<path d="M30 62 C24 56 22 48 26 42 C34 46 40 54 42 62 Z" fill="#0b1020"/>
+<path d="M98 62 C104 56 106 48 102 42 C94 46 88 54 86 62 Z" fill="#0b1020"/>
+<path d="M48.5 50 C48.5 28 39 40 42 12 C45 40 59.5 28 59.5 50 Z" fill="#2563eb"/>
+<path d="M68.5 50 C68.5 28 83 40 86 12 C89 40 79.5 28 79.5 50 Z" fill="#2563eb"/>
+<path d="M64 38 C92 38 106 56 106 80 C106 104 88 118 64 118 C40 118 22 104 22 80 C22 56 36 38 64 38 Z" fill="#0b1020"/>
+<ellipse cx="64" cy="100" rx="21" ry="13" fill="#ffffff"/>
+<ellipse cx="64" cy="93" rx="5.5" ry="4" fill="#2563eb"/>
+<circle cx="51" cy="78" r="6.5" fill="#ffffff"/><circle cx="51" cy="78" r="3" fill="#0b1020"/>
+<circle cx="77" cy="78" r="6.5" fill="#ffffff"/><circle cx="77" cy="78" r="3" fill="#0b1020"/>
+</svg>
+        <span class="brand__word">Oryx<b>Work</b></span>
+        <img class="brand__logo" id="brandLogo" src="/api/v1/branding/logo" alt="Logo" style="display:none" />
       </a>
     </div>
     <!-- Main menu: the everyday areas, the workspace tools in a dropdown, and administration for admins. -->
     <nav class="topnav" aria-label="Main">
       <a class="nav__item" href="#todo" data-view="todo"><span data-i18n="nav.todo">To-do</span><span class="nav__badge" id="todoBadge" hidden></span></a>
-      <a class="nav__item is-active" href="#chat" data-view="chat"><span data-i18n="nav.agents">Chat</span></a>
+      <a class="nav__item is-active" href="#chat" data-view="chat"><span data-i18n="nav.agents">Agent</span></a>
       <a class="nav__item" href="#projects" data-view="projects"><span data-i18n="nav.projects">Projects</span></a>
       <a class="nav__item" href="#tasks" data-view="tasks"><span data-i18n="nav.tasks">Task</span></a>
       <a class="nav__item" href="#automation" data-view="automation"><span data-i18n="nav.automation">Automation</span></a>
+      <a class="nav__item" href="#requirements" data-view="requirements"><span data-i18n="nav.requirements">Requirements</span></a>
       <div class="topmenu" id="workspaceMenu">
         <button class="topmenu__btn" type="button" id="workspaceBtn" aria-haspopup="menu" aria-expanded="false">
           <span data-i18n="nav.workspace">Resources</span><span class="topmenu__current" id="workspaceCurrent"></span>
@@ -42,18 +56,23 @@
           <span class="user__avatar" id="userAvatar" aria-hidden="true"></span>
           <span class="user__text">
             <span class="user__name" id="currentUser">—</span>
-            <span class="user__org" id="currentCompanyShort" hidden></span>
+            <!-- This month's quota as a thin line under the name; the figures are in the menu and on hover. -->
+            <span class="user__quota" id="quotaMeter" hidden><span class="user__quota-bar"><i id="quotaMeterFill"></i></span><span class="user__quota-pct" id="quotaMeterPct"></span></span>
           </span>
           <span class="user__caret" aria-hidden="true"></span>
         </button>
         <div class="user-menu__panel" role="menu">
           <div class="user-card">
             <div class="user-card__name" id="ucName"></div>
-            <div class="user-card__id" id="ucUsername"></div>
             <dl class="user-card__facts">
               <dt data-i18n="me.teams">Teams</dt><dd id="ucTeams"></dd>
               <dt data-i18n="me.company">Company</dt><dd id="ucCompany"></dd>
             </dl>
+            <a class="user-card__quota" id="quotaCard" href="#usage" hidden>
+              <span class="user-card__quota-head"><b id="quotaMeterText"></b><small id="quotaCardPct"></small></span>
+              <span class="user-card__quota-bar"><i id="quotaCardFill"></i></span>
+              <span class="user-card__quota-sub" id="quotaCardSub"></span>
+            </a>
           </div>
           <a class="user-menu__item" id="myUsageLink" href="#usage" data-i18n="nav.usage">My usage</a>
           <button class="user-menu__item" id="accountBtn" type="button" data-i18n="account.open">Account settings</button>
@@ -115,6 +134,10 @@
               <div class="mpick__menu" id="modelMenu" role="listbox" hidden>
                 <label class="mpick__search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="modelSearch" autocomplete="off" data-i18n-ph="chat.modelSearch" aria-label="Search models" /></label>
                 <div class="mpick__list" id="modelList"></div>
+                <div class="mpick__effort" id="modelEffort" hidden>
+                  <span class="mpick__effort-label" data-i18n="chat.effort">Reasoning</span>
+                  <div class="mpick__effort-seg" id="modelEffortSeg" role="radiogroup"></div>
+                </div>
               </div>
             </div>
             <button class="send" type="submit" id="sendBtn" aria-label="Send" data-i18n-title="chat.sendHint">↑</button>
@@ -193,6 +216,11 @@
       </aside>
       <div class="todo-main">
       <div class="todo-stats" id="todoStats"></div>
+      <form class="todo-add" id="todoAddForm">
+        <input type="text" id="todoAddInput" maxlength="480" autocomplete="off" data-i18n-ph="rq.todoAddPh" aria-label="New to-do" />
+        <select id="todoAddProject" aria-label="Project"></select>
+        <button type="submit" class="btn btn--sm" data-i18n="rq.todoAdd">Add</button>
+      </form>
       <div class="todo-toolbar"><button class="link-btn todo-read-all" type="button" id="todoReadAll" data-i18n="todo.readAll">Mark all read</button></div>
       <div class="admin__body">
         <div id="todoItems">
@@ -233,6 +261,7 @@
         <button type="button" class="pj-tab is-active" data-pjtab="tasks"><span data-i18n="proj.tabTasks">Tasks</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="outputs"><span data-i18n="proj.tabOutputs">Outputs</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="materials"><span data-i18n="proj.tabFiles">Materials</span><b></b></button>
+        <button type="button" class="pj-tab" data-pjtab="requirements"><span data-i18n="nav.requirements">Requirements</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="automations"><span data-i18n="proj.tabAutomations">Automations</span><b></b></button>
       </div>
       <div class="pj-panel__body" id="pjPanelBody"></div>
@@ -395,12 +424,13 @@
           </div>
           <span class="status-badge" id="taskDetailStatus">pending</span>
           <div class="task-detail__actions">
+            <button class="btn" id="taskResumeBtn" type="button" data-i18n="tasks.resume" data-i18n-title="tasks.resumeHint" hidden>Continue</button>
             <button class="btn" id="taskFollowBtn" type="button" data-i18n="tasks.followUp" data-i18n-title="tasks.followUpHint" hidden>Carry on</button>
             <button class="btn" id="taskStopBtn" type="button" data-i18n="tasks.stop">Stop</button>
             <button class="btn" id="taskDeleteBtn" type="button" data-i18n="tasks.delete">Delete</button>
           </div>
         </div>
-        <!-- A task run by a harness: a coding task's workspace and seven steps, or a general task's card and four steps. -->
+        <!-- A task run by a harness: its steps (and above them what a plugin shows of where it works), or a general task's card. -->
         <section class="hn" id="taskHarness" hidden>
           <div class="hn-env" id="hnEnv"></div>
           <div class="hn-stop" id="hnStop" hidden></div>
@@ -412,22 +442,8 @@
               <button type="button" class="model-tab" data-tab="prompt" data-i18n="tasks.tabPrompt">Prompt</button>
               <button type="button" class="model-tab" data-tab="model" data-i18n="tasks.tabModel">Model choice</button>
               <button type="button" class="model-tab is-active" data-tab="run" data-i18n="tasks.tabRun">Conversation</button>
-              <button type="button" class="model-tab hn-tab" data-tab="hspec" id="hnTabSpec" hidden>Spec</button>
-              <button type="button" class="model-tab hn-tab" data-tab="hdiff" id="hnTabDiff" hidden>Changes</button>
-              <button type="button" class="model-tab hn-tab" data-tab="hverify" id="hnTabVerify" hidden>Checks</button>
-              <button type="button" class="model-tab hn-tab" data-tab="hreview" id="hnTabReview" hidden>Review</button>
-              <button type="button" class="model-tab hn-tab" data-tab="haccept" id="hnTabAccept" hidden>Acceptance</button>
-              <button type="button" class="model-tab hn-tab" data-tab="hresolve" id="hnTabResolve" hidden>Conflicts</button>
               <button type="button" class="model-tab hn-tab" data-tab="gcrit" id="hnTabCriteria" hidden>Criteria</button>
               <button type="button" class="model-tab hn-tab" data-tab="gcheck" id="hnTabCheck" hidden>Check</button>
-              <button type="button" class="model-tab hn-tab" data-tab="ssub" id="hnTabSubs" hidden>Subtitles</button>
-              <button type="button" class="model-tab hn-tab" data-tab="scmp" id="hnTabCompare" hidden>Compare</button>
-              <button type="button" class="model-tab hn-tab" data-tab="sdoubt" id="hnTabDoubts" hidden>Doubts</button>
-              <button type="button" class="model-tab hn-tab" data-tab="sterm" id="hnTabTerms" hidden>Terms</button>
-              <button type="button" class="model-tab hn-tab" data-tab="afinal" id="hnTabFinal" hidden>Final</button>
-              <button type="button" class="model-tab hn-tab" data-tab="aoutline" id="hnTabOutline" hidden>Outline</button>
-              <button type="button" class="model-tab hn-tab" data-tab="adraft" id="hnTabDraft" hidden>First draft</button>
-              <button type="button" class="model-tab hn-tab" data-tab="areview" id="hnTabReviews" hidden>Reviews</button>
               <button type="button" class="model-tab" data-tab="output" data-i18n="tasks.tabOutput">Output</button>
               <button type="button" class="model-tab" data-tab="subtasks" id="taskSubtasksTab" hidden>Subtasks</button>
               <button type="button" class="model-tab" data-tab="usage" data-i18n="tasks.tabUsage">Cost</button>
@@ -440,22 +456,8 @@
             <div class="task-pane" data-pane-tab="model" hidden>
               <div class="model-choices" id="taskModelChoices"></div>
             </div>
-            <div class="task-pane" data-pane-tab="hspec" hidden><div class="hn-spec" id="hnSpec"></div></div>
-            <div class="task-pane" data-pane-tab="hdiff" hidden><div id="hnDiff"></div></div>
-            <div class="task-pane" data-pane-tab="hverify" hidden><div id="hnVerify"></div></div>
-            <div class="task-pane" data-pane-tab="hreview" hidden><div id="hnReview"></div></div>
-            <div class="task-pane" data-pane-tab="haccept" hidden><div id="hnAccept"></div></div>
-            <div class="task-pane" data-pane-tab="hresolve" hidden><div id="hnResolve"></div></div>
             <div class="task-pane" data-pane-tab="gcrit" hidden><div id="hnCriteria"></div></div>
             <div class="task-pane" data-pane-tab="gcheck" hidden><div id="hnCheck"></div></div>
-            <div class="task-pane" data-pane-tab="ssub" hidden><div id="sbSubs"></div></div>
-            <div class="task-pane" data-pane-tab="scmp" hidden><div id="sbCompare"></div></div>
-            <div class="task-pane" data-pane-tab="sdoubt" hidden><div id="sbDoubts"></div></div>
-            <div class="task-pane" data-pane-tab="sterm" hidden><div id="sbTerms"></div></div>
-            <div class="task-pane" data-pane-tab="afinal" hidden><div id="atFinal"></div></div>
-            <div class="task-pane" data-pane-tab="aoutline" hidden><div id="atOutline"></div></div>
-            <div class="task-pane" data-pane-tab="adraft" hidden><div id="atDraft"></div></div>
-            <div class="task-pane" data-pane-tab="areview" hidden><div id="atReview"></div></div>
             <div class="task-pane" data-pane-tab="run" id="taskRunPane">
               <section class="task-phases" id="taskPhasesPanel" hidden>
                 <h3 class="task-section__title" data-i18n="tasks.phases">Flow</h3>
@@ -567,6 +569,8 @@
         </div>
       </div>
       <div class="admin__body us-body">
+        <!-- My usage: this month's quota first. Filled by quota.js. -->
+        <section class="us-quota" id="usQuota" hidden></section>
         <section class="us-summary">
           <div class="us-hero" id="usHero"></div>
           <div class="stat-cards us-cards" id="usCards"></div>
@@ -574,22 +578,6 @@
         <section class="us-section" id="usPeopleBox" hidden>
           <h3 class="us-section__title" data-i18n="us.peopleTitle">People</h3>
           <div class="us-card" id="usPeople"></div>
-        </section>
-        <!-- What to change, worked out from the records: each line says how much it concerns and what to do. -->
-        <section class="us-section" id="usInsightsBox" hidden>
-          <h3 class="us-section__title" data-i18n="us.insightsTitle">How to spend less</h3>
-          <ul class="us-insights" id="usInsights"></ul>
-        </section>
-        <section class="us-section" id="usWhereBox" hidden>
-          <div class="us-section__head">
-            <h3 class="us-section__title" data-i18n="us.whereTitle">Where it went</h3>
-            <div class="fl-kinds" id="usWhereDims" role="tablist"></div>
-          </div>
-          <ul class="us-bars" id="usWhere"></ul>
-        </section>
-        <section class="us-section" id="usTopBox" hidden>
-          <h3 class="us-section__title" data-i18n="us.topTitle">The 10 dearest replies and task turns</h3>
-          <ul class="us-top" id="usTop"></ul>
         </section>
         <section class="us-section" id="usChartBox">
           <h3 class="us-section__title" data-i18n="us.daily">Tokens per day</h3>
@@ -600,6 +588,14 @@
             <span><i class="is-cache-write"></i><span data-i18n="us.cacheWrite">Cache write</span></span>
             <span><i class="is-output"></i><span data-i18n="us.output">Output</span></span>
           </div>
+        </section>
+        <!-- Where the money went, by the dimension picked. -->
+        <section class="us-section" id="usWhereBox" hidden>
+          <div class="us-section__head">
+            <h3 class="us-section__title" data-i18n="us.whereTitle">Where it went</h3>
+            <div class="fl-kinds" id="usWhereDims" role="tablist"></div>
+          </div>
+          <ul class="us-bars" id="usWhere"></ul>
         </section>
         <section class="us-section">
           <div class="us-section__head">
@@ -613,6 +609,10 @@
           </div>
           <div class="us-card" id="usDetail"></div>
         </section>
+        <section class="us-section" id="usTopBox" hidden>
+          <h3 class="us-section__title" data-i18n="us.topTitle">The 10 dearest replies and task turns</h3>
+          <ul class="us-top" id="usTop"></ul>
+        </section>
       </div>
     </section>
 
@@ -622,27 +622,75 @@
           <h2 class="admin__title" data-i18n="an.title">Analytics</h2>
           <p class="admin__sub" data-i18n="an.sub">How the platform is being used.</p>
         </div>
-      </div>
-      <div class="admin__body">
-        <div class="stat-cards" id="anCards"></div>
-        <h3 class="panel__title panel__title--spaced" data-i18n="an.daily">Tasks per day</h3>
-        <div class="an-chart" id="anChart"></div>
-        <div class="an-legend">
-          <span><i class="is-created"></i><span data-i18n="an.created">Created</span></span>
-          <span><i class="is-done"></i><span data-i18n="an.done">Done</span></span>
-          <span><i class="is-failed"></i><span data-i18n="an.failed">Failed</span></span>
+        <div class="an-periods" id="anPeriods" role="tablist">
+          <button type="button" data-days="1" data-i18n="an.p1">Last day</button>
+          <button type="button" data-days="7" data-i18n="an.p7">Last week</button>
+          <button type="button" data-days="30" class="is-active" data-i18n="an.p30">Last month</button>
+          <button type="button" data-days="90" data-i18n="an.p90">Last 3 months</button>
+          <button type="button" data-days="180" data-i18n="an.p180">Last 6 months</button>
+          <button type="button" data-days="365" data-i18n="an.p365">Last year</button>
         </div>
-        <h3 class="panel__title panel__title--spaced" data-i18n="an.models">By model</h3>
-        <table class="ctable">
-          <thead><tr><th data-i18n="an.model">Model</th><th data-i18n="an.tasks">Tasks</th><th data-i18n="an.spend">Spend</th></tr></thead>
-          <tbody id="anModels"></tbody>
-        </table>
-        <h3 class="panel__title panel__title--spaced" data-i18n="an.projects">By project (task spend)</h3>
-        <p class="field-hint" data-i18n="an.projectsHint">Sum of each task’s spend in its project. Differs from Usage → Projects (token rows).</p>
-        <table class="ctable">
-          <thead><tr><th data-i18n="an.project">Project</th><th data-i18n="an.tasks">Tasks</th><th data-i18n="an.spend">Spend</th></tr></thead>
-          <tbody id="anProjects"></tbody>
-        </table>
+      </div>
+      <div class="admin__body an-body">
+        <!-- What the period cost, up front; the rest of the figures next to it. -->
+        <section class="an-summary">
+          <div class="an-hero">
+            <span class="an-hero__label" id="anHeroLabel"></span>
+            <span class="an-hero__cost" id="anHeroCost">—</span>
+            <span class="an-hero__sub" id="anHeroSub"></span>
+          </div>
+          <div class="stat-cards an-cards" id="anCards"></div>
+        </section>
+        <section class="an-card">
+          <h3 class="an-card__title" data-i18n="an.daily">Tasks per day</h3>
+          <div class="an-chart" id="anChart"></div>
+          <div class="an-legend">
+            <span><i class="is-created"></i><span data-i18n="an.created">Created</span></span>
+            <span><i class="is-done"></i><span data-i18n="an.done">Done</span></span>
+            <span><i class="is-failed"></i><span data-i18n="an.failed">Failed</span></span>
+          </div>
+        </section>
+        <!-- Everyone in the company by what they spent in the period, a page at a time. -->
+        <section class="an-card">
+          <div class="an-card__head">
+            <h3 class="an-card__title" data-i18n="an.people">People by spend</h3>
+          <div class="pager" id="anPeoplePager" hidden>
+            <span class="pager__info" id="anPeopleInfo"></span>
+            <button class="btn pager__btn" type="button" id="anPeoplePrev" data-i18n-title="tasks.pagePrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="anPeopleNext" data-i18n-title="tasks.pageNext" aria-label="Next page">›</button>
+          </div>
+          </div>
+          <div class="us-scroll">
+            <table class="ctable an-people">
+              <thead><tr><th class="num">#</th><th data-i18n="us.colPerson">Person</th><th class="num" data-i18n="us.cost">Est. cost</th>
+                <th data-i18n="us.colShare">Share</th><th class="num" data-i18n="us.colVsBefore">vs before</th>
+                <th class="num" data-i18n="us.colReplies">Replies · each</th><th class="num" data-i18n="us.colTasks">Tasks · each</th>
+                <th data-i18n="us.colTopAgent">Mostly on</th><th class="num" data-i18n="us.colLast">Last use</th></tr></thead>
+              <tbody id="anPeople"></tbody>
+            </table>
+          </div>
+        </section>
+        <!-- Every model by what was spent on it in the period, a page at a time. -->
+        <section class="an-card">
+          <div class="an-card__head">
+            <h3 class="an-card__title" data-i18n="an.models">Models by spend</h3>
+          <div class="pager" id="anModelsPager" hidden>
+            <span class="pager__info" id="anModelsInfo"></span>
+            <button class="btn pager__btn" type="button" id="anModelsPrev" data-i18n-title="tasks.pagePrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="anModelsNext" data-i18n-title="tasks.pageNext" aria-label="Next page">›</button>
+          </div>
+          </div>
+          <div class="us-scroll">
+            <table class="ctable an-people">
+              <thead><tr><th class="num">#</th><th data-i18n="us.colModel">Model</th><th class="num" data-i18n="us.cost">Est. cost</th>
+                <th data-i18n="us.colShare">Share</th><th class="num" data-i18n="us.colTotal">Total</th>
+                <th class="num" data-i18n="us.input">Input</th><th class="num" data-i18n="us.cacheRead">Cache read</th>
+                <th class="num" data-i18n="us.output">Output</th><th class="num" data-i18n="us.colRuns">Runs</th>
+                <th class="num" data-i18n="us.colLast">Last use</th></tr></thead>
+              <tbody id="anModels"></tbody>
+            </table>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -663,6 +711,7 @@
               <tr>
                 <th data-i18n="users.colUser">User</th><th data-i18n="users.colLogin">Sign-in</th>
                 <th data-i18n="users.colRoles">Role</th><th data-i18n="users.colStatus">Status</th>
+                <th data-i18n="quota.colUsers">Quota this month</th>
                 <th class="ctable__actions-col"></th>
               </tr>
             </thead>
@@ -879,12 +928,12 @@
       <div class="admin__head">
         <div>
           <h2 class="admin__title" data-i18n="settings.title">System Settings</h2>
-          <p class="admin__sub" data-i18n="settings.sub">Defaults that apply to everyone on this platform.</p>
         </div>
       </div>
       <!-- One form, split by kind into tabs; Save keeps every tab's values. -->
       <div class="model-tabs page-tabs settings-tabs" id="settingsTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-settings-tab="company" data-i18n="settings.tabCompany">Company</button>
+        <button type="button" class="model-tab" data-settings-tab="quota" data-i18n="quota.tab">Quota</button>
         <button type="button" class="model-tab" data-settings-tab="models" data-i18n="settings.tabModels">Models</button>
         <button type="button" class="model-tab" data-settings-tab="tasks" data-i18n="settings.tabTasks">Tasks</button>
         <button type="button" class="model-tab" data-settings-tab="chat" data-i18n="settings.tabChat">Conversations</button>
@@ -900,7 +949,7 @@
                 <label class="field"><span data-i18n="settings.companyShortName">Short name</span>
                   <input type="text" id="sfCompanyShortName" maxlength="20" data-i18n-ph="settings.companyShortNamePh" /></label>
               </div>
-              <div class="field"><span data-i18n="settings.logo">Logo</span>
+              <div class="field"><span class="field__label"><span data-i18n="settings.logo">Logo</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.logoHint">Shown on the sign-in page and at the top left. PNG, JPEG, GIF or WebP, up to 1 MB; a wide image with a transparent background works best.</span></span></span>
                 <div class="logo-setting">
                   <div class="logo-setting__preview"><img id="sfLogoPreview" src="/api/v1/branding/logo" alt="" /></div>
                   <div class="logo-setting__actions">
@@ -909,96 +958,75 @@
                     <button type="button" class="link-btn link-btn--muted" id="sfLogoReset" data-i18n="settings.logoReset" hidden>Use SuperAgent's logo</button>
                   </div>
                 </div>
-                <p class="field-hint" data-i18n="settings.logoHint">Shown on the sign-in page and at the top left. PNG, JPEG, GIF or WebP, up to 1 MB; a wide image with a transparent background works best.</p>
               </div>
-              <label class="field"><span data-i18n="settings.publicUrl">Public address</span>
+              <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
                 <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
-              <p class="field-hint" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</p>
+            </section>
+          </div>
+          <div class="settings-panel" data-settings-panel="quota" hidden>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="quota.settingsTitle">Monthly quota</h3>
+              <label class="field"><span data-i18n="quota.defaultLabel">Each person's monthly quota (USD)</span>
+                <input type="number" id="sfUserQuota" min="0" step="1" data-i18n-ph="quota.defaultPh" /></label>
+              <label class="field"><span data-i18n="settings.displayCurrency">Currency for usage amounts</span>
+                <select id="sfDisplayCurrency">
+                  <option value="USD">USD ($)</option>
+                  <option value="CNY">CNY (¥)</option>
+                </select></label>
+              <label class="field" id="sfCnyRateField" hidden><span data-i18n="settings.cnyRate">CNY per USD</span>
+                <input type="number" id="sfCnyRate" min="0" step="0.0001" /></label>
+              <p class="field-hint" data-i18n="settings.displayCurrencyHint">Usage pages and task costs show amounts in this currency; they are kept in USD and converted at this rate.</p>
+              <p class="field-hint" data-i18n="quota.defaultHint">Applies to everyone, admins included, unless set apart for someone under Users. Used up: no new chats or tasks until the 1st; what's running finishes. 0 = no limit; 500 to start with.</p>
             </section>
           </div>
           <div class="settings-panel" data-settings-panel="models" hidden>
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="settings.sectionAgent">Agent</h3>
               <div id="sfModelFields">
-                <label class="field"><span data-i18n="settings.agentModel">Default model</span>
+                <label class="field"><span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
                   <select id="sfAgentModel"></select>
                 </label>
-                <p class="field-hint" id="sfAgentModelHint" data-i18n="settings.agentModelHint"></p>
                 <p class="field-hint" id="sfAgentModelMissing" data-i18n="settings.modelsMissing" hidden></p>
                 <p class="field-hint" id="sfAgentModelFiltered" hidden></p>
                 <div class="field">
-                  <span data-i18n="settings.backupModels">Backup models</span>
+                  <span class="field__label"><span data-i18n="settings.backupModels">Backup models</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.backupHint">If the default model can't run, conversations quietly use these, in order, and come back by themselves once it works.</span></span></span>
                   <div class="multi-select" id="sfBackup">
                     <button type="button" class="multi-select__trigger" id="sfBackupTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
                     <div class="multi-select__menu" id="sfBackupMenu" role="listbox" aria-multiselectable="true" hidden></div>
                   </div>
                 </div>
-                <p class="field-hint" data-i18n="settings.backupHint">If the default model can't run, conversations quietly use these, in order, and come back by themselves once it works.</p>
               </div>
             </section>
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="settings.sectionFixed">Task models</h3>
-              <label class="check-field"><input type="checkbox" id="sfFixedOn" /><span data-i18n="settings.fixedOn">Run tasks only on fixed models</span></label>
+              <label class="check-field"><input type="checkbox" id="sfFixedOn" /><span class="field__label"><span data-i18n="settings.fixedOn">Run tasks only on fixed models</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.fixedHint">On: tasks aren't judged; every task runs on these, cheapest first, and moves to the next dearer one when it fails; when none is left, the task fails. Off: each task gets a model picked for it.</span></span></span></label>
               <div class="field" id="sfFixedField" hidden>
                 <div class="multi-select" id="sfFixed">
                   <button type="button" class="multi-select__trigger" id="sfFixedTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
                   <div class="multi-select__menu" id="sfFixedMenu" role="listbox" aria-multiselectable="true" hidden></div>
                 </div>
               </div>
-              <p class="field-hint" data-i18n="settings.fixedHint">On: tasks aren't judged; every task runs on these, cheapest first, and moves to the next dearer one when it fails; when none is left, the task fails. Off: each task gets a model picked for it.</p>
             </section>
           </div>
           <div class="settings-panel" data-settings-panel="tasks" hidden>
             <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionComplex">Complex tasks</h3>
-              <div class="field-row">
-                <label class="field"><span data-i18n="settings.complexMaxSubtasks">Most subtasks</span>
-                  <input type="number" id="sfComplexMaxSubtasks" min="1" max="50" step="1" /></label>
-                <label class="field"><span data-i18n="settings.complexMaxParallel">Running at once</span>
-                  <input type="number" id="sfComplexMaxParallel" min="1" max="20" step="1" /></label>
-              </div>
-              <p class="field-hint" data-i18n="settings.complexHint">A complex task splits its work into subtasks that run side by side, then sums up. These cap how many it may hand out and how many run at the same time.</p>
-            </section>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionCoding">Coding tasks</h3>
-              <label class="field"><span data-i18n="settings.codeRoots">Local code directories</span>
+              <h3 class="settings-card__title" data-i18n="settings.sectionCodeRoots">Local code directories</h3>
+              <label class="field"><span class="field__label"><span data-i18n="settings.codeRoots">Local code directories</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.codeRootsHint">One full path per line. Tasks may work on a git repository on this server only if it sits under one of these. Leave empty to allow remote repositories only.</span></span></span>
                 <textarea id="sfCodeRoots" rows="3" spellcheck="false" placeholder="/data/projects"></textarea></label>
-              <p class="field-hint" data-i18n="settings.codeRootsHint">One full path per line. A coding task may work on a git repository on this server only if it sits under one of these. Leave empty to allow remote repositories only.</p>
-              <div class="field-row">
-                <label class="field"><span data-i18n="settings.reviewMaxRounds">Review rounds at most</span>
-                  <input type="number" id="sfReviewMaxRounds" min="1" max="20" step="1" /></label>
-                <label class="field"><span data-i18n="settings.reviewMaxSpend">Spend limit (USD)</span>
-                  <input type="number" id="sfReviewMaxSpend" min="1" max="1000" step="1" /></label>
-              </div>
-              <p class="field-hint" data-i18n="settings.reviewHint">Another model reviews a coding task and checks it against its spec; bugs go back to the developer until it passes. It stops and asks you after this many rounds or once the task has spent this much.</p>
             </section>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionSubtitle">Subtitle tasks</h3>
-              <label class="field"><span data-i18n="settings.subtitleMaxCalibrators">Calibrating models at most</span>
-                <input type="number" id="sfSubtitleMaxCalibrators" min="1" max="10" step="1" /></label>
-              <p class="field-hint" data-i18n="settings.subtitleHint">Every speech model transcribes and the platform votes; where they disagree, text models (the strongest of each vendor, up to this many) propose a fix, and only a majority's stands.</p>
-            </section>
+            <!-- Each plugin's own settings (coding, complex tasks, …), drawn from what it declares. -->
+            <div id="sfPlugins"></div>
           </div>
           <div class="settings-panel" data-settings-panel="chat" hidden>
             <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionChatSession">Long conversations</h3>
-              <div class="field-row">
-                <label class="field"><span data-i18n="settings.chatMaxTokens">Context tokens at most</span>
-                  <input type="number" id="sfChatMaxTokens" min="20000" max="5000000" step="10000" /></label>
-                <label class="field"><span data-i18n="settings.chatMaxTurns">Turns at most</span>
-                  <input type="number" id="sfChatMaxTurns" min="5" max="1000" step="1" /></label>
-              </div>
-              <label class="field"><span data-i18n="settings.chatMaxToolCalls">Tool calls per reply at most</span>
+              <label class="field"><span class="field__label"><span data-i18n="settings.chatMaxToolCalls">Tool calls per reply at most</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.chatMaxToolCallsHint">Every tool call re-reads the whole conversation. A reply that reaches this many stops and suggests turning the work into a task (0 = no limit).</span></span></span>
                 <input type="number" id="sfChatMaxToolCalls" min="0" max="2000" step="10" /></label>
-              <p class="field-hint" data-i18n="settings.chatMaxToolCallsHint">Every tool call re-reads the whole conversation. A reply that reaches this many stops and suggests turning the work into a task (0 = no limit).</p>
-              <p class="field-hint" data-i18n="settings.chatSessionHint">When an Agent's conversation passes either limit, the next message continues in a fresh session that starts from a summary, the Agent's memory and the latest messages. People see one unbroken conversation.</p>
             </section>
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="settings.sectionDocStyle">Document standard</h3>
               <label class="check-field"><input type="checkbox" id="sfDocStyleOn" /><span data-i18n="settings.docStyleOn">Put the standard in every task and conversation</span></label>
-              <label class="field"><span data-i18n="settings.docStyleSkill">Skill the standard comes from</span>
+              <label class="field"><span class="field__label"><span data-i18n="settings.docStyleSkill">Skill the standard comes from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.docStyleHint">A short version (about 2,000 characters) of the skill goes into the system prompt of every task and conversation, and Markdown files are checked against its word list. Default: the 去 AI 味写作规范 skill.</span></span></span>
                 <select id="sfDocStyleSkill"></select></label>
-              <p class="field-hint" data-i18n="settings.docStyleHint">A short version (about 2,000 characters) of the skill goes into the system prompt of every task and conversation, and Markdown files are checked against its word list. Default: the 去 AI 味写作规范 skill.</p>
             </section>
           </div>
           <div class="settings-form__actions" id="settingsActions">
@@ -1013,6 +1041,28 @@
             <div id="proxyAuditBody"></div>
           </section>
         </div>
+      </div>
+    </section>
+
+    <section class="rq-space" data-pane="requirements" data-i18n-aria="nav.requirements" aria-label="Requirements" hidden>
+      <aside class="rq-scopes" id="rqScopes" data-i18n-aria="rq.scope" aria-label="Requirement scope"></aside>
+      <div class="rq-main" id="rqMain">
+      <div class="rq-board" id="rqBoard" hidden>
+        <div class="rq-bar">
+          <span class="rq-bar__working" id="rqWorking"></span>
+          <button type="button" class="rq-chip rq-chip--needs" id="rqNeedsFilter" hidden></button>
+          <button type="button" class="rq-chip" id="rqParkedFilter" data-i18n="rq.parked">Parked</button>
+          <span class="rq-bar__source" id="rqSource"></span>
+        </div>
+        <p class="rq-muted" id="rqLoadError" role="status" hidden></p>
+        <div class="rq-tags" id="rqTags"></div>
+        <form class="rq-new" id="rqNewForm">
+          <input type="text" id="rqNewInput" maxlength="500" autocomplete="off" data-i18n-ph="rq.newPh" aria-label="New requirement" />
+          <select id="rqNewProject" data-i18n-aria="rq.scope" aria-label="Requirement scope"></select>
+          <button type="submit" class="btn btn--primary btn--sm" data-i18n="rq.add">Add</button>
+        </form>
+        <div class="rq-cols" id="rqCols"></div>
+      </div>
       </div>
     </section>
 
@@ -1093,6 +1143,31 @@
         <p id="placeholderText" data-i18n="placeholder.default">Coming soon.</p>
       </div>
     </section>
+  </div>
+
+  <div class="drawer" id="rqDrawer" hidden>
+    <div class="drawer__backdrop" data-close></div>
+    <div class="drawer__panel drawer__panel--wide">
+      <div class="drawer__head">
+        <button type="button" class="drawer__close" data-close aria-label="Close">×</button>
+        <h3 class="drawer__title rq-d-title" id="rqDTitle"></h3>
+        <div class="rq-d-head-actions" id="rqDMore"></div>
+      </div>
+      <div class="drawer__body" id="rqDBody"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="rqTodoModal" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <form class="modal__card" id="rqTodoForm">
+      <h3 class="modal__title" data-i18n="rq.todoToReq">Turn into a requirement</h3>
+      <p class="field-hint" id="rqTodoHint"></p>
+      <label class="field"><span data-i18n="rq.project">Project</span><select id="rqTodoProject" required></select></label>
+      <div class="modal__actions">
+        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn btn--primary" data-i18n="rq.convert">Convert</button>
+      </div>
+    </form>
   </div>
 
   <div class="drawer" id="skDrawer" hidden>
@@ -1531,13 +1606,33 @@
     <form class="modal__card mp-modal" id="mpAddForm">
       <h3 class="modal__title" data-i18n="mp.addTitle">Add a model</h3>
       <p class="field-hint" data-i18n="mp.addHint">Models the configured keys can run now. Once added and on, people can use it in chats and tasks.</p>
-      <label class="field"><span data-i18n="mp.colModel">Model</span><select id="mpAddModel" required></select></label>
+      <label class="field"><span data-i18n="mp.colModel">Model</span><select id="mpAddModel"></select></label>
       <p class="mp-modal__sub" id="mpAddInfo"></p>
-      <label class="field"><span data-i18n="mp.colTier">Tier</span><select id="mpAddTier"></select></label>
+      <label class="field" id="mpAddTierField"><span data-i18n="mp.colTier">Tier</span><select id="mpAddTier"></select></label>
       <p class="field-hint kb-modal__error" id="mpAddError" hidden></p>
       <div class="modal__actions">
         <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn btn--primary" data-i18n="mp.addSubmit">Add</button>
+        <button type="submit" class="btn btn--primary" id="mpAddSubmit" data-i18n="mp.addSubmit">Add</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- An admin setting one person's monthly quota (Users). -->
+  <div class="modal" id="quotaModal" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <form class="modal__card quota-modal" id="quotaForm">
+      <h3 class="modal__title" id="quotaModalTitle"></h3>
+      <p class="field-hint" id="quotaModalUsed"></p>
+      <div class="quota-modal__modes" role="radiogroup">
+        <label class="check-field"><input type="radio" name="quotaMode" value="default" /> <span id="quotaModeDefault"></span></label>
+        <label class="check-field"><input type="radio" name="quotaMode" value="own" /> <span data-i18n="quota.modeOwn">Set apart (USD a month)</span></label>
+        <label class="check-field"><input type="radio" name="quotaMode" value="unlimited" /> <span data-i18n="quota.modeUnlimited">No limit</span></label>
+      </div>
+      <label class="quota-modal__amount"><span>$</span><input type="number" id="quotaUsd" min="1" step="1" aria-label="USD" /><span data-i18n="quota.perMonth">a month</span></label>
+      <p class="field-hint kb-modal__error" id="quotaError" hidden></p>
+      <div class="modal__actions">
+        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
       </div>
     </form>
   </div>
@@ -1911,10 +2006,9 @@
   <script src="/js/worktypes.js"></script>
   <script src="/js/connectors.js"></script>
   <script src="/js/projects.js"></script>
+  <script src="/js/requirements.js"></script>
   <script src="/js/tasks.js"></script>
   <script src="/js/task-harness.js"></script>
-  <script src="/js/task-subtitle.js"></script>
-  <script src="/js/task-article.js"></script>
   <script src="/js/timing.js"></script>
   <script src="/js/auth.js"></script>
   <script src="/js/models.js"></script>
@@ -1925,6 +2019,7 @@
   <script src="/js/analytics.js"></script>
   <script src="/js/usage.js"></script>
   <script src="/js/todo.js"></script>
+  <script src="/js/quota.js"></script>
   <script src="/js/proxy-confirm.js"></script>
   <script src="/js/automations.js"></script>
 </body>

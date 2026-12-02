@@ -178,7 +178,7 @@ final class ClaudeWarmSessions {
      */
     static String fingerprint(AgentRunRequest request) {
         StringBuilder sb = new StringBuilder();
-        sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n')
+        sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n').append(request.effort()).append('\n')
                 .append(request.systemPrompt()).append('\n').append(request.allowedTools()).append('\n')
                 .append(request.skipPermissions()).append('\n').append(!request.images().isEmpty()).append('\n');
         String token = McpGrants.tokenIn(request.mcpConfig());

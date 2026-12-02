@@ -52,10 +52,14 @@ public class ChatTaskResults {
 
             """;
 
-    /** Joins an agent's system prompt when it has the task tools. */
-    static final String GUIDE = TaskConfirmPrompt.rules("create_task", "")
-            + "任务由你自己执行（带着你的人设、记忆和技能）。完成或失败时，结果会自动发到这个对话里（标着「任务通知」），用户可能接着它说。"
-            + "任务在等用户回复时，问题会显示在用户的输入框上方。" + TaskQuestionNotes.RULE + "\n"
+    /** Joins an agent's system prompt when it has the task tools; {@code kinds}: the special kinds the plugins bring. */
+    static String guide(java.util.List<com.superagent.plugin.api.TaskKindPlugin> kinds) {
+        return TaskConfirmPrompt.rules("create_task", "", kinds) + GUIDE_TAIL;
+    }
+
+    private static final String GUIDE_TAIL = ""
+            + "任务由你自己执行（带着你的人设、记忆和技能）。完成、失败或需要确认时，结果会自动发到这个对话里（标着「任务通知」），用户可能接着它说。"
+            + "任务在等确认（比如一份规格）而用户在对话里回了意见或确认时，用 send_task_message 把原话转给那个任务（任务 id 在通知里），然后简短告诉用户已转达。\n"
             + WORK_TYPE_RULES
             + MaterialPrompt.RULES;
 

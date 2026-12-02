@@ -43,6 +43,13 @@ public class ProjectMcpTools implements McpToolProvider {
         return Set.of(McpGrants.Kind.CHAT, McpGrants.Kind.TASK);
     }
 
+    /** Outside a project every one of these refuses: not offered there at all. */
+    @Override
+    public boolean offeredTo(McpGrants.Grant grant) {
+        return (grant.taskId() != null && projects.projectOfTask(grant.taskId()).isPresent())
+                || (grant.agentId() != null && projects.projectOfAgent(grant.agentId()).isPresent());
+    }
+
     @Override
     public List<ObjectNode> tools() {
         return List.of(

@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="_style.css"></head><body>
+<div class="arch"><div class="stack">
+ <div class="layer"><div class="layer-name">L6 server</div><div class="layer-body"><div class="row" style="--n:2">
+  <div class="cell"><b>superagent-server</b><span>唯一的可执行包 · 把所有插件模块一起打进去</span></div>
+  <div class="cell cell--new"><b>PluginSwitches</b><span>按公司启用或停用插件 · 管理员在后台开关</span></div></div></div></div>
+ <div class="link"><svg viewBox="0 0 10 22"><path d="M5 1v20M1.5 17 5 21l3.5-4"/></svg><span>Spring 扫描 <b>com.superagent.plugin.*</b> ｜ 插件只依赖 <b>plugin-api</b></span></div>
+ <div class="layer layer--control"><div class="layer-name">plugins<small>社区提 PR</small></div><div class="layer-body"><div class="row" style="--n:5">
+  <div class="cell cell--new"><b>plugin-coding</b><span>编码七步 · git · 合并锁</span></div>
+  <div class="cell cell--new"><b>plugin-complex</b><span>拆子任务并行 · 汇总</span></div>
+  <div class="cell cell--new"><b>plugin-writing</b><span>写作工作类型 · 写作检查</span></div>
+  <div class="cell cell--plan"><b>plugin-translation</b><span>逐段对照查漏译</span></div>
+  <div class="cell cell--plan"><b>plugin-…</b><span>公司研究 · PRD · 社区贡献</span></div></div></div></div>
+ <div class="link"><svg viewBox="0 0 10 22"><path d="M5 1v20M1.5 17 5 21l3.5-4"/></svg><span>实现 <b>TaskKindPlugin</b> · <b>Check</b> · <b>Reviewer</b> · <b>McpToolProvider</b> · <b>SettingSpec</b></span></div>
+ <div class="layer"><div class="layer-name">plugin-api<small>L1 · 稳定</small></div><div class="layer-body"><div class="row" style="--n:4">
+  <div class="cell cell--new"><b>TaskKindPlugin</b><span>任务类型：说明 · 参数 · 预检 · 流程</span></div>
+  <div class="cell cell--new"><b>TaskHost</b><span>调模型 · 文件 · 问用户 · 花费</span></div>
+  <div class="cell cell--new"><b>Check · Reviewer</b><span>平台检查和评审角度</span></div>
+  <div class="cell cell--new"><b>SettingSpec · ViewSpec</b><span>设置项和展示</span></div></div></div></div>
+ <div class="link"><svg viewBox="0 0 10 22"><path d="M5 1v20M1.5 17 5 21l3.5-4"/></svg><span>核心实现这些接口 ｜ 核心里不出现 <b>coding</b> / <b>complex</b></span></div>
+ <div class="layer layer--control"><div class="layer-name">核心<small>L2–L5</small></div><div class="layer-body">
+  <div class="group"><div class="group-name">任务</div><div class="row" style="--n:3">
+   <div class="cell cell--new"><b>PluginRegistry</b><span>收集各插件的类型、检查、设置</span></div>
+   <div class="cell"><b>TaskService · 调度器</b><span>建任务 · 排队 · 恢复 · 结算</span></div>
+   <div class="cell"><b>WorkTypeHarness</b><span>按配置跑工作类型</span></div></div></div>
+  <div class="group"><div class="group-name">聊天和页面</div><div class="row" style="--n:3">
+   <div class="cell cell--new"><b>TaskConfirmPrompt</b><span>确认表按插件声明的参数生成</span></div>
+   <div class="cell cell--new"><b>任务详情通用组件</b><span>步骤 · 检查 · 问题 · 标准 · 产出</span></div>
+   <div class="cell cell--new"><b>系统设置</b><span>按插件声明的设置项生成表单</span></div></div></div>
+ </div></div>
+</div>
+<aside class="side"><div class="side-title">贯穿各层</div><div class="side-box">
+ <div class="cell"><b>TenantContext</b><span>插件的数据都按公司隔离</span></div>
+ <div class="cell"><b>代码审查</b><span>插件只能通过 PR 合进来</span></div>
+ <div class="cell"><b>Maven 依赖</b><span>插件引用不到核心内部类</span></div></div></aside>
+</div>
+<div class="legend"><span><i class="sw"></i>现有</span><span><i class="sw sw--new"></i>新增或要改造</span><span><i class="sw sw--plan"></i>规划中</span><span><i class="sw sw--hi"></i>本项目内、可信</span></div>
+</body></html>

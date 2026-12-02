@@ -237,6 +237,7 @@ async function selectSession(id) {
   scrollToBottom();
   if (activeAgent) attachFileCards(activeAgent); // each reply's files, under it
   if (activeAgent) attachTimings(activeAgent.id); // and where its time went
+  if (activeAgent) attachCompactions(activeAgent.id); // and where the CLI compacted the conversation
   if (activeAgent) attachReplyUsage(activeAgent.id); // and what it cost
   if (activeAgent) attachInviteCards(activeAgent); // invitations the agent proposed, under the reply that did
   if (activeAgent) attachSkillDeletionCards(activeAgent.id); // and skill deletions waiting for a yes

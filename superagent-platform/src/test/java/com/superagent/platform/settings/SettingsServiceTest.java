@@ -97,71 +97,59 @@ class SettingsServiceTest {
 
     @Test
     void fixedTaskModelsNeedAtLeastOneAndOnlyCountWhileOn() {
-        SystemSettingsDto none = new SystemSettingsDto(null, "OKG", null, null, null, null, null, true, java.util.List.of());
+        SystemSettingsDto none = new SystemSettingsDto(null, "OKG", null, null, null, true, java.util.List.of(), null, null, null, null, null, null);
         assertThatThrownBy(() -> service.update(none)).hasMessageContaining("至少要选一个模型");
         assertThat(service.get().companyName()).isNull(); // refused before anything was written
 
-        service.update(new SystemSettingsDto(null, null, null, null, null, null, null, true,
-                java.util.List.of(" gpt-5.5 ", "claude-opus-5-5", "gpt-5.5")));
+        service.update(new SystemSettingsDto(null, null, null, null, null, true,
+                java.util.List.of(" gpt-5.5 ", "claude-opus-5-5", "gpt-5.5"), null, null, null, null, null, null));
         assertThat(service.taskFixedModels()).containsExactly("gpt-5.5", "claude-opus-5-5");
 
         // Off: tasks pick freely again, but the list is kept for turning it back on.
-        SystemSettingsDto off = service.update(new SystemSettingsDto(null, null, null, null, null, null, null, false, null));
+        SystemSettingsDto off = service.update(new SystemSettingsDto(null, null, null, null, null, false, null, null, null, null, null, null, null));
         assertThat(service.taskFixedModels()).isEmpty();
         assertThat(off.taskFixedModelsOn()).isFalse();
         assertThat(off.taskFixedModels()).containsExactly("gpt-5.5", "claude-opus-5-5");
     }
 
     @Test
-    void theCodingReviewLimitsHaveDefaultsAndARefusedSaveWritesNothing() {
-        assertThat(service.get()).extracting(SystemSettingsDto::codingReviewMaxRounds, SystemSettingsDto::codingReviewMaxSpend)
-                .containsExactly(8, 30.0);
-
-        service.update(limits("OKG", 3, 12.5));
-        assertThat(service.codingReviewMaxRounds()).isEqualTo(3);
-        assertThat(service.codingReviewMaxSpend()).isEqualTo(12.5);
-
-        assertThatThrownBy(() -> service.update(limits("Other", 21, 12.5))).hasMessageContaining("最多轮数");
-        assertThatThrownBy(() -> service.update(limits("Other", 3, 0.5))).hasMessageContaining("费用上限");
-        assertThat(service.get().companyName()).isEqualTo("OKG"); // nothing of the refused saves was written
-        assertThat(service.codingReviewMaxRounds()).isEqualTo(3);
-
-        assertThat(service.subtitleMaxCalibrators()).isEqualTo(3);
-        service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, null, 5));
-        assertThat(service.get().subtitleMaxCalibrators()).isEqualTo(5);
-        assertThatThrownBy(() -> service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,
-                null, null, null, 11))).hasMessageContaining("字幕校准模型数上限");
-
-        assertThat(service.chatSessionMaxTokens()).isEqualTo(300_000);
-        assertThat(service.chatSessionMaxTurns()).isEqualTo(40);
-        service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, null, null,
-                null, 500_000, 25));
-        assertThat(service.chatSessionMaxTokens()).isEqualTo(500_000);
-        assertThat(service.get().chatSessionMaxTurns()).isEqualTo(25);
-        assertThatThrownBy(() -> service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,
-                null, null, null, null, null, 10, null))).hasMessageContaining("token 阈值");
+    void theMonthlyQuotaAndTheToolCallLimitKeepZeroAsNoLimit() {
+        assertThat(service.userMonthlyQuotaUsd()).isEqualTo(500); // until an admin sets another; 0 is kept as "no limit"
+        service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, 0.0, null));
+        assertThat(service.userMonthlyQuotaUsd()).isZero();
 
         assertThat(service.chatTurnMaxToolCalls()).isEqualTo(60);
-        service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, 0));
+        service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, 0, null, null));
         assertThat(service.get().chatTurnMaxToolCalls()).isZero(); // no limit
         assertThatThrownBy(() -> service.update(new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, 3))).hasMessageContaining("工具调用上限");
-    }
-
-    private static SystemSettingsDto limits(String company, int rounds, double spend) {
-        return new SystemSettingsDto(null, company, null, null, null, null, null, null, null, null, rounds, spend);
+                null, 3, null, null))).hasMessageContaining("工具调用上限");
     }
 
     @Test
     void theDocumentStandardIsOnByDefaultAndCanBeSwitchedOffOrPointedAtAnotherSkill() {
         assertThat(service.get().docStyleOn()).isTrue();
         assertThat(service.get().docStyleSkill()).isNull();
-        service.update(new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                false, "另一套规范"));
+        service.update(new SystemSettingsDto(null, null, null, null, null, null, null, null, false, "另一套规范", null, null, null));
         assertThat(service.get().docStyleOn()).isFalse();
         assertThat(service.get().docStyleSkill()).isEqualTo("另一套规范");
         service.update(new SystemSettingsDto("claude-opus-5-5", null, null)); // a save without the fields keeps them
         assertThat(service.get().docStyleOn()).isFalse();
+    }
+
+    @Test
+    void usageAmountsAreShownInUsdUntilCnyIsChosenWithAPositiveRate() {
+        assertThat(service.get().displayCurrency()).isEqualTo("USD");
+        assertThat(service.get().cnyExchangeRate()).isEqualByComparingTo("7.2");
+        service.update(currency("cny", new java.math.BigDecimal("7.10")));
+        assertThat(service.displayCurrency()).isEqualTo("CNY");
+        assertThat(service.cnyExchangeRate()).isEqualByComparingTo("7.1");
+        assertThatThrownBy(() -> service.update(currency(null, java.math.BigDecimal.ZERO))).hasMessageContaining("汇率");
+        assertThatThrownBy(() -> service.update(currency("EUR", null))).hasMessageContaining("USD 或 CNY");
+        service.update(new SystemSettingsDto("claude-opus-5-5", null, null)); // a save without the fields keeps them
+        assertThat(service.displayCurrency()).isEqualTo("CNY");
+    }
+
+    private static SystemSettingsDto currency(String code, java.math.BigDecimal rate) {
+        return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null, code, rate);
     }
 }

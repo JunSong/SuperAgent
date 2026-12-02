@@ -384,6 +384,25 @@ function enableThreadDrag(li) {
 }
 
 // The SuperAgent leads the list with its own character.
+// SuperAgent is online when the company has at least one usable model: without one it can neither chat nor run work.
+const superStatusEls = [];
+let superModelStatus = null; // null while unknown, then true/false
+function paintSuperStatus() {
+  const onlineNow = superModelStatus !== false;
+  superStatusEls.forEach(({ dot, label }) => {
+    dot.classList.toggle("is-offline", !onlineNow);
+    label.classList.toggle("is-offline", !onlineNow);
+    label.textContent = L(onlineNow ? "super.online" : "super.offline");
+  });
+}
+async function loadSuperStatus() {
+  try {
+    const res = await fetch("/api/v1/chat-models").then(kbJson);
+    superModelStatus = !!(res && res.models && res.models.length);
+  } catch (e) { superModelStatus = false; }
+  paintSuperStatus();
+}
+
 function superThread(a) {
   const li = document.createElement("li");
   li.className = "thread thread--super" + (a.id === activeAgentId ? " is-active" : "");
@@ -396,18 +415,34 @@ function superThread(a) {
   const stage = document.createElement("span");
   stage.className = "super-robot-stage";
   stage.setAttribute("aria-hidden", "true");
-  const language = window.I18N.getLang() === "zh" ? "zh" : "en";
   const picture = document.createElement("picture");
   const still = document.createElement("source");
   still.media = "(prefers-reduced-motion: reduce)";
-  still.srcset = "/super-robot-" + language + "-still.png";
+  still.srcset = "/oryxwork-mascot-still.png";
   const robot = document.createElement("img");
   robot.className = "super-robot";
-  robot.src = "/super-robot-" + language + ".gif";
+  robot.src = "/oryxwork-mascot.gif";
   robot.alt = "";
   picture.append(still, robot);
   stage.appendChild(picture);
-  li.append(stage, replyMark(a.id));
+  const nameRow = document.createElement("span");
+  nameRow.className = "thread--super__namerow";
+  const dot = document.createElement("i");
+  dot.className = "thread--super__online";
+  dot.setAttribute("aria-hidden", "true");
+  const name = document.createElement("span");
+  name.className = "thread--super__name";
+  name.textContent = "SuperAgent";
+  const online = document.createElement("span");
+  online.className = "thread--super__status";
+  online.textContent = L("super.online");
+  nameRow.append(dot, name, online);
+  superStatusEls.push({ dot, label: online });
+  if (superStatusEls.length === 1) loadSuperStatus();
+  const tagline = document.createElement("span");
+  tagline.className = "thread--super__tagline";
+  tagline.textContent = L("super.tagline");
+  li.append(stage, nameRow, tagline, replyMark(a.id));
   li.addEventListener("click", () => selectAgent(a));
   li.addEventListener("keydown", e => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectAgent(a); }
@@ -606,6 +641,8 @@ const mpickEl = {
   menu: document.getElementById("modelMenu"),
   search: document.getElementById("modelSearch"),
   list: document.getElementById("modelList"),
+  effort: document.getElementById("modelEffort"),
+  effortSeg: document.getElementById("modelEffortSeg"),
 };
 const MPICK_TIERS = ["basic", "standard", "advanced"];
 const MPICK_VENDORS = { anthropic: "Anthropic", openai: "OpenAI", zhipu: "智谱 GLM", moonshot: "Kimi", alibaba: "Qwen",
@@ -624,6 +661,47 @@ function pickedModelFor(agent) {
 /** The model to send with the next message (null: the default). */
 function pickedChatModel() {
   return pickedModelFor(activeAgent) || null;
+}
+
+// How hard the model thinks: only for a model whose CLI takes it; remembered per agent on this browser.
+const effortKey = agent => "superagent.chatEffort." + (agent ? agent.id : "");
+function shownChatModel(agent) {
+  const id = pickedModelFor(agent) || chatModelChoices.defaultModel;
+  return chatModelChoices.models.find(m => m.id === id) || null;
+}
+function pickedEffortFor(agent) {
+  let level = "";
+  try { level = localStorage.getItem(effortKey(agent)) || ""; } catch (e) { /* not remembered */ }
+  const m = shownChatModel(agent);
+  return level && m && (m.efforts || []).includes(level) ? level : ""; // one this model can't take: its default
+}
+/** The reasoning level to send with the next message (null: the model's default). */
+function pickedChatEffort() {
+  return pickedEffortFor(activeAgent) || null;
+}
+
+function renderEffort() {
+  const m = shownChatModel(activeAgent);
+  const levels = (m && m.efforts) || [];
+  mpickEl.effort.hidden = !levels.length;
+  if (!levels.length) return;
+  const current = pickedEffortFor(activeAgent);
+  mpickEl.effortSeg.replaceChildren(...["", ...levels].map(level => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mpick__effort-opt" + (level === current ? " is-on" : "");
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(level === current));
+    b.textContent = L(level ? "chat.effort." + level : "chat.effortDefault");
+    b.addEventListener("click", () => {
+      try {
+        if (level) localStorage.setItem(effortKey(activeAgent), level); else localStorage.removeItem(effortKey(activeAgent));
+      } catch (e) { /* this browser won't remember it */ }
+      renderEffort();
+      paintModelPick(activeAgent);
+    });
+    return b;
+  }));
 }
 
 async function renderComposerModel(agent) {
@@ -648,7 +726,9 @@ function paintModelPick(agent) {
   const shown = id || chatModelChoices.defaultModel;
   const m = chatModelChoices.models.find(x => x.id === shown);
   mpickEl.icon.replaceChildren(vendorMark(m && m.vendor));
-  mpickEl.label.textContent = noChatModel ? L("chat.noModel") : id ? id : L("chat.modelAuto", { model: shown || L("settings.modelAuto") });
+  const effort = pickedEffortFor(agent);
+  mpickEl.label.textContent = (noChatModel ? L("chat.noModel") : id ? id : L("chat.modelAuto", { model: shown || L("settings.modelAuto") }))
+    + (effort && !noChatModel ? " · " + L("chat.effort." + effort) : "");
   composerModel.classList.toggle("is-picked", !!id);
   composerModel.disabled = noChatModel;
 }
@@ -701,6 +781,7 @@ function renderModelMenu() {
     rows.push(none);
   }
   mpickEl.list.replaceChildren(...rows);
+  renderEffort();
 }
 
 function chooseModel(id) {

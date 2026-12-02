@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuperAgent 需求空间技术方案</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.col{background:#f3f3f3;border-radius:10px;padding:8px}
+.col b{display:block;font-size:12px;color:var(--muted);margin:2px 4px 6px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-bottom:6px;font-size:12px}
+.card .k{color:var(--muted)}.card .t{font-weight:600;margin:2px 0}.card .a{color:var(--muted)}
+.busy{color:var(--brand)}
+@media (max-width:720px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body><div class="page">
+<h1>SuperAgent 需求空间技术方案</h1>
+<blockquote>版本：2026-12-01 · 状态：设计稿，未实施 · 相关：《自主推进 — 第一期 PRD》（文件 cf7790db）、<a href="superagent-plugins.html">任务插件化技术方案</a></blockquote>
+
+<h2>概述</h2>
+<p>需求空间是项目里「要做的事」的列表，按 AI 来用重新设计。人对一条需求只关心两件事：做什么，做完了没有。所以一条需求只有一个标题、一段说明和一个状态；起草说明、拆任务、推进、核对做没做完都由 Agent 来，人只在 Agent 需要他的时候点一下。它也是自主推进的底座：没有需求列表，SuperAgent 就不知道接下来该做什么。</p>
+<p>三条主线：</p>
+<ul>
+<li><b>轻</b>：人看到的只有标题、说明、状态（待做、进行中、完成），以及「需要你」的提示。没有 PRD、验收标准、自定义字段这些单独的东西：要做什么、怎样算做完，都写在说明里；编码需求的 PRD 就是它的说明。人不填表、不拖卡片。</li>
+<li><b>不绑定某一种工作</b>：一条需求可以是写一份方案、整理一批资料、改一段代码、跑一次调研。怎么做由它下面的任务决定（普通任务、工作类型、编码任务都行），需求本身不带任何编码专用的概念。</li>
+<li><b>连起来</b>：需求属于项目；任务挂在需求下面，任务的进展就是需求的进展；待办由 SuperAgent 自动转成需求。</li>
+<li><b>可插拔</b>：需求放在哪里由每个项目自己选。内置需求空间是第一个、也是默认的来源；已经在用 Jira、Linear、飞书项目、TAPD 的公司，接入它们自己的工具，看板和 Agent 用法不变。</li>
+</ul>
+<p>推荐先做内置来源和可插拔接口，外部来源只留接口和设置入口，等内置版本跑通再逐个接。</p>
+
+<h2>背景和现状</h2>
+<p>现在的系统里没有「需求」这个概念。和它相关的东西分散在四处：</p>
+<div class="scroll"><table>
+<thead><tr><th>已有</th><th>现状</th><th>和需求空间的关系</th></tr></thead>
+<tbody>
+<tr><td>项目</td><td>成员容器；每个项目一个主 Agent（建项目时自动建），负责协调；有项目说明、资料索引、项目记忆；归档后只读</td><td>需求属于项目；主 Agent 是需求的默认推进者，也负责核对做没做完</td></tr>
+<tr><td>任务</td><td>建任务只记录，调度器执行；任务通过 <code>ProjectItemStore</code> 归到项目；任务之间有 after 依赖</td><td>任务挂到需求下；需求的状态由它的任务推出来</td></tr>
+<tr><td>待办</td><td><code>InboxTodo</code>：SuperAgent 从飞书等消息里提取，状态 OPEN / TASKED / DONE / DISMISSED，可以一键转任务；没有手动录入入口</td><td>待办是需求的主要入口之一，由 SuperAgent 自动转成需求</td></tr>
+<tr><td>连接器</td><td>MCP 方式接外部系统，员工个人授权；已有 Jira Cloud 的 OAuth</td><td>外部需求来源复用连接器的授权和调用</td></tr>
+</tbody>
+</table></div>
+<p>自主推进第一期 PRD 的执行、验收、规划三块都写着「需求空间规格出来后对齐」，本方案就是那份规格。</p>
+
+<h2>目标和非目标</h2>
+<p>目标：</p>
+<ul>
+<li>项目页能一眼看清：有哪些需求、各在什么状态、哪个 Agent 正在做、做到哪一步。</li>
+<li>Agent 能通过工具读写需求，需求的维护工作主要由 AI 完成。</li>
+<li>需求、任务、待办之间双向可达：从需求能看到它的任务和产出文件，从任务能看到它属于哪条需求，从待办能看到它变成了哪条需求。</li>
+<li>需求来源按项目可配置；新增一种外部来源只需实现一个接口，不改看板、不改 Agent 工具。</li>
+</ul>
+<p>非目标（本期不做）：</p>
+<ul>
+<li>不做传统需求管理的那套：自定义字段、工作流编辑器、迭代和燃尽图、工时、子需求树。</li>
+<li>不做外部来源的双向同步：外部需求不复制进本地库，读写都直接走外部系统。</li>
+<li>外部来源的项目不开自主推进（和自主推进 PRD F5.4 一致）。</li>
+<li>不做跨项目的需求视图。</li>
+</ul>
+
+<h2>需求模型</h2>
+<h3>字段</h3>
+<p>人看到的是前三项；后面几项是系统和 Agent 用的，页面上只在需要时露出来。</p>
+<div class="scroll"><table>
+<thead><tr><th>字段</th><th>说明</th><th>谁填</th></tr></thead>
+<tbody>
+<tr><td>标题</td><td>做什么，一句话</td><td>人写，Agent 可整理</td></tr>
+<tr><td>说明</td><td>一段 Markdown，写清要做成什么、怎样算做完。小需求两三行；编码需求的 PRD 就写在这里，不另建文件</td><td>人可以只写标题，Agent 补全；人随时可以改</td></tr>
+<tr><td>状态</td><td>待做 / 进行中 / 完成，外加搁置。见下一节</td><td>Agent 推进</td></tr>
+<tr><td>需要你</td><td>Agent 停下来等人的原因：待批准、请你确认做完、卡住了。没有就不显示</td><td>系统</td></tr>
+<tr><td>编号</td><td>内置来源是项目内自增的 <code>#12</code>；外部来源用对方的编号，如 <code>PAY-123</code>。对话里用它指代需求</td><td>来源</td></tr>
+<tr><td>优先级</td><td>高 / 中 / 低，决定 Agent 先做哪条。卡片上是一个小标记，人可以改</td><td>Agent 判断</td></tr>
+<tr><td>标签</td><td>短词，用来归类和筛选，如「客户反馈」「Q4」「支付」「技术债」。一条需求最多 5 个</td><td>Agent 新建时自动打（优先用项目里已有的标签），人可以加减</td></tr>
+<tr><td>来源、负责人</td><td>手动 / 待办 / 规划提议 / 外部；负责人默认是项目负责人，后台推进以他的名义建任务、记用量</td><td>系统</td></tr>
+</tbody>
+</table></div>
+<h3>标签</h3>
+<ul>
+<li><b>项目内一套词表</b>：项目里所有需求用过的标签就是这个项目的词表，按使用次数排序。不单独管理，也不分颜色。</li>
+<li><b>自动打标</b>：需求新建、或说明改动较大时，主 Agent 按标题和说明打 1–3 个标签，先从词表里挑，挑不到合适的才新造一个，避免同义词泛滥（「支付」「付款」只留一个）。待办转成的需求自动带上「来自待办」，外部消息来的再带上来源（如「飞书」）。</li>
+<li><b>人可以改</b>：在详情里加、删标签；人加的标签 Agent 不会删。</li>
+<li><b>标签跟到任务上</b>：挂在需求下的任务自动带上需求的标签，任务列表现有的标签筛选和汇总也就能按需求的标签看。</li>
+<li><b>Agent 可以按标签找需求</b>：如「把所有『客户反馈』的需求按影响排个序」。</li>
+</ul>
+<p>「怎样算做完」写在说明里，不单独成一个字段：Agent 判断做没做完时读的就是说明。说明写得太简略、看不出怎样算做完时，Agent 先补一段「做完的标准」再开始做。</p>
+
+<h3>状态</h3>
+<p>只有三个常用状态，加一个搁置。阶段（方案、开发、审查、写作的各步）不是需求的状态，它们在任务里走，卡片上一行字说明 Agent 正在做什么。</p>
+<div class="scroll"><table>
+<thead><tr><th>状态</th><th>含义</th><th>怎么进入</th></tr></thead>
+<tbody>
+<tr><td>待做</td><td>还没开始</td><td>新建时</td></tr>
+<tr><td>进行中</td><td>Agent 在做，包括补说明、跑任务、核对做没做完</td><td>Agent 取到它；人重开</td></tr>
+<tr><td>完成</td><td>做完了，且核对过</td><td>项目主 Agent 按说明核对通过；或人确认做完</td></tr>
+<tr><td>搁置</td><td>暂不做</td><td>人手动</td></tr>
+</tbody>
+</table></div>
+<p>允许的流转：待做 → 进行中 → 完成；完成 → 进行中（重开，会重新核对）；任意状态 → 搁置；搁置 → 待做。服务层统一校验，工具和页面走同一个校验。</p>
+<p>任务都结束后，需求不会直接变成完成：项目主 Agent 拿说明逐条对照产出，对得上才置为完成；对不上就补任务，需求留在进行中。项目没有主 Agent 时，需求挂上「请你确认做完」，由人点一下。</p>
+
+<h3>需要你</h3>
+<p>人不用盯着看板，只需要处理带「需要你」的卡片，只有三种：</p>
+<ul>
+<li><b>待批准</b>：Agent 或 SuperAgent 提议的需求，人点「批准」或「拒绝」。</li>
+<li><b>请你确认做完</b>：项目没有主 Agent，任务都结束了，人看一眼产出点「做完了」或「还没」（写一句还差什么）。</li>
+<li><b>卡住了</b>：同一条需求的任务连续失败两次，Agent 停下来，写明卡在哪里，人回复一句或点「继续」「搁置」。</li>
+</ul>
+<p>有「需要你」的需求同时出现在待办首页，人不用进项目页也能看到。</p>
+
+<h3>批准规则</h3>
+<p>原则：人亲手提出的事算数，AI 替人想出来的事要人点头。</p>
+<ul>
+<li><b>直接批准</b>：人在看板上新建的；人自己录入的待办转成的；人在对话里明确让 Agent 建的。</li>
+<li><b>待批准</b>：从外部消息（飞书、钉钉）提取的待办转成的；SuperAgent 规划时提议的；Agent 拆分大需求时提议的。</li>
+<li>拒绝即删除（软删），理由可选填，填了写进项目记忆。</li>
+</ul>
+
+<h2>和项目、任务、待办的关联</h2>
+<pre><code>                       ┌──────────── 项目 ────────────┐
+                       │  需求来源（内置 / Jira / …）   │
+  待办 ──SuperAgent──▶ │  需求 #12 ─┬─ 任务 A（方案）  │ ──▶ Files：产出
+ （消息提取 / 手动录入）  │            ├─ 任务 B（开发）  │
+                       │            └─ 任务 C（修复）  │
+                       │  主 Agent：推进、核对做没做完    │
+                       └──────────────────────────────┘</code></pre>
+
+<h3>项目</h3>
+<ul>
+<li>需求必须属于一个项目。每个项目一个需求来源，在项目设置里选，默认内置。</li>
+<li>项目页的主区域改成需求看板，右侧保留和主 Agent 的对话。现在项目页以对话为主，改完后对话变成看板的旁路：问进展、提新需求、改优先级都在这里说。</li>
+<li>项目归档后需求只读，和任务、文件一致。</li>
+<li>主 Agent 的系统提示里加上需求概况：各状态的数量和进行中的需求，每轮更新，和现在注入项目说明的方式一样。</li>
+</ul>
+
+<h3>任务</h3>
+<ul>
+<li>新增「需求和任务」关联表。一个任务最多属于一条需求；一条需求下有多个任务。不属于任何需求的任务照旧存在（聊天里临时建的任务、自动化跑出来的任务）。</li>
+<li>挂关联的方式只有一种：建任务时带上需求编号。聊天和 SuperAgent 建任务的确认表里加一行「所属需求」，Agent 会按对话内容推荐。</li>
+<li>需求的进展由任务推出：有任务在跑 = 进行中；任务全部结束 = 主 Agent 核对，通过才完成。这件事由需求服务监听任务状态事件来做，任务模块不认识需求。</li>
+<li>任务列表和任务详情显示所属需求的编号，可点进需求详情；需求详情列出它的任务、状态、花费和链接。</li>
+<li>一条需求的花费 = 它下面所有任务的花费之和，从现有的用量记录汇总，不另存。</li>
+</ul>
+
+<h3>待办</h3>
+<ul>
+<li>待办新增手动录入入口（待办页一个输入框），录入时可以选项目，也可以不选。</li>
+<li>SuperAgent 后台处理待办时多一种处理方式：转需求。它按项目说明和项目记忆判断待办属于哪个项目：
+  <ul>
+    <li>判断得出：在那个项目建一条需求，待办状态改为「已转需求」，记下需求编号，两边互相链接。</li>
+    <li>判断不出，或用户不在任何项目里：待办留着，SuperAgent 在对话里问一句放哪个项目。</li>
+    <li>明显是个人杂事（「周五交报销」）的不转需求，照旧作为待办。</li>
+  </ul>
+</li>
+<li>录入时已经选了项目的，直接转成该项目的需求，不用等 SuperAgent 判断。</li>
+<li><code>InboxTodo.TodoStatus</code> 新增 <code>REQUIREMENT</code>，新增字段 <code>requirementRef</code>（来源 + 项目 + 编号）。</li>
+</ul>
+
+<h3>文件和对话</h3>
+<ul>
+<li>需求不存文件。任务的产出照旧进 Files，需求详情按任务汇总列出产出文件；人想把某个文件当作需求的参考资料时，在说明里写上文件链接即可。</li>
+<li>对话里提到 <code>#12</code> 时渲染成可点的需求链接（和任务卡片的做法一样）。</li>
+</ul>
+
+<h2>页面</h2>
+<h3>看板</h3>
+<p>三列：待做、进行中、完成。搁置是顶部的一个筛选，不占列。完成列只显示最近 14 天的，更早的收在「更早完成」里。</p>
+<div class="board" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="col"><b>待做 3</b>
+    <div class="card"><div class="k">#15 · 需要你：待批准</div><div class="t">给账单管理员发用量提醒</div><div class="a">来自待办 · 批准 / 拒绝</div></div>
+    <div class="card"><div class="k">#14</div><div class="t">整理 Q4 客户访谈纪要</div><div class="a">2 小时前</div></div>
+  </div>
+  <div class="col"><b>进行中 3</b>
+    <div class="card"><div class="k">#12 · 高</div><div class="t">给公开 API 加上限流</div><div class="a busy">● 开发 Agent 正在改代码</div></div>
+    <div class="card"><div class="k">#11</div><div class="t">写一份竞品定价对比</div><div class="a busy">● 主 Agent 正在核对是否做完</div></div>
+    <div class="card"><div class="k">#10 · 需要你：卡住了</div><div class="t">接入飞书审批</div><div class="a">缺少飞书应用权限</div></div>
+  </div>
+  <div class="col"><b>完成 4</b>
+    <div class="card"><div class="k">#7</div><div class="t">默认分页大小调到 100</div><div class="a">昨天 · $2.1</div></div>
+  </div>
+</div>
+<ul>
+<li><b>卡片</b>：编号、标题、一行进展。有 Agent 在做时显示它的头像和一句「正在做什么」（取当前任务的步骤名，如「正在改代码」「正在写初稿」「正在核对是否做完」）；需要人时这一行换成「需要你」和原因。优先级只在「高」时标出来。标签最多显示 2 个，多的折成「+N」。</li>
+<li><b>顶部</b>：项目名、需求来源、「N 个 Agent 工作中」、「需要你 N 条」（点了只看这些）、搁置筛选、「新建」按钮。下面一排标签筛选，和任务列表的标签筛选一样：点一个只看带这个标签的需求，可多选。</li>
+<li><b>不能拖卡片</b>。状态由推进过程决定，人能做的只有卡片和详情里的几个按钮。</li>
+<li>卡片状态通过轮询更新（每 5 秒拉一次概况），不新增推送通道。</li>
+</ul>
+
+<h3>新建</h3>
+<p>一个输入框，写一句话回车即可。主 Agent 在后台把说明补完整（要做成什么、怎样算做完），补完卡片自动更新。想自己写详细的，可以展开多行直接写说明。</p>
+
+<h3>详情</h3>
+<p>点卡片从右侧滑出抽屉，以阅读为主，从上到下：</p>
+<ul>
+<li>标题和状态；有「需要你」时，原因和按钮放在最上面；</li>
+<li>说明（可编辑）；标签（可加减，输入时从项目词表里补全）；</li>
+<li>做了什么：它的任务（标题、执行的 Agent、状态、花费）和产出文件，点进去看详情；</li>
+<li>推进记录：时间、做了什么、为什么、花了多少，默认折叠；</li>
+<li>次要操作收在「⋯」里：重开、搁置、恢复、改优先级、在对话里讨论（把编号带进右侧对话框）。</li>
+</ul>
+
+<h3>项目设置</h3>
+<p>项目设置里新增「需求来源」：内置（默认）、以及已安装的外部来源。选外部来源时再选连接器和对方的项目。切换来源不迁移数据：原来的内置需求保留只读，可以切回。</p>
+
+<h2>Agent 工具</h2>
+<p>需求模块实现 <code>McpToolProvider</code>，给项目主 Agent、SuperAgent 和项目成员的 Agent 提供以下工具。工具只认编号和项目，不关心需求存在哪个来源。</p>
+<div class="scroll"><table>
+<thead><tr><th>工具</th><th>作用</th><th>权限</th></tr></thead>
+<tbody>
+<tr><td><code>requirement_list</code></td><td>按状态、优先级、标签列出项目的需求；也能列出项目的标签词表</td><td>项目成员</td></tr>
+<tr><td><code>requirement_get</code></td><td>一条需求的全部内容、任务和推进记录</td><td>项目成员</td></tr>
+<tr><td><code>requirement_create</code></td><td>新建；带 <code>proposed=true</code> 时进待批准</td><td>项目成员</td></tr>
+<tr><td><code>requirement_update</code></td><td>改标题、说明、优先级、标签</td><td>项目成员；改优先级写推进记录</td></tr>
+<tr><td><code>requirement_transition</code></td><td>改状态，走服务层的流转校验；置为完成时带一段核对结论（说明里的每一点做到了什么）</td><td>推进者；完成只能由主 Agent（带核对结论）或人来置</td></tr>
+<tr><td><code>requirement_ask</code></td><td>挂上「需要你」（卡住了、请你确认做完），附一句原因</td><td>推进者</td></tr>
+<tr><td><code>requirement_note</code></td><td>往推进记录追加一行（动作、理由）</td><td>项目成员</td></tr>
+</tbody>
+</table></div>
+<p>建任务的工具（<code>create_task</code>、<code>agent_handoff</code>）加一个可选参数 <code>requirement</code>（编号），由任务服务通过需求模块提供的接口挂关联。</p>
+
+<h2>可插拔的需求来源</h2>
+<h3>接口</h3>
+<p>接口放在 <code>superagent-core</code>，内置实现和外部适配器都实现它。看板、详情、Agent 工具、待办转需求、自主推进都只调这个接口。</p>
+<pre><code>package com.superagent.core.requirement;
+
+/** Where a project's requirements live. Built in, or an external tool reached through a connector. */
+public interface RequirementSource {
+
+    /** Stable key stored in the project's setting: "builtin", "jira", "linear", … */
+    String key();
+
+    /** What this source can do; the page and the tools hide what it can't. */
+    Capabilities capabilities();
+
+    List&lt;Requirement&gt; list(SourceBinding binding, RequirementQuery query);
+
+    Optional&lt;Requirement&gt; get(SourceBinding binding, String ref);
+
+    Requirement create(SourceBinding binding, RequirementDraft draft, String actor);
+
+    Requirement update(SourceBinding binding, String ref, RequirementPatch patch, String actor);
+
+    /** Moves it to one of our four states; an external source maps that onto its own workflow. */
+    Requirement transition(SourceBinding binding, String ref, RequirementStatus to, String reason, String actor);
+
+    /** A line in the requirement's history: our progress record, or a comment in the external tool. */
+    void note(SourceBinding binding, String ref, String text, String actor);
+
+    record Capabilities(boolean create, boolean edit, boolean transition, boolean approval, boolean autonomous) {}
+}
+
+/** A project's chosen source and, for an external one, which connector and which of its projects. */
+public record SourceBinding(String projectId, String sourceKey, String connectorId, String externalProject,
+                            Map&lt;String, String&gt; statusMapping) {}</code></pre>
+<ul>
+<li><code>Requirement</code> 是统一的领域对象：编号、标题、说明、状态（我们的四个之一）、需要你（原因，可空）、优先级、标签、已批准、来源、负责人、外部链接、更新时间。</li>
+<li>来源通过 Spring 收集：每个实现是一个 Bean，<code>RequirementSources</code> 按 <code>key()</code> 建表；新增来源只要多一个 Bean，和 <code>McpToolProvider</code> 的收集方式一样。</li>
+<li>项目的来源选择存在项目设置里（新表，见数据模型），按公司隔离。</li>
+</ul>
+
+<h3>内置来源</h3>
+<p>需求存在本地 MySQL，所有能力都开，是自主推进唯一支持的来源。编号按项目自增，用项目上的计数器在事务里分配，不用全局序列。</p>
+
+<h3>外部来源</h3>
+<ul>
+<li><b>不复制数据</b>：读和写都实时走外部系统，本地只缓存 30 秒（看板轮询不打爆对方接口）。理由：双写一致性在第一期验证不了，而且外部工具本来就是那家公司的事实来源。</li>
+<li><b>状态映射</b>：对方的工作流状态映射到我们的四个状态上，映射表存在绑定里，管理员在设置时确认一次。映射不上的状态归到「进行中」并在卡片上显示原名。</li>
+<li><b>本地只存我们独有的东西</b>：需求和任务的关联、推进记录、待办和需求的关联、标签（外部系统自己的标签只读显示，不和我们的标签合并），都以「来源 + 外部编号」为键存在本地表里。外部需求被删了，这些记录保留，页面标「已不在来源中」。</li>
+<li><b>授权</b>：走连接器，用操作人自己的授权；后台推进时用项目负责人的授权。没有授权时卡片只读，并提示去授权。</li>
+<li><b>能力</b>：外部来源的 <code>approval</code> 和 <code>autonomous</code> 为 false（对方没有「待批准」概念，自主推进第一期也不支持），页面相应隐藏批准按钮和自主推进开关。</li>
+<li><b>调用方式</b>：适配器优先调连接器已有的 MCP 工具（如 Jira 的 issue 查询和流转）；连接器没提供的，用连接器的授权直接调对方的 REST 接口。适配器作为插件放在 <code>plugins/</code> 下，和任务插件化方案的插件机制一致。</li>
+</ul>
+<p>本期交付接口、内置实现和设置入口；外部来源在设置里显示「即将支持」不可选。第一个外部适配器建议做 Jira（已有 OAuth），其次是飞书项目。</p>
+
+<h2>数据模型</h2>
+<p>所有表带 <code>company_id</code>，查询一律经 <code>TenantContext.require()</code>，DDL 内联在 MySQL 存储实现里，和现有表一致。</p>
+<pre><code>-- A requirement of the built-in source
+CREATE TABLE requirement (
+  company_id    VARCHAR(64)  NOT NULL,
+  id            VARCHAR(64)  NOT NULL,
+  project_id    VARCHAR(64)  NOT NULL,
+  number        INT          NOT NULL,          -- #12, per project
+  title         VARCHAR(500) NOT NULL,
+  description   MEDIUMTEXT,
+  priority      VARCHAR(8)   NOT NULL,          -- HIGH / NORMAL / LOW
+  status        VARCHAR(16)  NOT NULL,          -- TODO / DOING / DONE / PARKED
+  needs_you     VARCHAR(16),                    -- APPROVE / CONFIRM_DONE / STUCK, null when nothing waits on a person
+  needs_note    TEXT,                           -- why, in one line
+  approved      BOOLEAN      NOT NULL,
+  origin        VARCHAR(16)  NOT NULL,          -- MANUAL / TODO / PROPOSAL / AGENT
+  owner         VARCHAR(255) NOT NULL,
+  created_by    VARCHAR(255),
+  deleted       BOOLEAN      NOT NULL DEFAULT FALSE,
+  created_at    DATETIME(3)  NOT NULL,
+  updated_at    DATETIME(3)  NOT NULL,
+  PRIMARY KEY (company_id, id),
+  UNIQUE KEY uk_req_number (company_id, project_id, number),
+  KEY idx_req_project (company_id, project_id, status)
+);
+
+-- Which source a project uses (absent = built in)
+CREATE TABLE requirement_binding (
+  company_id     VARCHAR(64) NOT NULL,
+  project_id     VARCHAR(64) NOT NULL,
+  source_key     VARCHAR(32) NOT NULL,
+  connector_id   VARCHAR(64),
+  external_proj  VARCHAR(255),
+  status_mapping TEXT,                          -- JSON: external status → ours
+  next_number    INT         NOT NULL DEFAULT 1, -- the built-in counter
+  updated_at     DATETIME(3) NOT NULL,
+  PRIMARY KEY (company_id, project_id)
+);
+
+-- Requirement ↔ task, for any source (ref = "builtin:&lt;id&gt;" or "jira:PAY-123")
+CREATE TABLE requirement_task (
+  company_id  VARCHAR(64)  NOT NULL,
+  task_id     VARCHAR(64)  NOT NULL,
+  project_id  VARCHAR(64)  NOT NULL,
+  req_ref     VARCHAR(255) NOT NULL,
+  created_at  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (company_id, task_id),            -- a task belongs to at most one requirement
+  KEY idx_reqtask_req (company_id, req_ref)
+);
+
+-- Tags, one row each so a board can filter on them; for any source (by ref)
+CREATE TABLE requirement_tag (
+  company_id  VARCHAR(64)  NOT NULL,
+  project_id  VARCHAR(64)  NOT NULL,
+  req_ref     VARCHAR(255) NOT NULL,
+  tag         VARCHAR(32)  NOT NULL,
+  by_person   BOOLEAN      NOT NULL,            -- a person's tag: an agent never removes it
+  created_at  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (company_id, req_ref, tag),
+  KEY idx_reqtag_project (company_id, project_id, tag)
+);
+
+-- Progress record: what was done, why, what it cost (append only)
+CREATE TABLE requirement_event (
+  company_id  VARCHAR(64)  NOT NULL,
+  id          VARCHAR(64)  NOT NULL,
+  project_id  VARCHAR(64)  NOT NULL,
+  req_ref     VARCHAR(255) NOT NULL,
+  action      VARCHAR(32)  NOT NULL,            -- CREATED / APPROVED / TRANSITION / TASK / CHECKED / ASKED / NOTE …
+  detail      TEXT,
+  reason      TEXT,
+  task_id     VARCHAR(64),
+  actor       VARCHAR(255),                     -- a user id or "agent:&lt;id&gt;"
+  at          DATETIME(3)  NOT NULL,
+  PRIMARY KEY (company_id, id),
+  KEY idx_reqevent_req (company_id, req_ref, at)
+);</code></pre>
+<p>待办表新增两列：<code>project_id</code>（录入时选的项目，可空）、<code>requirement_ref</code>（转成的需求）。花费不落表，从 <code>token_usage</code> 按任务汇总。</p>
+
+<h2>接口</h2>
+<div class="scroll"><table>
+<thead><tr><th>方法和路径</th><th>作用</th></tr></thead>
+<tbody>
+<tr><td><code>GET /api/v1/projects/{id}/requirements</code></td><td>看板数据：需求列表，每条带「谁在做、正在做什么」「需要你」和标签；可按标签过滤</td></tr>
+<tr><td><code>GET /api/v1/projects/{id}/requirement-tags</code></td><td>项目的标签词表和每个标签的需求数</td></tr>
+<tr><td><code>POST /api/v1/projects/{id}/requirements</code></td><td>一句话新建</td></tr>
+<tr><td><code>GET /api/v1/projects/{id}/requirements/{ref}</code></td><td>详情：说明、任务和产出、推进记录、花费</td></tr>
+<tr><td><code>PATCH /api/v1/projects/{id}/requirements/{ref}</code></td><td>改标题、说明、优先级、标签</td></tr>
+<tr><td><code>POST /api/v1/projects/{id}/requirements/{ref}/{action}</code></td><td>approve / reject / done / not-done / continue / reopen / park / resume</td></tr>
+<tr><td><code>GET/PUT /api/v1/projects/{id}/requirement-source</code></td><td>读取和设置需求来源</td></tr>
+<tr><td><code>GET /api/v1/requirement-sources</code></td><td>已安装的来源及能力</td></tr>
+<tr><td><code>POST /api/v1/inbox/todos</code></td><td>手动录入待办（可带项目）</td></tr>
+</tbody>
+</table></div>
+<p>需求编号在路径里用 <code>ref</code>：内置是需求 id，外部是对方编号；服务层按项目绑定的来源解析。</p>
+
+<h2>模块和分层</h2>
+<ul>
+<li><b><code>superagent-core</code></b>（L0）：<code>Requirement</code> 等领域对象、<code>RequirementSource</code> 接口、各 Store 接口。</li>
+<li><b><code>superagent-storage</code></b>（L1）：五张表的 MySQL 实现。</li>
+<li><b>新模块 <code>superagent-requirement</code></b>（L2，和 project 同层，依赖 core、platform、project）：内置来源、<code>RequirementService</code>（流转校验、批准规则、推进记录）、来源注册、Agent 工具。</li>
+<li><b><code>superagent-task</code></b>（L3）：建任务时带需求编号，通过 core 里的 <code>RequirementTaskLinks</code> 接口写关联，不依赖需求模块；任务状态变化已有事件，需求服务监听它推导需求状态。</li>
+<li><b><code>superagent-orchestrator</code> / <code>superagent-event</code></b>（L4）：待办转需求、主 Agent 的需求概况注入、以后的自主推进调度器。</li>
+<li><b><code>superagent-web</code></b>（L5）：<code>RequirementController</code>，只做映射。</li>
+<li><b><code>superagent-ui</code></b>：新脚本 <code>requirements.js</code>（看板、详情、新建），改 <code>projects.js</code>（主区域换成看板）、<code>tasks.js</code>（显示所属需求）、待办页（录入框）。</li>
+</ul>
+
+<h2>权限和多租户</h2>
+<ul>
+<li>看需求：项目成员。改需求、批准、确认做完：项目成员；切换需求来源：项目负责人。</li>
+<li>Agent 工具的权限跟着运行它的人走：聊天里是发消息的人，后台推进是项目负责人。</li>
+<li>需求详情里的任务，按任务现有的可见规则过滤（项目成员能看项目内的任务）。</li>
+<li>新表加入 <code>TenantScopeGuardTest</code> 的扫描；隔离测试覆盖「A 公司的项目看不到 B 公司的需求」。</li>
+</ul>
+
+<h2>和自主推进的衔接</h2>
+<p>需求空间做完后，自主推进的调度器只用三件事：按优先级取一条已批准的「待做」需求；建任务时带需求编号；任务都结束后让主 Agent 按说明核对。自主推进 PRD 里的「待验收」对应这里「进行中」里的核对环节，「缺 PRD 先起草」对应「说明太简略先补完整」。PRD 里留下的待定问题，这一版定为：</p>
+<div class="scroll"><table>
+<thead><tr><th>问题</th><th>定为</th></tr></thead>
+<tbody>
+<tr><td>每个项目每天最多自主建几个任务</td><td>10，公司可改</td></tr>
+<tr><td>需求之间串行还是并行</td><td>串行：高 → 中 → 低，同级按创建时间</td></tr>
+<tr><td>谁来核对做没做完</td><td>项目主 Agent 对照说明核对；项目没有主 Agent 时挂「请你确认做完」由人点</td></tr>
+<tr><td>用哪个调度循环</td><td>独立的推进调度器，按公司遍历，不复用 SuperAgent 的聊天后台</td></tr>
+<tr><td>拒绝提议要不要填理由</td><td>不强制，可选填，填了写进项目记忆</td></tr>
+<tr><td>重开后要不要重新核对</td><td>要，重开 → 进行中 → 补任务 → 核对 → 完成</td></tr>
+</tbody>
+</table></div>
+<p>任务都结束后触发核对，本期就做，不等自主推进：人手动挂任务时也受益。</p>
+
+<h2>取舍</h2>
+<ul>
+<li><b>一段说明代替 PRD 和验收标准</b>。人只关心做什么、做完没有，多一个字段就多一份理解成本；不同种类的需求（写方案、做调研、改代码）也没法共用一套 PRD 和验收标准的格式。说明是自由的 Markdown，编码需求可以在里面写成 PRD 的样子，小需求两三行就够。代价是「怎样算做完」没有结构化，核对靠 Agent 读说明；为此要求 Agent 在说明里缺这一段时先补上。</li>
+<li><b>看板列按状态，不按阶段</b>。参考的 Multica 看板一列一个阶段、每列一个负责 Agent。我们的阶段已经在任务流程里（编码任务的方案、开发、审查、验收，工作类型的步骤），看板再按阶段分一次就有两套流程要对齐；所以列只表示需求状态，阶段显示在卡片上。</li>
+<li><b>不能拖卡片</b>。拖动改状态会绕开流转校验和推进记录，而且人随手一拖会让 Agent 的推进逻辑失去依据。</li>
+<li><b>外部来源不同步</b>。同步要处理冲突、删除、字段差异，第一期验证不了；实时读写加短缓存，代价是看板慢一点、对方接口挂了就只读。</li>
+<li><b>需求状态由任务推导，任务模块不认识需求</b>。保持任务和需求两个模块单向依赖，任务插件化以后插件也不用知道需求。</li>
+</ul>
+
+<h2>开发待办</h2>
+<div class="scroll"><table>
+<thead><tr><th>编号</th><th>内容</th><th>模块</th><th>依赖</th></tr></thead>
+<tbody>
+<tr><td>R1</td><td>领域对象、<code>RequirementSource</code> 接口、Store 接口；五张表和待办表两列的 MySQL 实现；隔离测试</td><td>core、storage</td><td>无</td></tr>
+<tr><td>R2</td><td>新模块 <code>superagent-requirement</code>：内置来源、<code>RequirementService</code>（流转校验、批准规则、「需要你」、编号分配、标签和自动打标、推进记录）、来源注册和项目绑定</td><td>requirement</td><td>R1</td></tr>
+<tr><td>R3</td><td>需求接口和 <code>RequirementController</code>；需求来源设置接口</td><td>web</td><td>R2</td></tr>
+<tr><td>R4</td><td>任务关联：建任务带需求编号（REST、<code>create_task</code>、<code>agent_handoff</code>、确认表一行）；任务都结束后触发主 Agent 核对；需求标签带到任务上；任务列表和详情显示所属需求</td><td>task、agent、orchestrator</td><td>R2；与任务插件化重构错开</td></tr>
+<tr><td>R5</td><td>Agent 工具：<code>requirement_*</code> 六个；主 Agent 系统提示加需求概况；对话里 <code>#12</code> 渲染成链接</td><td>requirement、project、ui</td><td>R2</td></tr>
+<tr><td>R6</td><td>待办：手动录入接口和录入框；SuperAgent 待办转需求（判断项目、批准规则、两边链接）</td><td>event、orchestrator、ui</td><td>R2</td></tr>
+<tr><td>R7</td><td>页面：项目页主区域改成看板、卡片、新建、详情抽屉、「需要你」筛选和待办首页提示、标签筛选和编辑、搁置筛选、「N 个 Agent 工作中」；项目设置里的需求来源（外部来源显示即将支持）</td><td>ui</td><td>R3、R4</td></tr>
+<tr><td>R8</td><td>外部来源第一个适配器（Jira）：状态映射、实时读写加短缓存、授权提示</td><td>plugins</td><td>R2；任务插件化的插件机制</td></tr>
+<tr><td>A1–A6</td><td>自主推进 T1–T6（开关、执行引擎、核对、规划、护栏、推进记录页），按自主推进 PRD</td><td>orchestrator 等</td><td>R1–R7</td></tr>
+</tbody>
+</table></div>
+<p>R1–R7 是本期范围，预计 4–5 天；R8 和自主推进在其后。R4 改动任务服务和建任务的确认表，正好和另一路正在做的任务插件化重构重叠，需要等那边合并后再开始。</p>
+</div></body>
+</html>

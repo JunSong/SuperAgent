@@ -229,4 +229,28 @@ class TokenUsageServiceTest {
                 .extracting(UsageDtos.Total::label).isEqualTo("");
         org.mockito.Mockito.verify(projectStore, org.mockito.Mockito.never()).list();
     }
+
+    @Test
+    void showsAmountsInTheCompanysCurrencyAndFallsBackToUsdWhenItCannotBeRead() {
+        when(prices.price("m")).thenReturn(Optional.of(new ModelPriceService.Price(1, 1, null, null, "x")));
+        service.record(new UsageContext("ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "claude"),
+                "[{\"model\":\"m\",\"input\":1000000,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,\"output\":0,\"reasoning\":0}]");
+        assertThat(service.forTask("t1").total().displayAmount()).isCloseTo(1.0, within(1e-9)); // no settings: USD
+
+        com.superagent.platform.settings.SettingsService settings = mock(com.superagent.platform.settings.SettingsService.class);
+        when(settings.displayCurrency()).thenReturn("CNY");
+        when(settings.cnyExchangeRate()).thenReturn(new java.math.BigDecimal("7.2"));
+        service.setSettings(settings);
+        UsageDtos.Task task = service.forTask("t1");
+        assertThat(task.displayCurrency()).isEqualTo("CNY");
+        assertThat(task.total().costUsd()).isCloseTo(1.0, within(1e-9)); // kept in USD
+        assertThat(task.total().displayAmount()).isCloseTo(7.2, within(1e-9));
+        assertThat(task.byModel().get(0).displayAmount()).isCloseTo(7.2, within(1e-9));
+
+        when(settings.displayCurrency()).thenThrow(new IllegalStateException("no company"));
+        assertThat(service.forTask("t1")).satisfies(t -> {
+            assertThat(t.displayCurrency()).isEqualTo("USD");
+            assertThat(t.total().displayAmount()).isCloseTo(1.0, within(1e-9));
+        });
+    }
 }

@@ -345,6 +345,18 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         return chatService.timings(sessions).stream().map(com.superagent.api.timing.TurnTimingDto::of).toList();
     }
 
+    /** Where the CLI compacted the conversation's context: {messageId, trigger, pre, post}, oldest first. */
+    public List<java.util.Map<String, Object>> compactions(String id, String user) {
+        List<String> sessions = chatService.agentHistory(requireViewer(id, user).id()).stream().map(ChatSegmentDto::sessionId).toList();
+        return chatService.compactions(sessions).stream().map(e -> {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("messageId", e.messageId());
+            m.put("at", e.createdAt());
+            m.put("detail", e.payload());
+            return m;
+        }).toList();
+    }
+
     /** Only built-ins are accepted, so an avatar is always a known, short emoji. */
     private static String validAvatar(String avatar) {
         if (!AVATARS.contains(avatar)) {
@@ -521,6 +533,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         }
         members.members(id).stream().filter(m -> m.username().equals(username)).findFirst()
                 .ifPresent(m -> members.save(new AgentMember(id, username, m.addedBy(), false, m.createdAt(), Instant.now())));
+        chatService.stopWatching(id, username); // a turn they're watching stops reaching them now, not when it ends
     }
 
     /** A person's name to show, from their user id. */

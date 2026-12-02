@@ -162,6 +162,21 @@ class AutomationServiceTest {
     }
 
     @Test
+    void parallelRunsStopPilingUpOnceThreeAreUnfinished() {
+        AutomationDto a = service.create(new SaveAutomationRequest("Clock", "Say the time", "recurring", "0 * * * *",
+                null, null, null, "parallel", null), "alice", "manual");
+        for (int i = 0; i < AutomationService.MAX_PARALLEL_RUNS; i++) {
+            assertThat(service.runNow(a.id(), "alice", false).taskId()).isNotNull();
+        }
+        AutomationRunDto fourth = service.runNow(a.id(), "alice", false);
+        assertThat(fourth.taskId()).isNull();
+        assertThat(fourth.status()).isEqualTo("skipped");
+
+        tasks.statuses.put("t1", TaskStatus.DONE); // one finishes: room for another
+        assertThat(service.runNow(a.id(), "alice", false).taskId()).isEqualTo("t4");
+    }
+
+    @Test
     void pausingStopsTheRunsStillQueuedOrRunning() {
         AutomationDto a = service.create(new SaveAutomationRequest("Digest", "Summarize", "recurring", "0 9 * * *",
                 null, null, null, "parallel", null), "alice", "manual");

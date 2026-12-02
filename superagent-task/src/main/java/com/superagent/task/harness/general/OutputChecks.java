@@ -3,10 +3,10 @@ package com.superagent.task.harness.general;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.writing.StyleLexicon;
 import com.superagent.core.writing.TextChecks;
-import com.superagent.task.harness.HarnessHost.Materials;
-import com.superagent.task.harness.HarnessHost.Produced;
-import com.superagent.task.harness.HarnessState.Deliverable;
-import com.superagent.task.harness.HarnessState.PlatformCheck;
+import com.superagent.plugin.api.HarnessHost.Materials;
+import com.superagent.plugin.api.HarnessHost.Produced;
+import com.superagent.plugin.api.HarnessState.Deliverable;
+import com.superagent.plugin.api.HarnessState.PlatformCheck;
 
 import java.io.IOException;
 import java.util.ArrayList;

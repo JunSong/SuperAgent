@@ -62,7 +62,7 @@ public class AnalyticsService {
     }
 
     public AnalyticsDto overview(int days) {
-        int span = Math.max(7, Math.min(days, 90));
+        int span = Math.max(1, Math.min(days, 366));
         ZoneId zone = ZoneId.systemDefault();
         Instant now = Instant.now();
         List<User> allUsers = users.listUsers();

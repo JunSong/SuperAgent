@@ -195,57 +195,47 @@ public class ProviderInferenceProbe {
     }
 
     /**
-     * Gemini CLI: one short {@code -p} turn under an isolated {@code GEMINI_CLI_HOME}. Version alone is not
-     * auth; without a model the caller must leave health as UNKNOWN.
+     * Gemini: one tiny {@code generateContent} call on the key's endpoint. The CLI used to do this, and its own
+     * prompt and tools made every check thousands of tokens for a one-word answer.
      */
     private com.superagent.core.usage.TokenUsage checkGemini(String modelId, RunCredential credential)
             throws IOException, InterruptedException {
         if (credential == null) {
             throw new IOException("还没有配置 API Key");
         }
-        Path bin = probe.findBinary("gemini").orElseThrow(() -> new IOException("gemini is not installed"));
         if (modelId == null || modelId.isBlank()) {
             throw new IOException("还没有可用来测试的模型（等模型列表刷新后再检查）");
         }
-        java.util.Map<String, String> env = new java.util.HashMap<>();
-        env.put("GEMINI_API_KEY", credential.apiKey());
-        if (credential.baseUrl() != null && !credential.baseUrl().isBlank()) {
-            env.put("GOOGLE_GEMINI_BASE_URL", credential.baseUrl().strip());
-        }
-        Path home = Files.createTempDirectory("sa-gemini-probe-");
-        try {
-            Files.createDirectories(home.resolve(".gemini"));
-            Files.writeString(home.resolve(".gemini").resolve("settings.json"), "{\"mcpServers\":{}}");
-            env.put("GEMINI_CLI_HOME", home.toString());
-            env.put("HOME", home.toString());
-            // stream-json: same stats fields as the runner parser (not the non-stream metrics blob).
-            String out = run(List.of(bin.toString(), "-p", PROMPT, "--output-format", "stream-json",
-                    "--approval-mode", "plan", "--skip-trust", "--model", modelId), null, env);
-            JsonNode root = lastStreamEvent(out, "gemini");
-            if ("error".equals(root.path("type").asText(""))
-                    || (root.path("error").isObject() && !"result".equals(root.path("type").asText("")))) {
-                throw new IOException(tail(root.path("error").path("message")
-                        .asText(root.path("message").asText("gemini reported an error"))));
-            }
-            if ("result".equals(root.path("type").asText("")) && "error".equals(root.path("status").asText(""))) {
-                throw new IOException(tail(root.path("error").path("message").asText("gemini reported an error")));
-            }
-            if (!"result".equals(root.path("type").asText("")) || !"success".equals(root.path("status").asText(""))) {
-                throw new IOException("gemini returned no usable result");
-            }
-            JsonNode stats = root.path("stats");
-            if (stats.isObject()) {
-                long totalIn = stats.path("input_tokens").asLong(0);
-                long cached = stats.path("cached").asLong(0);
-                long output = stats.path("output_tokens").asLong(0);
-                long explicit = stats.path("input").asLong(0);
-                long in = explicit > 0 ? explicit : Math.max(0, totalIn - cached);
-                return new com.superagent.core.usage.TokenUsage(modelId, in, cached, 0, 0, output, 0, null);
-            }
-            return new com.superagent.core.usage.TokenUsage(modelId, 0, 0, 0, 0, 0, 0, null);
-        } finally {
-            deleteTree(home);
-        }
+        String base = credential.baseUrl() == null || credential.baseUrl().isBlank() ? GEMINI_API
+                : credential.baseUrl().strip().replaceAll("/+$", "");
+        String model = modelId.startsWith("models/") ? modelId.substring("models/".length()) : modelId;
+        ObjectNode body = mapper.createObjectNode();
+        body.putArray("contents").addObject().putArray("parts").addObject().put("text", PROMPT);
+        body.putObject("generationConfig").put("maxOutputTokens", 16);
+        HttpResponse<String> resp = sendInference(base, HttpRequest.newBuilder(URI.create(base + "/v1beta/models/"
+                        + java.net.URLEncoder.encode(model, StandardCharsets.UTF_8) + ":generateContent"))
+                .timeout(Duration.ofSeconds(60)).header("content-type", "application/json")
+                .header("x-goog-api-key", credential.apiKey())
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))));
+        JsonNode u = mapper.readTree(resp.body()).path("usageMetadata");
+        long cached = u.path("cachedContentTokenCount").asLong(0);
+        return new com.superagent.core.usage.TokenUsage(modelId, Math.max(0, u.path("promptTokenCount").asLong(0) - cached),
+                cached, 0, 0, u.path("candidatesTokenCount").asLong(0), u.path("thoughtsTokenCount").asLong(0), null);
+    }
+
+    static final String GEMINI_API = "https://generativelanguage.googleapis.com";
+
+    /**
+     * Whether checking this CLI's models runs the CLI itself (its whole system prompt and tools, tens of thousands
+     * of tokens) rather than one tiny API call: those are checked far less often.
+     */
+    public static boolean checksThroughCli(String providerKey, RunCredential credential) {
+        return switch (providerKey) {
+            case "codex" -> credential == null;
+            case "claude" -> ApiAccess.anthropic(credential).isEmpty();
+            case "codebuddy", "minimax" -> true;
+            default -> false;
+        };
     }
 
     /**

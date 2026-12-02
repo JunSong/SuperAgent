@@ -165,6 +165,7 @@ function agentRowMenu(anchor, a, project) {
       { label: L("grp.none"), checked: !a.groupId, onClick: () => moveAgentToGroup(a.id, null) },
       { sep: true },
       { label: L("grp.newAndMove"), onClick: () => openNewGroupModal(a) },
+      ...emptyGroupsItem(),
     ] });
   }
   if (isOwner(a) && !project) {
@@ -172,6 +173,19 @@ function agentRowMenu(anchor, a, project) {
       onClick: () => deleteThread(anchor.closest(".thread"), a) });
   }
   return items;
+}
+
+/** Empty groups stay out of the sidebar, so this is where they can be removed (all at once). */
+function emptyGroupsItem() {
+  const empty = agentGroups.filter(g => !agents.some(x => x.groupId === g.id));
+  if (!empty.length) return [];
+  return [{ label: L("grp.deleteEmpty", { n: empty.length }), danger: true, onClick: async () => {
+    if (!window.confirm(L("grp.deleteEmptyConfirm", { names: empty.map(g => g.name).join("、") }))) return;
+    try {
+      for (const g of empty) await api.deleteAgentGroup(g.id);
+    } catch (e) { showToast(e.message, true); }
+    await loadAgents();
+  } }];
 }
 
 /**

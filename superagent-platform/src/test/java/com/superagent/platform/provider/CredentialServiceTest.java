@@ -89,6 +89,8 @@ class CredentialServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "codexCliLogin", true);
         assertThat(svc.canChoose("codex")).isTrue();
         assertThat(svc.current("codex").credential()).isNull();
+        // The machine's login is the operator's: another company never runs on it.
+        assertThat(com.superagent.core.tenant.TenantContext.call("acme", () -> svc.canChoose("codex"))).isFalse();
         assertThatThrownBy(() -> svc.current("claude")).isInstanceOf(CredentialService.NoCompanyKeyException.class);
         svc.add("codex", new CredentialRequests.Save("company", "", "test-company-key", false, null));
         assertThat(svc.current("codex").credential().apiKey()).isEqualTo("test-company-key");
@@ -185,6 +187,18 @@ class CredentialServiceTest {
         assertThat(afterDelete.found()).isEqualTo(1);          // found on the machine
         assertThat(afterDelete.added()).isZero();              // but a deleted key stays deleted
         assertThat(afterDelete.deleted()).isEqualTo(1);        // and the admin is told it was a deleted one
+
+        // The server's own keys are the operator's: a self-registered company can't import them.
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> com.superagent.core.tenant.TenantContext.call("acme",
+                () -> svc.importMachine("claude"))).isInstanceOf(MachineImportForbiddenException.class);
+
+        // A stored key never follows a new address unless it is typed again (else it'd be sent wherever that points).
+        String own = svc.add("claude", new CredentialRequests.Save("own", "", "sk-ant-own-key-0000003", false, null)).id();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.update("claude", own,
+                new CredentialRequests.Save(null, "https://attacker.example", "", null, null)))
+                .hasMessageContaining("重新填写 Key");
+        assertThat(svc.update("claude", own, new CredentialRequests.Save("renamed", "", "", null, null)).label())
+                .isEqualTo("renamed"); // same address: the stored key stays
     }
 
     /** A model the endpoint retired must not fail the key: the check moves on to the next model. */

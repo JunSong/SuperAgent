@@ -52,7 +52,18 @@ body {
 }
 
 /* ---------- Brand ---------- */
-.brand { display: flex; align-items: center; justify-content: center; margin-bottom: 30px; }
+/* The product lockup, the same mark and face as the top bar. Sora is bundled with the app. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/PlusJakartaSans-700.woff2") format("woff2");
+}
+.brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 30px; }
+.brand__mark { height: 52px; width: auto; flex: none; display: block; }
+.brand__word { font-family: "Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1; color: var(--ink, #0a0a0a); padding-top: 8px; }
+.brand__word b { font-weight: 600; color: #2563eb; }
 .brand__logo { height: 100px; width: auto; max-width: 320px; object-fit: contain; display: block; }
 
 /* ---------- Form ---------- */

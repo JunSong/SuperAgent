@@ -27,4 +27,13 @@ public interface McpToolProvider {
     default boolean handles(String name) {
         return tools().stream().anyMatch(t -> name.equals(t.path("name").asText()));
     }
+
+    /**
+     * Whether this run is offered the tools at all, beyond {@link #kinds()}: every tool listed rides along with each
+     * of the run's model requests, so tools that could only refuse here (a company with no Feishu set up, a chat
+     * outside any project) are better left out. Asked in the run's company.
+     */
+    default boolean offeredTo(McpGrants.Grant grant) {
+        return true;
+    }
 }

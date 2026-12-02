@@ -156,11 +156,20 @@ function yesNo(v, supported) {
   return v ? "✓" : "✗";
 }
 
-function modelStatusBadge(p) {
-  const b = document.createElement("span");
-  b.className = "status-badge is-model-" + p.status;
-  b.textContent = L("models.status." + p.status);
+/**
+ * Two states only: ready (it runs; a newer release is the Upgrade button's business, not a state) or not ready, the
+ * reason (not installed, not signed in, installing…) on hover.
+ */
+const modelReady = p => p.status === "ok" || p.status === "needs_upgrade";
+function paintModelStatus(b, p) {
+  const ready = modelReady(p);
+  b.className = "status-badge is-model-" + (ready ? "ok" : "unready");
+  b.textContent = L(ready ? "models.status.ok" : "models.status.unready");
+  b.title = ready ? "" : L("models.status." + p.status);
   return b;
+}
+function modelStatusBadge(p) {
+  return paintModelStatus(document.createElement("span"), p);
 }
 
 function modelRow(p) {
@@ -175,21 +184,9 @@ function modelRow(p) {
   sub.appendChild(code);
   if (!p.installable) sub.appendChild(document.createTextNode("  · " + L("models.displayOnly")));
   tdName.appendChild(sub);
-  // Say what the newer CLIs are (GLM isn't a CLI of its own) and whether tasks run on them yet.
+  // What the newer CLIs are stays out of the list (it's on hover): the row is for installing and running it.
   const note = L("models.note." + p.key);
-  const hasNote = note !== "models.note." + p.key;
-  if (p.installable && (!p.supported || hasNote)) {
-    const n = document.createElement("small");
-    n.className = "model-note";
-    if (p.preview) {
-      const tag = document.createElement("span");
-      tag.className = "model-tag";
-      tag.textContent = L("models.preview");
-      n.appendChild(tag);
-    }
-    n.appendChild(document.createTextNode(hasNote ? note : L("models.installOnly")));
-    tdName.appendChild(n);
-  }
+  if (p.installable && note !== "models.note." + p.key) tdName.title = note;
 
   const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
 
@@ -212,44 +209,21 @@ function modelRow(p) {
   const tdActions = document.createElement("td");
   const wrap = document.createElement("div");
   wrap.className = "cell-actions";
+  // Every action is a text link of the same size; the one that needs doing (install, upgrade) in the brand blue.
   if (p.installable && !p.installed && p.status !== "installing") {
-    const b = document.createElement("button");
-    b.className = "btn-connect";
-    b.textContent = L("models.install");
-    b.addEventListener("click", () => providerAction(p, "install"));
-    wrap.appendChild(b);
+    wrap.appendChild(linkBtn(L("models.install"), () => providerAction(p, "install")));
   }
   if (p.installable && p.installed && p.upgradeAvailable && p.status !== "installing") {
-    const b = document.createElement("button");
-    b.className = "btn-connect";
-    b.textContent = L("models.upgrade");
-    b.addEventListener("click", () => providerAction(p, "upgrade"));
-    wrap.appendChild(b);
+    wrap.appendChild(linkBtn(L("models.upgrade"), () => providerAction(p, "upgrade")));
   }
-  if (p.installable && p.installed && p.status !== "installing") {
-    // The hourly sweep finds new releases; this asks the registry now.
-    const check = linkBtn(L("models.checkLatest"), async () => {
-      let res;
-      try { res = await api.checkLatest(p.id); } catch (e) { showToast(e.message, true); return; }
-      const d = res && res.data;
-      if (d && !d.upgradeAvailable) showToast(L("models.upToDate", { version: d.currentVersion || "" }), false);
-      loadModels();
-    }, "link-btn--muted");
-    // Already on the latest known release: nothing to check. (Unknown latest stays clickable, to go and find out.)
-    if (p.latestVersion && p.currentVersion === p.latestVersion) {
-      check.disabled = true;
-      check.title = L("models.upToDate", { version: p.currentVersion });
-    }
-    wrap.appendChild(check);
-  }
+  // No "check for updates" button: an hourly sweep finds new releases and the Upgrade button appears then.
   if (p.hasInstallLog) {
     wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
       p.message ? "link-btn--danger" : "link-btn--muted"));
   }
   wrap.append(
     linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"),
-    linkBtn("×", () => removeProvider(p), "link-btn--danger"));
-  wrap.lastChild.title = L("common.delete");
+    linkBtn(L("mp.remove"), () => removeProvider(p), "link-btn--danger"));
   tdActions.appendChild(wrap);
 
   tr.append(tdName,
@@ -270,19 +244,20 @@ function modelCountCell(p) {
   if (!p.supported || !models.length) { td.textContent = "—"; return td; }
   const ok = models.filter(m => m.inferStatus === "ok").length;
   const bad = models.filter(m => m.inferStatus === "error").length;
-  const total = document.createElement("span");
-  total.className = "model-count__total";
-  total.textContent = L("models.countTotal", { n: models.length });
-  const parts = [total];
+  const parts = [];
   const chip = (n, cls, key) => {
     const s = document.createElement("span");
     s.className = "model-count__chip " + cls;
     s.textContent = L(key, { n });
     return s;
   };
-  parts.push(chip(ok, "is-ok", "models.countOk"), chip(bad, "is-bad", "models.countBad"));
+  // One chip: how many can be used (green), or none can (red); only a CLI nothing was checked on yet says so.
   const pending = models.length - ok - bad;
-  if (pending) parts.push(chip(pending, "is-pending", "models.countPending"));
+  const one = ok ? chip(ok, "is-ok", "models.countOk")
+    : bad || !pending ? chip(0, "is-bad", "models.countOk") : chip(pending, "is-pending", "models.countPending");
+  one.title = [L("models.countTotal", { n: models.length }), L("models.countOk", { n: ok }), L("models.countBad", { n: bad }),
+    pending ? L("models.countPending", { n: pending }) : null].filter(Boolean).join(" · ");
+  parts.push(one);
   td.append(...parts);
   return td;
 }
@@ -330,8 +305,7 @@ async function loadModelDetail(id) {
   credProviderKey = p.key;
   cel2.tab.hidden = !p.installable; // every installable CLI keeps its keys here
   mel.meta.textContent = p.cli || "";
-  mel.status.className = "status-badge is-model-" + p.status;
-  mel.status.textContent = L("models.status." + p.status);
+  paintModelStatus(mel.status, p);
 
   const facts = [
     [L("models.colName"), p.cli || "—"],

@@ -41,7 +41,7 @@ public class DeepSeekCliAgentRunner extends JsonLineCliRunner {
         List<String> cmd = new ArrayList<>(List.of(command(), "--profile", "headless"));
         String patch = patch(request);
         if (patch != null) {
-            Path file = Files.createTempFile("superagent-dsh-", ".yml");
+            Path file = CliHomes.tempFile("superagent-dsh-", ".yml");
             cleanup.add(file);
             Files.writeString(file, patch);
             cmd.addAll(List.of("--patch", file.toString()));

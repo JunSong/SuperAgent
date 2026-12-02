@@ -221,3 +221,28 @@ kel.form.addEventListener("submit", async e => {
     kel.modalSubmit.disabled = false;
   }
 });
+
+
+// ---------- plugins ----------
+// A kind of task a plugin brings may draw its own part of the task page: its script (served from the plugin's jar)
+// calls registerTaskView(kind, view) when it loads. Loaded once at start, before any task page is drawn.
+const taskViews = {};
+/** The kinds of task the installed plugins bring: {kind, label, script, splits}. */
+let pluginKinds = [];
+
+function registerTaskView(kind, view) {
+  taskViews[kind] = view;
+}
+
+async function loadPluginScripts() {
+  let list = [];
+  try { list = (await fetch("/api/v1/plugins").then(kbJson)) || []; } catch (e) { return; }
+  pluginKinds = list;
+  await Promise.all(list.filter(p => p.script).map(p => new Promise(resolve => {
+    const s = document.createElement("script");
+    s.src = "/" + p.script;
+    s.onload = resolve;
+    s.onerror = resolve; // a broken plugin script leaves its tasks on the common view
+    document.head.appendChild(s);
+  })));
+}

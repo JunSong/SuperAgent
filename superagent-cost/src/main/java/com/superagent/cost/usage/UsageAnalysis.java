@@ -64,8 +64,7 @@ final class UsageAnalysis {
         List<Turn> turns = turns(records);
         List<Turn> replies = turns.stream().filter(t -> !t.task()).toList();
 
-        List<UsageDtos.Spend> top = turns.stream().filter(t -> t.cost() > 0)
-                .sorted(Comparator.comparingDouble(Turn::cost).reversed()).limit(TOP).map(t -> spend(t, look)).toList();
+        List<UsageDtos.Spend> top = topSpends(turns, look);
 
         List<UsageDtos.Insight> insights = new ArrayList<>();
         List<Turn> many = turns.stream().filter(t -> t.calls() >= MANY_CALLS).toList();
@@ -197,7 +196,42 @@ final class UsageAnalysis {
                 && t.calls() < MANY_CALLS;
     }
 
+    /**
+     * The dearest rows: one per agent (its replies added up), one per task (its turns added up); a reply that has no
+     * agent to go under (an older record) stays on its own. The list is about where the money went, not the rounds.
+     */
+    private static List<UsageDtos.Spend> topSpends(List<Turn> turns, Lookup look) {
+        List<Turn> rows = new ArrayList<>();
+        Map<String, List<UsageRecord>> agents = new LinkedHashMap<>();
+        Map<String, List<UsageRecord>> tasks = new LinkedHashMap<>();
+        for (Turn t : turns) {
+            UsageRecord first = t.first();
+            if (!t.task()) {
+                if (first.agentId() == null) {
+                    rows.add(t);
+                    continue;
+                }
+                agents.computeIfAbsent(first.agentId(), k -> new ArrayList<>()).addAll(t.records());
+                continue;
+            }
+            String id = first.taskId() != null ? first.taskId() : t.key();
+            tasks.computeIfAbsent(id, k -> new ArrayList<>()).addAll(t.records());
+        }
+        agents.forEach((id, records) -> rows.add(new Turn(AGENT_ROW + id, false, records)));
+        tasks.forEach((id, records) -> rows.add(new Turn(TASK_ROW + id, true, records)));
+        return rows.stream().filter(t -> t.cost() > 0)
+                .sorted(Comparator.comparingDouble(Turn::cost).reversed()).limit(TOP)
+                .map(t -> spend(t, look, t.key().startsWith(TASK_ROW) || t.key().startsWith(AGENT_ROW))).toList();
+    }
+
+    private static final String TASK_ROW = "task:", AGENT_ROW = "agent:";
+
     private static UsageDtos.Spend spend(Turn t, Lookup look) {
+        return spend(t, look, false);
+    }
+
+    /** {@code grouped}: several turns of one task added up: it has no single round's step or message to point at. */
+    private static UsageDtos.Spend spend(Turn t, Lookup look, boolean grouped) {
         UsageRecord r = t.first();
         List<String> reasons = new ArrayList<>();
         if (t.calls() >= MANY_CALLS) {
@@ -212,9 +246,13 @@ final class UsageAnalysis {
         if (RunMeter.STOPPED.equals(t.outcome()) || RunMeter.ERROR.equals(t.outcome())) {
             reasons.add("stopped");
         }
-        return new UsageDtos.Spend(t.key(), t.task() ? "task" : "reply", r.at(), r.user(), look.userName(r.user()),
+        return new UsageDtos.Spend(t.key(), t.task() ? "task" : grouped ? "agent" : "reply",
+                grouped ? t.records().stream().map(UsageRecord::at).filter(Objects::nonNull)
+                        .max(Comparator.naturalOrder()).orElse(r.at()) : r.at(),
+                r.user(), look.userName(r.user()),
                 r.agentId(), r.agentId() == null ? null : look.agentName(r.agentId()), r.taskId(),
-                r.taskId() == null ? null : look.taskTitle(r.taskId()), r.messageId(), r.step(), t.cost(),
+                r.taskId() == null ? null : look.taskTitle(r.taskId()), grouped ? null : r.messageId(),
+                grouped ? null : r.step(), t.cost(),
                 t.records().stream().mapToLong(UsageRecord::total).sum(),
                 t.records().stream().mapToInt(UsageRecord::requests).sum(),
                 t.records().stream().mapToInt(UsageRecord::toolCalls).sum(), t.context(),

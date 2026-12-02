@@ -46,6 +46,17 @@ class ProviderServiceTest {
         }
         assertThat(ProviderService.dueForSweep(many, t.plus(java.time.Duration.ofHours(24)))).isTrue();   // capped at a day
 
+        // Checked by running the CLI itself (some 20K tokens each): a working model weekly, a failing one up to that.
+        java.time.Duration week = ProviderService.CLI_HEALTHY_RECHECK;
+        assertThat(ProviderService.dueForSweep(ok, t.plus(java.time.Duration.ofDays(3)), week)).isFalse();
+        assertThat(ProviderService.dueForSweep(ok, t.plus(java.time.Duration.ofDays(7)), week)).isTrue();
+        assertThat(ProviderService.dueForSweep(many, t.plus(java.time.Duration.ofDays(2)), week)).isFalse();
+        assertThat(ProviderInferenceProbe.checksThroughCli("codex", null)).isTrue();   // a subscription login
+        assertThat(ProviderInferenceProbe.checksThroughCli("codex",
+                new com.superagent.core.chat.RunCredential("c", null, "sk", true))).isFalse();
+        assertThat(ProviderInferenceProbe.checksThroughCli("gemini",
+                new com.superagent.core.chat.RunCredential("c", null, "sk", false))).isFalse();
+
         assertThat(thrice.checked(true, null, t).inferFailures()).isZero();       // one success clears the count
     }
 

@@ -60,11 +60,11 @@ class TaskModelRouterTest {
                 TaskModelChoice::model).containsExactly(TaskModelChoice.BY_JUDGE, "gpt-big", "easy", ModelPriceService.BASIC, "glm");
         assertThat(c.candidates()).contains("普通档：\n- haiku | $0.8 / $4", "高级档：\n- opus | $5 / $25").doesNotContain("gpt-big");
 
-        // A model outside the tier the difficulty calls for: that tier's cheapest instead.
+        // A cheaper model than the difficulty suggests: the judge saw the task, so its pick stands.
         when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn("{\"difficulty\":\"medium\",\"model\":\"haiku\",\"reason\":\"常规\"}");
         TaskModelChoice medium = router.choose(task("写文档", "sonnet")).orElseThrow();
-        assertThat(medium.model()).isEqualTo("sonnet");
-        assertThat(medium.reasoning()).contains("不在标准档", "sonnet");
+        assertThat(medium.model()).isEqualTo("haiku");
+        assertThat(medium.reasoning()).doesNotContain("改用");
         // A model tasks can't use: the cheapest of its difficulty's tier (hard: advanced).
         when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn("{\"difficulty\":\"hard\",\"model\":\"gpt-big\",\"reason\":\"难\"}");
         assertThat(router.choose(task("重构", "sonnet")).orElseThrow().model()).isEqualTo("opus");
@@ -175,6 +175,29 @@ class TaskModelRouterTest {
 
         when(settings.taskFixedModels()).thenReturn(List.of("sonnet", "opus"));
         assertThat(router.reviewer(task("x", "sonnet"), ReviewPurpose.CHECK, any).orElseThrow().model()).isEqualTo("opus");
+    }
+
+    @Test
+    void theReviewerStaysWithinTheTasksTierInsteadOfTakingTheDearestModel() {
+        var any = java.util.Set.of("claude", "codex");
+        when(prices.candidates()).thenReturn(List.of(
+                new Candidate("claude-sonnet-5-5", "claude", 2.0, 10.0, null, null, "2026-09-28", "anthropic", false, true,
+                        ModelPriceService.BASIC),
+                new Candidate("gpt-6-sol", "codex", 2.0, 10.0, null, null, "2026-09-22", "openai", false, true,
+                        ModelPriceService.STANDARD),
+                new Candidate("gemini-4-argon", "claude", 4.0, 20.0, null, null, "2026-10-13", "google", false, true,
+                        ModelPriceService.ADVANCED),
+                new Candidate("gpt-6-astra", "codex", 10.0, 50.0, null, null, "2026-09-04", "openai", false, true,
+                        ModelPriceService.ADVANCED)));
+
+        // A basic-tier developer: the review is at least standard — not the dearest model in the catalogue.
+        TaskModelChoice basic = router.reviewer(task("x", "claude-sonnet-5-5"), ReviewPurpose.REVIEW, any).orElseThrow();
+        assertThat(basic.model()).isEqualTo("gpt-6-sol");
+        assertThat(basic.reasoning()).contains("不低于标准档", "标准档");
+
+        // An advanced-tier developer: an advanced reviewer, from another vendor.
+        assertThat(router.reviewer(task("x", "gpt-6-astra"), ReviewPurpose.REVIEW, any).orElseThrow().model())
+                .isEqualTo("gemini-4-argon");
     }
 
     private static Candidate model(String id, double in, double out, boolean forTasks) {

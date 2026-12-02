@@ -51,7 +51,7 @@ again (it rebuilds and restarts from a fresh copy).
 
 ## Module architecture
 
-Nineteen Maven modules, layered; a module may only depend on modules below it (Maven enforces this — a
+Twenty core Maven modules plus the plugins under `superagent-plugins/`, layered; a module may only depend on modules below it (Maven enforces this — a
 module only sees what its pom declares):
 
 ```text
@@ -64,17 +64,27 @@ L3  superagent-docs         office documents for agents: Feishu / Lark docs and 
 L3  superagent-media        audio / video for agents: speech to text (subtitles, transcripts) on the company's own keys
 L3  superagent-cost         cost optimisation: model tiers worked out from prices and what can run (a core ModelRouter)
 L3  superagent-agent         conversations: agents, chat turns, memory, characters, collaboration, run log
-L3  superagent-task          execution: tasks, session pool, watchdog, the coding flow, automations
+L3  superagent-task          execution: tasks, session pool, watchdog, subtasks, the general and work type flows, automations; runs the plugins' kinds
 L2  superagent-skills        skills: the working standards agents follow (personal or company-wide)
 L2  superagent-worktypes     work types: how one kind of work is done (steps + the standards each follows), kept as skills; run by task's WorkTypeHarness
 L2  superagent-project       projects: a set of agents and the people who use them, and the tasks and files they produce
 L2  superagent-files         work files: what agents produce (documents, images, videos), their storage (local disk, S3-compatible) and agent tools
 L2  superagent-platform      administration: users, system settings, model providers, connectors (and the MCP servers runs get)
+L1  superagent-plugin-api   the contract with plugins: TaskKindPlugin / TaskHarness / SubtaskKind, HarnessHost, CheckProvider, ReviewerProvider, BuiltInSkills
 L1  superagent-runtime       driving the coding-agent CLIs (Claude Code, Codex, DeepSeek, Kimi, Qwen; GLM via Claude Code), per-turn MCP grants, image attachments
 L1  superagent-storage       JDBC implementations of the core store interfaces: MySQL; ClickHouse optional for analytics data only
 L0  superagent-api           request/response DTOs and API paths
 L0  superagent-core          domain records, store interfaces, error base types, small shared utilities
+
+superagent-plugins/coding    a kind of task: coding (worktree, spec, verify, review, merge or PR), its settings and its page script
+superagent-plugins/writing   the writing work types, their genre standards, the document checks and review perspectives
+superagent-plugins/complex   a kind of task: complex (split into subtasks, then summed up), its limits
 ```
+
+- **Plugins** (`superagent-plugins/<name>`, artifact `superagent-plugin-<name>`, package `com.superagent.plugin.<name>`) depend only on `superagent-plugin-api`
+  (and what it brings: core, api, runtime). The core never names a plugin: `PluginBoundaryTest` (server) checks both.
+  A new kind of task is a new plugin directory plus a line in the parent pom and the server pom, not a change to the
+  core. Design: `docs/superagent-plugins.html`.
 
 - **agent and task are siblings** and never depend on each other; what both need (skills, files) sits
   below them in skills and files. Anything that needs both (SuperAgent, the inbox secretary) is above.
@@ -104,6 +114,9 @@ changes, asks, extracts `changes.tar.gz` over the current directory and deletes 
 
 ## Conventions
 
+- **Every module and top-level module directory is named `superagent-…`** (`superagent-task`, `superagent-plugins/`,
+  artifact `superagent-plugin-coding`); a new module or module folder follows the same rule, with no bare names like
+  `plugins/` or `common/`.
 - Prefer records for immutable data/DTOs (see `ApiError`).
 - Keep the module layering intact (see above); don't introduce a dependency from a lower module to a higher one.
 - Put code in the module it belongs to, by that module's responsibility and layer (`com.superagent.<module>[.<area>]`) — not wherever is nearest or currently open. If no existing module is a good fit, create a new module at the right layer (add it to the parent `pom.xml`, declare only downward dependencies, keep packages under `com.superagent.*`) rather than bending an ill-fitting one. The goal is a sensible distribution of code across modules; prefer a new module over piling unrelated concerns into an existing one.

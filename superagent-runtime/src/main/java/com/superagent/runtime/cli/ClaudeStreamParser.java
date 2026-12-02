@@ -27,6 +27,7 @@ import java.util.Optional;
  *   <li>…{@code "delta":{"type":"thinking_delta","thinking":...}} → THINKING</li>
  *   <li>{@code "content_block_start"} with {@code content_block.type=="tool_use"} → TOOL_USE</li>
  *   <li>{@code {"type":"user","message":{"content":[{"type":"tool_result",...}]}}} → TOOL_RESULT (the tool's returned text)</li>
+ *   <li>{@code {"type":"system","subtype":"compact_boundary","compact_metadata":{...}}} → COMPACTED</li>
  *   <li>{@code {"type":"result","result":...,"is_error":...}} → RESULT (or ERROR)</li>
  * </ul>
  */
@@ -89,9 +90,15 @@ public class ClaudeStreamParser {
     }
 
     private Optional<ParsedEvent> parseSystem(JsonNode root) {
-        if ("init".equals(root.path("subtype").asText(""))) {
+        String subtype = root.path("subtype").asText("");
+        if ("init".equals(subtype)) {
             String sessionId = root.path("session_id").asText("");
             return Optional.of(new ParsedEvent(AgentEventType.SYSTEM, sessionId));
+        }
+        if ("compact_boundary".equals(subtype)) { // checked against Claude Code 2.1.332's own wire format
+            JsonNode meta = root.path("compact_metadata");
+            return Optional.of(new ParsedEvent(AgentEventType.COMPACTED, Compaction.payload(
+                    meta.path("trigger").asText("auto"), meta.path("pre_tokens").asLong(0), meta.path("post_tokens").asLong(0))));
         }
         return Optional.empty();
     }

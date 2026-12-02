@@ -53,7 +53,7 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
         }
         List<CodexCliAgentRunner.McpServer> servers = CodexCliAgentRunner.mcpServers(request);
         if (!servers.isEmpty()) {
-            Path file = Files.createTempFile("superagent-qwen-mcp-", ".json");
+            Path file = CliHomes.tempFile("superagent-qwen-mcp-", ".json");
             cleanup.add(file);
             Files.writeString(file, mcpConfig(servers));
             cmd.addAll(List.of("--mcp-config", file.toString()));

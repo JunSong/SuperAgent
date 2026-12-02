@@ -28,6 +28,7 @@ Object.assign(api, {
     body: JSON.stringify({ content, images: images || [], fileIds: fileIds || [], questionId: questionId || null }),
   }),
   stopTask: id => fetch("/api/v1/tasks/" + id + "/stop", { method: "POST" }),
+  resumeTask: id => fetch("/api/v1/tasks/" + id + "/resume", { method: "POST" }).then(kbJson),
   runTaskNow: id => fetch("/api/v1/tasks/" + id + "/run-now", { method: "POST" }).then(kbJson),
   deleteTask: id => fetch("/api/v1/tasks/" + id, { method: "DELETE" }),
 });
@@ -83,6 +84,7 @@ const tel = {
   rel: document.getElementById("taskDetailRel"),
   tags: document.getElementById("taskTags"),
   followBtn: document.getElementById("taskFollowBtn"),
+  resumeBtn: document.getElementById("taskResumeBtn"),
   followList: document.getElementById("taskFollowList"),
   followUps: document.getElementById("taskFollowUps"),
 };
@@ -457,16 +459,19 @@ function filterByTag(tag) {
   loadTasks();
 }
 
-/** general | coding | complex | article | subtask (a complex task's part). */
-/** What a task's kind is called: a work type task, its work type's own name ("写技术方案"). */
+/** What a task's kind is called: a work type task, its work type's own name ("写技术方案"); a plugin's kind, its name. */
 function taskKindLabel(t) {
   const kind = taskKind(t);
-  return kind === "worktype" && t.workType ? t.workType : L("tasks.kind_" + kind);
+  return kind === "worktype" && t.workType ? t.workType
+    : (kind === "split" || kind === "plugin") && t.kindLabel ? t.kindLabel : L("tasks.kind_" + kind);
 }
 
+/** general | worktype | plugin (a kind a plugin brings) | split (one that splits into subtasks) | subtask. */
 function taskKind(t) {
   if (t.parentId) return "subtask";
-  return t.flow === "coding" || t.flow === "complex" || t.flow === "article" || t.flow === "worktype" ? t.flow : "general";
+  if (t.splits) return "split";
+  if (t.kindLabel) return "plugin";
+  return t.flow === "worktype" ? "worktype" : "general";
 }
 
 /** "Waiting: A, B to finish", or why it can't start on its own; "" for a task that waits for nothing. */
@@ -550,7 +555,7 @@ function taskRow(t, opts = {}) {
   const title = document.createElement("div");
   title.className = "t-title";
   const kind = taskKind(t);
-  if (kind === "complex" && t.subtasks) {
+  if (kind === "split" && t.subtasks) {
     const tree = document.createElement("button");
     tree.type = "button";
     tree.className = "t-tree";
@@ -576,6 +581,7 @@ function taskRow(t, opts = {}) {
     title.appendChild(src);
   }
   title.appendChild(taskNumberEl(t));
+  if (t.requirement) title.appendChild(taskRequirementEl(t));
   tdTask.appendChild(title);
   const wait = waitText(t);
   if (wait) {
@@ -594,7 +600,7 @@ function taskRow(t, opts = {}) {
   kindPill.textContent = taskKindLabel(t);
   kindPill.title = L("tasks.kindHint_" + kind);
   // A complex task: how many of its subtasks are over, in the same pill.
-  if (kind === "complex" && t.subtasks) {
+  if (kind === "split" && t.subtasks) {
     const n = document.createElement("b");
     n.textContent = t.subtasksFinished + "/" + t.subtasks;
     kindPill.appendChild(n);
@@ -675,7 +681,7 @@ function statusBadge(status) {
 }
 
 /** A complex task whose subtasks are all over and that is at work again: it is writing the summary. */
-const summingUp = t => t.flow === "complex" && t.subtasks > 0 && t.subtasksFinished >= t.subtasks
+const summingUp = t => t.splits && t.subtasks > 0 && t.subtasksFinished >= t.subtasks
   && (t.status === "running" || t.status === "pending");
 
 function listStatusBadge(t) {
@@ -724,6 +730,7 @@ function renderDetail(d) {
   const t = d.task;
   task.general = !!(d.harness && d.harness.general); // before the run log is drawn: its tool calls start folded
   tel.dTitle.replaceChildren(t.title, taskNumberEl(t));
+  if (t.requirement) tel.dTitle.appendChild(taskRequirementEl(t));
   const meta = [taskKindLabel(t), TASK_SOURCE_LABEL[t.source] || t.source, t.repo, t.branch].filter(Boolean).join(" · ");
   tel.dMeta.textContent = meta;
   if (t.source === "automation") linkScheduledTask(t.id);
@@ -755,7 +762,7 @@ function renderDetail(d) {
   renderTaskTags(t);
   task.current = t;
   task.relKey = null;
-  tel.subtasksTab.hidden = t.flow !== "complex";
+  tel.subtasksTab.hidden = !t.splits;
   tel.subtasksTab.textContent = L("tasks.tabSubtasks", { n: t.subtasks || 0 });
   loadTaskRelations(t);
   task.harness = !!d.harness;
@@ -773,11 +780,8 @@ function renderDetail(d) {
   // A complex task still at work opens on its subtasks: that is where its progress is. A general task always opens
   // on what it produced.
   const answered = last || (d.harness && d.harness.delivery);
-  // A writing task opens on its final draft once delivered, on its run while at work.
-  setTaskTab(d.harness && d.harness.harness === "subtitle" ? "ssub"
-    : d.harness && d.harness.harness === "article" ? (t.status === "done" ? "afinal" : "run")
-    : task.general && !(t.flow === "complex" && t.subtasks && isActiveStatus(t.status)) ? "output"
-    : answered && t.status === "done" ? "output" : t.flow === "complex" && t.subtasks ? "subtasks" : "run");
+  setTaskTab(task.general && !(t.splits && t.subtasks && isActiveStatus(t.status)) ? "output"
+    : answered && t.status === "done" ? "output" : t.splits && t.subtasks ? "subtasks" : "run");
   loadTaskFiles(t.id);
   task.choiceKey = t.status + "|" + t.model;
   loadModelChoices(t);
@@ -953,6 +957,15 @@ function formatDateTime(iso) {
     + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
 }
 
+/** The requirement of its project the task is done for ("需求 #12"). */
+function taskRequirementEl(t) {
+  const el = document.createElement("span");
+  el.className = "t-req";
+  el.textContent = L("rq.taskOf", { label: t.requirement });
+  el.title = L("rq.taskOfHint");
+  return el;
+}
+
 /** The task's number ("#12"), what people quote; a click copies it. Before numbering existed: the short uuid. */
 function taskNumberEl(t) {
   const label = t.number ? "#" + t.number : t.id.slice(0, 8);
@@ -1026,6 +1039,9 @@ function appendStreamItem(item) {
   // The CLI's own system events carry just its session id: noise. SuperAgent's notes (moving to a stronger
   // model after a failure) are worth showing.
   if (type === "system" && (!item.payload || /^[0-9a-f-]{36}$/i.test(item.payload.trim()))) return;
+  // A bare "Thinking" with nothing under it only breaks the run's tool calls into separate blocks; drop it so they
+  // fold into one summary line.
+  if (type === "thinking" && !(item.payload || "").trim()) return;
 
   // A run of tool calls folds into one compact, collapsible block (one row per call).
   if (type === "tool_use" || type === "tool_result") { appendToolEvent(item); return; }
@@ -1101,7 +1117,7 @@ function ensureToolGroup() {
   const head = document.createElement("button");
   head.type = "button";
   head.className = "evtools__head";
-  head.setAttribute("aria-expanded", String(!task.general)); // a general task's calls start folded
+  head.setAttribute("aria-expanded", "false"); // folded: a long run's calls would fill the page; the header sums them up
   const chev = document.createElement("span");
   chev.className = "evtools__chev";
   const count = document.createElement("span");
@@ -1114,28 +1130,39 @@ function ensureToolGroup() {
     head.setAttribute("aria-expanded", String(!open));
     list.hidden = open;
   });
-  list.hidden = !!task.general;
+  list.hidden = true;
   el.append(head, list);
   tel.stream.appendChild(el);
   task.mergeEl = null;
   task.mergeType = null;
-  task.toolGroup = { list, count, n: 0, pendingRow: null };
+  task.toolGroup = { list, count, n: 0, done: 0, names: {}, pendingRow: null };
+  refreshToolHeader(task.toolGroup);
   return task.toolGroup;
+}
+
+/** "Bash: /bin/zsh -lc 'git status'" -> name Bash, command the rest; "Bash" -> just the name. */
+function splitTool(payload) {
+  const text = (payload || "").trim();
+  const m = /^([A-Za-z][\w.-]*)\s*[:：]\s*([\s\S]*)$/.exec(text);
+  return m ? { name: m[1], command: m[2].trim() } : { name: text.split(/\s+/)[0] || "", command: "" };
 }
 
 function appendToolEvent(item) {
   const g = ensureToolGroup();
   if (item.kind === "tool_use") {
-    g.pendingRow = addToolRow(g, "using", item.payload || "", "");
+    // Its result never came (some tools send none): don't leave that row spinning while the next one runs.
+    if (g.pendingRow) finishToolRow(g.pendingRow, "");
+    const t = splitTool(item.payload);
+    g.pendingRow = addToolRow(g, "using", t.name, t.command, "");
   } else { // tool_result: fill in the call it belongs to, or stand alone if orphaned
     if (g.pendingRow) finishToolRow(g.pendingRow, item.payload || "");
-    else addToolRow(g, "done", "", item.payload || "");
+    else addToolRow(g, "done", "", "", item.payload || "");
     g.pendingRow = null;
   }
   scrollStream();
 }
 
-function addToolRow(g, state, name, result) {
+function addToolRow(g, state, name, command, result) {
   const row = document.createElement("div");
   row.className = "evtool is-" + state;
   const btn = document.createElement("button");
@@ -1151,12 +1178,25 @@ function addToolRow(g, state, name, result) {
   const nameEl = document.createElement("b");
   nameEl.textContent = name;
   text.append(lead, nameEl);
+  if (command) {
+    const cmd = document.createElement("span");
+    cmd.className = "evtool__cmd";
+    cmd.textContent = command; // one line, ellipsized; the whole thing is in the detail
+    text.append(cmd);
+  }
   const chev = document.createElement("span");
   chev.className = "evtool__chev";
   btn.append(icon, text, chev);
   const detail = document.createElement("div");
   detail.className = "evtool__detail";
   detail.hidden = true;
+  if (command) {
+    const full = document.createElement("div");
+    full.className = "evtool__cmd-full";
+    full.textContent = command;
+    detail.appendChild(full);
+    row.dataset.hasDetail = "1";
+  }
   const body = document.createElement("div");
   body.className = "ev__body";
   detail.appendChild(body);
@@ -1169,18 +1209,35 @@ function addToolRow(g, state, name, result) {
   row.append(btn, detail);
   g.list.appendChild(row);
   g.n += 1;
-  g.count.textContent = L(g.n === 1 ? "ev.toolCall" : "ev.toolCalls", { n: g.n });
-  const handle = { row, lead, body };
+  const tool = name || "";
+  g.names[tool] = (g.names[tool] || 0) + 1;
+  const handle = { row, lead, body, g, name: tool };
+  row._handle = handle;
   if (result) finishToolRow(handle, result);
+  refreshToolHeader(g);
   return handle;
 }
 
+/** The header line: how many calls of each tool, and how many have finished — the same command isn't repeated. */
+function refreshToolHeader(g) {
+  const parts = Object.entries(g.names).sort((a, b) => b[1] - a[1])
+      .map(([name, n]) => name ? L("ev.toolCount", { name, n }) : L("ev.toolCalls", { n }));
+  const summary = parts.join(" · ") || L("ev.toolCalls", { n: g.n });
+  g.count.textContent = g.n === 0 ? summary : summary + " · " + L("ev.doneCount", { done: g.done, n: g.n });
+}
+
 function finishToolRow(handle, result) {
+  if (handle.row.dataset.done === "1") return;
+  handle.row.dataset.done = "1";
   handle.row.className = "evtool is-done";
   handle.lead.textContent = L("ev.usedTool");
   if ((result || "").trim()) {
     handle.body.textContent = result;
     handle.row.dataset.hasDetail = "1";
+  }
+  if (handle.g) {
+    handle.g.done += 1;
+    refreshToolHeader(handle.g);
   }
 }
 
@@ -1190,8 +1247,16 @@ function finishAllToolRows() {
     row.className = "evtool is-done";
     const lead = row.querySelector(".evtool__lead");
     if (lead) lead.textContent = L("ev.usedTool");
+    const h = row._handle;
+    if (h && h.g && row.dataset.done !== "1") {
+      row.dataset.done = "1";
+      h.g.done += 1;
+    }
   });
-  if (task.toolGroup) task.toolGroup.pendingRow = null;
+  if (task.toolGroup) {
+    refreshToolHeader(task.toolGroup);
+    task.toolGroup.pendingRow = null;
+  }
 }
 
 // While a task runs, a line under its log says it's still at work and how long since the last thing it showed: some
@@ -1226,7 +1291,9 @@ function updateStatusUi(t) {
   tel.steerInput.placeholder = waiting ? L("tasks.steerWaiting") : busy ? L("tasks.steerBusy") : L("tasks.steer");
   tel.stopBtn.disabled = !busy;
   // Carrying on: once it has come to something, and not for a subtask (its complex task carries on instead).
-  tel.followBtn.hidden = !!t.parentId || !["done", "error", "stopped"].includes(t.status);
+  // A failed or stopped task goes on as itself; "carry on" starts new work from a finished one.
+  tel.resumeBtn.hidden = !!t.parentId || !["error", "stopped"].includes(t.status);
+  tel.followBtn.hidden = !!t.parentId || t.status !== "done";
   renderConfirmBar(t);
 }
 
@@ -1501,6 +1568,15 @@ tel.back.addEventListener("click", async () => {
 });
 tel.pagerPrev.addEventListener("click", () => { taskPage = Math.max(1, taskPage - 1); loadTasks(); });
 tel.pagerNext.addEventListener("click", () => { taskPage += 1; loadTasks(); });
+tel.resumeBtn.addEventListener("click", async () => {
+  if (!task.id) return;
+  tel.resumeBtn.disabled = true;
+  try {
+    await api.resumeTask(task.id);
+    await openTask(task.id);
+  } catch (e) { showToast(e.message, true); }
+  tel.resumeBtn.disabled = false;
+});
 tel.stopBtn.addEventListener("click", async () => { if (task.id) { try { await api.stopTask(task.id); } catch (e) { /* ignore */ } } });
 tel.deleteBtn.addEventListener("click", async () => {
   if (!task.id || !window.confirm(L("tasks.deleteConfirm2"))) return;
@@ -1576,7 +1652,7 @@ function renderRelationLine(r) {
 function renderSubtasks(t, r) {
   const subs = r.subtasks || [];
   tel.subtasksTab.textContent = L("tasks.tabSubtasks", { n: subs.length });
-  if (t.flow !== "complex") return;
+  if (!t.splits) return;
   const finished = subs.filter(s => ["done", "error", "stopped"].includes(s.status)).length;
   const spent = subs.reduce((n, s) => n + Number(s.spend || 0), 0);
   tel.subtasksSum.textContent = subs.length
@@ -1697,7 +1773,11 @@ tel.followBtn.addEventListener("click", () => {
   tflEl.hint.textContent = L("tasks.followUpHintFor", { name: t.title });
   tflEl.name.value = L("tasks.followUpDefaultName", { name: t.title });
   tflEl.brief.value = "";
+  // Offered when a plugin brings a kind that splits its work (complex tasks), named as it names it.
+  const split = pluginKinds.find(p => p.splits);
   tflEl.complex.checked = false;
+  tflEl.complex.closest("label").hidden = !split;
+  if (split) tflEl.complex.closest("label").querySelector("span").textContent = L("tasks.followUpSplit", { name: split.label });
   tflEl.error.hidden = true;
   tflEl.modal.hidden = false;
   tflEl.brief.focus();
@@ -1711,7 +1791,7 @@ tflEl.form.addEventListener("submit", async e => {
   tflEl.error.hidden = true;
   try {
     const created = await api.createTask({ title: tflEl.name.value.trim(), brief: tflEl.brief.value.trim(),
-      kind: tflEl.complex.checked ? "complex" : "general", continuesFrom: from.id });
+      kind: tflEl.complex.checked ? (pluginKinds.find(p => p.splits) || {}).kind || "general" : "general", continuesFrom: from.id });
     tflEl.modal.hidden = true;
     openTask(created.id);
   } catch (err) {

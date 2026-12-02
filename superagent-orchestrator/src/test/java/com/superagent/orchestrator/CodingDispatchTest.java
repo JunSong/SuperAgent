@@ -42,7 +42,7 @@ class CodingDispatchTest {
     }
 
     private CodeSpec resolve(String kind, CodeSpec asked) {
-        return CodeSpec.forMember(projects, "ada", "lead", kind, asked);
+        return CodeSpec.forMember(projects, "ada", "lead", kind, k -> "coding".equals(k), asked);
     }
 
     @Test
@@ -83,10 +83,10 @@ class CodingDispatchTest {
         when(projects.reposOfAgent("other")).thenReturn(List.of(repo("mono", MONO, "develop", "pr")));
         CodeSpec outside = new CodeSpec("/code/other", null, null);
         for (String kind : List.of("coding", "worktype")) {
-            assertThatThrownBy(() -> CodeSpec.forMember(projects, "ada", "other", kind, outside))
+            assertThatThrownBy(() -> CodeSpec.forMember(projects, "ada", "other", kind, k -> "coding".equals(k), outside))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("没有登记");
         }
-        assertThat(CodeSpec.forMember(projects, "ada", "other", "coding", new CodeSpec("mono", null, null)))
+        assertThat(CodeSpec.forMember(projects, "ada", "other", "coding", k -> "coding".equals(k), new CodeSpec("mono", null, null)))
                 .isEqualTo(new CodeSpec(MONO, "develop", "pr"));
     }
 
@@ -94,9 +94,9 @@ class CodingDispatchTest {
     void otherMembersAndOtherKindsOfWorkAreAsBefore() {
         when(projects.projectOfAgent("own")).thenReturn(Optional.empty());
         CodeSpec asked = new CodeSpec("/code/any", "main", "merge");
-        assertThat(CodeSpec.forMember(projects, "ada", "own", "coding", asked)).isEqualTo(asked);
-        assertThat(CodeSpec.forMember(null, "ada", null, "coding", asked)).isEqualTo(asked);
-        assertThat(CodeSpec.forMember(projects, "ada", "own", "general", asked)).isEqualTo(CodeSpec.NONE); // no code in it
+        assertThat(CodeSpec.forMember(projects, "ada", "own", "coding", k -> "coding".equals(k), asked)).isEqualTo(asked);
+        assertThat(CodeSpec.forMember(null, "ada", null, "coding", k -> "coding".equals(k), asked)).isEqualTo(asked);
+        assertThat(CodeSpec.forMember(projects, "ada", "own", "general", k -> "coding".equals(k), asked)).isEqualTo(CodeSpec.NONE); // no code in it
         leadOf(repo("mono", MONO, null, "pr"));
         assertThat(resolve("general", CodeSpec.NONE)).isEqualTo(CodeSpec.NONE);
     }
@@ -108,8 +108,14 @@ class CodingDispatchTest {
         var chat = new McpGrants.Grant("t", McpGrants.Kind.SUPER, "ada", null, "sa", "s", "m", null);
         var args = json.readTree("{\"title\":\"登录限制\",\"brief\":\"做\",\"kind\":\"coding\",\"member_id\":\"lead\",\"repo\":\"mono\",\"branch\":\"dev\",\"delivery\":\"pr\"}");
         CodeSpec code = new CodeSpec("mono", "dev", "pr");
+        // The kinds a plugin brings: this test's tools know "coding", so they accept it and refuse to fall back.
+        var kinds = new com.superagent.task.TaskKinds(List.of(new com.superagent.plugin.api.TaskKindPlugin() {
+            @Override public String kind() { return "coding"; }
+            @Override public String description() { return "写或改代码"; }
+            @Override public boolean codes() { return true; }
+        }));
         when(service.startTask("ada", "lead", "登录限制", "做", "m", "coding", List.of(), null, code)).thenReturn("t1");
-        SuperAgentTaskTools tools = new SuperAgentTaskTools(service);
+        SuperAgentTaskTools tools = new SuperAgentTaskTools(service, kinds);
         assertThat(tools.call(chat, "start_task", args).text()).contains("t1");
 
         when(service.startTask("ada", "lead", "登录限制", "做", "m", "coding", List.of(), null, code))
@@ -118,7 +124,7 @@ class CodingDispatchTest {
                 .hasMessageContaining("没有登记").hasMessageContaining("不要改成普通任务");
 
         when(service.assign("ada", "lead", "登录限制", "做", "m", "coding", List.of(), code)).thenReturn("t2");
-        assertThat(new SuperAgentTools(service, null).call(chat, "assign_task", args).text()).contains("t2");
+        assertThat(new SuperAgentTools(service, null, kinds).call(chat, "assign_task", args).text()).contains("t2");
 
         when(service.codingTargets("ada", "lead")).thenReturn("本项目的仓库");
         assertThat(tools.call(chat, "coding_targets", json.readTree("{\"member_id\":\"lead\"}")).text()).contains("本项目的仓库");
@@ -141,11 +147,11 @@ class CodingDispatchTest {
         Task coding = mock(Task.class);
         when(coding.flow()).thenReturn("coding");
         when(coding.createdBy()).thenReturn("ada");
+        when(taskService.codes("coding")).thenReturn(true);
         when(tasks.findTask("t1")).thenReturn(Optional.of(coding));
 
         assertThatThrownBy(() -> service.replyToTask("ada", "t1", "确认")).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("task_reply");
         verify(taskService, never()).sendMessage(any(), any(), any());
-        Mockito.verifyNoMoreInteractions(taskService);
     }
 }

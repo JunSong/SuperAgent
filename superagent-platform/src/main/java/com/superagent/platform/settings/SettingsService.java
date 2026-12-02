@@ -11,35 +11,28 @@ import java.util.Map;
 @Service
 public class SettingsService {
 
+    static final String CODE_ROOTS = "task.local-roots";
     static final String AGENT_DEFAULT_MODEL = "agent.default-model";
     static final String COMPANY_NAME = "company.name";
     static final String COMPANY_SHORT_NAME = "company.short-name";
     static final String PUBLIC_URL = "app.public-url";
     static final String BACKUP_MODELS = "agent.backup-models";
-    static final String COMPLEX_MAX_SUBTASKS = "task.complex.max-subtasks";
-    static final String COMPLEX_MAX_PARALLEL = "task.complex.max-parallel";
     static final String TASK_FIXED_ON = "task.fixed-models.on";
     static final String TASK_FIXED_MODELS = "task.fixed-models";
-    static final String CODE_ROOTS = "task.coding.local-roots";
-    static final String REVIEW_MAX_ROUNDS = "task.coding.review-max-rounds";
-    static final String REVIEW_MAX_SPEND = "task.coding.review-max-spend";
-    static final String CHAT_MAX_TOKENS = "chat.session.max-tokens";
-    static final String CHAT_MAX_TURNS = "chat.session.max-turns";
     static final String CHAT_TURN_MAX_TOOL_CALLS = "chat.turn.max-tool-calls";
+    static final String USER_MONTHLY_QUOTA = "quota.user.monthly-usd";
+    /** Each person's monthly quota (USD) until an admin sets another; 0 = no limit. */
+    public static final double DEFAULT_USER_MONTHLY_QUOTA = 500;
     static final String DOC_STYLE_ON = "doc-style.on", DOC_STYLE_SKILL = "doc-style.skill";
-    static final String SUBTITLE_CALIBRATORS = "task.subtitle.max-calibrators";
     /** The same key the CodeBuddy runner and probe read. */
     static final String CODEBUDDY_INTERNET_ENV = "codebuddy.internet-environment";
     private static final java.util.Set<String> CODEBUDDY_INTERNET_ENVS =
             java.util.Set.of("internal", "public", "ioa", "cloudhosted", "selfhosted");
-    public static final int DEFAULT_REVIEW_MAX_ROUNDS = 8;
-    public static final double DEFAULT_REVIEW_MAX_SPEND = 30;
-    public static final int DEFAULT_MAX_SUBTASKS = 10;
-    public static final int DEFAULT_MAX_PARALLEL = 5;
-    public static final int DEFAULT_SUBTITLE_CALIBRATORS = 3;
-    public static final int DEFAULT_CHAT_MAX_TOKENS = 300_000;
-    public static final int DEFAULT_CHAT_MAX_TURNS = 40;
     public static final int DEFAULT_CHAT_TURN_MAX_TOOL_CALLS = 60;
+    static final String DISPLAY_CURRENCY = "usage.display-currency";
+    static final String CNY_RATE = "usage.cny-rate";
+    public static final String USD = "USD", CNY = "CNY";
+    public static final java.math.BigDecimal DEFAULT_CNY_RATE = new java.math.BigDecimal("7.2");
 
     private final SystemSettingStore store;
     private final ProviderService providerService;
@@ -70,14 +63,53 @@ public class SettingsService {
         Map<String, String> all = store.all();
         return new SystemSettingsDto(trimToNull(all.get(AGENT_DEFAULT_MODEL)), companyName(all),
                 trimToNull(all.get(COMPANY_SHORT_NAME)), trimToNull(all.get(PUBLIC_URL)), list(all, BACKUP_MODELS),
-                number(all, COMPLEX_MAX_SUBTASKS, DEFAULT_MAX_SUBTASKS), number(all, COMPLEX_MAX_PARALLEL, DEFAULT_MAX_PARALLEL),
-                "true".equals(all.get(TASK_FIXED_ON)), list(all, TASK_FIXED_MODELS), lines(all, CODE_ROOTS),
-                number(all, REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_MAX_ROUNDS), decimal(all, REVIEW_MAX_SPEND, DEFAULT_REVIEW_MAX_SPEND),
-                number(all, SUBTITLE_CALIBRATORS, DEFAULT_SUBTITLE_CALIBRATORS),
+                "true".equals(all.get(TASK_FIXED_ON)), list(all, TASK_FIXED_MODELS),
                 trimToNull(all.get(CODEBUDDY_INTERNET_ENV)) == null ? "internal" : all.get(CODEBUDDY_INTERNET_ENV).strip(),
-                number(all, CHAT_MAX_TOKENS, DEFAULT_CHAT_MAX_TOKENS), number(all, CHAT_MAX_TURNS, DEFAULT_CHAT_MAX_TURNS),
                 !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
-                number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS));
+                number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA),
+                lines(all, CODE_ROOTS), currency(all), cnyRate(all));
+    }
+
+    /** The currency usage amounts are shown in: USD (the default) or CNY. */
+    public String displayCurrency() {
+        return currency(store.all());
+    }
+
+    /** CNY per USD, for showing amounts in CNY. */
+    public java.math.BigDecimal cnyExchangeRate() {
+        return cnyRate(store.all());
+    }
+
+    private static String currency(Map<String, String> all) {
+        return CNY.equals(trimToNull(all.get(DISPLAY_CURRENCY))) ? CNY : USD;
+    }
+
+    private static java.math.BigDecimal cnyRate(Map<String, String> all) {
+        try {
+            String v = trimToNull(all.get(CNY_RATE));
+            java.math.BigDecimal rate = v == null ? null : new java.math.BigDecimal(v);
+            return rate == null || rate.signum() <= 0 ? DEFAULT_CNY_RATE : rate;
+        } catch (NumberFormatException e) {
+            return DEFAULT_CNY_RATE;
+        }
+    }
+
+    private static String requireCurrency(String value) {
+        String v = value.strip().toUpperCase(java.util.Locale.ROOT);
+        if (!USD.equals(v) && !CNY.equals(v)) {
+            throw new IllegalArgumentException("展示货币只能是 USD 或 CNY，收到：" + value);
+        }
+        return v;
+    }
+
+    private static java.math.BigDecimal requireRate(java.math.BigDecimal value) {
+        // Rounded first: an extreme scale (1E-1000000) would otherwise be stored as a huge string.
+        java.math.BigDecimal rate = value.compareTo(new java.math.BigDecimal("1000")) > 0 ? value
+                : value.setScale(6, java.math.RoundingMode.HALF_UP);
+        if (rate.signum() <= 0 || rate.compareTo(new java.math.BigDecimal("1000")) > 0) {
+            throw new IllegalArgumentException("人民币汇率要大于 0、不超过 1000");
+        }
+        return rate.stripTrailingZeros();
     }
 
     /** One of CodeBuddy's regions, lower-cased; anything else is refused. */
@@ -111,23 +143,13 @@ public class SettingsService {
         }
         java.util.List<String> backups = request.backupModels() == null ? null : models(request.backupModels(), backupModels());
         String url = request.publicUrl() == null ? null : publicUrl(request.publicUrl());
-        String roots = request.codeRoots() == null ? null : codeRoots(request.codeRoots());
-        Integer subtasks = request.complexMaxSubtasks() == null ? null : bounded(request.complexMaxSubtasks(), 1, 50, "子任务上限");
-        Integer parallel = request.complexMaxParallel() == null ? null
-                : bounded(request.complexMaxParallel(), 1, 20, "同时运行的子任务数");
-        Integer rounds = request.codingReviewMaxRounds() == null ? null
-                : bounded(request.codingReviewMaxRounds(), 1, 20, "编码任务审查的最多轮数");
-        Double spend = request.codingReviewMaxSpend() == null ? null : spend(request.codingReviewMaxSpend());
-        Integer calibrators = request.subtitleMaxCalibrators() == null ? null
-                : bounded(request.subtitleMaxCalibrators(), 1, 10, "字幕校准模型数上限");
-        Integer chatTokens = request.chatSessionMaxTokens() == null ? null
-                : bounded(request.chatSessionMaxTokens(), 20_000, 5_000_000, "会话切换的 token 阈值");
-        Integer chatTurns = request.chatSessionMaxTurns() == null ? null
-                : bounded(request.chatSessionMaxTurns(), 5, 1000, "会话切换的轮数阈值");
         Integer toolCalls = request.chatTurnMaxToolCalls() == null ? null
                 : request.chatTurnMaxToolCalls() == 0 ? 0 : bounded(request.chatTurnMaxToolCalls(), 10, 2000, "单轮对话的工具调用上限");
+        String roots = request.codeRoots() == null ? null : codeRoots(request.codeRoots());
         String companyName = name(request.companyName(), 100);
         String shortName = name(request.companyShortName(), 20);
+        String currency = request.displayCurrency() == null ? null : requireCurrency(request.displayCurrency());
+        java.math.BigDecimal rate = request.cnyExchangeRate() == null ? null : requireRate(request.cnyExchangeRate());
 
         store.put(AGENT_DEFAULT_MODEL, model);
         if (request.companyName() != null) {
@@ -144,38 +166,30 @@ public class SettingsService {
         if (request.publicUrl() != null) {
             store.put(PUBLIC_URL, url);
         }
+        if (request.userMonthlyQuotaUsd() != null) {
+            double usd = request.userMonthlyQuotaUsd();
+            if (usd < 0 || usd > 1_000_000) {
+                throw new IllegalArgumentException("每人每月默认额度要在 0 到 1000000 美元之间（0 表示不限）");
+            }
+            store.put(USER_MONTHLY_QUOTA, String.valueOf(usd)); // "0" kept: no limit, not "back to the default"
+        }
         if (request.codeRoots() != null) {
             store.put(CODE_ROOTS, roots);
         }
-        if (subtasks != null) {
-            store.put(COMPLEX_MAX_SUBTASKS, String.valueOf(subtasks));
-        }
-        if (parallel != null) {
-            store.put(COMPLEX_MAX_PARALLEL, String.valueOf(parallel));
-        }
-        if (rounds != null) {
-            store.put(REVIEW_MAX_ROUNDS, String.valueOf(rounds));
-        }
-        if (spend != null) {
-            store.put(REVIEW_MAX_SPEND, String.valueOf(spend));
-        }
-        if (calibrators != null) {
-            store.put(SUBTITLE_CALIBRATORS, String.valueOf(calibrators));
-        }
-        if (chatTokens != null) {
-            store.put(CHAT_MAX_TOKENS, String.valueOf(chatTokens));
-        }
         if (toolCalls != null) {
             store.put(CHAT_TURN_MAX_TOOL_CALLS, String.valueOf(toolCalls));
-        }
-        if (chatTurns != null) {
-            store.put(CHAT_MAX_TURNS, String.valueOf(chatTurns));
         }
         if (request.docStyleOn() != null) {
             store.put(DOC_STYLE_ON, String.valueOf(request.docStyleOn()));
         }
         if (request.docStyleSkill() != null) {
             store.put(DOC_STYLE_SKILL, request.docStyleSkill().strip());
+        }
+        if (currency != null) {
+            store.put(DISPLAY_CURRENCY, currency);
+        }
+        if (rate != null) {
+            store.put(CNY_RATE, rate.toPlainString());
         }
         if (request.codebuddyInternetEnvironment() != null) {
             store.put(CODEBUDDY_INTERNET_ENV, requireCodebuddyInternetEnvironment(request.codebuddyInternetEnvironment()));
@@ -206,44 +220,14 @@ public class SettingsService {
         return ids.isEmpty() ? null : String.join(",", ids);
     }
 
-    /** The most subtasks a complex task may hand out. */
-    public int complexMaxSubtasks() {
-        return number(store.all(), COMPLEX_MAX_SUBTASKS, DEFAULT_MAX_SUBTASKS);
-    }
-
-    /** How many of a complex task's subtasks run at once. */
-    public int complexMaxParallel() {
-        return number(store.all(), COMPLEX_MAX_PARALLEL, DEFAULT_MAX_PARALLEL);
-    }
-
-    /** A coding task's review loop stops for the user after this many rounds. */
-    public int codingReviewMaxRounds() {
-        return number(store.all(), REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_MAX_ROUNDS);
-    }
-
-    /** …or once the task has spent this much (USD). */
-    public double codingReviewMaxSpend() {
-        return decimal(store.all(), REVIEW_MAX_SPEND, DEFAULT_REVIEW_MAX_SPEND);
-    }
-
-    /** A chat session moves to a new one once its last turn read this many tokens. */
-    public int chatSessionMaxTokens() {
-        return number(store.all(), CHAT_MAX_TOKENS, DEFAULT_CHAT_MAX_TOKENS);
-    }
-
-    /** …or once it has had this many turns. */
-    public int chatSessionMaxTurns() {
-        return number(store.all(), CHAT_MAX_TURNS, DEFAULT_CHAT_MAX_TURNS);
-    }
-
     /** One chat reply stops after this many tool calls (0 = no limit). */
+    /** Each person's monthly limit in USD unless set apart for them; 0 = no limit. */
+    public double userMonthlyQuotaUsd() {
+        return decimal(store.all(), USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA);
+    }
+
     public int chatTurnMaxToolCalls() {
         return number(store.all(), CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS);
-    }
-
-    /** A subtitle task's disputed spans go to at most this many text models. */
-    public int subtitleMaxCalibrators() {
-        return number(store.all(), SUBTITLE_CALIBRATORS, DEFAULT_SUBTITLE_CALIBRATORS);
     }
 
     private static double decimal(Map<String, String> all, String key, double fallback) {
@@ -253,13 +237,6 @@ public class SettingsService {
         } catch (NumberFormatException e) {
             return fallback;
         }
-    }
-
-    private static double spend(double value) {
-        if (!(value >= 1 && value <= 1000)) {
-            throw new IllegalArgumentException("编码任务的费用上限要在 1 到 1000 美元之间");
-        }
-        return value;
     }
 
     private static int number(Map<String, String> all, String key, int fallback) {
@@ -307,7 +284,7 @@ public class SettingsService {
                 .filter(x -> !x.isEmpty()).toList();
     }
 
-    /** Directories a coding task may use a local repository under; empty = local projects are off. */
+    /** Directories tasks may use a local repository under; empty = local repositories are off. */
     public java.util.List<String> codeRoots() {
         return lines(store.all(), CODE_ROOTS);
     }

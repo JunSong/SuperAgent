@@ -77,7 +77,7 @@ public class ChatController {
                                   Authentication auth) {
         chatService.requireAccess(id, auth.getName());
         return chatService.sendMessage(id, request.content(), request.images(), request.fileIds(),
-                auth == null ? null : auth.getName(), request.model());
+                auth == null ? null : auth.getName(), request.model(), request.effort());
     }
 
     @GetMapping(ApiPaths.SESSIONS + "/{id}/messages/{messageId}/images/{index}")
@@ -104,7 +104,7 @@ public class ChatController {
     @GetMapping(value = ApiPaths.SESSIONS + "/{id}/live/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter watchLive(@PathVariable String id, Authentication auth) {
         chatService.requireAccess(id, auth.getName());
-        return chatService.watchLive(id);
+        return chatService.watchLive(id, auth.getName());
     }
 
     @PostMapping(ApiPaths.SESSIONS + "/{id}/stop")

@@ -61,7 +61,14 @@ public class McpGrants {
     /** SuperAgent's inbox tools as the Claude CLI sees them (server "superagent"), for its round allowlist. */
     public static final List<String> INBOX_TOOLS = List.of(
             "mcp__superagent__inbox_search", "mcp__superagent__inbox_add_todo", "mcp__superagent__inbox_notify",
-            "mcp__superagent__inbox_mark", "mcp__superagent__todo_list", "mcp__superagent__todo_update");
+            "mcp__superagent__inbox_mark", "mcp__superagent__todo_list", "mcp__superagent__todo_update",
+            "mcp__superagent__todo_to_requirement");
+
+    /** The requirement space, as the Claude CLI sees it. */
+    public static final List<String> REQUIREMENT_TOOLS = List.of(
+            "mcp__superagent__requirement_list", "mcp__superagent__requirement_get", "mcp__superagent__requirement_create",
+            "mcp__superagent__requirement_update", "mcp__superagent__requirement_transition",
+            "mcp__superagent__requirement_ask", "mcp__superagent__requirement_note");
 
     /** Finding files and keeping the user's folders in order, as the Claude CLI sees them. */
     public static final List<String> FOLDER_TOOLS = List.of(

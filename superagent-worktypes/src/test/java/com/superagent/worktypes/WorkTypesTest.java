@@ -2,61 +2,18 @@ package com.superagent.worktypes;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** A work type's text: the built-in one reads as intended, and a mistake says what to fix. */
+/** A work type's text: a mistake says what to fix, and only the checks and reviewers plugins register are taken. */
 class WorkTypesTest {
 
+    /** What the installed plugins register, as far as these tests need. */
+    private static final WorkTypes.Known KNOWN = new WorkTypes.Known(java.util.Set.of("links", "evidence_ids"), java.util.Set.of("editor"));
+
     private static WorkType parse(String content) {
-        return WorkTypes.parse("id", "测试", null, "personal", false, true, true, content);
-    }
-
-    @Test
-    void theBuiltInTechDesignHasItsSixStepsEachWithAGuide() throws IOException {
-        String text;
-        try (InputStream in = WorkTypesTest.class.getResourceAsStream("/worktypes/tech-design.md")) {
-            text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
-        assertThat(WorkTypes.isWorkType(text)).isTrue();
-        WorkType w = WorkTypes.parse(null, "写技术方案", null, "company", true, true, false, text);
-
-        assertThat(w.steps()).extracting(WorkType.Step::name).containsExactly("确定目标", "理清现状", "业界调研", "写技术方案", "Review", "交付");
-        assertThat(w.steps()).extracting(WorkType.Step::action).containsExactly(WorkType.Action.CONFIRM, WorkType.Action.WORK,
-                WorkType.Action.WORK, WorkType.Action.WRITE, WorkType.Action.REVIEW, WorkType.Action.DELIVER);
-        WorkType.Step write = w.steps().get(3);
-        assertThat(write.standards()).contains("技术方案", "去 AI 味写作规范", "技术画图规范（统一分层卡片风格）");
-        assertThat(write.sections()).contains(java.util.List.of("概述"), java.util.List.of("验收"), java.util.List.of("风险"));
-        assertThat(w.acceptance()).hasSize(6);
-        assertThat(w.deliverables()).containsExactly("md", "png");
-        w.steps().forEach(st -> assertThat(w.guideFor(st)).as(st.name()).isNotBlank());
-        assertThat(w.overview()).contains("技术方案");
-    }
-
-    @Test
-    void everyBuiltInWritingWorkTypeReadsAndUsesTheNewFields() throws IOException {
-        for (String file : java.util.List.of("tech-design", "tech-research", "wechat-article", "long-form")) {
-            String text;
-            try (InputStream in = WorkTypesTest.class.getResourceAsStream("/worktypes/" + file + ".md")) {
-                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            }
-            WorkType w = WorkTypes.parse(null, file, null, "company", true, true, false, text);
-            WorkType.Step write = w.steps().stream().filter(x -> x.action() == WorkType.Action.WRITE).findFirst().orElseThrow();
-            WorkType.Step review = w.steps().stream().filter(x -> x.action() == WorkType.Action.REVIEW).findFirst().orElseThrow();
-            assertThat(write.checks()).as(file).isNotEmpty().allMatch(WorkType.CHECKS::contains);
-            assertThat(review.reviewers()).as(file).hasSize(3);
-            assertThat(w.acceptance()).as(file).isNotEmpty();
-            w.steps().forEach(st -> assertThat(w.guideFor(st)).as(file + " " + st.name()).isNotBlank());
-        }
-        WorkType research = WorkTypes.parse(null, "r", null, "company", true, true, false,
-                new String(WorkTypesTest.class.getResourceAsStream("/worktypes/tech-research.md").readAllBytes(), StandardCharsets.UTF_8));
-        assertThat(research.repo()).isEqualTo(WorkType.Repo.OPTIONAL);
-        assertThat(research.steps()).anyMatch(WorkType.Step::evidence);
-        assertThat(research.steps().get(3).sections().get(0)).contains("问题和决策点", "决策点");
+        return WorkTypes.parse("id", "测试", null, "personal", false, true, true, content, KNOWN);
     }
 
     @Test

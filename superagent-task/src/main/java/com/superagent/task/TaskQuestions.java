@@ -5,7 +5,7 @@ import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.MessageRole;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskStatus;
-import com.superagent.task.harness.HarnessState;
+import com.superagent.plugin.api.HarnessState;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -31,8 +31,8 @@ final class TaskQuestions {
         }
         HarnessState.Step step = state == null ? null : state.steps.stream().filter(s -> s.key.equals(state.waitingOn)).findFirst().orElse(null);
         if (step != null && step.note != null) {
-            // The whole spec counts, not only the part the question quotes: a yes is to that very spec.
-            return new TaskCardDto.Question(hash(state.waitingOn + "\n" + step.note + "\n" + state.spec), step.note, state.askedAt);
+            // The whole question counts, not only the part it quotes: a yes is to that very question.
+            return new TaskCardDto.Question(hash(state.waitingOn + "\n" + step.note), step.note, t.updatedAt());
         }
         ChatMessage last = null;
         for (ChatMessage m : messages.get()) {

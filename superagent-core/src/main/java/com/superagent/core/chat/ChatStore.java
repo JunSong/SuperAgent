@@ -41,4 +41,9 @@ public interface ChatStore {
     void appendEvent(AgentEvent event);
 
     List<AgentEvent> listEvents(String sessionId);
+
+    /** The session's events of one type, oldest first (e.g. its compactions, without every streamed delta). */
+    default List<AgentEvent> listEvents(String sessionId, AgentEventType type) {
+        return listEvents(sessionId).stream().filter(e -> e.type() == type).toList();
+    }
 }

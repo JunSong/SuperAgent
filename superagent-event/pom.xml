@@ -31,6 +31,10 @@
       <groupId>com.superagent</groupId>
       <artifactId>superagent-platform</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-requirement</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>

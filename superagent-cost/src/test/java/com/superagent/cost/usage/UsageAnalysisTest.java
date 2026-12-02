@@ -38,13 +38,26 @@ class UsageAnalysisTest {
                 reply("m2", "opus", 1.0, 1, 0, 20_000, 800, "ok"),            // a simple answer on an advanced model
                 reply("m3", "sonnet", 0.5, 2, 1, 20_000, 500, "stopped"),
                 new UsageRecord("t", T, "ada", "task", "a1", "t1", null, "claude", "sonnet", 1, 1, 0, 0, 1, 0, 0, 2.0,
-                        null, "turn-1", "p1", "develop", 5, 4, 100, "ok"));
+                        null, "turn-1", "p1", "develop", 5, 4, 100, "ok"),
+                new UsageRecord("t2", T, "ada", "task", "a1", "t1", null, "claude", "sonnet", 1, 1, 0, 0, 1, 0, 0, 1.0,
+                        null, "turn-2", "p1", "review", 3, 2, 100, "ok"));
 
         UsageDtos.Analysis a = UsageAnalysis.analyze(records, List.of(), 0, look);
 
-        assertThat(a.top()).extracting(UsageDtos.Spend::messageId).containsExactly("m1", "turn-1", "m2", "m3");
-        assertThat(a.top().get(0).reasons()).containsExactly("many_calls", "big_context");
-        assertThat(a.top().get(1).step()).isEqualTo("develop");
+        // One row per agent (its replies added up), one per task (its rounds added up).
+        assertThat(a.top()).extracting(UsageDtos.Spend::kind).containsExactly("agent", "task");
+        assertThat(a.top()).extracting(UsageDtos.Spend::messageId).containsExactly(null, null);
+        assertThat(a.top().get(0)).satisfies(s -> {
+            assertThat(s.agentId()).isEqualTo("a1");
+            assertThat(s.costUsd()).isEqualTo(41.5); // m1, m2 and m3 together
+            // m1's size and m3's stop are both part of the agent's total now.
+            assertThat(s.reasons()).containsExactly("many_calls", "big_context", "stopped");
+        });
+        assertThat(a.top().get(1)).satisfies(s -> {
+            assertThat(s.taskId()).isEqualTo("t1");
+            assertThat(s.costUsd()).isEqualTo(3.0); // turn-1 and turn-2 added up
+            assertThat(s.step()).isNull();          // no single round to point at
+        });
         assertThat(a.insights()).extracting(UsageDtos.Insight::code).startsWith("many_calls")
                 .contains("pricey_simple", "stopped");
         UsageDtos.Insight pricey = a.insights().stream().filter(i -> i.code().equals("pricey_simple")).findFirst().orElseThrow();

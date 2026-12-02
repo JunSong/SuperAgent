@@ -20,10 +20,6 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                  * on a save keeps them. Without any, the strongest other model that can run.
                                  */
                                 java.util.List<String> backupModels,
-                                /** A complex task: the most subtasks it may hand out (null on a save keeps it). */
-                                Integer complexMaxSubtasks,
-                                /** A complex task: how many of its subtasks run at once (null on a save keeps it). */
-                                Integer complexMaxParallel,
                                 /**
                                  * Tasks run only on {@link #taskFixedModels}, cheapest first, instead of a model
                                  * picked per task (null on a save keeps it).
@@ -31,25 +27,7 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                 Boolean taskFixedModelsOn,
                                 /** The models tasks are held to while that's on (null on a save keeps them). */
                                 java.util.List<String> taskFixedModels,
-                                /**
-                                 * Directories on this server a coding task may work in as a local project (a repository
-                                 * anywhere under one); none means only remote repositories. Null on a save keeps them.
-                                 */
-                                java.util.List<String> codeRoots,
-                                /**
-                                 * A coding task's review loop (review → acceptance → fix → verify again): how many
-                                 * rounds before it stops for the user (null on a save keeps it).
-                                 */
-                                Integer codingReviewMaxRounds,
-                                /** …and how much (USD) the task may have spent before it stops (null on a save keeps it). */
-                                Double codingReviewMaxSpend,
-                                /** A subtitle task: the most text models that correct its disputed spans (null on a save keeps it). */
-                                Integer subtitleMaxCalibrators,
                                 String codebuddyInternetEnvironment,
-                                /** A chat session moves to a new one once its last turn read this many tokens (null on a save keeps it). */
-                                Integer chatSessionMaxTokens,
-                                /** …or once it has had this many turns (null on a save keeps it). */
-                                Integer chatSessionMaxTurns,
                                 /** Document standard in every system prompt and file check (null on a save keeps it; default on). */
                                 Boolean docStyleOn,
                                 /** The skill (id or name) the standard is made from; blank = 去 AI 味写作规范 (null on a save keeps it). */
@@ -58,71 +36,31 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                  * One chat reply stops after this many tool calls and suggests a task instead: every call
                                  * re-reads the whole conversation (0 = no limit; null on a save keeps it).
                                  */
-                                Integer chatTurnMaxToolCalls) {
+                                Integer chatTurnMaxToolCalls,
+                                /** Each person's monthly limit in USD unless set apart for them (0 = no limit; null on a save keeps it). */
+                                Double userMonthlyQuotaUsd,
+                                /**
+                                 * Directories on this server tasks may work in as a local repository (anywhere under
+                                 * one): coding tasks change code there, work types read it. None: remote ones only.
+                                 * Null on a save keeps them.
+                                 */
+                                java.util.List<String> codeRoots,
+                                /**
+                                 * The currency usage amounts are shown in: {@code USD} (default) or {@code CNY}.
+                                 * Amounts are kept in USD; this only changes how they read. Null on a save keeps it.
+                                 */
+                                String displayCurrency,
+                                /** CNY per USD, used while {@link #displayCurrency} is CNY (default 7.2; null on a save keeps it). */
+                                java.math.BigDecimal cnyExchangeRate) {
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots,
-                             Integer codingReviewMaxRounds, Double codingReviewMaxSpend, Integer subtitleMaxCalibrators,
-                             String codebuddyInternetEnvironment, Integer chatSessionMaxTokens, Integer chatSessionMaxTurns,
-                             Boolean docStyleOn, String docStyleSkill) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, codingReviewMaxRounds,
-                codingReviewMaxSpend, subtitleMaxCalibrators, codebuddyInternetEnvironment, chatSessionMaxTokens,
-                chatSessionMaxTurns, docStyleOn, docStyleSkill, null);
-    }
-
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots,
-                             Integer codingReviewMaxRounds, Double codingReviewMaxSpend, Integer subtitleMaxCalibrators,
-                             String codebuddyInternetEnvironment, Integer chatSessionMaxTokens, Integer chatSessionMaxTurns) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, codingReviewMaxRounds,
-                codingReviewMaxSpend, subtitleMaxCalibrators, codebuddyInternetEnvironment, chatSessionMaxTokens,
-                chatSessionMaxTurns, null, null);
-    }
-
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots,
-                             Integer codingReviewMaxRounds, Double codingReviewMaxSpend, Integer subtitleMaxCalibrators,
-                             String codebuddyInternetEnvironment) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, codingReviewMaxRounds,
-                codingReviewMaxSpend, subtitleMaxCalibrators, codebuddyInternetEnvironment, null, null);
-    }
-
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots,
-                             Integer codingReviewMaxRounds, Double codingReviewMaxSpend, Integer subtitleMaxCalibrators) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, codingReviewMaxRounds,
-                codingReviewMaxSpend, subtitleMaxCalibrators, null, null, null);
-    }
-
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots,
-                             Integer codingReviewMaxRounds, Double codingReviewMaxSpend) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, codingReviewMaxRounds,
-                codingReviewMaxSpend, null);
-    }
-
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels, java.util.List<String> codeRoots) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, codeRoots, null, null);
-    }
-
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Integer complexMaxSubtasks, Integer complexMaxParallel,
-                             Boolean taskFixedModelsOn, java.util.List<String> taskFixedModels) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, complexMaxSubtasks,
-                complexMaxParallel, taskFixedModelsOn, taskFixedModels, null);
+                             java.util.List<String> backupModels, Boolean taskFixedModelsOn,
+                             java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
+                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Double userMonthlyQuotaUsd, java.util.List<String> codeRoots) {
+        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                userMonthlyQuotaUsd, codeRoots, null, null);
     }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName) {
@@ -135,6 +73,6 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, null, null, null, null);
+        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, null, null, null, null, null, null, null, null);
     }
 }

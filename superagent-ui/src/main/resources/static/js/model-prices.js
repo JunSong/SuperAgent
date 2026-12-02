@@ -66,8 +66,7 @@ function mpRender(view) {
   mtEl.summary.hidden = view.models.length === 0;
   mtEl.summary.textContent = L("mp.summaryList", { total: view.models.length, used: inUse.length,
     basic: count("basic"), standard: count("standard"), advanced: count("advanced") });
-  mtEl.add.disabled = !(view.addable || []).length;
-  mtEl.add.title = mtEl.add.disabled ? L("mp.nothingToAdd") : "";
+  mtEl.add.title = (view.addable || []).length ? "" : L("mp.nothingToAdd");
   const def = systemSettings.agentDefaultModel; // loaded with the app (settings.js)
   mtEl.rows.replaceChildren(...view.models.map(m => mpRow(m, def)));
 }
@@ -259,8 +258,37 @@ const mpAddEl = {
 };
 const mpAddable = id => ((mpView && mpView.addable) || []).find(m => m.id === id);
 
+let mpAddChosen = null;
+
+/** A dropdown of every model that can run: the ones not on the list first, those already on it greyed out below. */
+function mpAddList() {
+  const addable = (mpView && mpView.addable) || [];
+  const added = ((mpView && mpView.models) || []).filter(m => m.available);
+  const cli = m => (mpCliNames && mpCliNames[m.cli]) || m.cli;
+  const opts = addable.map(m => new Option(m.id + " · " + cli(m), m.id));
+  if (!addable.length) {
+    const none = new Option(L(added.length ? "mp.nothingToAdd" : "mp.noRunnable"), "");
+    none.disabled = true;
+    opts.push(none);
+  }
+  if (added.length) {
+    const group = document.createElement("optgroup");
+    group.label = L("mp.alreadyAdded");
+    added.forEach(m => {
+      const o = new Option(m.id + " · " + cli(m), m.id);
+      o.disabled = true;
+      group.appendChild(o);
+    });
+    opts.push(group);
+  }
+  mpAddEl.model.replaceChildren(...opts);
+  mpAddEl.model.value = mpAddChosen || "";
+  document.getElementById("mpAddSubmit").disabled = !mpAddChosen;
+}
+
 function mpAddPicked() {
-  const m = mpAddable(mpAddEl.model.value);
+  const m = mpAddable(mpAddChosen);
+  document.getElementById("mpAddTierField").hidden = !m;
   mpAddEl.info.replaceChildren();
   if (!m) return;
   mpAddEl.info.append(mpCliChip(m.cli), document.createTextNode(" " + (m.input == null ? L("mp.noPrice")
@@ -271,18 +299,19 @@ function mpAddPicked() {
 
 mtEl.add.addEventListener("click", () => {
   const list = (mpView && mpView.addable) || [];
-  if (!list.length) return;
-  mpAddEl.model.replaceChildren(...list.map(m => new Option(m.id + " · " + ((mpCliNames && mpCliNames[m.cli]) || m.cli), m.id)));
+  mpAddChosen = list.length ? list[0].id : null;
   mpAddEl.error.hidden = true;
+  mpAddEl.tier.replaceChildren();
+  mpAddList();
   mpAddPicked();
   mpAddEl.modal.hidden = false;
-  mpAddEl.model.focus();
 });
-mpAddEl.model.addEventListener("change", mpAddPicked);
+mpAddEl.model.addEventListener("change", () => { mpAddChosen = mpAddEl.model.value || null; mpAddPicked(); });
 mpAddEl.form.addEventListener("submit", async e => {
   e.preventDefault();
   try {
-    mpRender(await api.mpAdd(mpAddEl.model.value, mpAddEl.tier.value || null));
+    if (!mpAddChosen) return;
+    mpRender(await api.mpAdd(mpAddChosen, mpAddEl.tier.value || null));
     mpAddEl.modal.hidden = true;
   } catch (err) {
     mpAddEl.error.textContent = err.message;

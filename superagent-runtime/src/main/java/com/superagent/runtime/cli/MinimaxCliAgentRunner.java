@@ -127,7 +127,7 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
     }
 
     static Path dataDir(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", "mcode-home", request.sessionId());
+        return CliHomes.session(request, "mcode-home"); // its config holds the key: not in the workspace
     }
 
     static Map<String, String> environment(RunCredential credential, Path dataDir) {

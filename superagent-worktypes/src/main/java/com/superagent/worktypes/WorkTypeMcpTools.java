@@ -46,9 +46,9 @@ public class WorkTypeMcpTools implements McpToolProvider {
                 standards: [规范名]         # 这一步要遵循的 skill（规范），可省略
                 done: 怎么算做完（一句话）
                 sections: [概述, [背景, 现状]]  # 只有 write 步骤能写：文档必须有的小节，[甲, 乙] 表示标题含其中之一即可
-                checks: [banned_phrases, links]  # 只有 write 步骤能写：平台对文档做的检查，可选 banned_phrases（禁用词）、links（链接能打开）、numbers（数字有出处）、concreteness（每节有可核对的内容）、evidence_ids（证据编号存在）、code_refs（代码引用对得上）、mermaid、wechat
+                checks: [links]            # 只有 write 步骤能写：平台对文档做的检查，可选的见下面「可用的检查」
                 evidence: true             # 只有 work 步骤能写：这一步记证据日志（notes/证据.md），后面核对数字和证据编号用
-                reviewers: [editor, reader]  # 只有 review 步骤能写：从哪几个角度评审，各开一个新会话；可选 editor 编辑、architect 架构评审、fact_checker 事实核查、verifier 复核、reader 读者、implementer 实施者
+                reviewers: [editor]        # 只有 review 步骤能写：从哪几个角度评审，各开一个新会话；可选的见下面「可用的评审角度」
             ---
             ## 这类工作是什么
             一段话说清楚这类工作做什么、做给谁。
@@ -57,6 +57,15 @@ public class WorkTypeMcpTools implements McpToolProvider {
             """;
 
     private final WorkTypeService workTypes;
+
+    /** The format, with the checks and review perspectives the installed plugins offer. */
+    String format() {
+        StringBuilder sb = new StringBuilder(FORMAT).append("\n可用的检查：");
+        workTypes.checkNames().forEach((name, what) -> sb.append(name).append("（").append(what).append("）、"));
+        sb.append("\n可用的评审角度：");
+        workTypes.reviewerList().forEach(r -> sb.append(r.name()).append("（").append(r.label()).append("）、"));
+        return sb.append("\n").toString();
+    }
 
     public WorkTypeMcpTools(WorkTypeService workTypes) {
         this.workTypes = workTypes;
@@ -77,7 +86,7 @@ public class WorkTypeMcpTools implements McpToolProvider {
                         props(req("name", "string", "工作类型的名字")), "name"),
                 tool("worktype_save", "新建或修改一个工作类型（同一层里同名就是修改）。只能在用户看过你写的草稿、明确同意之后调用。"
                         + "适合的时机：和用户一起完成了一件事，过程里用户提了不少要求和修改，以后还会做同类的事——这时主动问一句"
-                        + "「要不要把这次的做法存成一个工作类型？」，用户同意后，把这次走过的步骤和用户的要求整理成草稿给他看。\n" + FORMAT,
+                        + "「要不要把这次的做法存成一个工作类型？」，用户同意后，把这次走过的步骤和用户的要求整理成草稿给他看。\n" + format(),
                         props(req("name", "string", "工作类型的名字，如「写技术方案」「做竞品分析」"),
                                 req("description", "string", "一句话：适合做什么、有哪几步"),
                                 req("content", "string", "完整的工作类型文本（配置 + 每一步的说明），格式见上"),

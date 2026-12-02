@@ -106,6 +106,10 @@ public class CredentialService {
      * Into an empty pool they go first, so runs keep using what they used before; otherwise last.
      */
     public MachineImport importMachine(String providerKey) {
+        // The server's env and CLI config hold the operator's own keys: never hand them to a self-registered company.
+        if (!com.superagent.core.tenant.Company.DEFAULT_ID.equals(com.superagent.core.tenant.TenantContext.require())) {
+            throw new MachineImportForbiddenException();
+        }
         backfillHashes(providerKey);
         java.util.Set<String> known = store.knownKeyHashes(providerKey);
         java.util.Set<String> inPool = store.list(providerKey).stream().map(ProviderCredential::keyHash)
@@ -199,6 +203,10 @@ public class CredentialService {
     }
 
     boolean allowsCliLogin(String providerKey) {
+        // A CLI login on this machine is the operator's account: only the built-in company may run on it.
+        if (!com.superagent.core.tenant.Company.DEFAULT_ID.equals(com.superagent.core.tenant.TenantContext.current().orElse(null))) {
+            return false;
+        }
         return switch (providerKey) {
             case "codex" -> codexCliLogin;
             case "claude" -> claudeCliLogin;
@@ -271,10 +279,14 @@ public class CredentialService {
     }
 
     private static final java.time.Duration HEALTHY_RECHECK = java.time.Duration.ofHours(1);
+    /** A key only a CLI run can check (CodeBuddy, MiniMax: some 20K tokens a time) is trusted for a day. */
+    private static final java.time.Duration CLI_HEALTHY_RECHECK = java.time.Duration.ofHours(24);
 
     private boolean dueForCheck(ProviderCredential c) {
+        java.time.Duration healthy = ProviderInferenceProbe.checksThroughCli(c.providerKey(), toRun(c))
+                ? CLI_HEALTHY_RECHECK : HEALTHY_RECHECK;
         return !ProviderCredential.OK.equals(c.status()) || c.checkedAt() == null
-                || c.checkedAt().plus(HEALTHY_RECHECK).isBefore(java.time.Instant.now());
+                || c.checkedAt().plus(healthy).isBefore(java.time.Instant.now());
     }
 
     /**
@@ -445,9 +457,15 @@ public class CredentialService {
     public CredentialDto update(String providerKey, String id, CredentialRequests.Save req) {
         ProviderCredential c = require(providerKey, id);
         String key = req.apiKey() == null ? "" : req.apiKey().strip();
+        String url = req.baseUrl() == null ? c.baseUrl() : baseUrl(providerKey, req.baseUrl());
+        // The key goes wherever the address points (each check sends it): a new address needs the key typed again,
+        // or anyone who can edit the entry could point it at their own server and collect the stored key.
+        if (key.isEmpty() && !java.util.Objects.equals(url, c.baseUrl())) {
+            throw new IllegalArgumentException("修改地址时需要重新填写 Key");
+        }
         ProviderCredential updated = new ProviderCredential(c.id(), providerKey,
                 req.label() == null ? c.label() : label(req.label(), c.priority()),
-                req.baseUrl() == null ? c.baseUrl() : baseUrl(providerKey, req.baseUrl()),
+                url,
                 key.isEmpty() ? c.keyCipher() : cipher.encrypt(key),
                 req.bearer() == null ? c.bearer() : bearer(providerKey, req.bearer()), c.priority(),
                 req.enabled() == null ? c.enabled() : req.enabled(),

@@ -97,7 +97,7 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         }
         String mcp = request.mcpConfig();
         if (mcp != null && !mcp.isBlank()) {
-            Path file = Files.createTempFile("superagent-qoder-mcp-", ".json");
+            Path file = CliHomes.tempFile("superagent-qoder-mcp-", ".json");
             cleanup.add(file);
             Files.writeString(file, mcp);
             cmd.addAll(List.of("--mcp-config", file.toString(), "--strict-mcp-config"));
@@ -122,7 +122,7 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
 
     /** The CLI's own config, isolated per session so the operator's {@code ~/.qoder-cn} stays untouched. */
     static Path configDir(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", "qoder-home", request.sessionId());
+        return CliHomes.session(request, "qoder-home");
     }
 
     @Override

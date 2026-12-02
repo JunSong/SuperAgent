@@ -9,6 +9,10 @@ public final class NoticeEvents {
     private NoticeEvents() {
     }
 
+    /** {@code owner} has used {@code percent} (50, 80, 90, 100) of this month's quota: {@code used} of {@code limit} USD. */
+    public record QuotaReached(String owner, int percent, double used, double limit, java.time.LocalDate resetsOn) {
+    }
+
     /**
      * A task changed status. {@code agentId} is set when an agent created it (only at creation);
      * {@code status} is the lower-case task status; {@code result} is the agent's final reply when it finished.
@@ -45,6 +49,14 @@ public final class NoticeEvents {
     /** A to-do extracted from received messages was created or changed; status is open | tasked | done | dismissed. */
     public record InboxTodoChanged(String todoId, String owner, String title, String detail, String requester,
                                    String due, String source, String status, String taskId) {
+    }
+
+    /**
+     * A requirement started or stopped waiting on a person ({@code needs}: approve / confirm_done / stuck, null when
+     * nothing waits any more). Goes to its owner's to-do page.
+     */
+    public record RequirementNeedsYou(String owner, String projectId, String key, String label, String title,
+                                      String needs, String note) {
     }
 
     /** {@code username} was invited to collaborate on someone else's agent. */

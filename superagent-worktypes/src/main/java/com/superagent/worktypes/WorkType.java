@@ -19,12 +19,9 @@ public record WorkType(String id, String name, String description, String space,
     /** Whether the work reads a code repository: {@code REQUIRED} (the task must name one), {@code OPTIONAL}, or {@code NONE}. */
     public enum Repo { NONE, OPTIONAL, REQUIRED }
 
-    /** The platform checks a written document can opt into (the writing flow's checks, by their names). */
-    public static final java.util.Set<String> CHECKS = java.util.Set.of("code_refs", "evidence_ids", "numbers", "mermaid",
-            "concreteness", "banned_phrases", "links", "wechat");
-    /** The perspectives a review can take, each in a conversation of its own. */
-    public static final java.util.Set<String> REVIEWERS = java.util.Set.of("editor", "architect", "fact_checker", "verifier",
-            "reader", "implementer");
+
+    /** The skill category a work type is kept under. */
+    public static final String CATEGORY = "工作类型";
 
     /** What a step does; the platform knows how to run each. */
     public enum Action {

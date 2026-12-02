@@ -5,17 +5,21 @@ import java.util.List;
 /**
  * One user message to send; the reply streams back as Server-Sent Events. {@code images} (inline) and
  * {@code fileIds} (uploaded first, see the files API) are optional; with either, {@code content} may be blank.
- * {@code model}: the model the sender picked for this reply (null: the conversation's default).
- * {@code questionId}: to a task, the question this answers (see TaskCardDto); refused if it no longer asks that.
+ * {@code model}: the model the sender picked for this reply (null: the conversation's default); {@code effort}: how
+ * hard it should think, for a model whose CLI takes that (null: its default).
  */
 public record SendMessageRequest(String content, List<ImageUploadDto> images, List<String> fileIds, String model,
-                                 String questionId) {
+                                 String effort) {
 
     public SendMessageRequest {
         images = images == null ? List.of() : List.copyOf(images);
         fileIds = fileIds == null ? List.of() : List.copyOf(fileIds);
         model = model == null || model.isBlank() ? null : model.strip();
-        questionId = questionId == null || questionId.isBlank() ? null : questionId;
+        effort = effort == null || effort.isBlank() ? null : effort.strip();
+    }
+
+    public SendMessageRequest(String content, List<ImageUploadDto> images, List<String> fileIds, String model) {
+        this(content, images, fileIds, model, null);
     }
 
     public SendMessageRequest(String content, List<ImageUploadDto> images, List<String> fileIds) {
