@@ -28,11 +28,11 @@
 | qwen | openai | env unit | no dedicated real-binary gateway E2E yet | no | — |
 | grok | openai | env unit (+ legacy host-key regression) | no gateway round-trip with real `grok agent` yet | no | — |
 
-Deploy default: `managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}` (empty). Upgrades that previously relied on CLI login keep working until an admin opts a CLI in via `PUT /api/v1/settings/gateway` (or sets the env). Managed CLIs require a company API Key — they cannot use host CLI login.
+Deploy default: `managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}` (empty). **Upgrade note:** after this change the gateway does not manage any CLI until an admin opts in via `PUT /api/v1/settings/gateway` (or `SUPERAGENT_GATEWAY_MANAGED_CLIS`). Host CLI login keeps working. A managed CLI requires a company API Key — it cannot use host CLI login.
 
 Company override / empty list rollback covered by `GatewayCompanyRollbackTest` / `GatewaySettingsControllerTest` / `GatewaySettingsSecurityTest`.
 
-Real-binary E2E is **gated**: set `SUPERAGENT_GATEWAY_CLI_E2E=1`. When the gate is on and a required binary is missing, the test fails (does not silently skip). Always-on HTTP ITs in the same class cover OpenAI Responses forward + Anthropic 401 reject without needing CLIs.
+Real-binary E2E is **gated**: set `SUPERAGENT_GATEWAY_CLI_E2E=1`. When the gate is on and a required binary is missing, the test fails (does not silently skip). Always-on HTTP ITs cover OpenAI Responses forward, Anthropic 401 reject, and Anthropic helper-Haiku allow / cross-vendor deny — no real CLI required.
 
 ## How to verify
 

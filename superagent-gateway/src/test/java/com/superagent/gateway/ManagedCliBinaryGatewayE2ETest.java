@@ -222,6 +222,53 @@ class ManagedCliBinaryGatewayE2ETest {
         verify(recorder, atLeastOnce()).record(any(UsageContext.class), any(String.class));
     }
 
+    /**
+     * CI-safe proof of {@link GatewayRoutePolicy#modelMatches} Anthropic-family helper allow /
+     * cross-vendor deny. Does not depend on a real Claude binary (unlike the gated E2E, which
+     * also pins helper env to the grant model and therefore never exercises this branch).
+     */
+    @Test
+    void anthropicHelperHaikuUnderSonnetGrantIsForwardedCrossVendorIsRejected() throws Exception {
+        ModelRunLease lease = TenantContext.call("co-e2e",
+                () -> grants.issue("t", "run-helper", "alice", "claude", "claude-sonnet-4", Duration.ofMinutes(5)));
+        String url = lease.gatewayBaseUrl() + "/v1/messages";
+        HttpClient client = HttpClient.newHttpClient();
+
+        int hitsBefore = vendorHits.get();
+        HttpResponse<String> helper = client.send(HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + lease.token())
+                .header("x-api-key", lease.token())
+                .header("Content-Type", "application/json")
+                .header("anthropic-version", "2023-06-01")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        "{\"model\":\"claude-haiku-4-5\",\"max_tokens\":8,"
+                                + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(helper.statusCode()).as("helper haiku body=%s", helper.body()).isEqualTo(200);
+        assertThat(vendorHits.get()).isGreaterThan(hitsBefore);
+        assertThat(vendorAuths).anyMatch(a -> a != null && a.contains(COMPANY_KEY));
+        assertThat(vendorAuths).noneMatch(a -> a != null && a.contains(lease.token()));
+
+        int hitsAfterHelper = vendorHits.get();
+        HttpResponse<String> otherVendor = client.send(HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + lease.token())
+                .header("x-api-key", lease.token())
+                .header("Content-Type", "application/json")
+                .header("anthropic-version", "2023-06-01")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        "{\"model\":\"deepseek-chat\",\"max_tokens\":8,"
+                                + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        // ForbiddenException is mapped to 502 by this test's gatewayForward handler.
+        assertThat(otherVendor.statusCode()).isEqualTo(502);
+        assertThat(otherVendor.body()).contains("请求模型与运行令牌不一致");
+        assertThat(vendorHits.get()).as("cross-vendor must not reach upstream").isEqualTo(hitsAfterHelper);
+
+        grants.revoke(lease.token());
+    }
+
     // ── gated real-binary CLI E2E ────────────────────────────────────────────
 
     @Test

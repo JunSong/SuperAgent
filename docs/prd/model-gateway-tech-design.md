@@ -13,7 +13,7 @@
 
 - **令牌**：`ModelRunLeaseService`（接口）+ `ModelRunGrants`（进程内实现）；TTL、撤销、定时清理。沙箱/跨进程可换签名令牌或查库实现。
 - **自描述地址**：`superagent.gateway.self-url`（可配成容器访问宿主机）；默认 `http://127.0.0.1:<server.port>`。
-- **受管 CLI**：eligible = `deepseek,claude,kimi`（仅已通过真实二进制 E2E、且协议网关可代理的 CLI）。进程默认名单为空（升级不强迫本机 CLI 登录改为公司 Key）；管理员用 env 或 `PUT /api/v1/settings/gateway` 主动开启。显式保存空名单 = 该公司关闭网关；从未保存的公司继承部署默认。
+- **受管 CLI**：eligible = `deepseek,claude,kimi`（仅已通过真实二进制 E2E、且协议网关可代理的 CLI）。进程默认名单为空。**升级说明**：合入后默认不受管，本机 CLI 登录部署行为不变；管理员需主动配置 `gateway.managed-clis` 或 `SUPERAGENT_GATEWAY_MANAGED_CLIS` 才启用。显式保存空名单 = 该公司关闭网关；从未保存的公司继承部署默认。
 - **Codex / glm / qwen / grok 暂不进 eligible**：Codex 0.17+ 对 OpenAI Responses 走 WebSocket，网关当前只放行 HTTP POST；其余尚未做真实二进制 round-trip。验证并补协议后再放进允许名单。
 - **Claude 辅助模型**：Claude Code 会在 Sonnet/Opus 会话下用 Haiku 做辅助调用；`GatewayRoutePolicy.modelMatches` 允许同一 Anthropic 族；runner 在受管运行时把 `ANTHROPIC_*_MODEL` / `ANTHROPIC_SMALL_FAST_MODEL` 钉到本轮模型。
 - **令牌端口**：`ModelRunLeaseService`（签发/撤销）+ `ModelRunGrantAccess`（入站解析、出站前复核）；内存实现可替换。
