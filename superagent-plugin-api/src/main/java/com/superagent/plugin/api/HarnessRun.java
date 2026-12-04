@@ -64,6 +64,11 @@ public final class HarnessRun {
         return host.turnOn(task, model, prompt, conversation, label, cancellation);
     }
 
+    /** A working turn on {@code model} (null: the task's own) in {@code conversation} ({@code first}: start it). */
+    public HarnessHost.Turn workOn(HarnessHost.Model model, String prompt, String conversation, boolean first, String label) {
+        return host.turnOn(task, model, prompt, conversation, first, label, cancellation);
+    }
+
     public void workIn(String dir) {
         task = host.workIn(task, dir);
     }
@@ -123,6 +128,8 @@ public final class HarnessRun {
         step.status = HarnessState.Status.DONE;
         step.finishedAt = Instant.now();
         step.note = note;
+        step.failedNote = null; // past it: a later failure is news again
+        step.failedRetries = 0;
         save();
         host.progress(task, progressAt(step, true));
     }
@@ -141,6 +148,16 @@ public final class HarnessRun {
      * on the same question (the user said "continue" but nothing changed) doesn't ask or notify them again.
      */
     public void waitFor(HarnessState.Step step, String ask) {
+        waitFor(step, ask, com.superagent.core.advancement.WaitKind.BLOCKED, null);
+    }
+
+    /**
+     * As {@link #waitFor(HarnessState.Step, String)}, saying why: what SuperAgent may do about it in the person's place.
+     * {@code retryReply}: the reply that sends the same step round again (for a check or review that ran out of rounds).
+     */
+    public void waitFor(HarnessState.Step step, String ask, com.superagent.core.advancement.WaitKind kind, String retryReply) {
+        state.waitKind = kind == null ? null : kind.name();
+        state.retryReply = retryReply;
         String key = step.key + "\n" + ask;
         // Asked again, the run log of the step is left out and no one is notified again; but when the person just
         // replied, the answer is still said in the task, or their reply would seem to have gone nowhere.
@@ -169,6 +186,9 @@ public final class HarnessRun {
         release(true);
         step.status = HarnessState.Status.FAILED;
         step.note = why;
+        // Failing the same way again after a retry: the same input won't get a different answer (see TaskService.send).
+        step.failedRetries = why != null && why.equals(step.failedNote) ? step.failedRetries + 1 : 0;
+        step.failedNote = why;
         state.lastFailure = step.name + " 这一步：" + why;
         save();
         settled = true;

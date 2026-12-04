@@ -319,13 +319,14 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.3 · 2026-12-01</div>
+    <div class="eyebrow">技术方案 · v0.4 · 2026-12-03</div>
     <h1>Worker 与路由</h1>
     <dl class="meta">
       <div><dt>状态</dt><dd>方案待评审 · 未开发</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>执行从控制面拆到 Worker：公共 Worker 与个人 Worker、注册、路由、执行协议、文件只经 MCP</dd></div>
       <div><dt>前提</dt><dd>按新系统设计，不兼容现有的工作区目录和数据</dd></div>
+      <div><dt>v0.4 变更</dt><dd>Worker 改用 Rust 实现，单文件原生程序，覆盖 Linux / macOS / Windows（见第 2 节「Worker 用 Rust 实现」）；协议改为与语言无关的定义加共享样例；单机部署的内置 Worker 改为控制面带起的子进程</dd></div>
     </dl>
   </header>
 
@@ -333,7 +334,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与原则</a></li>
-      <li><a href="#s2">总体设计</a></li>
+      <li><a href="#s2">总体设计</a>（含 <a href="#s2-rust">Worker 用 Rust 实现</a>）</li>
       <li><a href="#s3">文件与上下文</a></li>
       <li><a href="#s4">Worker 注册与心跳</a></li>
       <li><a href="#s5">路由</a></li>
@@ -445,14 +446,85 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table class="modules">
       <thead><tr><th>模块</th><th>层</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td><code>superagent-worker-protocol</code>（新）</td><td class="lv">L0</td><td>控制面与 Worker 之间的消息定义；控制面和 Worker 都依赖它</td></tr>
+        <tr><td><code>superagent-worker-protocol</code>（新）</td><td class="lv">L0</td><td>控制面与 Worker 之间的消息，用与语言无关的方式定义：每种消息一份 JSON Schema，加一组样例消息（契约样例）。Java 侧是这个 Maven 模块里的 record；Rust 侧的类型在 Worker 里，两边的测试都读同一组样例</td></tr>
         <tr><td><code>superagent-core</code></td><td class="lv">L0</td><td><code>RunSpec</code>（一次运行要的全部内容）、<code>RunExecutor</code>（执行一次运行、返回输出流）接口；<code>WorkerStore</code>、<code>WorkerBindingStore</code></td></tr>
         <tr><td><code>superagent-runtime</code></td><td class="lv">L1</td><td>各家 CLI 的<b>命令拼装和输出解析</b>（留在控制面）；不再自己起进程，交给 <code>RunExecutor</code></td></tr>
         <tr><td><code>superagent-router</code>（新）</td><td class="lv">L2</td><td>Worker 接入端点、名单、选机器、远程 <code>RunExecutor</code>、Worker 文件接口</td></tr>
-        <tr><td><code>superagent-worker</code>（新）</td><td class="lv">独立</td><td>Worker 服务本体：连接、注册、心跳、执行、草稿区、会话缓存、常驻 CLI、内置文件 MCP、隔离。单独打包（Linux / macOS / Windows），也可内置进控制面</td></tr>
+        <tr><td><code>superagent-worker</code>（新）</td><td class="lv">独立 · Rust</td><td>Worker 服务本体：连接、注册、心跳、执行、草稿区、会话缓存、常驻 CLI、内置文件 MCP、隔离、git 加固。<b>Rust 写的 Cargo 工程，不是 Maven 模块</b>；编成 Linux / macOS / Windows 各自的单文件程序。单机部署时由控制面作为子进程带起（见下文）</td></tr>
         <tr><td><code>superagent-web</code> / <code>-ui</code></td><td class="lv">L5</td><td>「执行机器」管理页、注册令牌；员工的「我的电脑」页；Agent 和任务的「执行位置」</td></tr>
       </tbody>
     </table></div>
+
+    <h3 id="s2-rust">Worker 用 Rust 实现</h3>
+    <p><b>结论</b>：控制面仍然是 Java；Worker 用 Rust 写，编成单文件原生程序。同一份代码覆盖云端的 Linux 机器，以及员工自己的 Mac 和 Windows 电脑。</p>
+
+    <h3>为什么不能用 Java</h3>
+    <p>v0.3 写的是「可执行 jar + 启动脚本」。放在云端服务器上没问题，但个人 Worker 要装到员工自己的电脑上，Java 有几处硬伤：</p>
+    <ul>
+      <li><b>要先装运行时</b>：员工电脑上要有 JDK 21，或者我们把运行时打进安装包（50～100 MB）。让非研发员工装 Java，接入率会很低。</li>
+      <li><b>常驻开销大</b>：Worker 一直挂在员工电脑上，JVM 空闲时也要占一两百 MB 内存，启动还要好几秒。</li>
+      <li><b>和系统集成麻烦</b>：macOS 的签名、公证和开机自启（launchd），Windows 的签名安装包、服务或托盘、杀整棵进程树，用 Java 做都要绕路。</li>
+      <li><b>GraalVM 原生编译也解决不了</b>：它不能交叉编译，三个系统要在三种机器上分别出包；Spring 和反射的配置也难维护。</li>
+    </ul>
+
+    <h3>为什么是 Rust</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Worker 的要求</th><th>Rust 怎么满足</th></tr></thead>
+      <tbody>
+        <tr><td>装在员工电脑上，零依赖</td><td>编出来是一个可执行文件，不需要任何运行时；安装包只有几 MB，下载即用</td></tr>
+        <tr><td>常驻后台、占用小</td><td>没有垃圾回收，空闲时内存只有几 MB，也不会因为 GC 停顿卡住输出流；员工感觉不到它在</td></tr>
+        <tr><td>Linux / macOS / Windows 一套代码</td><td>标准库和 tokio 抽象了三个系统的进程、文件和网络；TLS 用 rustls（纯 Rust），不依赖系统的 OpenSSL，三个系统的行为一致</td></tr>
+        <tr><td>可靠地管住子进程</td><td>Unix 上用进程组整组杀掉（setsid / killpg），Windows 上用 Job Object 把 CLI 和它起的子进程一起收掉。取消和超时时不留孤儿进程，这正是现在 Java 版里最难做对的一块（<code>CliProcesses</code>）</td></tr>
+        <tr><td>它是安全敏感的组件</td><td>Worker 接触每次运行下发的模型 Key 和单次令牌，又要执行 Agent 写的命令。Rust 在编译期排除内存越界、释放后使用和数据竞争这类问题；类型系统让「令牌只进环境变量、不进日志」这种规则可以写成类型约束（比如一个不能被打印的密钥类型），而不是靠人记</td></tr>
+        <tr><td>以后要做更强的本地隔离</td><td>Linux 的 landlock、seccomp，macOS 的 Seatbelt，Windows 的 AppContainer，都是系统级接口。Rust 直接调用这些接口最顺手，个人 Worker 以后从「不隔离」升级到「限定目录」不用换语言</td></tr>
+        <tr><td>协议要严格、对得上</td><td>serde 把每种消息映射成强类型；字段缺了、类型错了在解析时就报错，不会带着半个消息跑下去。配上共享的契约样例，Java 和 Rust 两边对同一份消息的理解有测试兜底</td></tr>
+        <tr><td>MCP、WebSocket、HTTP 都要有</td><td>都有成熟的库：tokio（异步运行时）、tokio-tungstenite（WebSocket）、reqwest（文件上传下载、支持分块）、MCP 官方的 Rust SDK <code>rmcp</code>（内置文件 MCP）</td></tr>
+        <tr><td>以后可能做桌面端</td><td>「我的电脑」以后要做托盘图标、设置窗口时，可以用 Tauri 包一层，直接复用 Worker 的 Rust 代码</td></tr>
+      </tbody>
+    </table></div>
+    <p>也比较过 Go：同样能编出单文件程序，交叉编译更省事，上手也更快。最终选 Rust，主要看两点。一是 Worker 要在员工电脑上长期常驻，并且经手密钥、执行不可信的命令，Rust 的内存和并发安全、可预期的资源占用更重要。二是以后要做系统级隔离，Rust 调用系统接口更直接。</p>
+
+    <h3>代价和对策</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>代价</th><th>对策</th></tr></thead>
+      <tbody>
+        <tr><td>团队要学 Rust，所有权和异步有学习成本</td><td>Worker 刻意保持很薄：CLI 输出的解析、计量、业务判断都留在 Java 控制面，Worker 只做进程、文件、网络和隔离。依赖只用上面列的几个主流库，不追新</td></tr>
+        <tr><td>控制面和 Worker 不再能共享 Java 代码</td><td>协议用 JSON Schema 和契约样例定义，两边各自实现类型；CI 里 Java 和 Rust 都跑同一组样例的解析和回写测试。协议改动必须同时改样例</td></tr>
+        <tr><td>已有的 Java 安全逻辑要重写一份</td><td>git 加固参数（<code>Git.java</code>）、bubblewrap 命令拼装（<code>RunSandbox</code>）、Mac 上 Claude 自带沙箱的配置、子进程环境变量白名单（<code>ChildEnvironment</code>），都按现有 Java 测试的用例在 Rust 里重写，用例一条不少。迁完后控制面里删掉这些代码，只保留一份</td></tr>
+        <tr><td>macOS 包不能在 Linux 上交叉编译加签名</td><td>CI 用三类原生机器分别出包：Linux（x86_64、aarch64，musl 静态链接）、macOS（arm64 + x86_64 合成一个通用包，签名并公证）、Windows（x86_64，Authenticode 签名）</td></tr>
+        <tr><td>编译慢</td><td>只影响 Worker 本身；Java 研发日常构建不需要 Rust 工具链（见下面的「仓库与构建」）</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>仓库与构建</h3>
+    <ul>
+      <li><b>目录</b>：仓库根目录下的 <code>superagent-worker/</code> 是一个 Cargo 工程，和 Maven 模块并列，命名同样以 <code>superagent-</code> 开头。它不在 Maven 的模块列表里。</li>
+      <li><b>协议</b>：<code>superagent-worker-protocol/</code>（Maven 模块）下放 <code>schema/*.json</code>（每种消息一份）和 <code>fixtures/*.json</code>（契约样例）。Java 测试从 classpath 读，Rust 测试按相对路径读同一份文件。</li>
+      <li><b>日常构建</b>：<code>mvn install</code> 不需要 Rust。本地开发要跑内置 Worker 时，<code>scripts/run-local.sh</code> 先 <code>cargo build --release</code> 一次，没装 Rust 就提示怎么装。</li>
+      <li><b>发布</b>：release 流水线分别编出各系统的 Worker。Linux 版放进 release 包和 Docker 镜像，供单机部署的内置 Worker 和云端 Worker 用；Mac 和 Windows 的安装包上传到控制面，供「我的电脑」页下载。</li>
+    </ul>
+
+    <h3>单机部署：内置 Worker 改为子进程</h3>
+    <p>v0.3 的内置 Worker 是「控制面进程里的一个 Java 对象」。换成 Rust 后，内置 Worker 改为<b>控制面启动时带起的一个 Worker 子进程</b>：</p>
+    <ul>
+      <li>控制面启动时带起 Worker 程序，只连本机回环地址，用启动时临时生成的凭证自动注册，不需要人去配令牌。</li>
+      <li>它和远程 Worker 走同一套协议、是同一份程序，只维护一份 Worker 实现，契约测试也只有一套。</li>
+      <li>Worker 子进程意外退出时，控制面在几秒内重新拉起；控制面关闭时先排空它，再结束它。</li>
+    </ul>
+
+    <h3>打包、安装与升级</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>系统</th><th>形式</th><th>常驻方式</th></tr></thead>
+      <tbody>
+        <tr><td>Linux（云端 Worker）</td><td>单文件（musl 静态链接），也放进 Docker 镜像</td><td>systemd 服务，或容器</td></tr>
+        <tr><td>macOS（个人 Worker）</td><td>签名并公证过的 <code>.pkg</code>，arm64 和 x86_64 通用</td><td>用户级 launchd 代理，登录后自动启动；菜单栏里显示状态</td></tr>
+        <tr><td>Windows（个人 Worker）</td><td>签名的 <code>.msi</code></td><td>用户登录后启动，托盘图标显示状态；不装成系统服务，以员工本人身份运行</td></tr>
+      </tbody>
+    </table></div>
+    <ul>
+      <li><b>Worker 自己的凭证</b>：存在系统的凭据库里（macOS 钥匙串、Windows 凭据管理器）；Linux 上存为只有本用户可读的文件。不放在明文配置里。</li>
+      <li><b>自动升级</b>：注册时控制面告诉 Worker 当前版本和最低版本。低于当前版本时，Worker 从控制面下载新程序，校验签名（ed25519，公钥编在程序里）后替换自己，在没有运行中的任务时重启。低于最低版本时拒绝注册（第 4 节）。</li>
+    </ul>
   </section>
 
   <section id="s3">
@@ -571,7 +643,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <h3>员工怎么用</h3>
     <ol class="steps">
-      <li><b>接入</b>：「我的电脑」页下载 Worker（第一期是可执行 jar + 启动脚本，之后做 macOS .pkg），打开后粘贴绑定码，页面显示「已连接」和本机的 CLI 清单。</li>
+      <li><b>接入</b>：「我的电脑」页下载 Worker（macOS 是 <code>.pkg</code>，Windows 是 <code>.msi</code>，都是 Rust 编的单文件程序，不需要装 Java），安装后粘贴绑定码，页面显示「已连接」和本机的 CLI 清单。</li>
       <li><b>选执行位置</b>：Agent 设置里有「默认在哪跑：云端 / 我的电脑」；建任务的确认表里也能改。</li>
       <li><b>电脑离线</b>：对话提示「你的电脑不在线，打开 Worker 或改到云端」，一键切换；任务排队等它上线，超过设定时间（默认 2 小时，员工可改，0 = 一直等）自动改到云端。</li>
       <li><b>空闲利用</b>：可设「只在电脑空闲时接活」（一段时间无键鼠操作、接通电源）和同时最多跑几个。</li>
@@ -651,7 +723,8 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     <div class="table-wrap"><table>
       <thead><tr><th>配置</th><th>默认</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td><code>superagent.worker.embedded</code></td><td>开</td><td>控制面内置一个公共 Worker（单机部署就靠它）；走同样的协议，只是不经网络</td></tr>
+        <tr><td><code>superagent.worker.embedded</code></td><td>开</td><td>控制面启动时带起一个本机 Worker 子进程，作为公共 Worker（单机部署就靠它）；走同样的协议，只连本机回环地址</td></tr>
+        <tr><td><code>superagent.worker.binary</code></td><td>release 包里的 Worker 程序</td><td>内置 Worker 用哪个程序；本地开发指向 <code>superagent-worker/target/release/</code></td></tr>
         <tr><td><code>superagent.worker.heartbeat-timeout</code></td><td>30 秒</td><td>超过即失联</td></tr>
         <tr><td>公司设置：允许个人 Worker</td><td>关</td><td>可限定用于对话 / 任务 / 编码任务</td></tr>
         <tr><td>公司设置：离线任务改到云端</td><td>2 小时</td><td>员工可在自己的设置里改；0 = 一直等</td></tr>
@@ -678,12 +751,12 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     <h2><span class="num">12</span>执行步骤</h2>
     <p class="lede">按新系统写，不保留旧的工作区目录和旧数据。每一步可以单独合并，W3 之后新系统可以整体替换上线。</p>
     <ol class="phases">
-      <li><span class="ph">W1</span><div><b>协议与 Worker 服务</b><span>新模块 <code>superagent-worker-protocol</code>、<code>superagent-worker</code>：连接、注册、心跳、<code>run.*</code>、草稿区与清理、会话缓存、常驻 CLI、内置文件 MCP（<code>file_pull</code> / <code>file_read</code> / <code>file_push</code>）、Linux 上 bubblewrap。验收：本机起 Worker 连上测试端点，能跑一个 CLI、流回输出、取消、取文件和交文件；契约测试覆盖每种消息。</span></div></li>
-      <li><span class="ph">W2</span><div><b>控制面改为只拼运行、不起进程</b><span><code>superagent-runtime</code> 的各家 CLI 运行器拆成「拼 <code>RunSpec</code>」和「解析输出」两半；所有起进程的地方（对话、任务、记忆整理、打标签、模型检测与列表、连接能力列表、ffmpeg）改为交给 <code>RunExecutor</code>；控制面里删掉所有直接读写工作区的代码，换成第 3 节的三条路。验收：代码里没有 <code>ProcessBuilder</code>（只在 Worker 模块里有），没有对工作区目录的读写（测试检查）。</span></div></li>
+      <li><span class="ph">W1</span><div><b>协议与 Worker 服务</b><span><code>superagent-worker-protocol</code>（JSON Schema + 契约样例 + Java record）；Rust 工程 <code>superagent-worker</code>：连接、注册、心跳、<code>run.*</code>、草稿区与清理、会话缓存、常驻 CLI、内置文件 MCP（<code>file_pull</code> / <code>file_read</code> / <code>file_push</code>）、Linux 上 bubblewrap；把 git 加固、子进程环境白名单、沙箱拼装连同原有测试用例搬到 Rust；三个系统的 CI 出包。验收：Linux、macOS、Windows 上各起一个 Worker 连上测试端点，能跑一个 CLI、流回输出、取消（不留孤儿进程）、取文件和交文件；Java 和 Rust 两边的契约测试都覆盖每种消息。</span></div></li>
+      <li><span class="ph">W2</span><div><b>控制面改为只拼运行、不起进程</b><span><code>superagent-runtime</code> 的各家 CLI 运行器拆成「拼 <code>RunSpec</code>」和「解析输出」两半；所有起进程的地方（对话、任务、记忆整理、打标签、模型检测与列表、连接能力列表、ffmpeg）改为交给 <code>RunExecutor</code>；控制面里删掉所有直接读写工作区的代码，换成第 3 节的三条路。验收：控制面代码里除了带起内置 Worker 子进程的那一处，没有别的 <code>ProcessBuilder</code>；没有对工作区目录的读写（测试检查）。</span></div></li>
       <li><span class="ph">W3</span><div><b>路由与文件接口</b><span>新模块 <code>superagent-router</code>：接入端点、令牌与凭证、名单与心跳超时、<code>worker</code> / <code>worker_preference</code> 表、选机器、远程 <code>RunExecutor</code>、Worker 文件接口；内置 Worker 走同一套。验收：两台 Worker 下，对话、续聊（同一台用缓存、换台开新会话）、普通任务、复杂任务、附件、交付文件、技能都正常；单机只用内置 Worker 也正常。</span></div></li>
       <li><span class="ph">W4</span><div><b>编码任务改造</b><span>按第 8 节：远程仓库 clone 到草稿区、推分支开 PR；本机仓库（个人 Worker）用 worktree；<code>spec_submit</code> / <code>delivery_submit</code>；验证作为独立运行；审查和验收拿 diff。验收：一个编码任务在云端 Worker 完成并开出 PR；中途换 Worker 后能接着做。</span></div></li>
       <li><span class="ph">W5</span><div><b>管理后台「执行机器」</b><span>Worker 列表（类型、状态、版本、隔离、容量与负载、最后心跳）；注册令牌的生成与轮换；吊销；排空。验收：在页面上完成一台公共 Worker 的接入、排空、吊销。</span></div></li>
-      <li><span class="ph">W6</span><div><b>个人 Worker</b><span>「我的电脑」页与绑定码；只跑注册人的活；执行位置；离线提示、排队与改到云端；只在空闲时接活；允许的目录；公司开关；本机账号用量标记；可执行 jar + 启动脚本。验收：员工在自己的 Mac 上接入，选「在我的电脑上跑」的对话和任务在本机执行、产出进「文件」；合盖后按设置等待或改到云端；别人的活不会分到这台电脑。</span></div></li>
+      <li><span class="ph">W6</span><div><b>个人 Worker</b><span>「我的电脑」页与绑定码；只跑注册人的活；执行位置；离线提示、排队与改到云端；只在空闲时接活；允许的目录；公司开关；本机账号用量标记；macOS <code>.pkg</code>（签名、公证）和 Windows <code>.msi</code>（签名）、开机自启、托盘或菜单栏状态、自动升级。验收：员工在自己的 Mac 上接入，选「在我的电脑上跑」的对话和任务在本机执行、产出进「文件」；合盖后按设置等待或改到云端；别人的活不会分到这台电脑。</span></div></li>
       <li><span class="ph">W7</span><div><b>上 117</b><span>117 上控制面 + 一个独立的公共 Worker 进程；再接一台 Mac 作为个人 Worker；先只开给自己的组织，跑一周看稳定性和每轮多出来的耗时。</span></div></li>
       <li><span class="ph">W8</span><div><b>接沙箱插件与模型网关</b><span>公共 Worker 接入 Docker / gVisor 插件和出口代理；模型网关上线后，个人 Worker 也能用公司的模型，且 Key 不再下发。</span></div></li>
     </ol>
@@ -711,6 +784,8 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
         <tr><td>会话缓存命中率</td><td>换 Worker 就要开新会话，多花 token、丢细节。路由优先用首选 Worker；容量规划时按「多数员工固定在一台」来估</td></tr>
         <tr><td>编码任务的仓库</td><td>只支持远程仓库和个人电脑上的本机仓库；控制面服务器上的本地路径仓库不再支持</td></tr>
         <tr><td>个人电脑的风险</td><td>不隔离时 Agent 能碰员工电脑上的一切；默认公司关闭、员工自己决定接入；「只允许这些目录」在 macOS 上不是强隔离</td></tr>
+        <tr><td>Rust 的人手</td><td>团队要有人能维护 Rust。Worker 保持薄、依赖少，Rust 代码量控制在几千行；协议和安全规则都有测试兜底，不熟悉的人改动也有护栏</td></tr>
+        <tr><td>签名证书</td><td>macOS 需要 Apple 开发者账号做签名和公证，Windows 需要代码签名证书；没有签名的包在两个系统上都会被拦，W6 之前要准备好</td></tr>
         <tr><td>CLI 账号条款</td><td>个人 Worker 用员工个人的 Claude / Codex 账号干公司的活，要看各家条款</td></tr>
         <tr><td>待定</td><td>① 第一台独立 Worker 放在哪（117 同机还是新机器）；② 个人 Worker 第一期是否允许用公司模型 Key（建议不允许）；③ 草稿区清理时间（建议 24 小时）；④ 编码任务的「本机合并」要不要保留给个人 Worker</td></tr>
       </tbody>

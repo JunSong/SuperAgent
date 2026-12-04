@@ -30,6 +30,8 @@ public final class ApiPaths {
     public static final String PROJECTS = V1 + "/projects";
     public static final String REQUIREMENTS = V1 + "/requirements";
     public static final String REQUIREMENT_SOURCES = V1 + "/requirement-sources";
+    /** Where the company's requirements live and how the external tool is mapped (admins). */
+    public static final String ADMIN_REQUIREMENT_SOURCE = V1 + "/admin/requirement-source";
     /** How the company's and each project's names and terms are written (subtitles spell by it). */
     public static final String GLOSSARY = V1 + "/glossary";
     public static final String FILE_FOLDERS = FILES + "/folders";

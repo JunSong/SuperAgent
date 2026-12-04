@@ -200,8 +200,50 @@ public class TaskModelRouter implements TaskModelSelector {
                 null, describe(pool), why, Instant.now()));
     }
 
-    /** The dearest priced one (price as the stand-in for ability); unpriced ones only when none is priced. */
-    private static Candidate strongest(List<Candidate> pool) {
+    @Override
+    public Optional<TaskModelChoice> planner(Task task, java.util.Set<String> runnableClis) {
+        List<String> fixed = settings.taskFixedModels();
+        List<Candidate> pool = (fixed.isEmpty() ? prices.candidates().stream().filter(Candidate::forTasks).toList() : usable(fixed))
+                .stream().filter(c -> runnableClis == null || runnableClis.contains(c.cli())).toList();
+        Candidate own = pool.stream().filter(c -> c.id().equals(task.model())).findFirst().orElse(null);
+        // Standard tier: good enough to read code and write a checkable spec, and cheap — the cheapest such model that
+        // is cheaper than the task's own (below it, the spec gets sloppy and the developer pays for it twice).
+        Candidate pick = pool.stream()
+                .filter(c -> ModelPriceService.STANDARD.equals(c.tier()) && c.priced())
+                .filter(c -> own == null || !own.priced() || c.blended() < own.blended())
+                .min(Comparator.comparingDouble(Candidate::blended)).orElse(null);
+        if (pick == null) {
+            return Optional.empty(); // the task's own model writes the spec, as before
+        }
+        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_DEFAULT, null, "standard", pick.id(),
+                pick.cli(), null, describe(pool), "规格用便宜模型写：规格靠读代码和列标准，不写产品，"
+                + "在用于任务的模型里选标准档中比 " + (own == null ? "任务模型" : own.id()) + " 便宜的 " + pick.id()
+                + "，开发仍跑在任务自己的模型上。", Instant.now()));
+    }
+
+    @Override
+    public Optional<TaskModelChoice> fixer(Task task, java.util.Set<String> runnableClis) {
+        List<String> fixed = settings.taskFixedModels();
+        List<Candidate> pool = (fixed.isEmpty() ? prices.candidates().stream().filter(Candidate::forTasks).toList() : usable(fixed))
+                .stream().filter(c -> runnableClis == null || runnableClis.contains(c.cli())).toList();
+        Candidate own = pool.stream().filter(c -> c.id().equals(task.model())).findFirst().orElse(null);
+        // The cheapest model of the standard tier, and cheaper than the task's own: a failing command says where to
+        // look, so fixing is narrower than developing. Below the standard tier a fix round starts guessing, and the
+        // failed checks cost more than the model saved.
+        Candidate pick = pool.stream()
+                .filter(c -> ModelPriceService.STANDARD.equals(c.tier()) && c.priced())
+                .filter(c -> own == null || !own.priced() || c.blended() < own.blended())
+                .min(Comparator.comparingDouble(Candidate::blended)).orElse(null);
+        if (pick == null) {
+            return Optional.empty(); // the task's own model fixes, as before
+        }
+        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_REVIEWER, null, "standard", pick.id(),
+                pick.cli(), null, describe(pool), "验证失败后的修复用便宜模型：失败命令已经指到文件和行，修的范围比开发窄，"
+                + "在用于任务的模型里选标准档中比 " + (own == null ? "任务模型" : own.id()) + " 便宜的 " + pick.id()
+                + "；几轮修不好再换回任务自己的模型。", Instant.now()));
+    }
+
+    /** The dearest priced one (price as the stand-in for ability); unpriced ones only when none is priced. */    private static Candidate strongest(List<Candidate> pool) {
         return pool.stream().filter(Candidate::priced).max(Comparator.comparingDouble(Candidate::blended))
                 .orElse(pool.get(pool.size() - 1));
     }

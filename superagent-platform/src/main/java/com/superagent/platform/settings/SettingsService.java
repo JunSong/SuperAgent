@@ -226,6 +226,41 @@ public class SettingsService {
         return decimal(store.all(), USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA);
     }
 
+    /** The inbox's quiet window and daily digest time, as the administrator set them (defaults when unset). */
+    public com.superagent.api.settings.InboxSettingsDto inboxSettings() {
+        Map<String, String> all = store.all();
+        return new com.superagent.api.settings.InboxSettingsDto(
+                com.superagent.core.inbox.InboxSettings.quietMinutes(all),
+                com.superagent.core.inbox.InboxSettings.digestTime(all).toString(),
+                com.superagent.core.inbox.InboxSettings.upgradeNotify(all),
+                com.superagent.core.inbox.InboxSettings.upgradeTodo(all));
+    }
+
+    /**
+     * Saves the inbox settings: null keeps a value, a blank digest time restores the default. The quiet window is
+     * how long a conversation has to stay still before its messages are handled, so it must be a real minute count.
+     */
+    public com.superagent.api.settings.InboxSettingsDto updateInbox(com.superagent.api.settings.InboxSettingsDto request) {
+        if (request.quietMinutes() != null) {
+            int minutes = request.quietMinutes();
+            if (minutes < 1 || minutes > 240) {
+                throw new IllegalArgumentException("静默时长要在 1 到 240 分钟之间");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.QUIET_MINUTES, String.valueOf(minutes));
+        }
+        if (request.digestTime() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.DIGEST_TIME,
+                    com.superagent.core.inbox.InboxSettings.checkDigestTime(request.digestTime()));
+        }
+        if (request.upgradeNotify() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY, String.valueOf(request.upgradeNotify()));
+        }
+        if (request.upgradeTodo() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.UPGRADE_TODO, String.valueOf(request.upgradeTodo()));
+        }
+        return inboxSettings();
+    }
+
     public int chatTurnMaxToolCalls() {
         return number(store.all(), CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS);
     }

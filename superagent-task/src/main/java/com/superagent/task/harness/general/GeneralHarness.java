@@ -180,7 +180,7 @@ public class GeneralHarness implements TaskHarness {
                     run.note("检查 " + s.round + " 轮仍未通过，按现在的样子交付并列出问题");
                     run.done(step, "未通过，照现状交付");
                 } else {
-                    run.waitFor(step, GeneralPrompts.stuck(s, issues));
+                    run.waitFor(step, GeneralPrompts.stuck(s, issues), com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, GeneralPrompts.ANOTHER_ROUND);
                 }
             }
         }
@@ -313,7 +313,7 @@ public class GeneralHarness implements TaskHarness {
         if (!GeneralPrompts.asks(turn.text()) || run.host().onItsOwn(run.task())) {
             return false;
         }
-        run.waitFor(step, GeneralPrompts.question(turn.text()));
+        run.waitFor(step, GeneralPrompts.question(turn.text()), com.superagent.core.advancement.WaitKind.QUESTION, null);
         return true;
     }
 

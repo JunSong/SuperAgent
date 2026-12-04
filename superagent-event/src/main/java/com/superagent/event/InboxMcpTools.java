@@ -31,9 +31,22 @@ public class InboxMcpTools implements McpToolProvider {
 
     private final UserInboxService inbox;
     private com.superagent.core.project.ProjectAccess projects; // null in tests: projects are named by id
+    /** Where each move is recorded, for the owner to read back; null in tests. */
+    private com.superagent.agent.log.AgentLogService actionLog;
+    private com.superagent.agent.AgentService agents;
 
     public InboxMcpTools(UserInboxService inbox) {
         this.inbox = inbox;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setActionLog(com.superagent.agent.log.AgentLogService actionLog) {
+        this.actionLog = actionLog;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAgents(com.superagent.agent.AgentService agents) {
+        this.agents = agents;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -99,14 +112,19 @@ public class InboxMcpTools implements McpToolProvider {
                 case "inbox_add_todo" -> {
                     InboxTodoDto t = inbox.superAgentAddTodo(owner, require(args, "title"), strOrNull(args, "detail"),
                             strOrNull(args, "requester"), strOrNull(args, "due"), refs(args));
+                    record(grant, owner, "记了待办「" + t.title() + "」", "待办 " + t.id() + refsLine(refs(args)));
                     yield "已记下待办「" + t.title() + "」。";
                 }
                 case "inbox_notify" -> {
-                    inbox.superAgentNotify(owner, require(args, "text"), refs(args));
+                    String note = require(args, "text");
+                    inbox.superAgentNotify(owner, note, refs(args));
+                    record(grant, owner, "提醒了用户", "内容：" + note + refsLine(refs(args)));
                     yield "已提醒用户。";
                 }
                 case "inbox_mark" -> {
-                    int n = inbox.superAgentMark(owner, refs(args), require(args, "handling"));
+                    String handling = require(args, "handling");
+                    int n = inbox.superAgentMark(owner, refs(args), handling);
+                    record(grant, owner, "标记了 " + n + " 条消息为 " + handling, refsLine(refs(args)).strip());
                     yield "已记录 " + n + " 条消息。";
                 }
                 case "todo_list" -> {
@@ -122,6 +140,7 @@ public class InboxMcpTools implements McpToolProvider {
                     String project = projectId(owner, require(args, "project"));
                     InboxTodoDto t = inbox.toRequirement(owner, require(args, "id"), project,
                             grant.agentId() == null ? owner : "agent:" + grant.agentId());
+                    record(grant, owner, "把待办「" + t.title() + "」转成了需求", "需求 " + t.requirement() + "（项目 " + project + "）");
                     yield "已把「" + t.title() + "」转成需求 " + t.requirement() + "。";
                 }
                 case "todo_update" -> {
@@ -134,6 +153,29 @@ public class InboxMcpTools implements McpToolProvider {
         } catch (IllegalArgumentException e) {
             throw new McpToolException(e.getMessage());
         }
+    }
+
+    /**
+     * Keeps what it did on record (the owner reads it on the SuperAgent page); never breaks the tool call.
+     * The grant is issued by the platform for this round, but the entry lands on an agent the owner actually
+     * holds — the log is listed by agent ownership, so anything else would put one person's content on another's page.
+     */
+    private void record(McpGrants.Grant grant, String owner, String summary, String detail) {
+        if (actionLog == null || grant.agentId() == null) {
+            return;
+        }
+        if (agents != null) {
+            try {
+                agents.require(grant.agentId(), owner);
+            } catch (com.superagent.core.error.NotFoundException e) {
+                return;
+            }
+        }
+        actionLog.action(grant.agentId(), owner, summary, detail);
+    }
+
+    private static String refsLine(List<String> refs) {
+        return refs.isEmpty() ? "" : "；依据 " + String.join(" ", refs.stream().map(r -> "[" + r + "]").toList());
     }
 
     private static ObjectNode refs(String desc, boolean required) {

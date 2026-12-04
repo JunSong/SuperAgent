@@ -14,5 +14,14 @@ public record SaveConnectorRequest(
         String endpoint,
         String tokenEnv,
         String secret,
-        Boolean enabled) {
+        Boolean enabled,
+        /** code | docs | collab | infra | other; null or blank keeps the connector's, OTHER for a new one. */
+        String category,
+        /** Required (the company's own account, everyone uses it) or optional (each employee authorizes); null keeps it. */
+        Boolean required) {
+
+    public SaveConnectorRequest(String name, String description, String authMethod, String transport, String endpoint,
+                                String tokenEnv, String secret, Boolean enabled, String category) {
+        this(name, description, authMethod, transport, endpoint, tokenEnv, secret, enabled, category, null);
+    }
 }

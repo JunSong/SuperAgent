@@ -118,13 +118,63 @@ body {
   font-family: var(--sa-display);
   letter-spacing: -0.02em;
 }
+/* Docs: a compact, refined scale, two steps under VitePress's default. */
+.vp-doc {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #2b3442;
+}
+.vp-doc p,
+.vp-doc li {
+  font-size: 14px;
+  line-height: 1.8;
+}
+.vp-doc p {
+  margin: 12px 0;
+}
+.vp-doc li + li {
+  margin-top: 4px;
+}
+.vp-doc table {
+  font-size: 13px;
+}
+.vp-doc th,
+.vp-doc td {
+  padding: 9px 14px;
+}
+.vp-doc code {
+  font-size: 12.5px;
+}
+.vp-doc div[class*='language-'] code {
+  font-size: 12.5px;
+}
 .vp-doc h1 {
-  font-size: 2.1rem;
+  font-size: 1.55rem;
+  letter-spacing: -0.025em;
+}
+.vp-doc h2 {
+  font-size: 1.15rem;
+  margin-top: 2.25rem;
+}
+.vp-doc h3 {
+  font-size: 0.98rem;
+  margin-top: 1.6rem;
+}
+.vp-doc blockquote,
+.vp-doc .custom-block {
+  font-size: 13.5px;
+}
+/* The sidebar and the page outline follow the same scale. */
+.VPSidebarItem .text {
+  font-size: 13px;
+}
+.VPDocAsideOutline .outline-link,
+.VPDocAsideOutline .outline-title {
+  font-size: 12.5px;
 }
 .vp-doc h2 {
   border-top: 1px solid var(--vp-c-divider);
-  padding-top: 1.75rem;
-  margin-top: 2.75rem;
+  padding-top: 1.5rem;
 }
 .vp-doc a {
   font-weight: 500;
@@ -1423,4 +1473,15 @@ body {
   font-family: var(--vp-font-family-mono);
   letter-spacing: 0.12em;
   font-size: 0.72rem;
+}
+
+/* The product mark, centred above the first page of the docs. */
+.vp-doc .doc-logo {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0 28px;
+}
+.vp-doc .doc-logo img {
+  height: 72px;
+  width: auto;
 }

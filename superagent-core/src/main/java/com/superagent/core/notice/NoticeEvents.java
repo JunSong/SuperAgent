@@ -74,8 +74,19 @@ public final class NoticeEvents {
     public record NoticeIgnored(String owner, String linkType, String linkId) {
     }
 
+    /**
+     * The company's external requirement source needs an administrator: a tool it relied on is gone or changed shape,
+     * or it answered a call with an argument error. Goes to every administrator, once per reason.
+     */
+    public record RequirementSourceNeedsReview(String reason) {
+    }
+
     /** SuperAgent confirmed something for {@code owner}; {@code revoked}: the owner took it back. */
     public record ProxyConfirmed(String recordId, String owner, String type, String objectType, String objectId, String reason,
                                  boolean revocable, boolean revoked) {
+    }
+
+    /** SuperAgent could not confirm something for {@code owner} and handed it back to them. */
+    public record ProxyRefer(String owner, String type, String objectType, String objectId, String reason) {
     }
 }

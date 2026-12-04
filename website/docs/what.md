@@ -1,66 +1,83 @@
 ---
 title: What is OryxWork
-description: OryxWork is an AI collaborative work system for companies. Everyone works with AI in one system, and the work becomes the company's.
+description: OryxWork is an open-source enterprise AI work platform - open-source alternative to commercial AI work platforms. Cheaper and freer.
 ---
+
+<p class="doc-logo"><img src="/logo.svg" alt="OryxWork" width="72" height="91" /></p>
 
 # What is OryxWork
 
-**OryxWork is an AI collaborative work system for companies, not a personal assistant.** Everyone in the company works with AI in one system, and that work becomes company assets that stay when people change.
+**OryxWork is an open-source enterprise AI work platform: open-source alternative to commercial AI work platforms. Cheaper and freer.**
 
-## Where it starts
+Everyone uses AI in one place, the work stays with the company, and you can see where the money goes. It runs on your own servers, on your own model keys.
 
-AI can do real work now. Models write code, documents and analyses, and official agents such as Claude Code and Codex carry a job through on their own. Employees are already using them: they buy their own tokens, install agents on their own laptops, and get faster.
+It's not a personal assistant. A personal assistant helps one person go faster. OryxWork helps a whole company put AI to work.
 
-But all of it happens in personal places. The accounts, the spending and the results belong to each person. The company can't see what was done, can't build on it, and loses it when people leave. Everyone gets faster, and the company doesn't get any better at its work. OryxWork gathers that scattered use into one system the company runs.
+## What's happening today
 
-| Today | With OryxWork |
-| --- | --- |
-| Only people who tinker get AI working | Employees have AI from their first day; nothing to buy or set up |
-| Results stay in personal accounts and leave with the person | Work happens in the company's system and becomes company assets |
-| Nobody can pick up where someone else left off | Several people work with the same agent; agents and their context stay with the company |
-| Good methods stay with whoever found them | Methods become skills, personal first, then company-wide |
-| Everyone pays separately and uses the most expensive model | One set of company keys; each task gets the cheapest model that can do it |
-| The company can't see or control what AI does | Usage, run logs and analytics; people decide at key points |
-| Personal agents can't reach company systems | Feishu, DingTalk, Git and docs connected once, used with each person's own authorization |
+AI can do real work now: write code, draft documents, run analyses. Agents like Claude Code and Codex can take a job from start to finish on their own. Plenty of employees already use them, and they're genuinely faster.
 
-## How it fits together
+But everyone does it **on their own**: their own account, their own laptop, their own files. That causes a few problems:
 
-OryxWork drives the official agent CLIs instead of rebuilding them, and works at the company level: who does the work, where it runs, which model it uses, what it costs, and where the results go. The **control plane** holds the interface, the business logic, the data and the secrets; the agents do the work in **sandboxes**, one per employee.
+- **When people leave, the work leaves too.** Six months of plans, code and analysis made with AI walk out the door with them.
+- **Nobody can pick it up.** You can't see what a colleague did or how, so you start over.
+- **Good methods don't spread.** Someone works out a great prompt and workflow, and it stays with them.
+- **Nobody knows what it costs.** Everyone pays separately and uses the most expensive model for everything. The company can't tell what it spends or on what.
+- **The company has no control.** What commands did AI run on an employee's laptop? What data did it touch? Nobody knows.
 
-![OryxWork layered architecture](/diagrams/architecture-layers-en.jpg)
+Everyone gets faster, and the company keeps nothing.
 
-This is the target architecture. Today's release runs the control plane and the agent CLIs on one server; see [Architecture](./architecture) for the details and what's still being built.
+## What OryxWork does about it
 
-## What it does, in priority order
+It brings everyone's AI work into one system the company owns.
 
-1. **Work becomes assets.** Everyone works in one system. What agents produce and what people send them is filed in Files, and each agent builds long-term memory.
-2. **Collaboration.** Several people work with the same agent; your SuperAgent breaks work down and hands it to agents and tasks.
-3. **Reusable methods.** Personal and company skills, and agents whose setup, memory and files belong to the company.
-4. **Model-neutral and cost-efficient.** No personal subscriptions; the company's keys with failover; each task gets the cheapest model that can do it; spend per person, task and model.
-5. **Visible and safe.** People approve plans and decisions; analytics, permissions, run logs and encrypted secrets.
+### 1. One place to work
 
-See the [capability map](./features) for everything it does today, and the [roadmap](./roadmap) for what's coming.
+Chats, tasks, files and agents all live in OryxWork. People can use it from their first day. No accounts to buy, nothing to install.
 
-## In short
+### 2. The work stays with the company
 
-**Kept under control, kept by the company, cheaper to run, and finished reliably.**
+Documents, code and reports the AI produces, and material people give it, are filed automatically in Files. Each agent also remembers what it has done and learned. When someone leaves, the agent, its memory and the files are still there for the next person.
 
-## Status
+### 3. People can work together
 
-OryxWork is open source, self-hosted and iterating fast. The docs describe what works today; what isn't built yet is on the [roadmap](./roadmap).
+Several people can use the same agent, and it remembers what each of them told it. Everyone also has a **SuperAgent**: hand it a job, and it splits it into steps, gives each to the right agent, and reports back.
+
+### 4. Good methods become everyone's
+
+When someone figures out a good way to do something, they save it as a **Skill**. Use it yourself first, then share it with the whole company. New hires get the veterans' know-how on day one.
+
+### 5. Spend less, and know where it goes
+
+It runs on the company's own model keys, from any vendor. Easy work goes to cheap models and only hard work to expensive ones; the system picks automatically. Each person has a monthly quota, and you can see who spent what, on which task.
+
+### 6. The company stays in control
+
+Important plans and decisions wait for a person to approve. Every run is logged. Keys are kept by the company, not scattered across laptops.
+
+## How it's built
+
+OryxWork **doesn't build its own agent**. Official agents like Claude Code and Codex get better every week, so we use them to do the work and build only the company layer around them: who does the work, where it runs, which model it uses, what it costs, and where the results go.
+
+So when models and agents get better, OryxWork gets better too.
+
+Supported agents today: Claude Code, Codex, Qwen Code, Kimi, DeepSeek, GLM.
+
+## Can I use it now?
+
+Yes. OryxWork is open source and runs on your own servers (self-hosted). These docs only describe what works today; what's not built yet is on the [roadmap](./roadmap).
+
+To try it: the [live demo](http://superagent.robustmq.com), or deploy it yourself with the [Quick Start](./getting-started).
 
 ## License
 
-OryxWork is licensed under the [Apache License 2.0 with the Commons Clause](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE):
+[Apache License 2.0 with the Commons Clause](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE):
 
 - **Free to use** for individuals and inside your company, and you can modify it for your own use.
-- **Not for sale**: no reselling, no paid hosted service built on it, and no selling modified versions or products built mainly on it.
+- **Not for sale**: no reselling, no paid hosted service built on it, and no selling modified versions.
 
-Versions released before this license change remain under the plain Apache License 2.0.
+## Read next
 
-## Next
-
-- [Why OryxWork](./why): the judgments behind it, who it's for, and where it's going.
-- [Architecture](./architecture): how it's built.
-- [Capability map](./features): everything it can do, area by area.
+- [Why OryxWork](./why): the thinking behind it, and who it's for.
+- [Capability map](./features): everything it can do today.
 - [Quick Start](./getting-started): deploy it for your company.

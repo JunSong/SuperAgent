@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /** MySQL: which tasks were done for a requirement, its tags and its progress record, for any source. */
 public class MysqlRequirementTrailStore implements RequirementTrailStore {
@@ -25,7 +24,7 @@ public class MysqlRequirementTrailStore implements RequirementTrailStore {
                   scope_id VARCHAR(64)  NOT NULL,
                   req_ref    VARCHAR(255) NOT NULL,
                   created_at DATETIME(3)  NOT NULL,
-                  PRIMARY KEY (company_id, task_id),
+                  PRIMARY KEY (company_id, task_id, scope_id, req_ref),
                   KEY idx_reqtask_req (company_id, scope_id, req_ref)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """);
@@ -62,21 +61,37 @@ public class MysqlRequirementTrailStore implements RequirementTrailStore {
                 jdbc.execute("ALTER TABLE " + table + " RENAME COLUMN project_id TO scope_id");
             }
         }
+        // A task may serve several requirements: the old key (company_id, task_id) kept one row per task.
+        if (!primaryKeyCovers(jdbc, "requirement_task", "req_ref")) {
+            jdbc.execute("ALTER TABLE requirement_task DROP PRIMARY KEY");
+            jdbc.execute("ALTER TABLE requirement_task ADD PRIMARY KEY (company_id, task_id, scope_id, req_ref)");
+        }
+    }
+
+    /** Whether {@code column} is part of the table's primary key (works on MySQL and H2). */
+    private static boolean primaryKeyCovers(JdbcTemplate jdbc, String table, String column) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.key_column_usage k"
+                + " JOIN information_schema.table_constraints c ON c.constraint_schema = k.constraint_schema"
+                + " AND c.constraint_name = k.constraint_name AND c.table_name = k.table_name"
+                + " WHERE LOWER(k.table_schema) = LOWER(SCHEMA()) AND LOWER(k.table_name) = ?"
+                + " AND c.constraint_type = 'PRIMARY KEY' AND LOWER(k.column_name) = ?", Integer.class, table, column);
+        return n != null && n > 0;
     }
 
     @Override
     public void linkTask(String taskId, String scopeId, String ref) {
         String company = TenantSchema.company();
+        // A task serves several requirements, one row each; linking the same one again keeps its row and time.
         jdbc.update("INSERT INTO requirement_task (company_id, task_id, scope_id, req_ref, created_at) VALUES (?, ?, ?, ?, ?)"
-                        + " ON DUPLICATE KEY UPDATE scope_id = VALUES(scope_id), req_ref = VALUES(req_ref), created_at = VALUES(created_at)",
+                        + " ON DUPLICATE KEY UPDATE created_at = created_at",
                 company, taskId, scopeId, ref, Timestamp.from(Instant.now()));
     }
 
     @Override
-    public Optional<TaskLink> requirementOf(String taskId) {
-        return jdbc.query("SELECT task_id, scope_id, req_ref FROM requirement_task WHERE company_id = ? AND task_id = ?",
-                (rs, i) -> new TaskLink(rs.getString(1), rs.getString(2), rs.getString(3)), TenantSchema.company(), taskId)
-                .stream().findFirst();
+    public List<TaskLink> requirementsOf(String taskId) {
+        return jdbc.query("SELECT task_id, scope_id, req_ref FROM requirement_task"
+                        + " WHERE company_id = ? AND task_id = ? ORDER BY created_at, req_ref",
+                (rs, i) -> new TaskLink(rs.getString(1), rs.getString(2), rs.getString(3)), TenantSchema.company(), taskId);
     }
 
     @Override
@@ -121,6 +136,23 @@ public class MysqlRequirementTrailStore implements RequirementTrailStore {
             jdbc.update("INSERT INTO requirement_tag (company_id, scope_id, req_ref, tag, by_person, position, created_at)"
                     + " VALUES (?, ?, ?, ?, ?, ?, ?)", company, scopeId, ref, tags.get(i).tag(), tags.get(i).byPerson(), i, now);
         }
+    }
+
+    @Override
+    public void repoint(String scopeId, String fromRef, String toRef) {
+        String company = TenantSchema.company();
+        jdbc.update("UPDATE requirement_task SET req_ref = ? WHERE company_id = ? AND scope_id = ? AND req_ref = ?",
+                toRef, company, scopeId, fromRef);
+        jdbc.update("UPDATE requirement_event SET req_ref = ? WHERE company_id = ? AND scope_id = ? AND req_ref = ?",
+                toRef, company, scopeId, fromRef);
+        // A tag both refs carry would collide on the primary key: keep the target's, drop the source's leftover.
+        for (String tag : jdbc.queryForList("SELECT tag FROM requirement_tag WHERE company_id = ? AND scope_id = ? AND req_ref = ?",
+                String.class, company, scopeId, toRef)) {
+            jdbc.update("DELETE FROM requirement_tag WHERE company_id = ? AND scope_id = ? AND req_ref = ? AND tag = ?",
+                    company, scopeId, fromRef, tag);
+        }
+        jdbc.update("UPDATE requirement_tag SET req_ref = ? WHERE company_id = ? AND scope_id = ? AND req_ref = ?",
+                toRef, company, scopeId, fromRef);
     }
 
     @Override

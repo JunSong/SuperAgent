@@ -5,7 +5,7 @@
   <b>OryxWork</b>
 </p>
 
-**AI collaborative work system for companies.** Everyone works with AI in one system, and the work becomes the company's assets. Open source and self-hosted.
+**Open-source enterprise AI work platform** — open-source alternative to commercial AI work platforms. Cheaper and freer: self-hosted, on your own model keys, and the work stays with the company.
 
 [Website](https://oryx-labs.github.io/SuperAgent/) · [Live demo](http://superagent.robustmq.com) · [中文](https://oryx-labs.github.io/SuperAgent/zh/)
 

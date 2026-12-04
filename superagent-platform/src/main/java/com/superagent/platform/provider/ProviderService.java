@@ -833,6 +833,20 @@ public class ProviderService {
         return s.length() <= 600 ? s : s.substring(s.length() - 600);
     }
 
+    /**
+     * Tests: returns once every background lookup queued so far has run. A round queued a moment ago may not have
+     * started yet, so waiting on the visible check state alone can let the next check collide with it.
+     */
+    void awaitBackground() {
+        try {
+            lookup.submit(() -> { }).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @PreDestroy
     void shutdown() {
         installer.shutdownNow();

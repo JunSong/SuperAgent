@@ -131,14 +131,46 @@ public interface HarnessHost {
         return turn(task, prompt, conversation, true, label, cancellation);
     }
 
+    /**
+     * A turn on {@code model} (null: the task's own) in {@code conversation}, starting it when {@code first}: a step
+     * that does the work on a cheaper model than the task's own (a fix round), unlike {@link #turnOn}, which is a
+     * judging turn that may only read.
+     */
+    default Turn turnOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
+                        Cancellation cancellation) {
+        // A host that can't run a turn on another model does the work on the task's own instead of refusing it.
+        return turn(task, prompt, conversation, first, label, cancellation);
+    }
+
     /** The cheaper model the task's work is checked on; empty: the task's own model. */
     default java.util.Optional<Model> checkerModel(Task task) {
         return java.util.Optional.empty();
     }
 
+    /**
+     * The cheaper model that fixes a failed verification: the failing command points at where to look, so it is a much
+     * narrower job than developing. Null: the task's own model (nothing cheaper can run, or nothing should).
+     */
+    default Model fixerModel(Task task) {
+        return null;
+    }
+
+    /** The cheaper model that writes the spec (planning, not the product); null: the task's own model. */
+    default Model plannerModel(Task task) {
+        return null;
+    }
+
     /** The task's brief as its first turn is given it (in a conversation that may hold earlier tasks: {@code first} false). */
     default String brief(Task task, boolean first) {
         return task.brief();
+    }
+
+    /**
+     * The requirement this task is for, as the requirement space holds it now (title and description); null when it
+     * has none. Read where it lives instead of trusting what a chat copied into the brief.
+     */
+    default String requirement(Task task) {
+        return null;
     }
 
     /** Whether the task runs without stopping for the user (a complex task and its subtasks). */

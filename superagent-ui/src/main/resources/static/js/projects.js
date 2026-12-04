@@ -708,12 +708,116 @@ async function renderProjectTab() {
     if (!projArchived(p)) projTabButtons([[L("proj.addMemory"), () => editProjectMemory(null)]]);
     rows = (memory || []).map(projectMemoryRow);
     pjel.rowsEmpty.textContent = L("proj.noMemory");
+  } else if (projTab === "reqsource") {
+    await renderProjectRequirementSource(p);
+    return;
   } else {
     rows = (p.members || []).map(projectMemberRow);
   }
   if (projOpen !== p) return; // switched away while loading
   pjel.rows.replaceChildren(...rows);
   pjel.rowsEmpty.hidden = rows.length > 0;
+}
+
+/** Which of the external tool's projects this one corresponds to; only the project's owner can change it. */
+async function renderProjectRequirementSource(p) {
+  const board = await api.rqBoard(p.id).catch(e => { showToast(e.message, true); return null; });
+  if (projOpen !== p) return;
+  pjel.brief.hidden = false;
+  const box = document.createElement("div");
+  box.className = "rqsrc-project";
+  const title = document.createElement("h4");
+  title.className = "proj-subhead";
+  title.textContent = L("rqsrc.projectTitle");
+  box.appendChild(title);
+  if (!board || board.sourceState === "builtin") {
+    const note = document.createElement("p");
+    note.className = "field-hint";
+    note.textContent = L("rqsrc.projectBuiltin");
+    box.appendChild(note);
+    pjel.brief.replaceChildren(box);
+    return;
+  }
+  const state = document.createElement("p");
+  state.className = "field-hint";
+  state.textContent = board.sourceState === "unbound" ? L("rqsrc.projectUnbound") : L("rqsrc.projectBound");
+  box.appendChild(state);
+
+  let binding = null;
+  let options = [];
+  let authNote = null;
+  try { binding = await api.projectRequirementSource(p.id); } catch (e) { /* say it below */ }
+  try { options = await api.projectExternalProjects(p.id) || []; } catch (e) { authNote = e.message; }
+  if (projOpen !== p) return;
+
+  const current = binding && binding.externalProject;
+  if (!p.mine || projArchived(p)) {
+    const now = document.createElement("p");
+    now.textContent = (binding && (binding.externalProjectLabel || binding.externalProject)) || L("rqsrc.projectNone");
+    box.appendChild(now);
+    pjel.brief.replaceChildren(box);
+    return;
+  }
+
+  let pick = null;
+  if (options.length) {
+    const field = document.createElement("label");
+    field.className = "field";
+    const caption = document.createElement("span");
+    caption.textContent = L("rqsrc.projectPick");
+    pick = document.createElement("select");
+    pick.appendChild(new Option(L("rqsrc.projectNone"), ""));
+    options.forEach(o => pick.appendChild(new Option(o.name || o.key, o.key)));
+    if (current && !options.some(o => o.key === current)) pick.appendChild(new Option(current, current));
+    pick.value = current || "";
+    field.append(caption, pick);
+    box.appendChild(field);
+  } else {
+    if (authNote) {
+      const note = document.createElement("p");
+      note.className = "field-hint is-warn";
+      note.textContent = authNote;
+      box.appendChild(note);
+    }
+    for (const [key, value] of [["rqsrc.projectKey", current], ["rqsrc.projectLabel", binding && binding.externalProjectLabel]]) {
+      const field = document.createElement("label");
+      field.className = "field";
+      const caption = document.createElement("span");
+      caption.textContent = L(key);
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = value || "";
+      input.dataset.rqsrc = key;
+      field.append(caption, input);
+      box.appendChild(field);
+    }
+  }
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn btn--primary btn--sm";
+  save.textContent = L("common.save");
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      let externalProject;
+      let externalProjectLabel = null;
+      if (pick) {
+        externalProject = pick.value || null;
+        externalProjectLabel = pick.selectedOptions[0] && pick.value ? pick.selectedOptions[0].textContent : null;
+      } else {
+        externalProject = (box.querySelector('[data-rqsrc="rqsrc.projectKey"]') || {}).value || null;
+        externalProjectLabel = (box.querySelector('[data-rqsrc="rqsrc.projectLabel"]') || {}).value || null;
+      }
+      await api.setProjectRequirementSource(p.id, { externalProject, externalProjectLabel });
+      showToast(L("rqsrc.projectSaved"), false);
+      renderProjectTab();
+    } catch (e) {
+      showToast(e.message, true);
+      save.disabled = false;
+    }
+  });
+  box.appendChild(save);
+  pjel.brief.replaceChildren(box);
 }
 
 /** A table row: a main cell (title + small line), a meta cell, and actions. */

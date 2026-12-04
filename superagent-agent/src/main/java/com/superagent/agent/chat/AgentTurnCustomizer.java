@@ -27,7 +27,8 @@ public interface AgentTurnCustomizer {
     List<String> tools(Agent agent);
 
     /** The grant the turn's MCP calls run under; closed by the caller. {@code messageId} is the reply being written. */
-    McpGrants.Grant openGrant(Agent agent, String user, ChatSession session, String messageId);
+    /** {@code tools}: the tool names or prefixes this turn was given (see {@code ChatService.toolsForTurn}). */
+    McpGrants.Grant openGrant(Agent agent, String user, ChatSession session, String messageId, java.util.Set<String> tools);
 
     /** The prompt actually sent for {@code userPrompt}: may add context the agent's CLI conversation lacks. */
     String prompt(Agent agent, ChatSession session, String userPrompt);

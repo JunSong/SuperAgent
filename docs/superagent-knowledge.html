@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuperAgent 资料检索与分层记忆技术方案</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.flow span{background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}
+.flow i{color:var(--muted);font-style:normal}
+.open{background:#fff;border:1px solid var(--line);border-left:3px solid #c98a00;border-radius:6px;padding:8px 12px;margin:10px 0}
+.open b.q{color:#8a5d00}
+.tag{display:inline-block;font-size:12px;padding:0 6px;border-radius:4px;background:#eef2ff;color:#1a3fb8;margin-right:4px}
+.tag.ext{background:#f3f3f3;color:#555}
+</style>
+</head>
+<body><div class="page">
+<h1>资料检索与分层记忆技术方案</h1>
+<blockquote>版本：2026-12-03 · 状态：方案与规划，未开发 · 细节标「待讨论」的未定稿 · 参考：TencentDB Agent Memory（分层记忆、按需检索）、mem0（事实级记忆更新）</blockquote>
+
+<h2>结论</h2>
+<ul>
+<li><b>目的</b>：让公司里已经沉淀下来的东西被 Agent 用起来。这些东西包括文件、任务产出、Agent 记忆、项目记忆、需求、对话、skill。现在大部分只能按名字找，或者只在开新会话时塞进一段摘要。</li>
+<li><b>不新建「知识库」</b>。资料还在原来的地方管：文件在「文件」，记忆在 Agent，需求在需求空间。这次加的是一层<b>索引和检索</b>，再加一个给 Agent 用的 <code>knowledge_search</code> 工具。功能名叫「资料检索」。</li>
+<li><b>内置一套，可以换外部</b>。整条链路拆成四个可替换的部件：
+<ul>
+<li>解析器：内置 Tika，可换外部解析服务；</li>
+<li>向量化：内置不用向量，可接公司自己服务商的向量接口；</li>
+<li>索引：内置 MySQL 全文索引，可换 OpenSearch / ES；</li>
+<li>外部知识源：通过 MCP 联合查询别家的知识库。</li>
+</ul>
+按公司在系统设置里选，做法和文件存储「本地 / S3」一样。</li>
+<li><b>原始数据永远在我们这边，外部索引都是派生出来的</b>，可以随时从原始数据重建。所以换引擎就是重建索引，不用迁移数据，也不会被某个外部组件锁死。外部知识源是唯一的例外：数据在对方那边，我们只查询，不复制。</li>
+<li><b>权限、合并、预算、交给 Agent 这几步永远在我们这边</b>，不随配置变。检索前按公司和可见范围收窄，命中后再按来源模块的真实权限复核一遍（fail-closed）。</li>
+<li><b>Agent 记忆分层</b>：
+<ul>
+<li>原始对话（L0，已有）；</li>
+<li>原子事实（L1，新增，一条一行，可单独增改删）；</li>
+<li>摘要（L2，就是现在的那段 Markdown 记忆，改为从事实生成）。</li>
+</ul>
+新会话照旧注入摘要，具体事实按需检索，容量不再卡在 3000 字。</li>
+</ul>
+
+<h2>现状（以代码为准）</h2>
+<div class="scroll"><table>
+<thead><tr><th>资产</th><th>现在怎么存</th><th>Agent 现在怎么用</th><th>缺什么</th></tr></thead>
+<tbody>
+<tr><td>文件</td><td><code>WorkFile</code> 元数据在 MySQL；内容在本地盘或 S3（<code>FileStorageService</code> 按公司切换）；有标签（<code>FileTagger</code> 后台打）</td><td><code>file_find</code> 只按名称、目录、标签找；<code>file_read</code> 读前 2 万字。新会话带该 Agent 最近 3 个文本文件的开头</td><td>不能按内容找。<code>DocumentText</code> 只读得了 pptx、pdf、txt、md、srt、vtt，Word 和 Excel 读不了</td></tr>
+<tr><td>Agent 记忆</td><td><code>agent_memory</code> 一段 Markdown，按 <code>## 类别</code> 分节（<code>MemorySections</code>）；模型整理 ≤3000 字，手写 ≤1 万字</td><td>只在新会话注入；Agent 可以用 <code>agent_memory_write</code> 写</td><td>越用越满，只能越写越笼统；不能按条检索、按条更新</td></tr>
+<tr><td>项目记忆</td><td><code>project_memory</code>：一条一行（标题、内容、来源 Agent、会话、任务）</td><td><code>project_context_read</code> 整体读</td><td>已经是原子的，缺检索</td></tr>
+<tr><td>对话</td><td>消息表，按 Agent 跨会话</td><td><code>chat_history_search</code>：把这个 Agent 的全部消息读进内存逐条匹配子串</td><td>只能查单个 Agent；量大了会慢；没有排序</td></tr>
+<tr><td>任务产出</td><td>任务说明（<code>brief</code>）、最终回复（任务的输出）、交付文件</td><td>结果回到原对话；交付文件进「文件」</td><td>别的 Agent、以后的任务找不到「以前做过类似的事」</td></tr>
+<tr><td>需求</td><td>需求空间，标题、说明、状态；来源可插拔（<code>RequirementSource</code>）</td><td>需求工具、<code>HarnessHost.requirement</code></td><td>不能按内容找相关需求</td></tr>
+<tr><td>skill</td><td>个人和公司两层，挂在 Agent 上，渐进式加载</td><td><code>skill_list</code> / <code>skill_get</code></td><td>没挂上的 skill，Agent 不知道它存在</td></tr>
+<tr><td>术语表</td><td><code>GlossaryService</code>：公司和项目两级</td><td>字幕等流程用</td><td>不在本方案范围，见「不做」</td></tr>
+</tbody>
+</table></div>
+<p>底座：MySQL 8.4，<b>没有向量类型</b>，但支持 InnoDB 全文索引和 ngram 分词器，可以做中文关键词检索。项目里目前没有任何检索或 AI 框架依赖，也还没有用过 FULLTEXT 索引。</p>
+
+<h2>整体架构</h2>
+<pre><code>  来源模块（files / agent / task / project / requirement / skills）
+     │ ① 内容变了：KnowledgeIndex.changed(ref, 文本或文件 id, 可见范围)
+     ▼
+  ┌──────────── superagent-knowledge ─────────────────────────────┐
+  │  索引队列 knowledge_job ──▶ 管线：取内容 → Parser → 切块 → Embedder │
+  │                                              │                  │
+  │                                              ▼                  │
+  │                         IndexBackend（MySQL 全文 │ OpenSearch）   │
+  │                                                                 │
+  │  ② 检索：可见范围 ──▶ 关键词 ┐                                    │
+  │                     向量   ├─▶ RRF 合并 ─▶ 复核权限 ─▶ 预算封顶 ─▶ 结果 │
+  │      外部知识源（MCP）───────┘                                    │
+  └─────────────────────────────────────────────────────────────────┘
+     ▲ ③ 使用：knowledge_search 工具（对话 / 任务 / SuperAgent）；新会话注入记忆摘要
+</code></pre>
+<div class="scroll"><table>
+<thead><tr><th>部件</th><th>可替换</th><th>内置实现</th><th>外部实现</th></tr></thead>
+<tbody>
+<tr><td>解析器 <code>DocumentParser</code></td><td>是</td><td>Apache Tika：Word、Excel、PPT、PDF、HTML、纯文本；保留 <code>DocumentText</code> 现有的分页逻辑</td><td>外部解析服务（RAGFlow DeepDoc、MinerU 一类），适合扫描件和复杂表格</td></tr>
+<tr><td>向量化 <code>Embedder</code></td><td>是</td><td>无（只做关键词检索）</td><td>公司自己服务商的向量接口（OpenAI 兼容的 <code>/v1/embeddings</code>，如通义、智谱），走公司自己的 Key</td></tr>
+<tr><td>索引 <code>IndexBackend</code></td><td>是</td><td>MySQL：<code>knowledge_chunk</code> 表 + ngram 全文索引</td><td>OpenSearch / Elasticsearch：BM25 和向量在一个引擎里</td></tr>
+<tr><td>外部知识源 <code>ExternalKnowledgeSource</code></td><td>可以加多个</td><td>无</td><td>MCP 连接器：别家知识库、Confluence、飞书知识库等，只读、联合查询</td></tr>
+<tr><td>可见范围、复核、合并、预算、工具</td><td>否</td><td colspan="2">固定在我们这边</td></tr>
+</tbody>
+</table></div>
+
+<h2>资料来源</h2>
+<p>每种来源说清四件事：切成什么粒度、谁能看、什么时候更新、内容是推过来还是拉过来。</p>
+<div class="scroll"><table>
+<thead><tr><th>来源 <code>sourceType</code></th><th>粒度</th><th>谁能看（索引里存的范围键）</th><th>何时更新</th><th>内容</th><th>阶段</th></tr></thead>
+<tbody>
+<tr><td><code>file</code></td><td>按页（PDF、PPT）或按标题节（Markdown、Word）切块，每块约 800 字，相邻块重叠 100 字</td><td>和 <code>FileService.visible</code> 一致：<code>owner</code>、<code>agent_id</code>、通过项目可见（<code>project_id</code>）</td><td>新建、覆盖、改名、删除、移交</td><td>拉：知识模块依赖 files，读文件流</td><td>第一期</td></tr>
+<tr><td><code>task</code></td><td>任务标题 + 说明一块；最终回复按 800 字切</td><td>任务发起人、执行 Agent、所属项目</td><td>任务结束（完成、失败、取消）时</td><td>推：task 模块交文本</td><td>第一期</td></tr>
+<tr><td><code>agent_fact</code></td><td>一条事实一块</td><td>Agent 所有者和成员（和读记忆的权限一致）</td><td>事实增改删</td><td>推：agent 模块</td><td>第一期</td></tr>
+<tr><td><code>project_memory</code></td><td>一条一块</td><td>项目成员</td><td>增改删</td><td>推：project 模块</td><td>第一期</td></tr>
+<tr><td><code>requirement</code></td><td>标题 + 说明一块，长说明按 800 字切</td><td>和需求空间的读权限一致：所在项目的成员；不在项目里的按 <code>owner</code></td><td>增改、状态变</td><td>推：requirement 模块</td><td>第一期</td></tr>
+<tr><td><code>chat</code></td><td>一条消息一块；长消息按 800 字切</td><td>和读这段对话的权限一致：Agent 所有者和成员</td><td>消息落库后</td><td>推：agent 模块</td><td>第二期（量大，等索引引擎可换后再接）</td></tr>
+<tr><td><code>skill</code></td><td>名称 + 说明 + 正文按节</td><td>个人 skill 本人；公司 skill 全公司</td><td>增改删</td><td>推：skills 模块</td><td>第二期</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li><b>推和拉的分界</b>：知识模块在 L3（见「模块与分层」），能依赖 L2 的 files，所以文件内容由它自己去读。agent、task 和它同层，不能互相依赖，所以由它们在内容变化时把文本推过来。</li>
+<li><b>链接类文件</b>（<code>storage = link</code>）只索引名称和标签，不去抓网页。</li>
+<li>图片、视频不解析内容，只索引名称和标签。视频的字幕文件本身是文件，会被正常索引。</li>
+</ul>
+
+<h2>数据模型</h2>
+<h3>检索块 <code>knowledge_chunk</code>（内置索引）</h3>
+<pre><code>CREATE TABLE knowledge_chunk (
+  company_id   VARCHAR(64)  NOT NULL,
+  id           VARCHAR(64)  NOT NULL,
+  source_type  VARCHAR(32)  NOT NULL,   -- file / task / agent_fact / project_memory / requirement / chat / skill
+  source_id    VARCHAR(64)  NOT NULL,
+  seq          INT          NOT NULL,   -- chunk number within the source
+  title        VARCHAR(255),            -- file name / task title / heading path
+  locator      VARCHAR(255),            -- page 3, "## 部署" ... so the agent can open the right place
+  text         TEXT         NOT NULL,
+  owner        VARCHAR(128),            -- scope keys: denormalized, filtered in SQL
+  agent_id     VARCHAR(64),
+  project_id   VARCHAR(64),
+  company_wide TINYINT      NOT NULL DEFAULT 0,
+  source_updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (company_id, id),
+  KEY idx_chunk_source (company_id, source_type, source_id),
+  FULLTEXT KEY ft_chunk (title, text) WITH PARSER ngram
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;</code></pre>
+<h3>来源状态 <code>knowledge_source</code> 和队列 <code>knowledge_job</code></h3>
+<pre><code>knowledge_source (company_id, source_type, source_id, content_hash, status, error, indexed_at, backend)
+  -- status: pending / indexed / skipped (unreadable kind) / failed
+knowledge_job    (company_id, id, source_type, source_id, action, payload, attempts, run_after, created_at)
+  -- action: upsert / delete; payload: the pushed text, or empty for files (pulled)</code></pre>
+<ul>
+<li><b>以 <code>content_hash</code> 去重</b>：内容没变（比如只改了标签）就不重新切块，只更新范围键。</li>
+<li><b>范围键冗余存在块上</b>，检索时用 SQL 过滤。成员变动（Agent 加人、项目加人）<b>不需要重建索引</b>，因为过滤用的是「这个人能访问哪些 Agent、哪些项目」，在查询时现算。只有块自己的 <code>owner</code>、<code>agent_id</code>、<code>project_id</code> 变了（移交、移到别的项目）才需要更新块。</li>
+</ul>
+<h3>Agent 原子事实 <code>agent_memory_fact</code></h3>
+<pre><code>agent_memory_fact (company_id, id, agent_id, category, text, status, source_ref,
+                   created_by, updated_by, created_at, updated_at)
+  -- category: 用户偏好 / 项目理解 / 工作约定 / 踩过的坑 / 其他（same as MemorySections）
+  -- status: active / superseded / deleted; source_ref: the messages or task it came from
+  -- created_by: "model" or a username (a person's edit wins over the model)</code></pre>
+
+<h2>写入：索引管线</h2>
+<div class="flow"><span>来源模块调 <code>changed()</code></span><i>→</i><span>写 <code>knowledge_job</code></span><i>→</i><span>后台循环按公司取任务</span><i>→</i><span>取内容（推来的文本 / 读文件）</span><i>→</i><span>解析</span><i>→</i><span>切块</span><i>→</i><span>（向量化）</span><i>→</i><span>写索引，替换该来源的旧块</span></div>
+<ul>
+<li><b>写入不阻塞业务</b>：<code>changed()</code> 只插一行队列。来源模块的业务事务里一起写，保证不会丢；索引失败不影响文件保存、任务结束。</li>
+<li><b>后台循环</b>和 <code>FileTagger</code>、<code>AgentMemoryLoop</code> 一样，在 <code>TenantContext.run(companyId, …)</code> 里处理每家公司的队列。失败按次数退避重试，超过次数记为 <code>failed</code> 并保留错误，供管理员查看。</li>
+<li><b>替换是整来源替换</b>：同一个来源先删旧块再写新块，在一个事务里，不会出现新旧块并存。</li>
+<li><b>补建（backfill）</b>：上线时和切换索引引擎时，按来源类型扫一遍现有数据入队。有每家公司每分钟的上限，避免压垮数据库或者向量接口。</li>
+<li><b>删除</b>：来源删除时入队 <code>delete</code>，删块，<code>knowledge_source</code> 标记删除。文件的回收站恢复按重新新建处理。</li>
+<li><b>移交（handover）</b>：<code>HandoverService</code> 改了归属后，各来源模块照常发 <code>changed()</code>，管线只更新范围键。</li>
+</ul>
+
+<h2>检索</h2>
+<h3>流程</h3>
+<ol>
+<li><b>算可见范围</b>：当前用户名；他能访问的 Agent（所有者、成员、通过项目）；他所在的项目；是否包括公司级资料。复用 <code>FileService.accessibleAgents</code> 的同一套规则，抽到一个公共的位置，让文件页面和检索用同一份代码。</li>
+<li><b>召回</b>：
+<ul>
+<li>关键词：MySQL <code>MATCH(title, text) AGAINST (? IN BOOLEAN MODE)</code>，带可见范围条件，取前 50；</li>
+<li>向量（配置了才有）：取前 50；</li>
+<li>外部知识源（配置了才有）：每个源取前 10，有超时上限。</li>
+</ul></li>
+<li><b>合并</b>：RRF（按排名倒数加权合并），同一个来源最多留 2 块，避免一份长文档占满结果。</li>
+<li><b>复核权限</b>：对最终要返回的每个来源，调来源模块实现的 <code>KnowledgeAccess.canRead(user, ref)</code>。不通过就丢掉，宁可少返回，也不能多返回（fail-closed）。</li>
+<li><b>预算封顶</b>：条数（默认 8）、总字数（默认 6000）、总耗时（默认 3 秒，外部源超时就丢掉这一路，不拖慢整体）。</li>
+</ol>
+<h3>给 Agent 的工具</h3>
+<pre><code>knowledge_search(query, types?, agent_id?, project_id?, limit?)
+→ [{ ref: "file:abc#p3", type: "file", title: "部署手册.pdf", locator: "第 3 页",
+     snippet: "...命中处前后 300 字...", updated_at, source: "内置" }]</code></pre>
+<ul>
+<li>返回<b>片段和出处</b>，不返回全文。Agent 要看全文，用已有的 <code>file_read</code>、<code>chat_history_read</code>、需求工具去读。这样上下文不会被检索结果撑爆，出处也可以核对。</li>
+<li>通过 <code>McpToolProvider</code> 在知识模块里提供，对话、任务、SuperAgent 三种授权都给。权限按调用这次运行的「人」算：对话是说话的人，任务是任务发起人。</li>
+<li>工具说明里写明什么时候该用：用户提到「以前」「之前做过」「有没有资料」，或者开始一项工作前先查有没有相关的沉淀。</li>
+</ul>
+<h3>中文全文检索的限制</h3>
+<ul>
+<li>ngram 的切分长度 <code>ngram_token_size</code> 是 MySQL <b>服务器级参数</b>，默认 2，不能按表单独设。我们按默认 2 设计；私有化部署时在安装说明里写明不要改。</li>
+<li>只有 2 字切分时，单字查询查不到，长查询的排序也一般。这是内置方案的上限，也是第二期接 OpenSearch 和向量的理由。</li>
+<li>查询词先做一次简单处理：去掉标点、按空格拆开、每个词加 <code>+</code> 改成「都要有」，结果太少时退回「有一个就行」。</li>
+</ul>
+
+<h2>分层记忆</h2>
+<h3>三层</h3>
+<div class="scroll"><table>
+<thead><tr><th>层</th><th>是什么</th><th>存在哪</th><th>怎么用</th></tr></thead>
+<tbody>
+<tr><td>L0 原始对话</td><td>每条消息原文</td><td>消息表（已有）</td><td><code>chat_history_search/read</code>；第二期进检索</td></tr>
+<tr><td>L1 原子事实</td><td>一条一行的偏好、事实、约定、踩过的坑，可以单独增改删</td><td><code>agent_memory_fact</code>（新增）</td><td>进检索；记忆抽屉里按类别列出，所有者可改</td></tr>
+<tr><td>L2 摘要</td><td>就是现在那段 Markdown 记忆，≤3000 字</td><td><code>agent_memory.memory</code>（已有）</td><td>新会话注入，和现在一样</td></tr>
+</tbody>
+</table></div>
+<h3>整理流程（借鉴 mem0 的做法）</h3>
+<ol>
+<li><code>AgentMemoryLoop</code> 照旧按游标 <code>summarized_until</code> 取新对话。</li>
+<li>用新对话去检索这个 Agent 现有的相关事实（前 20 条）。</li>
+<li>把新对话和这些事实交给模型（照旧用系统默认模型，记在系统用量上）。模型对每条候选输出一个操作：
+<ul>
+<li><code>ADD</code>：新增一条；</li>
+<li><code>UPDATE id</code>：改写已有的一条；</li>
+<li><code>DELETE id</code>：已有的一条不再成立；</li>
+<li><code>NONE</code>：什么都不做。</li>
+</ul>
+「宁缺毋滥」照旧，全是 <code>NONE</code> 就什么都不写。</li>
+<li>应用操作。人写的事实（<code>created_by</code> 是用户名）模型不能删、不能改，只能另外新增一条，并在抽屉里标出「可能冲突」。</li>
+<li>事实有变化时，从全部有效事实重新生成 L2 摘要（≤3000 字）。</li>
+</ol>
+<p><code>agent_memory_write</code> 改为写一条事实，再触发摘要重新生成。项目记忆本来就是一条一行，不需要这一套，直接进检索。</p>
+
+<h2>外部组件的配置</h2>
+<h3>外部引擎：数据在我们这边</h3>
+<ul>
+<li><b>在哪配</b>：系统设置里新增「资料检索」，选解析器、向量化、索引三项，每项默认「内置」。按公司存，和文件存储一样走 <code>SystemSettingStore</code>，密钥用 <code>SecretCipher</code> 加密。保存前先「测试连接」。</li>
+<li><b>向量接口</b>：填地址、模型名、Key，按 OpenAI 兼容的 <code>/v1/embeddings</code> 调用。它不是现在的 CLI 服务商（那些是对话接口），所以单独配。调用量按 token 记到发起检索的人或者「系统」名下，进用量页，和其他模型调用一样算钱。</li>
+<li><b>换引擎</b>：
+<ol>
+<li>新引擎建好后，后台从原始数据全量重建；</li>
+<li>重建期间检索仍走旧引擎，新的变化两边都写；</li>
+<li>重建完成后切换读取，旧索引保留 7 天再删。</li>
+</ol>
+设置页显示重建进度。</li>
+<li><b>OpenSearch 的多租户</b>：一个公司一个索引（名字带 <code>company_id</code>），所有查询再额外加 <code>company_id</code> 过滤，两层保险。</li>
+<li><b>外部解析服务会把文件内容送出系统</b>：只有管理员明确打开才生效；目标地址经过 <code>EgressGuard</code> 检查；可以按文件类型选择哪些走外部（比如只有扫描件 PDF 走外部）。</li>
+</ul>
+<h3>外部知识源：数据在对方那边</h3>
+<ul>
+<li>复用连接器和 MCP 客户端，思路照<a href="superagent-requirement-mcp.html">需求空间接 MCP</a>：
+<ol>
+<li>用 <code>tools/list</code> 发现对方的搜索工具；</li>
+<li>模型提出「查询参数怎么填、结果里标题、片段、链接在哪」的对照；</li>
+<li>管理员试查一次，确认后保存；</li>
+<li>日常查询按对照直接调用，不经过模型。</li>
+</ol></li>
+<li><b>身份</b>：用查询人<b>自己的授权</b>去查，对方系统按它自己的权限返回。员工没授权，就跳过这一路，并在结果里提示「某某知识库未授权」。不用公司服务账号替人查，否则会越权看到别人的东西。</li>
+<li>外部结果标记 <span class="tag ext">外部</span>，只给片段和链接，<b>不缓存、不进我们的索引</b>。</li>
+</ul>
+
+<h2>模块与分层</h2>
+<div class="scroll"><table>
+<thead><tr><th>放在哪</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>superagent-core</code>（L0）<br><code>com.superagent.core.knowledge</code></td><td>
+<code>KnowledgeIndex</code>：来源模块调用的写入接口（<code>changed</code> / <code>removed</code>）；<br>
+<code>KnowledgeAccess</code>：来源模块实现的权限复核（每种 <code>sourceType</code> 一个）；<br>
+<code>KnowledgeRef</code>、<code>KnowledgeScope</code> 等记录；<br>
+存储接口 <code>KnowledgeChunkStore</code>、<code>KnowledgeJobStore</code>、<code>AgentMemoryFactStore</code></td></tr>
+<tr><td><code>superagent-storage</code>（L1）</td><td>上面几个存储接口的 MySQL 实现，建表</td></tr>
+<tr><td><b>新模块</b> <code>superagent-knowledge</code>（L3）<br><code>com.superagent.knowledge</code></td><td>管线、后台循环、检索、合并、预算；<code>DocumentParser</code> / <code>Embedder</code> / <code>IndexBackend</code> / <code>ExternalKnowledgeSource</code> 四个接口和内置实现；<code>knowledge_search</code> 工具；资料检索设置。<br>依赖 platform（设置、密钥、用量、连接器）和 files（读文件内容），和 docs、media、cost 同层</td></tr>
+<tr><td>agent、task、project、requirement、skills</td><td>只依赖 core 的接口：内容变化时调 <code>KnowledgeIndex</code>，并实现自己的 <code>KnowledgeAccess</code>。<b>不依赖知识模块</b>，没装知识模块时 <code>KnowledgeIndex</code> 是空实现</td></tr>
+<tr><td>files</td><td>同上，另外把「这个人能访问哪些 Agent / 项目」的规则抽成公共方法，文件页面和检索共用</td></tr>
+<tr><td>agent（记忆）</td><td>分层记忆的整理流程留在 <code>superagent-agent</code> 的 <code>memory</code> 包里；检索相关事实时通过 core 的检索接口调用，不直接依赖知识模块</td></tr>
+<tr><td>web / ui</td><td>系统设置「资料检索」页；文件详情显示索引状态；记忆抽屉的「事实」列表</td></tr>
+</tbody>
+</table></div>
+<p>OpenSearch 和外部解析服务的实现也放在知识模块里，作为可选实现。依赖用 HTTP 客户端直接调，不引入官方的大客户端包。</p>
+
+<h2>安全与多租户</h2>
+<ul>
+<li>所有表带 <code>company_id</code>，所有查询走 <code>TenantContext.require()</code>；后台循环在 <code>TenantContext.run</code> 里执行。</li>
+<li>权限两道关：SQL 过滤范围键，命中后再调 <code>KnowledgeAccess</code> 复核。加隔离测试：A 公司查不到 B 公司的块；同公司里没有 Agent 权限的人查不到这个 Agent 的事实和文件。</li>
+<li>检索记录：谁、什么时候、查了什么、返回了哪些 <code>ref</code>，写进运行日志，便于审计「Agent 看过什么资料」。</li>
+<li>工具返回的片段和其他 MCP 工具输出一样，经过现有的输出脱敏。</li>
+<li>外部引擎、外部解析、外部知识源的 Key 都按公司存、加密，<b>不设全局兜底</b>。</li>
+</ul>
+
+<h2>成本</h2>
+<div class="scroll"><table>
+<thead><tr><th>开销</th><th>内置</th><th>接外部后</th></tr></thead>
+<tbody>
+<tr><td>建索引</td><td>只有 CPU 和数据库写入</td><td>向量：按 token 计费，一次性补建加日常增量；按每家公司限速</td></tr>
+<tr><td>检索</td><td>一次 SQL</td><td>每次查询一次向量调用（查询很短，很便宜）</td></tr>
+<tr><td>记忆整理</td><td colspan="2">和现在一样用系统默认模型；多了「检索相关事实」这一步，提示词更短（只带相关事实，不带整段记忆）</td></tr>
+</tbody>
+</table></div>
+
+<h2>规划</h2>
+<div class="scroll"><table>
+<thead><tr><th>阶段</th><th>内容</th><th>完成标准</th></tr></thead>
+<tbody>
+<tr><td><b>第一期：内置一套，接口到位</b></td><td>
+<ul>
+<li>建 <code>superagent-knowledge</code> 模块，core 接口和存储</li>
+<li>Tika 解析器（Word、Excel 可读），替换 <code>DocumentText</code> 的读取入口</li>
+<li>MySQL 全文索引；管线、队列、补建</li>
+<li>来源：文件、任务、项目记忆、需求、Agent 事实</li>
+<li>Agent 分层记忆：事实表、整理流程、摘要从事实生成、记忆抽屉「事实」列表</li>
+<li><code>knowledge_search</code> 工具；文件索引状态；系统设置页（只有「内置」选项）</li>
+</ul></td><td>Agent 能按内容找到同事做过的文件和任务；记忆超过 3000 字的内容不再丢失；隔离测试通过</td></tr>
+<tr><td><b>第二期：外部引擎</b></td><td>
+<ul>
+<li><code>OpenSearchBackend</code>；向量接口 <code>OpenAiCompatibleEmbedder</code>；关键词 + 向量混合</li>
+<li>换引擎的重建和切换流程</li>
+<li>来源加上对话、skill</li>
+</ul></td><td>同一批测试查询，混合检索的命中率明显高于纯关键词（用固定的评测集比，见「待讨论」）</td></tr>
+<tr><td><b>第三期：外部知识源和更好的用法</b></td><td>
+<ul>
+<li>MCP 外部知识源（发现、对照、试查、个人授权）</li>
+<li>外部解析服务</li>
+<li>重排（rerank）</li>
+<li>新会话开场按第一条消息自动检索相关资料注入</li>
+<li>资料使用统计：哪些资料被查到、被打开、被用进了回复，对应「沉淀资产」的价值</li>
+</ul></td><td>员工授权后能在对话里查到公司已有知识库的内容；管理员能看到哪些资料最常被用</td></tr>
+<tr><td>以后</td><td>编码插件的代码图（CodeGraph 一类，改代码前做影响分析）；带时间的事实（某个决定从什么时候起不再成立）</td><td>单独出方案</td></tr>
+</tbody>
+</table></div>
+
+<h2>待讨论</h2>
+<p>下面每条都给了倾向，没有定稿。</p>
+<div class="open"><b class="q">1. 事实的粒度和类别。</b> 沿用现在的四个类别加「其他」，还是改成「事实 / 偏好 / 约定 / 事件」这类按性质分？一条事实最长多少字？<br>倾向：沿用现有类别，界面和现在的抽屉一致；单条不超过 200 字。</div>
+<div class="open"><b class="q">2. 人写的和模型写的冲突时谁赢。</b> 方案里是人写的永远赢，模型只能新增并标出冲突。另一种做法是模型可以提出「建议删除」，等所有者确认。<br>倾向：先按「人赢 + 标冲突」，看冲突多不多再说。</div>
+<div class="open"><b class="q">3. 摘要（L2）怎么生成。</b> 每次事实变化都重新生成，还是攒一批，或者每天一次？手写的摘要要不要保留？<br>倾向：事实有变化就在下一轮整理时重生成；所有者手写的摘要保留成一个固定节，模型不覆盖。</div>
+<div class="open"><b class="q">4. 现有记忆怎么迁移。</b> 把现有的 Markdown 记忆按行拆成事实（不调模型），还是让模型拆一遍？<br>倾向：模型拆一遍，原文留在 L2 摘要不动，拆不出来的不拆。</div>
+<div class="open"><b class="q">5. 公司级资料的范围。</b> 现在的文件都属于某个人或某个 Agent，没有「全公司可见」的文件。要不要在检索里加「公司公开资料」？如果加，谁能设成公开？<br>倾向：第一期不加，只有公司 skill 是全公司可见；公开资料单独讨论权限。</div>
+<div class="open"><b class="q">6. 检索要不要按项目或 Agent 默认收窄。</b> 在某个项目里的对话，默认只查这个项目，还是查这个人能看到的所有资料？<br>倾向：默认查全部可见资料，同项目、同 Agent 的结果加权排前面；工具参数允许收窄。</div>
+<div class="open"><b class="q">7. 新会话要不要自动检索注入。</b> 自动注入能省 Agent 一次工具调用，但会占上下文，也可能注入不相关的东西。<br>倾向：第一、二期只靠 Agent 主动调用；第三期再按第一条消息试自动注入，用使用统计判断效果。</div>
+<div class="open"><b class="q">8. 评测怎么做。</b> 判断「接向量值不值」需要一组固定的查询和期望命中。<br>倾向：从我们自己公司的真实资料里整理 50 条查询和期望结果，作为回归评测集，放进测试资源。</div>
+<div class="open"><b class="q">9. 删除和保留期。</b> 来源删了，索引块立即删；可是事实被标为「不再成立」后要不要保留？保留多久？<br>倾向：被替代或删除的事实保留 90 天、不进检索，可以在抽屉里查看历史。</div>
+<div class="open"><b class="q">10. 外部知识源一家公司可以接几个，结果怎么排。</b> 多个外部源和内置结果一起用 RRF 合并，还是分组显示？<br>倾向：统一合并，每个外部源最多占 3 条，结果里标出来源。</div>
+<div class="open"><b class="q">11. 对话消息的索引量。</b> 对话进检索后表会很大，要不要只索引 Agent 的回复，或者只索引长消息？<br>倾向：第二期再定，取决于那时是否已经切到 OpenSearch。</div>
+
+<h2>不做</h2>
+<ul>
+<li>不做独立的「知识库」页面，也不让用户往检索里单独上传资料。要被检索的东西，就放进文件、记忆、需求等原来的地方。</li>
+<li>不引入整套外部记忆或知识库产品（TencentDB Agent Memory、Dify、RAGFlow 整体等）。它们自带用户和租户体系，并且要接管模型调用。</li>
+<li>不在模型调用链上加代理：注入和工具由我们的运行器负责。</li>
+<li>不抓取链接文件指向的网页内容。</li>
+<li>术语表不进检索：它服务字幕等流程的专名校对，用法不同。</li>
+<li>不做知识图谱。等有了「跨多份资料的关联问题」这一类明确需求再说。</li>
+</ul>
+</div></body>
+</html>

@@ -40,6 +40,8 @@ public class AgentLogService {
     public static final String MEMORY = "memory";
     public static final String SUPERAGENT = "superagent";
     public static final String SETTINGS = "settings";
+    /** One move a SuperAgent actually made (a to-do, a notice, a plan, an assignment), written by the platform. */
+    public static final String ACTION = "action";
 
     private final AgentLogStore store;
     private final Duration retention;
@@ -83,6 +85,23 @@ public class AgentLogService {
         } catch (RuntimeException e) {
             // The log watches the work; it must never break it.
             log.warn("could not write run log for agent {}: {}", agent.id(), e.getMessage());
+        }
+    }
+
+    /**
+     * A move the SuperAgent made, written where the platform performs it (a tool call it was granted, a plan it
+     * filed) — not from what the model says it did. {@code summary} names the move; {@code detail} carries the
+     * object it touched and the basis, one per line.
+     */
+    public void action(String agentId, String owner, String summary, String detail) {
+        if (agentId == null || agentId.isBlank()) {
+            return;
+        }
+        try {
+            store.append(new AgentLogEntry(UUID.randomUUID().toString(), agentId, owner, Instant.now(),
+                    "info", ACTION, summary, detail));
+        } catch (RuntimeException e) {
+            log.warn("could not write run log for agent {}: {}", agentId, e.getMessage());
         }
     }
 

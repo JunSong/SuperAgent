@@ -149,8 +149,13 @@ class ProviderServiceTest {
         }
     }
 
-    /** Waits until no round of model checks is running for the provider (they run in the background). */
+    /**
+     * Waits until no round of model checks is running for the provider (they run in the background). The queue is
+     * drained first: a round queued a moment ago may not have started yet, and the next check would then collide
+     * with it and report "already running".
+     */
     private static void idle(ProviderService service, String id) {
+        service.awaitBackground();
         for (int i = 0; i < 200; i++) {
             if (service.detail(id).checkingSince() == null && service.detail(id).models().stream().allMatch(m -> m.inferStatus() != null)) {
                 return;

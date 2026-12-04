@@ -59,7 +59,7 @@ public class TaskMcpTools implements McpToolProvider {
                                 opt("proxy_confirm_id", "string", "proxy_confirm_params 返回已代确认时给的记录 id；其他情况不填"),
                         opt("continues_from", "string", "接着哪个任务做（任务 id，用 list_tasks 查）：新任务会等它完成，拿到它的结论，在它的基础上继续，而不是从头来"),
                                 opt("after", "string", TaskWaits.DESCRIPTION),
-                                opt("requirement", "string", "任务关联的需求编号，如 #12；无关联时省略"),
+                                opt("requirement", "string", "任务关联的需求编号，如 #12；同时关联多条时用逗号分开，如 #12,#13；无关联时省略"),
                                 opt("requirement_scope", "string", "关联公司需求池填 pool；省略时沿用任务所属项目，无项目时用需求池"),
                                 opt("materials", "string", "要读的外部资料链接（参数表「资料」那一行里的链接），多个用换行分开；"
                                         + "建任务前会逐个读，读不到就不建任务并说明原因。只是要操作的网址（比如要发布到的后台）不要放这里。不填则检查说明里的所有链接")),

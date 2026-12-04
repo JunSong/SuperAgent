@@ -30,7 +30,8 @@ import java.util.UUID;
 
 /**
  * "Confirm for me": SuperAgent confirms, on the user's behalf and by the user's rules, what can go on by itself, and
- * hands back to the person whatever is unclear. Off unless the user turned it on; tier 3 is never confirmed.
+ * hands back to the person whatever is unclear. On by default with the tier-1 types (a user who never set a rule gets
+ * that); anyone can turn it off, and tier 3 is never confirmed.
  * Each confirmation is recorded, written to SuperAgent's run log and told to the owner on the to-do page.
  */
 @Service
@@ -58,7 +59,7 @@ public class ProxyConfirmService implements ProxyConfirmGate {
 
     // --- rules ---
 
-    /** The rule in force: the project's own, else the user's global one, else none (off). */
+    /** The rule in force: the project's own, else the user's global one, else the default (on, tier 1). */
     public Optional<ProxyConfirmRule> effective(String owner, String projectId) {
         if (projectId != null && !projectId.isBlank()) {
             Optional<ProxyConfirmRule> own = store.findRule(owner, projectId);
@@ -66,13 +67,24 @@ public class ProxyConfirmService implements ProxyConfirmGate {
                 return own;
             }
         }
-        return store.findRule(owner, ProxyConfirmRule.GLOBAL);
+        return Optional.of(store.findRule(owner, ProxyConfirmRule.GLOBAL).orElseGet(() -> defaults(owner)));
+    }
+
+    private static ProxyConfirmRule defaults(String owner) {
+        Set<ConfirmType> types = EnumSet.noneOf(ConfirmType.class);
+        Arrays.stream(ConfirmType.values()).filter(t -> t.tier() == 1).forEach(types::add);
+        return new ProxyConfirmRule(owner, ProxyConfirmRule.GLOBAL, true, types, Instant.EPOCH);
+    }
+
+    /** Whether the owner's rule lets SuperAgent do {@code type} for them here. */
+    public boolean allows(String owner, String projectId, ConfirmType type) {
+        return effective(owner, projectId).filter(r -> r.allows(type)).isPresent();
     }
 
     public ProxyConfirmDtos.RuleDto rule(String owner, String projectId) {
         String pid = scope(owner, projectId);
         Optional<ProxyConfirmRule> own = store.findRule(owner, pid);
-        ProxyConfirmRule shown = own.or(() -> store.findRule(owner, ProxyConfirmRule.GLOBAL)).orElse(null);
+        ProxyConfirmRule shown = own.or(() -> store.findRule(owner, ProxyConfirmRule.GLOBAL)).orElseGet(() -> defaults(owner));
         return view(pid, shown, own.isEmpty() && !pid.isEmpty());
     }
 
@@ -149,17 +161,22 @@ public class ProxyConfirmService implements ProxyConfirmGate {
                 return refer(owner, type, objectType, objectId, doubt);
             }
             String reason = reason(type, facts);
-            ProxyConfirmRecord record = new ProxyConfirmRecord(UUID.randomUUID().toString(), owner,
-                    projectId == null ? "" : projectId, type, objectType, objectId, reason, type.revocable(),
-                    ProxyConfirmRecord.CONFIRMED, Instant.now());
-            store.saveRecord(record);
-            log(owner, "代我确认：" + type.name() + " " + objectType + " " + objectId, reason);
-            events.publishEvent(new NoticeEvents.ProxyConfirmed(record.id(), owner, type.name(), objectType, objectId, reason,
-                    record.revocable(), false));
-            return new Decision(true, reason, record.id());
+            return new Decision(true, reason, record(owner, projectId, type, objectType, objectId, reason));
         } catch (RuntimeException e) {
             return Decision.refer("判断时出错，交给本人：" + e.getMessage()); // unsure: back to the person
         }
+    }
+
+    /** Records something SuperAgent did for the owner by their rule, and tells them; the record's id. */
+    public String record(String owner, String projectId, ConfirmType type, String objectType, String objectId, String reason) {
+        ProxyConfirmRecord record = new ProxyConfirmRecord(UUID.randomUUID().toString(), owner,
+                projectId == null ? "" : projectId, type, objectType, objectId, reason, type.revocable(),
+                ProxyConfirmRecord.CONFIRMED, Instant.now());
+        store.saveRecord(record);
+        log(owner, "代我确认：" + type.name() + " " + objectType + " " + objectId, reason);
+        events.publishEvent(new NoticeEvents.ProxyConfirmed(record.id(), owner, type.name(), objectType, objectId, reason,
+                record.revocable(), false));
+        return record.id();
     }
 
     @Override
@@ -170,12 +187,19 @@ public class ProxyConfirmService implements ProxyConfirmGate {
 
     @Override
     public void attach(String owner, String recordId, String objectId) {
-        store.findRecord(recordId).filter(r -> r.owner().equals(owner)).ifPresent(r -> store.saveRecord(new ProxyConfirmRecord(
-                r.id(), r.owner(), r.projectId(), r.type(), r.objectType(), objectId, r.reason(), r.revocable(), r.status(), r.at())));
+        store.findRecord(recordId).filter(r -> r.owner().equals(owner)).ifPresent(r -> {
+            ProxyConfirmRecord attached = new ProxyConfirmRecord(r.id(), r.owner(), r.projectId(), r.type(), r.objectType(),
+                    objectId, r.reason(), r.revocable(), r.status(), r.at());
+            store.saveRecord(attached);
+            events.publishEvent(new NoticeEvents.ProxyConfirmed(attached.id(), attached.owner(), attached.type().name(),
+                    attached.objectType(), attached.objectId(), attached.reason(), attached.revocable(),
+                    ProxyConfirmRecord.REVOKED.equals(attached.status())));
+        });
     }
 
     private Decision refer(String owner, ConfirmType type, String objectType, String objectId, String why) {
         log(owner, "代我确认：转给本人 " + type.name() + " " + objectType + " " + objectId, why);
+        events.publishEvent(new NoticeEvents.ProxyRefer(owner, type.name(), objectType, objectId, why));
         notices.save(notices.findByKey(owner, "proxyconfirm:refer:" + objectType + ":" + objectId)
                 .map(n -> n.with(Notice.Kind.CONFIRM, Notice.State.OPEN, n.title(), why, "SuperAgent"))
                 .orElseGet(() -> new Notice(UUID.randomUUID().toString(), owner, "proxyconfirm:refer:" + objectType + ":" + objectId,

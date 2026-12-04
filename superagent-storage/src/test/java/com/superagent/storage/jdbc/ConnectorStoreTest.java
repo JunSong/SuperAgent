@@ -2,6 +2,7 @@ package com.superagent.storage.jdbc;
 
 import com.superagent.core.connector.Connector;
 import com.superagent.core.connector.ConnectorAuthMethod;
+import com.superagent.core.connector.ConnectorCategory;
 import com.superagent.core.connector.ConnectorCredential;
 import com.superagent.core.connector.ConnectorKind;
 import com.superagent.core.connector.ConnectorTransport;
@@ -27,7 +28,7 @@ class ConnectorStoreTest {
     private static Connector github(String name) {
         Instant now = Instant.now();
         return new Connector("github", name, null, ConnectorKind.MCP, ConnectorAuthMethod.PERSONAL_TOKEN, true,
-                ConnectorTransport.HTTP, "https://example.test/mcp", null, now, now);
+                ConnectorTransport.HTTP, "https://example.test/mcp", null, now, now, ConnectorCategory.CODE);
     }
 
     @Test
@@ -39,7 +40,10 @@ class ConnectorStoreTest {
             store.save(github("Beta GitHub"));
             store.delete("github");
         });
-        assertThat(store.findConnector("github")).hasValueSatisfying(c -> assertThat(c.name()).isEqualTo("GitHub"));
+        assertThat(store.findConnector("github")).hasValueSatisfying(c -> {
+            assertThat(c.name()).isEqualTo("GitHub");
+            assertThat(c.category()).isEqualTo(ConnectorCategory.CODE);
+        });
     }
 
     @Test

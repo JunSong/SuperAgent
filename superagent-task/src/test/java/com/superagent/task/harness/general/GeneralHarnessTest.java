@@ -144,6 +144,17 @@ class GeneralHarnessTest {
         // No VERDICT line counts as a fail; what is still open is listed for the user.
         assertThat(s.checks).extracting(HarnessState.CheckRound::verdict).containsExactly("FAIL", "FAIL", "FAIL");
         assertThat(host.asks).singleElement().asString().contains("第 3 段是编的", "VERDICT", "确认交付");
+        // What advancement reads: why it stopped, and the reply that sends it round once more (never a "deliver").
+        assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED.name());
+        assertThat(s.retryReply).isEqualTo(GeneralPrompts.ANOTHER_ROUND);
+        assertThat(GeneralPrompts.approves(s.retryReply)).isFalse();
+
+        Host again = new Host();
+        again.verdict = r -> r <= 3 ? "1. ❌ 只覆盖了一半\n2. ✅ 可以\nVERDICT: FAIL" : "1. ✅ 全了\n2. ✅ 可以\nVERDICT: PASS";
+        HarnessState other = drive(again, null);
+        harness.drive(new HarnessRun(again, task(), other, other.retryReply, new Cancellation()));
+        assertThat(again.executes).isEqualTo(4); // advancement's reply is another round, not delivery as is
+        assertThat(again.status).isEqualTo(TaskStatus.DONE);
 
         harness.drive(new HarnessRun(host, task(), s, "确认交付", new Cancellation()));
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
@@ -175,6 +186,21 @@ class GeneralHarnessTest {
         assertThat(recording.status).isEqualTo(TaskStatus.DONE);
         assertThat(recording.executes).isEqualTo(4); // another round, not delivered as is
         assertThat(prompts.get(prompts.size() - 1)).contains("先别交付，补上后半段", "上一轮检查（第 3 轮）还没通过", "只覆盖了一半");
+    }
+
+    @Test
+    void theSameFailureTwiceInARowIsCountedSoItIsNotRunAgainBlind() {
+        Host host = new Host();
+        HarnessState s = harness.start(task(), (String) null);
+        HarnessState.Step step = s.current();
+        HarnessRun run = new HarnessRun(host, task(), s, null, new Cancellation());
+
+        run.fail(step, "开发这一步没有改任何文件", false);
+        assertThat(step.failedRetries).isZero(); // the first failure: a retry may be worth it
+        run.fail(step, "开发这一步没有改任何文件", false);
+        assertThat(step.failedRetries).isEqualTo(1); // same words, same failure: stop retrying it blindly
+        run.fail(step, "另一个原因", false);
+        assertThat(step.failedRetries).isZero(); // a different failure is news
     }
 
     @Test

@@ -90,7 +90,7 @@ async function renderProxyAudit(box) {
   user.setAttribute("aria-label", L("pc.auditUser"));
   const type = document.createElement("select");
   type.append(new Option(L("pc.auditAllTypes"), ""));
-  ["TASK_PARAMS", "CODING_SPEC", "WRITING_OUTLINE", "MERGE_LOCAL", "CONTINUATION", "SUBTASK_SPLIT"].forEach(k => type.append(new Option(L("pc.type." + k), k)));
+  ["TASK_PARAMS", "CODING_SPEC", "WRITING_OUTLINE", "TASK_ANSWER", "TASK_RETRY", "MERGE_LOCAL", "CONTINUATION", "SUBTASK_SPLIT"].forEach(k => type.append(new Option(L("pc.type." + k), k)));
   const from = document.createElement("input");
   from.type = "date";
   from.setAttribute("aria-label", L("pc.auditFrom"));

@@ -1,7 +1,7 @@
 ---
 layout: page
-title: OryxWork — AI collaborative work system for companies
-description: Built for companies, not personal assistants. Everyone works with AI in one system, and the work becomes company assets.
+title: OryxWork — Open-source alternative to commercial AI work platforms
+description: Open-source alternative to commercial AI work platforms. Cheaper and freer, self-hosted, on your own model keys.
 ---
 
 <Home />

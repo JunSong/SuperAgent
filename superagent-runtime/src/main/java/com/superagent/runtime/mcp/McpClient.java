@@ -28,8 +28,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Asks an MCP server which tools it offers ({@code tools/list}), the standard way, and nothing else: no tool is
- * called, no content read. Speaks the three transports connectors use: a local command (stdio), streamable HTTP,
+ * Discovers and calls MCP tools over a local command (stdio), streamable HTTP,
  * and the older HTTP+SSE.
  */
 @Component
@@ -50,11 +49,48 @@ public class McpClient {
 
     /** The server's tools, each as it described itself (name, title, description, inputSchema, annotations). */
     public List<JsonNode> listTools(McpServerSpec spec, Duration timeout) throws IOException {
+        return execute(spec, timeout, this::list);
+    }
+
+    public record ToolCallResult(JsonNode structuredContent, String text) {
+        public boolean structured() { return structuredContent != null; }
+    }
+
+    public ToolCallResult callTool(McpServerSpec spec, String toolName, JsonNode args, Duration timeout) throws IOException {
+        return execute(spec, timeout, wire -> {
+            ObjectNode params = json.createObjectNode();
+            params.put("name", toolName);
+            params.set("arguments", args);
+            JsonNode answer = result(wire.request(2, "tools/call", params));
+            if (answer.path("isError").asBoolean(false)) {
+                throw new McpToolException("MCP 工具返回错误：" + answer.path("content"));
+            }
+            if (answer.has("structuredContent")) return new ToolCallResult(answer.get("structuredContent"), null);
+            List<String> texts = new ArrayList<>();
+            for (JsonNode item : answer.path("content")) {
+                if ("text".equals(item.path("type").asText()) && item.path("text").isTextual()) {
+                    String text = item.path("text").asText();
+                    texts.add(text);
+                    try {
+                        JsonNode parsed = json.readTree(text);
+                        if (parsed != null) return new ToolCallResult(parsed, null);
+                    } catch (IOException ignored) {
+                        // Plain text is a valid tool response.
+                    }
+                }
+            }
+            return new ToolCallResult(null, String.join("\n", texts));
+        });
+    }
+
+    private interface Operation<T> { T run(Wire wire) throws IOException; }
+
+    private <T> T execute(McpServerSpec spec, Duration timeout, Operation<T> operation) throws IOException {
         long deadline = System.nanoTime() + timeout.toNanos();
         return switch (spec.transport() == null ? ConnectorTransport.STDIO : spec.transport()) {
-            case STDIO -> stdio(spec, deadline);
-            case HTTP -> streamableHttp(spec, deadline);
-            case SSE -> sse(spec, deadline);
+            case STDIO -> stdio(spec, deadline, operation);
+            case HTTP -> streamableHttp(spec, deadline, operation);
+            case SSE -> sse(spec, deadline, operation);
         };
     }
 
@@ -66,13 +102,17 @@ public class McpClient {
         void notify(String method) throws IOException;
     }
 
-    private List<JsonNode> converse(Wire wire) throws IOException {
+    private <T> T converse(Wire wire, Operation<T> operation) throws IOException {
         ObjectNode init = json.createObjectNode();
         init.put("protocolVersion", PROTOCOL);
         init.putObject("capabilities");
         init.putObject("clientInfo").put("name", "superagent").put("version", "1");
         result(wire.request(1, "initialize", init));
         wire.notify("notifications/initialized");
+        return operation.run(wire);
+    }
+
+    private List<JsonNode> list(Wire wire) throws IOException {
         List<JsonNode> tools = new ArrayList<>();
         String cursor = null;
         for (int page = 0; page < MAX_PAGES; page++) {
@@ -120,7 +160,7 @@ public class McpClient {
 
     // --- stdio: a local command, one JSON message per line ---
 
-    private List<JsonNode> stdio(McpServerSpec spec, long deadline) throws IOException {
+    private <T> T stdio(McpServerSpec spec, long deadline, Operation<T> operation) throws IOException {
         List<String> cmd = new ArrayList<>();
         cmd.add(spec.command());
         cmd.addAll(spec.args() == null ? List.of() : spec.args());
@@ -156,7 +196,7 @@ public class McpClient {
                 public void notify(String method) throws IOException {
                     sendOrExplainExit(out, message(null, method, null), p);
                 }
-            });
+            }, operation);
         } finally {
             p.destroyForcibly();
         }
@@ -217,7 +257,7 @@ public class McpClient {
 
     // --- streamable HTTP: one POST per message; the answer as JSON or as an SSE stream ---
 
-    private List<JsonNode> streamableHttp(McpServerSpec spec, long deadline) throws IOException {
+    private <T> T streamableHttp(McpServerSpec spec, long deadline, Operation<T> operation) throws IOException {
         String[] session = new String[1];
         return converse(new Wire() {
             @Override
@@ -241,7 +281,7 @@ public class McpClient {
                 HttpResponse<InputStream> resp = post(spec, session[0], message(null, method, null), deadline);
                 resp.body().close();
             }
-        });
+        }, operation);
     }
 
     private HttpResponse<InputStream> post(McpServerSpec spec, String session, JsonNode body, long deadline) throws IOException {
@@ -278,7 +318,7 @@ public class McpClient {
 
     // --- HTTP+SSE (older): GET opens the stream, which names where to POST; answers come back on the stream ---
 
-    private List<JsonNode> sse(McpServerSpec spec, long deadline) throws IOException {
+    private <T> T sse(McpServerSpec spec, long deadline, Operation<T> operation) throws IOException {
         HttpRequest.Builder open = HttpRequest.newBuilder(URI.create(spec.url())).timeout(Duration.ofMillis(left(deadline)))
                 .header("accept", "text/event-stream").GET();
         headers(open, spec.headers());
@@ -318,7 +358,7 @@ public class McpClient {
                 public void notify(String method) throws IOException {
                     postSse(spec, postTo, message(null, method, null), deadline);
                 }
-            });
+            }, operation);
         } finally {
             reader.interrupt();
             try {

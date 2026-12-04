@@ -40,7 +40,8 @@ final class CodingPrompts {
                 ```
                 每行一条在仓库根目录执行、退出码为 0 才算通过的命令，例如 mvn -o -q test、npm test、node --check path/to/file.js
                 ```
-                验证命令优先用仓库说明（CLAUDE.md / AGENTS.md）里写的构建和测试命令；没写就按项目类型选（Maven、npm、go test……）。只写这台机器上能跑的命令，不要写需要网络部署或人工操作的命令。
+                验证命令优先用仓库说明（CLAUDE.md / AGENTS.md）里写的构建和测试命令；没写就按项目类型选（Maven、npm、go test……）。                只跑能证明这次改动的最小范围：先建依赖再跑改动模块的相关测试，例如
+                `mvn -q -pl superagent-x -am -DskipTests install` 之后 `mvn -q -pl superagent-x test -Dtest=A,B`；                不要整套全量跑。只写这台机器上能跑的命令，不要写需要网络部署或人工操作的命令。
 
                 ## 实现思路
                 要改的文件，每个一行：`文件 — 改什么`（一句话）。
@@ -49,35 +50,89 @@ final class CodingPrompts {
                 : base + "\n\n用户看了上一版规格后的意见（按它修改，整份重新输出）：\n" + revision;
     }
 
-    static final String SPEC_RETRY = """
-            上一版缺少可检查的「## 验收标准」（编号列表）或「## 验证命令」（代码块里每行一条命令）。请按格式把整份规格重新输出一遍。""";
+    /**
+     * The retry after an unusable spec asks only for what was missing, not for the whole spec again: a rewrite
+     * repeats the first go's reading and output, and usually the same mistake with it.
+     */
+    static String specRetry(Spec previous) {
+        boolean criteria = previous == null || previous.criteria().isEmpty();
+        boolean commands = previous == null || previous.commands().isEmpty();
+        String missing = criteria && commands ? "「## 验收标准」和「## 验证命令」"
+                : criteria ? "「## 验收标准」" : "「## 验证命令」";
+        return "上一版还缺可检查的" + missing + "。只输出缺的这几节，不要重复目标、不做和实现思路：\n\n"
+                + (criteria ? "## 验收标准\n1. ……（1–3 条，能逐条核对）\n\n" : "")
+                + (commands ? "## 验证命令\n```\n每行一条能直接执行的命令，不放解释、说明和提交号\n```\n" : "");
+    }
+
+    /**
+     * Whether a reply says something beyond "yes"/"go ahead": an approval alone cannot fill in a missing spec, but
+     * anything else (even a bare "不") is the person's word and is passed on to the model.
+     */
+    static boolean contentful(String reply) {
+        if (reply == null || bare(reply).isEmpty()) {
+            return false;
+        }
+        if (!approves(reply)) {
+            return true;
+        }
+        String left = bare(reply).replaceAll(YES, " ").replaceAll(YES_FILLER, " ");
+        return left.codePoints().filter(c -> !Character.isWhitespace(c)).count() >= 6;
+    }
 
     /** How much of a failing command's output goes back to a model: the end is where it says what broke. */
     static final int LOG_CHARS = 1500;
 
-    /** Keeps the conversation (and so every later turn's cost) from growing on tool output nobody needs. */
+    /**
+     * Keeps the conversation (and so every later turn's cost) from growing. Every tool call is a request that re-reads
+     * the whole conversation, so fewer, larger calls cost less than many small ones.
+     */
     static final String TOOL_USE = """
-            控制上下文，别让工具输出撑大对话：
+            控制上下文和调用次数（每调用一次工具，都要把整段对话重新读一遍，次数越多越贵）：
+            - 相关的几条命令放进同一次 Bash，用 `&&` 或 `;` 串起来（比如 `git status && git diff --stat`），不要一条一条分开跑；
+            - 找代码先用一次 `grep -rn` 找全要改的地方，再动手，不要边改边找；
+            - 同一个文件的几处修改，想清楚后一次改完；整块重写比反复小改更省；
             - 构建和测试用安静模式，只看结尾和失败部分，如 `mvn -q ...`，或加 `| tail -n 80`、`| grep -E "FAIL|ERROR"` 过滤；
-            - 读大文件用 grep 或指定行范围，不要整页读；
-            - 已经读过、也没改过的文件不要重复读；
+            - 读大文件用 grep 或指定行范围，不要整页读；已经读过、也没改过的文件不要重复读；
             - 要等的构建或测试跑一次等它结束，不要用 sleep 再反复 tail 轮询。""";
 
-    static String develop(CodingState s) {
-        return develop(s, null);
+    /**
+     * The opening of a fix conversation, which never saw the develop step: what the task is, what it changed, and the
+     * acceptance criteria. The code itself it reads from the workspace, only where the failure points.
+     */
+    static String fixBrief(String title, CodingState s, String stat) {
+        return taskSection(title, null, null) + criteria(s) + """
+
+                开发已经完成并提交在当前工作区；这次改动涉及的文件：
+                ```
+                %s
+                ```
+                现在只负责让下面失败的验证通过：先看失败输出定位到具体文件和行，只读需要的部分，不要从头熟悉整个项目。\
+                只在这个工作区里改，不要切换分支、不要推送。""".formatted(stat == null || stat.isBlank() ? "（没有读到改动列表）" : stat);
     }
 
-    /** {@code lastFailure}: why this step failed last time (null: a first run), so the developer doesn't have to guess. */
+    static String develop(CodingState s) {
+        return develop(s, null, null, null, null);
+    }
+
     static String develop(CodingState s, String lastFailure) {
+        return develop(s, null, null, null, lastFailure);
+    }
+
+    /**
+     * {@code lastFailure}: why this step failed last time (null: a first run), so the developer doesn't have to guess.
+     * {@code title} / {@code brief} / {@code requirement}: what the task is; a fresh conversation has nothing else.
+     */
+    static String develop(CodingState s, String title, String brief, String requirement, String lastFailure) {
         String failure = lastFailure == null || lastFailure.isBlank() ? "" : """
 
                 ## 上一次这一步没有跑完
                 %s
                 （上面的问题多半在平台或环境，不是代码写得不对：先确认它还在不在，再照上面的要求收尾。）
                 """.formatted(Git.tail(lastFailure, 1200));
-        return """
-                规格已经确认。现在是【开发】这一步：在当前工作区按规格实现。
+        return taskSection(title, brief, requirement) + """
 
+                规格已经确认。现在是【开发】这一步：在当前工作区按规格实现。
+                %s
                 - 只在这个工作区里改，不要切换分支、不要动 %s 分支、不要推送。
                 - 每完成一块就 git commit（提交信息写清做了什么）；结束时没提交的改动平台会替你提交。
                 - 结束前先对照规格的验收标准逐条自查，每条都要做到；做不到就继续改，别带着缺口交付。
@@ -87,7 +142,40 @@ final class CodingPrompts {
                 有没做到的验收标准就写哪条、为什么；自测跑了什么、结果一句话。不用逐条举证，平台会自己跑验证，审查人会直接看代码。
 
                 %s
-                """.formatted(s.baseBranch, commands(s), TOOL_USE) + failure;
+                """.formatted(criteria(s), s.baseBranch, commands(s), TOOL_USE) + failure;
+    }
+
+    /** The acceptance criteria as a short list, for a conversation that never saw the spec step. */
+    private static String criteria(CodingState s) {
+        if (s.criteria == null || s.criteria.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("\n## 验收标准\n");
+        for (int i = 0; i < s.criteria.size(); i++) {
+            sb.append(i + 1).append(". ").append(s.criteria.get(i).text()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * What the task is for, first in every prompt that starts work: the title, the brief, and its requirement as the
+     * requirement space holds it now (not as a chat copied it into the brief). Empty for older callers in tests.
+     */
+    private static String taskSection(String title, String brief, String requirement) {
+        if (title == null && brief == null && requirement == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("## 任务\n");
+        if (title != null && !title.isBlank()) {
+            sb.append(title.strip()).append('\n');
+        }
+        if (brief != null && !brief.isBlank()) {
+            sb.append('\n').append(brief.strip()).append('\n');
+        }
+        if (requirement != null && !requirement.isBlank()) {
+            sb.append("\n## 需求（需求空间里的原文）\n").append(requirement.strip()).append('\n');
+        }
+        return sb.toString();
     }
 
     static String fix(CodingState s, CodingState.Round round) {
@@ -169,8 +257,9 @@ final class CodingPrompts {
         boolean small = diffLines >= 0 && diffLines <= CodingHarness.SMALL_REVIEW_LINES;
         String howToRead = diffFile == null
                 ? "改动清单在上面：打开这些文件，读改动前后的代码（工具只有读，不要跑命令）。"
-                : "完整改动已经写在工作区的 " + diffFile + "（" + diffLines + " 行）。用读取文件的工具分段读它"
-                        + "（每段 400–600 行），一次可以并行发多个读取。不要跑 git、构建或测试：这一步只看代码。";
+                : "完整改动已经写在工作区的 " + diffFile + "（" + diffLines + " 行）。先把整个文件读完"
+                        + "（一次并行发 2–3 段读取，每段 400–600 行），它本身就是这次要审的全部内容。"
+                        + "不要跑 git、构建或测试：这一步只看代码。";
         return """
                 你是这个编码任务的审查人（第 %d 轮）。代码是另一个模型写的，过程你没有参与；平台已经跑过验证命令。\
                 %s
@@ -216,7 +305,9 @@ final class CodingPrompts {
                 最后单独一行：标准全部 ✅ 且没有问题写 `VERDICT: PASS`，否则写 `VERDICT: FAIL`。
                 """.formatted(round, scope, READ_ONLY, s.branch, from, blankAs(stat), howToRead,
                 small ? "这是小改动（" + diffLines + " 行）：只看上面的 diff 文件，不需要打开源文件。"
-                        : "只有 diff 本身看不出上下文、需要看周边代码时，才打开具体文件，最多 3 个。",
+                        : "diff 已经说明改动，足够下结论。只有确实看不出上下文时，才打开 diff 里列出的文件，"
+                                + "最多 2 个，只看改动附近 60 行左右，不要通读整个文件、不要翻仓库的其他地方；"
+                                + "打开过的文件不要重复读。",
                 from, FOCUS, title, criteria,
                 blankAs(s.handoff),
                 last == null ? "（没有）" : (last.passed() ? "第 " + last.round() + " 轮全部通过" : "第 " + last.round() + " 轮有失败"),
@@ -300,10 +391,16 @@ final class CodingPrompts {
 
     /** A small change: no separate spec step, so the plan (what it touches, the criteria, the commands) opens the answer. */
     static String developSmall(CodingState s, String lastFailure) {
+        return developSmall(s, null, null, null, lastFailure);
+    }
+
+    /** A small change, told what the task is: without this it has only the steps and nothing to do. */
+    static String developSmall(CodingState s, String title, String brief, String requirement, String lastFailure) {
         String failure = lastFailure == null || lastFailure.isBlank() ? ""
                 : "\n\n## 上一次这一步没有跑完\n" + Git.tail(lastFailure, 1200)
                         + "\n（上面的问题多半在平台或环境，不是代码写得不对：先确认它还在不在，再照下面的要求收尾。）\n";
-        return """
+        return taskSection(title, brief, requirement) + """
+
                 这是一个小改：改动落在 1–2 个文件里，不碰公共接口、数据结构、迁移和并发。平台跳过了单独的规格一步，\
                 所以开始改之前，先在回复里写清下面三节（平台按它们做验证和验收）：
 
@@ -314,7 +411,7 @@ final class CodingPrompts {
                 1. ……（1–3 条，能逐条核对）
 
                 ## 验证命令
-                每行一条，尽量只跑相关的测试，例如 mvn -q -pl superagent-cost test -Dtest=XxxTest
+                用代码块包住命令，每行一条，尽量只跑相关的测试，例如 mvn -q -pl superagent-cost test -Dtest=XxxTest
 
                 写完三节再在当前工作区里改，不要切分支、不要推送；每完成一块就 git commit，结束时没提交的改动平台会替你提交。\
                 最后用几句话说明改了什么、验证结果。
@@ -383,9 +480,18 @@ final class CodingPrompts {
 
     // --- reading the answers ---
 
+    /** A placeholder instead of a plan ("待明确要做什么", "TBD"): the sections exist but name no work, which is worse than none. */
+    private static final Pattern PLACEHOLDER = Pattern.compile(
+            "待确定|待明确|待定位|待补充|请补充|无法确定|不清楚|TBD|TODO", Pattern.CASE_INSENSITIVE);
+
     record Spec(String text, List<String> criteria, List<String> commands) {
         boolean usable() {
-            return !criteria.isEmpty() && !commands.isEmpty();
+            return !criteria.isEmpty() && !commands.isEmpty()
+                    && criteria.stream().noneMatch(Spec::placeholder) && commands.stream().noneMatch(Spec::placeholder);
+        }
+
+        private static boolean placeholder(String line) {
+            return PLACEHOLDER.matcher(line).find();
         }
     }
 
@@ -405,14 +511,71 @@ final class CodingPrompts {
         List<String> commands = new ArrayList<>();
         String cmds = section(t, "验证命令");
         Matcher block = Pattern.compile("```[\\w-]*\\n(.*?)```", Pattern.DOTALL).matcher(cmds);
-        String body = block.find() ? block.group(1) : cmds;
+        boolean fenced = block.find();
+        String body = fenced ? block.group(1) : cmds.strip();
         for (String line : body.lines().toList()) {
+            if (line.isBlank()) continue;
             String c = line.strip().replaceFirst("^[-*]\\s+", "").replaceFirst("^\\$\\s+", "");
             if (!c.isEmpty() && !c.startsWith("#") && !c.startsWith("每行")) {
-                commands.add(c.replaceAll("^`|`$", ""));
+                commands.add(command(c));
             }
         }
+        commands.removeIf(String::isEmpty);
         return new Spec(t, criteria, commands);
+    }
+
+    /**
+     * A command as written, without the prose an agent sometimes appends to it. A line that is prose comes back
+     * empty: run in a shell it fails with a quote error or 127, and every fix round then "fails" with nothing wrong
+     * in the code.
+     */
+    static String command(String line) {
+        String c = line.strip().replaceAll("^`|`$", "");
+        boolean cut = false;
+        int cjk = firstCjk(c);
+        if (cjk >= 0) { // the explanation starts here: everything from it is the agent's own words
+            c = c.substring(0, cjk).strip().replaceAll("[`\\\\]+$", "").strip();
+            cut = true;
+        }
+        if (c.isEmpty() || !EXECUTABLE.matcher(c.split("\\s+", 2)[0]).matches()) {
+            return "";
+        }
+        if (cut && !balanced(c)) {
+            return ""; // a command the prose cut in half: left out rather than run broken
+        }
+        return c;
+    }
+
+    private static final Pattern EXECUTABLE = Pattern.compile("[A-Za-z0-9_./~$][A-Za-z0-9_./~$=:+-]*");
+
+    /** Stored commands read through {@link #command}: prose dropped, empties and repeats gone (an old task heals). */
+    static List<String> commands(List<String> stored) {
+        return stored == null ? List.of() : stored.stream().map(CodingPrompts::command).filter(c -> !c.isEmpty()).distinct().toList();
+    }
+
+    /** A check the shell could not start at all (syntax error, not runnable, not found), rather than one that failed. */
+    static boolean commandNotRun(int exitCode) {
+        return exitCode == 2 || exitCode == 126 || exitCode == 127;
+    }
+
+    /**
+     * Where the explanation starts — the first Chinese or Japanese character, or a full-width mark ("（", "，") — or -1.
+     * A shell command is ASCII (paths may hold anything, but a command line with "（" in it has prose in it).
+     */
+    private static int firstCjk(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            int cp = s.codePointAt(i);
+            if (cp >= 0x2E80) { // CJK radicals on: characters, kana, hangul, full-width punctuation
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Quotes paired, so a command cut by an explanation isn't run with its string left open. */
+    private static boolean balanced(String c) {
+        return c.chars().filter(ch -> ch == '\'').count() % 2 == 0
+                && c.chars().filter(ch -> ch == '"').count() % 2 == 0;
     }
 
     record Ruling(String id, boolean accepted, String reason) {

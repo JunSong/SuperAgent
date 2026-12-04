@@ -24,6 +24,7 @@ class EgressGuardTest {
         EgressGuard corp = new EgressGuard(List.of("10.8.0.0/16", ".corp.local"));
         assertThat(corp.check("http://10.8.3.4/wiki").getHost()).isEqualTo("10.8.3.4");
         assertThat(corp.check("http://wiki.corp.local/").getHost()).isEqualTo("wiki.corp.local");
+        assertThat(corp.check("http://wiki.corp.local:3000/mcp").getPort()).isEqualTo(3000); // an allowed host on its own port
         assertThatThrownBy(() -> corp.check("http://10.9.0.1/")).isInstanceOf(EgressDeniedException.class);
         assertThatThrownBy(() -> corp.check("http://169.254.169.254/")).isInstanceOf(EgressDeniedException.class);
     }

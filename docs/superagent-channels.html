@@ -323,7 +323,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.1</div>
     <h1>消息渠道与对外连接</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 飞书 / 钉钉已有雏形</dd></div>
+      <div><dt>状态</dt><dd>方案 · 飞书 / 钉钉已有雏形，企业微信第一版已实现（见第 14 节）</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>外部 IM 渠道的接入与发送：连接模型、统一消息模型、身份与路由、数据表、附件、出站推送、可靠性、安全</dd></div>
       <div><dt>边界</dt><dd>到「消息存进 inbox」为止。入库之后的分拣、待办、沉淀为任务属于另一份文档，本方案不涉及</dd></div>
@@ -408,7 +408,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td><b>飞书 / Lark</b></td><td>长连接（已有）或 Webhook</td><td>群、@机器人、@人、话题</td><td>发消息、回复、撤回</td><td>Post、交互卡片</td><td>图片、文件、语音、视频</td></tr>
         <tr><td><b>钉钉</b></td><td>Stream（WebSocket，已有）或 HTTP 回调</td><td>群、@机器人、@人</td><td>工作通知、群机器人、机器人消息</td><td>Markdown、ActionCard</td><td>图片、文件、语音</td></tr>
-        <tr><td><b>企业微信</b></td><td>回调 URL（验签 + AES 解密）；智能机器人</td><td>应用内群聊、群机器人、@</td><td>应用消息、群机器人 Webhook、客服消息</td><td>文本卡片、图文</td><td>图片、文件、语音、视频</td></tr>
+        <tr><td><b>企业微信</b></td><td>回调 URL（SHA-1 验签 + AES 解密，已实现）；智能机器人（未做）</td><td>私聊应用、群里 @应用（已实现）；群内全部消息要会话存档（不做）</td><td>应用消息（已实现）、群机器人 Webhook、客服消息</td><td>文本卡片、图文</td><td>图片、文件、语音、视频</td></tr>
         <tr><td><b>微信公众号</b></td><td>服务器配置（Token + AES）</td><td>用户私信、客服会话</td><td>客服消息、模板/订阅消息</td><td>图文、卡片</td><td>图片、语音、视频</td></tr>
         <tr><td><b>微信（个人）</b></td><td>无官方 API，经第三方网关中转</td><td>私聊、群聊、@</td><td>经网关发送</td><td>文本、图片</td><td>图片、文件、语音</td></tr>
         <tr><td><b>QQ（官方机器人）</b></td><td>Webhook 或 WebSocket</td><td>群、频道、@</td><td>机器人群消息、私信</td><td>Markdown、按钮（平台能力内）</td><td>图片、文件</td></tr>
@@ -598,7 +598,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td>飞书</td><td>长连接、手机号匹配、绑定码、群消息按成员分发、DM 通知</td><td>纳入统一连接层；补附件、卡片、出站队列</td></tr>
         <tr><td>钉钉</td><td>Stream 连接</td><td>同飞书；补身份匹配与出站</td></tr>
-        <tr><td>企业微信</td><td>无</td><td>Webhook + AES、应用消息、群机器人</td></tr>
+        <tr><td>企业微信</td><td>自建应用回调（验签 + AES 解密、按公司一个回调地址）、绑定码关联、私聊与 @应用入 inbox、应用消息出站；未做媒体、群机器人、智能机器人、会话存档</td><td>补媒体与群机器人；智能机器人按需</td></tr>
         <tr><td>微信公众号</td><td>无</td><td>服务器配置、客服消息</td></tr>
         <tr><td>微信个人 / QQ 个人</td><td>无</td><td>第三方网关 provider，默认关闭</td></tr>
         <tr><td>QQ 官方机器人</td><td>无</td><td>Webhook/WS、群消息</td></tr>
@@ -619,7 +619,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <li><b>渠道配额与变更</b>：各平台限流和接口会变，能力声明与错误分类要能随渠道调整。</li>
         <li><b>多实例连接归属</b>：租约选主的实现要压测；租约抖动会导致重复连接，平台可能拒绝。</li>
         <li><b>附件成本</b>：图片/视频体积大，下载与存储成本要配额。</li>
-        <li><b>待定</b>：项目群的绑定粒度（会话级还是话题级）；「以员工身份发」的授权模型；企业微信智能机器人与应用消息的取舍。</li>
+        <li><b>待定</b>：项目群的绑定粒度（会话级还是话题级）；「以员工身份发」的授权模型；企业微信智能机器人与应用消息的取舍（已定：第一版只做应用消息，智能机器人以后按需）。</li>
       </ul>
     </div>
   </section>

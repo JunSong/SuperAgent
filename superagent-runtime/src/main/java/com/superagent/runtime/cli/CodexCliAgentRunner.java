@@ -10,6 +10,7 @@ import com.superagent.core.chat.AgentRunner;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ImageAttachment;
+import com.superagent.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,22 +91,31 @@ public class CodexCliAgentRunner implements AgentRunner {
     @Override
     public void run(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
         // Another company's runs keep their own Codex home (transcripts, rollouts, login), not the operator's ~/.codex.
+        // The built-in company used to run on the operator's own home too; its accumulated state (a long list of
+        // approved commands and its skill instructions) is re-read on every turn, which made a one-line chat cost
+        // tens of thousands of tokens. With a key to inject, it runs on a home of its own; without one, the
+        // operator's login is the only way to run at all.
         Path companyHome = CliHomes.companyConfig("codex");
-        Path codexHome = companyHome != null ? companyHome : this.codexHome;
+        Path codexHome = companyHome != null ? companyHome
+                : request.credential() != null && TenantContext.current().isPresent() ? CliHomes.companyDir("codex")
+                : this.codexHome;
         String threadId = request.isFirstTurn() ? null : readThreadId(request);
         if (!request.isFirstTurn() && threadId == null) {
             // Only possible if the first turn died before Codex reported a thread: there's no
             // conversation to resume, so start one under the same SuperAgent session id.
             log.warn("session {} has no recorded codex thread; starting a new one", request.sessionId());
         }
-        // A resumed thread reports its running total: measure the run from the thread's total so far.
+        // A thread recorded before this home was in use (or by another state directory) can't be resumed here:
+        // start a new one under the same session instead of failing the turn.
         com.fasterxml.jackson.databind.JsonNode before = threadId == null ? null
                 : CodexRollouts.lastTotal(codexHome, threadId).orElse(null);
-        int compactedBefore = threadId == null ? 0 : CodexRollouts.compactions(codexHome, threadId);
         if (threadId != null && before == null) {
-            log.warn("session {}: no rollout total found for codex thread {}; this turn's tokens aren't billed",
+            log.info("session {}: codex thread {} isn't in this state directory; starting a new conversation",
                     request.sessionId(), threadId);
+            threadId = null;
+            before = null;
         }
+        int compactedBefore = threadId == null ? 0 : CodexRollouts.compactions(codexHome, threadId);
         List<String> cmd = buildCommand(request, threadId);
         log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
 
@@ -116,8 +126,8 @@ public class CodexCliAgentRunner implements AgentRunner {
             if (cliPaths != null) {
                 cliPaths.apply(pb);
             }
-            if (companyHome != null) {
-                pb.environment().put("CODEX_HOME", companyHome.toString());
+            if (codexHome != null) {
+                pb.environment().put("CODEX_HOME", codexHome.toString());
             }
             if (request.credential() != null) {
                 // Codex's documented per-run key for exec mode; it never appears in argv.

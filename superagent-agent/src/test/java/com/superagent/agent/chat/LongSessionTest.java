@@ -57,7 +57,7 @@ class LongSessionTest {
             return i.getArgument(0);
         });
         chat = new ChatService(store, null, mock(SettingsService.class), null, null, null, null, memory, runLog, List.of(),
-                mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session", "", "Read", false, 1000, false);
+                mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session", "", "Read", false, 1000, false, "");
         Instant t = Instant.now().minusSeconds(3600);
         sessions.add(new ChatSession("old", "Ada", AgentType.CLAUDE, "cli-1", "/tmp/ws", "a1", SessionStatus.ACTIVE, t, t,
                 "opus", ChatSession.FIRST, 0));

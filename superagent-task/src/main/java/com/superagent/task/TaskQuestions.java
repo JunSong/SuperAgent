@@ -24,7 +24,13 @@ final class TaskQuestions {
     static TaskCardDto.Question of(Task t, HarnessState state, Supplier<List<ChatMessage>> messages, boolean givenUp) {
         if (t.status() == TaskStatus.ERROR && givenUp) {
             String why = t.error() == null || t.error().isBlank() ? "任务失败了" : t.error();
-            return new TaskCardDto.Question("error-" + hash(why + t.updatedAt()), why + "\n\n👉 下一步：回复「继续」", t.updatedAt());
+            // Retried with the same words once already: the same words a second time won't go further.
+            boolean repeated = state != null && state.steps.stream()
+                    .anyMatch(s -> s.status == HarnessState.Status.FAILED && s.failedRetries >= 1);
+            String next = repeated
+                    ? "👉 下一步：说明你改了什么（或要改什么）再回；同样的回复不会再跑一遍"
+                    : "👉 下一步：回复「继续」";
+            return new TaskCardDto.Question("error-" + hash(why + t.updatedAt()), why + "\n\n" + next, t.updatedAt());
         }
         if (t.status() != TaskStatus.NEEDS_CONFIRMATION) {
             return null;

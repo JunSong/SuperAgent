@@ -182,7 +182,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             @Value("${superagent.agent.allowed-tools:Read,Glob,Grep,LS,Bash}") String allowedTools,
             @Value("${superagent.agent.skip-permissions:false}") boolean skipPermissions,
             @Value("${superagent.chat.sse-timeout-ms:600000}") long sseTimeoutMs,
-            @Value("${superagent.mcp.enabled-in-chat:true}") boolean mcpInChat) {
+            @Value("${superagent.mcp.enabled-in-chat:true}") boolean mcpInChat,
+            @Value("${superagent.chat.effort:low}") String chatEffort) {
         this.store = store;
         this.agentStore = agentStore;
         this.members = members;
@@ -198,6 +199,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             this.runners.put(runner.type(), runner);
         }
         this.workspaceRoot = Path.of(workspaceDir).toAbsolutePath().normalize();
+        this.chatEffort = chatEffort;
         this.defaultModel = defaultModel == null || defaultModel.isBlank() ? null : defaultModel.trim();
         List<String> tools = new ArrayList<>(parseTools(allowedTools));
         this.skipPermissions = skipPermissions;
@@ -236,6 +238,14 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
 
     private com.superagent.core.timing.TurnTimingStore timings; // null in tests: timings aren't kept
+    /**
+     * session id → hash of the instructions that session was last given. They are sent once per session and again
+     * only when they change (an edited character, newly attached skills) or the CLI compacted the conversation:
+     * re-sending them on every turn costs tokens and time on messages that are often one line long.
+     */
+    private final java.util.Map<String, String> injectedPrompts = new java.util.concurrent.ConcurrentHashMap<>();
+    /** How hard a chat turn thinks unless the user picked: a greeting shouldn't pay for a long think. */
+    private final String chatEffort;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTimings(com.superagent.core.timing.TurnTimingStore timings) {
@@ -665,7 +675,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                     worksInTasks(agent) ? ChatTaskResults.guide(taskKinds) : null), writableDirsNote(codeDirs()));
         }
 
-        final String systemPrompt = joinPrompt(basePrompt, styleGuidePrompt(agent, content));
+        // The style guide follows this message (a technical question gets the technical one), so it rides on the
+        // turn's prompt: in the system prompt it made the "instructions" change on every such message, and they were
+        // sent again (and the CLI's context grew by another copy of them).
+        final String systemPrompt = basePrompt;
+        final String styleForTurn = styleGuidePrompt(agent, content);
 
         // Images are stored under the user message's id before it's appended, so a bad upload stores nothing.
         String userMessageId = UUID.randomUUID().toString();
@@ -683,6 +697,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String prompt = text.isBlank() && !attached.isEmpty() ? ImageAttachmentStore.IMAGE_ONLY_PROMPT : text;
         if (delivered != null) {
             prompt = (text.isBlank() && attached.isEmpty() ? "" : prompt + "\n\n") + delivered.note();
+        }
+        if (styleForTurn != null && !styleForTurn.isBlank()) {
+            prompt = styleForTurn.strip() + "\n\n" + prompt;
         }
         // In a shared agent the model must know who is asking, so it can tell the members' requests apart.
         if (agent != null && !members.members(agent.id()).isEmpty()) {
@@ -1021,8 +1038,13 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }), cancellation));
 
         AgentTurnCustomizer special = emitter.special();
-        McpGrants.Grant grant = special != null ? special.openGrant(emitter.agent(), user, session, assistantMessageId)
-                : mcpGrants == null ? null : mcpGrants.openChat(user, session.agentId(), session.id(), assistantMessageId, session.workspaceDir());
+        // A SuperAgent's chat carries only the tools this message calls for; other agents keep theirs (their work
+        // depends on them, and they are not the ones people find slow).
+        java.util.Set<String> turnTools = special == null ? null : toolsForTurn(session.id(), prompt);
+        McpGrants.Grant grant = special != null
+                ? special.openGrant(emitter.agent(), user, session, assistantMessageId, turnTools)
+                : mcpGrants == null ? null
+                        : mcpGrants.openChat(user, session.agentId(), session.id(), assistantMessageId, session.workspaceDir(), turnTools);
         String cli = agentType.cliName();
         CredentialService.Choice choice = credentials == null ? new CredentialService.Choice(null) : credentials.current(cli);
         redactor.add(choice.credential());
@@ -1041,11 +1063,16 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
+        if (special != null && turnTools != null) {
+            sent = sent + "\n\n（这次只带了和这句话相关的工具；需要别的能力时，请用户直接说要做什么。）";
+        }
+        String promptHash = systemPrompt == null ? null : hashOf(systemPrompt);
+        boolean injectPrompt = systemPrompt != null && !promptHash.equals(injectedPrompts.get(session.id()));
         AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), sent, model,
                 tools, skipPermissions && (special == null || special.runsCommands(emitter.agent())), McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
-                systemPrompt, attached, agentMemory, choice.credential(),
+                injectPrompt ? systemPrompt : null, attached, agentMemory, choice.credential(),
                 // Only where this attempt's CLI takes it (a model that couldn't run may have moved the turn to another).
-                ReasoningEffort.accepts(agentType.cliName(), emitter.effort()) ? emitter.effort() : null);
+                ReasoningEffort.accepts(agentType.cliName(), effortFor(agentType.cliName(), emitter.effort())) ? effortFor(agentType.cliName(), emitter.effort()) : null);
         if (special == null) {
             request = request.withAddDirs(codeDirs()); // the admin's code directories: a small fix is made in place
         }
@@ -1069,24 +1096,96 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 mcpGrants.close(grant);
             }
         }
-        if (!compactionSeen.get() && lastTurn != null && error.get() == null) {
-            noteInferredCompaction(session, assistantMessageId, lastTurn, emitter);
+        boolean compacted = compactionSeen.get();
+        if (!compacted && lastTurn != null && error.get() == null) {
+            compacted = noteInferredCompaction(session, assistantMessageId, lastTurn, emitter);
         }
+        if (compacted) {
+            injectedPrompts.remove(session.id()); // they went with the compacted context: sent again next turn
+        } else if (injectPrompt && error.get() == null) {
+            injectedPrompts.put(session.id(), promptHash);
+        }
+        log.info("session {}: instructions {} chars ({}), turn {} chars{}", session.id(),
+                systemPrompt == null ? 0 : systemPrompt.length(), injectPrompt ? "sent" : "kept", sent.length(),
+                compacted ? ", compacted" : "");
         String text = resultText.get() != null ? resultText.get() : textAccumulator.toString();
         return new Attempt(session, text == null ? "" : text, error.get(), capturedAgentSessionId.get());
     }
 
     /** A CLI that doesn't report its compactions: tell one from the context shrinking between two turns. */
-    private void noteInferredCompaction(ChatSession session, String messageId, com.superagent.core.usage.UsageRecord lastTurn,
+    private boolean noteInferredCompaction(ChatSession session, String messageId, com.superagent.core.usage.UsageRecord lastTurn,
                                         TurnStream emitter) {
         com.superagent.core.usage.UsageRecord now = usageStore.latestChatTurn(session.id());
         if (now == null || now.id().equals(lastTurn.id())
                 || !com.superagent.runtime.cli.Compaction.inferred(lastTurn.contextTokens(), now.contextTokens())) {
-            return;
+            return false;
         }
         String payload = com.superagent.runtime.cli.Compaction.payload("inferred", lastTurn.contextTokens(), now.contextTokens());
         store.appendEvent(new AgentEvent(session.id(), messageId, Long.MAX_VALUE, AgentEventType.COMPACTED, payload, Instant.now()));
         send(emitter, new StreamEventDto("compacted", -1, payload));
+        return true;
+    }
+
+    /**
+     * The tools this turn gets: the task ones always (an agent is there to get work done), the others only when the
+     * message is about them — a greeting shouldn't carry sixty tool definitions. Groups stay on for a few turns so a
+     * follow-up ("go ahead then") still has what the last message brought in.
+     */
+    java.util.Set<String> toolsForTurn(String sessionId, String prompt) {
+        String text = prompt == null ? "" : prompt;
+        java.util.Set<String> out = new java.util.LinkedHashSet<>(CORE_TOOLS);
+        int turn = sessionTurns.merge(sessionId, 1, Integer::sum);
+        java.util.Map<String, Integer> used = sessionGroups.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentHashMap<>());
+        used.entrySet().removeIf(e -> turn - e.getValue() > GROUPS_LAST_TURNS);
+        for (var group : TOOL_GROUPS.entrySet()) {
+            if (group.getValue().stream().anyMatch(text::contains)) {
+                out.addAll(group.getKey());
+                used.put(String.join(" ", group.getKey()), turn);
+            }
+        }
+        for (String names : used.keySet()) {
+            out.addAll(java.util.Arrays.asList(names.split(" ")));
+        }
+        return out;
+    }
+
+    /** The tools every chat turn has: giving work out, steering it, and the time. */
+    static final java.util.Set<String> CORE_TOOLS = java.util.Set.of("start_task", "propose_plan", "list_tasks",
+            "get_task", "reply_task", "assign_task", "list_assigned_tasks", "list_team", "get_current_time");
+
+    /** Trigger words → the tool names (or name prefixes) they bring. A prefix covers a group's whole provider. */
+    static final java.util.Map<java.util.List<String>, java.util.List<String>> TOOL_GROUPS = java.util.Map.of(
+            java.util.List.of("file_"), java.util.List.of("文件", "附件", "上传", "下载", "资料", "文件夹"),
+            java.util.List.of("skill_", "list_skills"), java.util.List.of("技能", "skill"),
+            java.util.List.of("requirement_"), java.util.List.of("需求"),
+            java.util.List.of("create_automation", "list_automations", "get_automation", "update_automation",
+                    "set_automation_enabled", "run_automation_now", "delete_automation"),
+            java.util.List.of("自动化", "定时", "每天", "每周", "每月"),
+            java.util.List.of("feishu_doc_", "dingtalk_doc_"), java.util.List.of("飞书文档", "钉钉文档", "文档"),
+            java.util.List.of("inbox_", "todo_"), java.util.List.of("收件箱", "消息", "待办", "通知"),
+            java.util.List.of("collab_", "hire_member", "update_member", "place_member"),
+            java.util.List.of("协作", "同事", "邀请"));
+
+    private static final int GROUPS_LAST_TURNS = 3;
+    private final java.util.Map<String, Integer> sessionTurns = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, java.util.Map<String, Integer>> sessionGroups = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** What the user picked for this turn, else the chat default (low unless configured otherwise). */
+    private String effortFor(String cli, String asked) {
+        if (asked != null && !asked.isBlank()) {
+            return asked;
+        }
+        return chatEffort == null || chatEffort.isBlank() ? null : chatEffort;
+    }
+
+    /** A short, stable hash: what tells a changed instruction set from the same one sent before. */
+    private static String hashOf(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void runOnce(AgentRunner runner, AgentRunRequest request, AgentEventSink sink, Cancellation cancellation,

@@ -389,11 +389,14 @@ final class Workspace {
                     }
                     return new Merge(null, "变基到 " + s.baseBranch + " 失败：" + Git.tail(rebase.output(), 500), false);
                 }
+                // The new base is only recorded once the rebased tree passes its checks: recorded before, a failed
+                // recheck left baseSha at the tip, so the owner's "继续" saw nothing to rebase and merged unverified.
+                if (!recheck.getAsBoolean()) {
+                    return new Merge(null, "变基到 " + s.baseBranch + " 最新提交后，验证没有通过，所以没有合并。"
+                            + "改好之后回复「继续」，会重新变基、重新验证。", true);
+                }
                 s.baseSha = tip;
                 rebased = true;
-                if (!recheck.getAsBoolean()) {
-                    return new Merge(null, "变基到 " + s.baseBranch + " 最新提交后，验证没有通过，所以没有合并。", true);
-                }
             }
             String current = git.text(root, "rev-parse", "--abbrev-ref", "HEAD");
             if (!current.equals(s.baseBranch)) {
@@ -404,7 +407,10 @@ final class Workspace {
             if (!merge.ok()) {
                 git.git(root, "merge", "--abort"); // nothing was merged; the user's own changes stay as they were
                 return new Merge(null, "没能合并进 " + s.baseBranch + "：" + Git.tail(merge.output(), 500)
-                        + "（多半是你本地有未提交的改动和这次改动碰到了同一个文件：先提交或暂存它们，再回复「继续」）", rebased);
+                        + (s.dirtyAtStart.isEmpty() ? ""
+                        : "。任务开始时你本地就有 " + String.join("、", s.dirtyAtStart.stream().limit(5).toList())
+                        + (s.dirtyAtStart.size() > 5 ? "…" : "") + " 未提交")
+                        + "（多半是本地未提交的改动和这次改动碰到了同一个文件：先提交或暂存它们，再回复「继续」）", rebased);
             }
             Git.Result commit = git.git(root, "commit", "-q", "-m", message);
             if (!commit.ok()) {

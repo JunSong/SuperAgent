@@ -29,10 +29,11 @@ public record EventSource(
 
     public static final String FEISHU = "feishu";
     public static final String DINGTALK = "dingtalk";
+    public static final String WECOM = "wecom";
 
     /** The messaging connectors, for showing a source to people. */
     public static String label(String type) {
-        return FEISHU.equals(type) ? "飞书" : DINGTALK.equals(type) ? "钉钉" : type;
+        return FEISHU.equals(type) ? "飞书" : DINGTALK.equals(type) ? "钉钉" : WECOM.equals(type) ? "企业微信" : type;
     }
 
     /** Whether the owner's identity is known under this app. */

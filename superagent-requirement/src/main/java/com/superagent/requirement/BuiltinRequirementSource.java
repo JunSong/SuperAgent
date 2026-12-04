@@ -37,8 +37,8 @@ public class BuiltinRequirementSource implements RequirementSource {
     }
 
     @Override
-    public List<Requirement> list(SourceBinding binding) {
-        return store.list(RequirementSource.scopeOf(binding.projectId()));
+    public Listing list(SourceBinding binding) {
+        return Listing.of(store.list(RequirementSource.scopeOf(binding.projectId())));
     }
 
     @Override

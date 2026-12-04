@@ -36,6 +36,9 @@ public class HarnessState {
         public Instant startedAt;
         public Instant finishedAt;
         public String note;
+        /** The reason the last failure gave, and how many times in a row the step failed with that very reason. */
+        public String failedNote;
+        public int failedRetries;
 
         Step() {
         }
@@ -136,6 +139,12 @@ public class HarnessState {
     public String rerunStep;
     /** The last step to fail and why, so a retry can tell the model what went wrong instead of it having to guess. */
     public String lastFailure;
+    /** Why it waits on the user now ({@link com.superagent.core.advancement.WaitKind}'s name); null: not said, a blocker. */
+    public String waitKind;
+    /** What to reply at this stop for another round of the same step ("继续"…); null where none is meant to be given. */
+    public String retryReply;
+    /** A reply given while the task was off running (another round on a stronger model): the next drive starts with it. */
+    public String pendingReply;
 
     // --- what any flow with a conversation, a review and a delivery keeps ---
     /** Where the agent works (a worktree, a clone, the task's own directory). */

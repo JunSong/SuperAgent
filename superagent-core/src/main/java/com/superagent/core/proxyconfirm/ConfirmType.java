@@ -5,6 +5,10 @@ public enum ConfirmType {
     TASK_PARAMS(1, false),
     CODING_SPEC(1, false),
     WRITING_OUTLINE(1, false),
+    /** A running task asked something, or waits on a plan: answered from its materials (advancement). */
+    TASK_ANSWER(1, false),
+    /** A task's check or review ran out of rounds: one more round, on a stronger model (advancement). */
+    TASK_RETRY(1, false),
     MERGE_LOCAL(2, false),
     CONTINUATION(2, true),
     SUBTASK_SPLIT(2, true),
