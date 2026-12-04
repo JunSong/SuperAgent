@@ -39,18 +39,18 @@ class GatewayPolicyServiceTest {
     }
 
     @Test
-    void onlyAnthropicAndOpenAiProtocolClisAreManagedEligible() {
-        String all = "deepseek,claude,glm,codex,kimi,qwen,grok";
+    void onlyVerifiedRoundTripClisAreManagedEligible() {
+        String all = "deepseek,claude,kimi";
         GatewayPolicyService envAll = new GatewayPolicyService(new MemStore(), all);
         TenantContext.run("co1", () -> assertThat(envAll.get().managedClis())
-                .containsExactly("deepseek", "claude", "glm", "codex", "kimi", "qwen", "grok"));
+                .containsExactly("deepseek", "claude", "kimi"));
 
         assertThatThrownBy(() -> new GatewayPolicyService(new MemStore(), "deepseek,gemini"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("gemini");
         GatewayPolicyService svc = new GatewayPolicyService(new MemStore());
         TenantContext.run("co1", () -> {
-            for (String other : List.of("codebuddy", "gemini", "minimax", "qoder")) {
+            for (String other : List.of("codebuddy", "gemini", "minimax", "qoder", "codex", "glm", "qwen", "grok")) {
                 assertThatThrownBy(() -> svc.update(null, List.of(other)))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("managed-eligible");
@@ -118,10 +118,10 @@ class GatewayPolicyServiceTest {
         });
 
         // New deploy default while A never saved → A sees the new default.
-        GatewayPolicyService redeployed = new GatewayPolicyService(store, "claude,codex");
+        GatewayPolicyService redeployed = new GatewayPolicyService(store, "claude,kimi");
         TenantContext.run("co-a", () -> {
             assertThat(redeployed.managedClisInherited()).isTrue();
-            assertThat(redeployed.get().managedClis()).containsExactly("claude", "codex");
+            assertThat(redeployed.get().managedClis()).containsExactly("claude", "kimi");
         });
 
         // Explicit empty — A off; B still inherits.
@@ -132,7 +132,7 @@ class GatewayPolicyServiceTest {
         });
         TenantContext.run("co-b", () -> {
             assertThat(redeployed.managedClisInherited()).isTrue();
-            assertThat(redeployed.get().managedClis()).containsExactly("claude", "codex");
+            assertThat(redeployed.get().managedClis()).containsExactly("claude", "kimi");
         });
 
         // Explicit list equal to a default still pins the company (no longer inherited).

@@ -121,6 +121,21 @@ class ClaudeCliAgentRunnerTest {
         assertThat(pb.command()).containsExactly("claude");
     }
 
+    @Test
+    void managedRunPinsHelperModelsToTheGrantModel() {
+        ProcessBuilder pb = new ProcessBuilder("claude");
+        AgentRunRequest req = new AgentRunRequest("s1", null, "/tmp/ws", "do the thing", "claude-sonnet-4",
+                List.of(), false, null, null)
+                .withCredential(new RunCredential("c1", "https://gw.example/anthropic", "run-token", true));
+        ClaudeCliAgentRunner.applyCredential(pb, req.credential());
+        ClaudeCliAgentRunner.pinHelperModelsToRun(pb.environment(), req);
+        assertThat(pb.environment())
+                .containsEntry("ANTHROPIC_SMALL_FAST_MODEL", "claude-sonnet-4")
+                .containsEntry("ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-sonnet-4")
+                .containsEntry("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-4")
+                .containsEntry("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-sonnet-4");
+    }
+
     /** The CLI's settings files outrank its environment, so the entry's endpoint and key also go in as --settings. */
     @Test
     void aPoolCredentialOutranksTheMachinesSettingsWithTheKeyOutOfArgv() throws Exception {

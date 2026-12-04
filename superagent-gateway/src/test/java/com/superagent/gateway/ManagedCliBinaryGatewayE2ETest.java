@@ -230,7 +230,7 @@ class ManagedCliBinaryGatewayE2ETest {
         requireBinary("dsh");
 
         ModelRunLease lease = TenantContext.call("co-e2e",
-                () -> grants.issue("t", "run-dsh", "alice", "deepseek", "", Duration.ofMinutes(5)));
+                () -> grants.issue("t", "run-dsh", "alice", "deepseek", "deepseek-chat", Duration.ofMinutes(5)));
         assertThat(lease.gatewayBaseUrl()).startsWith(gatewayBase + "/api/v1/gateway/model/anthropic");
 
         Path work = Files.createTempDirectory("sa-dsh-e2e-");
@@ -312,8 +312,10 @@ class ManagedCliBinaryGatewayE2ETest {
         Assumptions.assumeTrue(gateOn(), "set " + GATE + "=1 to run real CLI E2E");
         requireBinary("claude");
 
+        // Non-blank grant model: exercises modelMatches (incl. Claude Code helper Haiku under this grant).
+        String grantModel = "claude-sonnet-4";
         ModelRunLease lease = TenantContext.call("co-e2e",
-                () -> grants.issue("t", "run-claude", "alice", "claude", "", Duration.ofMinutes(5)));
+                () -> grants.issue("t", "run-claude", "alice", "claude", grantModel, Duration.ofMinutes(5)));
         Path work = Files.createTempDirectory("sa-claude-e2e-");
         Path envLog = work.resolve("env.log");
         Path wrapper = work.resolve("claude-wrap.sh");
@@ -321,21 +323,27 @@ class ManagedCliBinaryGatewayE2ETest {
                 + "printf 'ANTHROPIC_AUTH_TOKEN=%s\\n' \"${ANTHROPIC_AUTH_TOKEN-}\" > '" + envLog + "'\n"
                 + "printf 'ANTHROPIC_API_KEY=%s\\n' \"${ANTHROPIC_API_KEY-}\" >> '" + envLog + "'\n"
                 + "printf 'ANTHROPIC_BASE_URL=%s\\n' \"${ANTHROPIC_BASE_URL-}\" >> '" + envLog + "'\n"
+                + "printf 'ANTHROPIC_SMALL_FAST_MODEL=%s\\n' \"${ANTHROPIC_SMALL_FAST_MODEL-}\" >> '" + envLog + "'\n"
                 + "exec '" + RUNTIME_BIN.resolve("claude") + "' \"$@\" < /dev/null\n");
         wrapper.toFile().setExecutable(true);
 
         List<String> cmd = List.of(
                 wrapper.toString(),
                 "-p", "Reply with exactly the word pong and nothing else.",
+                "--model", grantModel,
                 "--output-format", "stream-json",
                 "--verbose",
                 "--dangerously-skip-permissions");
+        // Pin helper models the same way ClaudeCliAgentRunner does for managed runs.
+        // (This E2E drives the binary directly, not through the runner.)
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(work.toFile());
         pb.redirectErrorStream(true);
         pb.environment().put("ANTHROPIC_API_KEY", COMPANY_KEY);
         pb.environment().remove("ANTHROPIC_API_KEY");
         pb.environment().put("ANTHROPIC_AUTH_TOKEN", lease.token());
         pb.environment().put("ANTHROPIC_BASE_URL", lease.gatewayBaseUrl());
+        pb.environment().put("ANTHROPIC_SMALL_FAST_MODEL", grantModel);
+        pb.environment().put("ANTHROPIC_DEFAULT_HAIKU_MODEL", grantModel);
 
         Process process = pb.start();
         String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -352,6 +360,7 @@ class ManagedCliBinaryGatewayE2ETest {
         assertThat(Files.readString(envLog))
                 .contains("ANTHROPIC_AUTH_TOKEN=" + lease.token())
                 .contains("ANTHROPIC_BASE_URL=" + lease.gatewayBaseUrl())
+                .contains("ANTHROPIC_SMALL_FAST_MODEL=" + grantModel)
                 .doesNotContain(COMPANY_KEY);
         assertThat(finished).as("claude finished: %s", stdout).isTrue();
         assertThat(process.exitValue()).as("claude exit\n%s", stdout).isZero();

@@ -13,8 +13,9 @@
 
 - **令牌**：`ModelRunLeaseService`（接口）+ `ModelRunGrants`（进程内实现）；TTL、撤销、定时清理。沙箱/跨进程可换签名令牌或查库实现。
 - **自描述地址**：`superagent.gateway.self-url`（可配成容器访问宿主机）；默认 `http://127.0.0.1:<server.port>`。
-- **受管 CLI**：eligible = `deepseek,claude,glm,codex,kimi,qwen,grok`；进程默认名单只含已通过真实二进制 E2E 的 CLI（当前 `deepseek,claude,kimi`），可用 env 或管理员 `PUT /api/v1/settings/gateway` 调整。显式保存空名单 = 该公司关闭网关；从未保存的公司继承部署默认。
-- **Codex 暂不支持受管**：Codex 0.17+ 对 OpenAI Responses 走 WebSocket；网关当前只放行 HTTP POST（`GatewayRoutePolicy`）。在补上 WebSocket 升级（令牌校验 / Key 替换 / 计量）之前，`codex` 不得进入默认 `managed-clis`，也不宣称 round-trip E2E。
+- **受管 CLI**：eligible = `deepseek,claude,kimi`（仅已通过真实二进制 E2E、且协议网关可代理的 CLI）。进程默认名单为空（升级不强迫本机 CLI 登录改为公司 Key）；管理员用 env 或 `PUT /api/v1/settings/gateway` 主动开启。显式保存空名单 = 该公司关闭网关；从未保存的公司继承部署默认。
+- **Codex / glm / qwen / grok 暂不进 eligible**：Codex 0.17+ 对 OpenAI Responses 走 WebSocket，网关当前只放行 HTTP POST；其余尚未做真实二进制 round-trip。验证并补协议后再放进允许名单。
+- **Claude 辅助模型**：Claude Code 会在 Sonnet/Opus 会话下用 Haiku 做辅助调用；`GatewayRoutePolicy.modelMatches` 允许同一 Anthropic 族；runner 在受管运行时把 `ANTHROPIC_*_MODEL` / `ANTHROPIC_SMALL_FAST_MODEL` 钉到本轮模型。
 - **令牌端口**：`ModelRunLeaseService`（签发/撤销）+ `ModelRunGrantAccess`（入站解析、出站前复核）；内存实现可替换。
 - **调用点**：对话、任务、SuperAgent、ModelCall、FileTagger、记忆均经 managed lease；CLI 零改动，只换 `RunCredential`。
 - **计量**：网关解析上游 usage → `SOURCE_GATEWAY` 影子行（带 `runId`）；月额度 / 用量页 / 普通 CSV 排除影子行；报表固定 CLI 口径（`LEGACY`）。

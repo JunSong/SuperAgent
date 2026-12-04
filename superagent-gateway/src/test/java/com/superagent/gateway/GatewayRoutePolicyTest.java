@@ -33,9 +33,17 @@ class GatewayRoutePolicyTest {
 
         assertThatThrownBy(() -> anthropic("/v1/messages", "deepseek-chat", "claude-opus-4"))
                 .isInstanceOf(ForbiddenException.class);
-        assertThatThrownBy(() -> anthropic("/v1/messages", "opus", "claude-sonnet-4"))
-                .isInstanceOf(ForbiddenException.class);
         assertThatThrownBy(() -> anthropic("/v1/messages", "opus", "claudeopus"))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    void anthropicHelperHaikuMatchesSonnetOrOpusGrant() {
+        // Claude Code side-calls often use Haiku under a Sonnet/Opus conversation grant.
+        assertThatCode(() -> anthropic("/v1/messages", "claude-sonnet-4", "claude-haiku-4-5")).doesNotThrowAnyException();
+        assertThatCode(() -> anthropic("/v1/messages", "opus", "claude-haiku-4-5")).doesNotThrowAnyException();
+        assertThatCode(() -> anthropic("/v1/messages", "claude-sonnet-4", "claude-sonnet-4")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> anthropic("/v1/messages", "claude-sonnet-4", "deepseek-chat"))
                 .isInstanceOf(ForbiddenException.class);
     }
 }

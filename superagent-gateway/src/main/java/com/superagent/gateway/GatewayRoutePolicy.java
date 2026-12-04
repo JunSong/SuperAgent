@@ -100,7 +100,9 @@ public final class GatewayRoutePolicy {
     /**
      * CLIs and relays rewrite model names (vendor prefix, alias to full id), so exact equality is too strict: accept the same
      * name ignoring case, a vendor-prefixed one ({@code vendor/grant}), or a short alias ({@code opus}) that is a whole
-     * dash/dot/colon-separated part of the request's last path segment ({@code claude-opus-4}). Clearly different models stay refused.
+     * dash/dot/colon-separated part of the request's last path segment ({@code claude-opus-4}).
+     * Claude Code also fires helper calls on a small Anthropic model (often Haiku) under a Sonnet/Opus grant — those stay
+     * allowed as the same Anthropic family; a different vendor stays refused.
      */
     static boolean modelMatches(String grant, String req) {
         if (grant.equalsIgnoreCase(req)) {
@@ -111,15 +113,28 @@ public final class GatewayRoutePolicy {
         if (r.endsWith("/" + g)) {
             return true;
         }
-        if (g.indexOf('/') >= 0) {
-            return false;
-        }
-        String last = r.substring(r.lastIndexOf('/') + 1);
-        for (String part : last.split("[-_.:@\\s]+")) {
-            if (part.equals(g)) {
-                return true;
+        if (g.indexOf('/') < 0) {
+            String last = r.substring(r.lastIndexOf('/') + 1);
+            for (String part : last.split("[-_.:@\\s]+")) {
+                if (part.equals(g)) {
+                    return true;
+                }
             }
         }
-        return false;
+        return sameAnthropicFamily(g, r);
+    }
+
+    /** Grant and request are both Claude / Anthropic short-alias models (helper Haiku under a Sonnet grant). */
+    static boolean sameAnthropicFamily(String grantLower, String reqLower) {
+        return anthropicFamily(grantLower) && anthropicFamily(reqLower);
+    }
+
+    static boolean anthropicFamily(String modelLower) {
+        String last = modelLower.substring(modelLower.lastIndexOf('/') + 1);
+        if (last.equals("opus") || last.equals("sonnet") || last.equals("haiku") || last.equals("claude")) {
+            return true;
+        }
+        // claude-sonnet-4 / claude.haiku — not a glued token like "claudeopus"
+        return last.startsWith("claude-") || last.startsWith("claude.");
     }
 }

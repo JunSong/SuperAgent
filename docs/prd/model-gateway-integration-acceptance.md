@@ -14,21 +14,21 @@
 - Shadow usage excluded from monthly quota / summary / ordinary CSV.
 - Failover on 401/403/429 before CLI sees headers; hung error bodies are cancelled (not drained to EOF).
 - **Admin rollback:** `GET/PUT /api/v1/settings/gateway` (ADMIN). Partial update: omitted/`null` does not materialize inheritance; `[]` turns gateway off for that company.
-- **Default managed CLIs:** CLIs with a passed real-binary managed round-trip (`deepseek`, `claude`, `kimi`).
+- **Default managed CLIs:** empty (opt-in). Eligible allow-list is only CLIs with a passed real-binary managed round-trip (`deepseek`, `claude`, `kimi`).
 
-## Default managed CLIs
+## Managed CLI allow-list (eligible) vs deploy default
 
-| CLI | Protocol | Cred unit | Real binary E2E | Status |
-| --- | --- | --- | --- | --- |
-| deepseek | anthropic | env + patch | `dsh` gated E2E: bash tool_call + `status:completed`, ≥2 upstream, shadow, revoke | **通过 → 默认开启** |
-| claude | anthropic | env + settings unit | `claude` gated E2E: print/stream-json through gateway, company key on vendor only | **通过 → 默认开启** |
-| kimi | openai chat | config unit | `kimi` gated E2E: config.toml token + chat completions through gateway | **通过 → 默认开启** |
-| glm | anthropic | via Claude runner + `CLAUDE_CONFIG_DIR` unit | same binary as claude; dedicated glm E2E not yet added | 未验证 — 不进默认 |
-| codex | openai Responses | env subprocess unit + HTTP Responses IT | **协议缺口**：Codex 0.17+ 用 WebSocket 连 `/responses`；网关仅允许 POST（实测 `ForbiddenException: 受管网关仅允许 POST`）。有凭据注入用例（`codexManagedCredentialLaunchKeepsCompanyKeyOutOfProcess`），**不是** round-trip。 | **暂不支持受管 — 不进默认** |
-| qwen | openai | env unit | no dedicated real-binary gateway E2E yet | 未验证 — 不进默认 |
-| grok | openai | env unit (+ legacy host-key regression) | no gateway round-trip with real `grok agent` yet | 未验证 — 不进默认 |
+| CLI | Protocol | Cred unit | Real binary E2E | Eligible | Deploy default |
+| --- | --- | --- | --- | --- | --- |
+| deepseek | anthropic | env + patch | `dsh` gated E2E: bash tool_call + `status:completed`, ≥2 upstream, shadow, revoke | **yes** | off (admin enables) |
+| claude | anthropic | env + settings unit | `claude` gated E2E with non-blank grant model + helper-model pin; company key on vendor only | **yes** | off (admin enables) |
+| kimi | openai chat | config unit | `kimi` gated E2E: config.toml token + chat completions through gateway | **yes** | off (admin enables) |
+| glm | anthropic | via Claude runner + `CLAUDE_CONFIG_DIR` unit | same binary as claude; dedicated glm E2E not yet added | no | — |
+| codex | openai Responses | env subprocess unit + HTTP Responses IT | **协议缺口**：Codex 0.17+ 用 WebSocket 连 `/responses`；网关仅允许 POST。 | no | — |
+| qwen | openai | env unit | no dedicated real-binary gateway E2E yet | no | — |
+| grok | openai | env unit (+ legacy host-key regression) | no gateway round-trip with real `grok agent` yet | no | — |
 
-Deploy default: `managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:deepseek,claude,kimi}`.
+Deploy default: `managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}` (empty). Upgrades that previously relied on CLI login keep working until an admin opts a CLI in via `PUT /api/v1/settings/gateway` (or sets the env). Managed CLIs require a company API Key — they cannot use host CLI login.
 
 Company override / empty list rollback covered by `GatewayCompanyRollbackTest` / `GatewaySettingsControllerTest` / `GatewaySettingsSecurityTest`.
 

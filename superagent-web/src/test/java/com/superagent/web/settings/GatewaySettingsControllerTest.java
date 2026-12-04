@@ -44,7 +44,7 @@ class GatewaySettingsControllerTest {
             var before = controller.get().data();
             assertThat(before.inherited()).isTrue();
             assertThat(before.managedClis()).containsExactly("deepseek");
-            assertThat(before.eligibleClis()).contains("deepseek", "claude", "codex");
+            assertThat(before.eligibleClis()).containsExactly("deepseek", "claude", "kimi");
 
             var after = controller.update(new GatewaySettingsDtos.Update(List.of())).data();
             assertThat(after.inherited()).isFalse();

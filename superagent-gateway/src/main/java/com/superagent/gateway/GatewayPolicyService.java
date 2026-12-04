@@ -27,9 +27,13 @@ public class GatewayPolicyService implements GatewayReportPolicy {
     static final String REPORT_MODE = "gateway.report.mode";
     static final String MANAGED_CLIS = "gateway.managed-clis";
 
-    /** CLIs whose runs may be managed by the gateway: Anthropic or OpenAI wire protocol. */
+    /**
+     * CLIs that may be marked managed in this build. Only those with a real-binary gateway round-trip
+     * (and a protocol the gateway can proxy). Codex stays out until WebSocket {@code /responses} is supported;
+     * glm / qwen / grok stay out until they have the same verification.
+     */
     static final Set<String> MANAGED_ELIGIBLE_CLIS = java.util.Collections.unmodifiableSet(
-            new LinkedHashSet<>(List.of("deepseek", "claude", "glm", "codex", "kimi", "qwen", "grok")));
+            new LinkedHashSet<>(List.of("deepseek", "claude", "kimi")));
 
     private final SystemSettingStore store;
     private final List<String> envManagedClis;

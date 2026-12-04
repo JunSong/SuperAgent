@@ -134,6 +134,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
     /** The run's endpoint and key; a subclass running Claude Code against another vendor adds what it needs. */
     protected void applyEnvironment(ProcessBuilder pb, AgentRunRequest request) {
         applyCredential(pb, request.credential());
+        pinHelperModelsToRun(pb.environment(), request);
         // Another company's runs keep their own config dir (transcripts, settings, login), not the operator's ~/.claude.
         java.nio.file.Path companyConfig = CliHomes.companyConfig("claude");
         if (companyConfig != null) {
@@ -157,6 +158,23 @@ public class ClaudeCliAgentRunner implements AgentRunner {
             env.put("ANTHROPIC_BASE_URL", credential.baseUrl());
         }
         env.put(credential.bearer() ? "ANTHROPIC_AUTH_TOKEN" : "ANTHROPIC_API_KEY", credential.apiKey());
+    }
+
+    /**
+     * Managed runs: Claude Code's helper / Haiku side-calls would otherwise request a different model id than the
+     * run token was issued for. Point those env slots at this turn's model so they stay on the same grant.
+     */
+    static void pinHelperModelsToRun(java.util.Map<String, String> env, AgentRunRequest request) {
+        var credential = request.credential();
+        String model = request.model();
+        if (credential == null || !credential.bearer() || credential.baseUrl() == null
+                || model == null || model.isBlank()) {
+            return;
+        }
+        env.put("ANTHROPIC_SMALL_FAST_MODEL", model);
+        env.put("ANTHROPIC_DEFAULT_HAIKU_MODEL", model);
+        env.put("ANTHROPIC_DEFAULT_SONNET_MODEL", model);
+        env.put("ANTHROPIC_DEFAULT_OPUS_MODEL", model);
     }
 
     @Override
@@ -498,6 +516,14 @@ public class ClaudeCliAgentRunner implements AgentRunner {
             // Blank the other one: set in a settings file, it would win or be sent alongside.
             env.put("ANTHROPIC_API_KEY", credential.bearer() ? "" : credential.apiKey());
             env.put("ANTHROPIC_AUTH_TOKEN", credential.bearer() ? credential.apiKey() : "");
+            if (credential.bearer() && credential.baseUrl() != null
+                    && request.model() != null && !request.model().isBlank()) {
+                String model = request.model();
+                env.put("ANTHROPIC_SMALL_FAST_MODEL", model);
+                env.put("ANTHROPIC_DEFAULT_HAIKU_MODEL", model);
+                env.put("ANTHROPIC_DEFAULT_SONNET_MODEL", model);
+                env.put("ANTHROPIC_DEFAULT_OPUS_MODEL", model);
+            }
         }
         Path file = CliHomes.tempFile("superagent-settings-", ".json"); // owner-only: it can hold a key
         Files.writeString(file, JSON.writeValueAsString(root), StandardCharsets.UTF_8);
