@@ -57,6 +57,7 @@ public class JdbcUsageStore implements UsageStore {
               agent_id       VARCHAR(64),
               task_id        VARCHAR(64),
               session_id     VARCHAR(64),
+              run_id         VARCHAR(64),
               cli            VARCHAR(32),
               model          VARCHAR(128),
               input_tokens   BIGINT NOT NULL,
@@ -80,14 +81,15 @@ public class JdbcUsageStore implements UsageStore {
               KEY idx_usage_project_at (company_id, project_id, at),
               KEY idx_usage_user_at (company_id, user_name, at),
               KEY idx_usage_at (company_id, at),
-              KEY idx_usage_message (company_id, message_id)
+              KEY idx_usage_message (company_id, message_id),
+              KEY idx_usage_run (company_id, run_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """;
 
     static final String CLICKHOUSE_DDL = """
             CREATE TABLE IF NOT EXISTS token_usage (
               company_id String, id String, at DateTime64(3, 'UTC'), user_name Nullable(String), source String, agent_id Nullable(String),
-              task_id Nullable(String), session_id Nullable(String), cli Nullable(String), model Nullable(String),
+              task_id Nullable(String), session_id Nullable(String), run_id Nullable(String), cli Nullable(String), model Nullable(String),
               input_tokens Int64, cache_read Int64, cache_write Int64, cache_write_1h Int64, output_tokens Int64,
               reasoning Int64, context_tokens Nullable(Int64), cost_usd Nullable(Float64), cli_cost_usd Nullable(Float64),
               message_id Nullable(String), project_id Nullable(String), step Nullable(String), requests Nullable(Int32),
@@ -97,14 +99,14 @@ public class JdbcUsageStore implements UsageStore {
 
     private static final String COLUMNS = "id, at, user_name, source, agent_id, task_id, session_id, cli, model, input_tokens, "
             + "cache_read, cache_write, cache_write_1h, output_tokens, reasoning, context_tokens, cost_usd, cli_cost_usd, "
-            + "message_id, project_id, step, requests, tool_calls, duration_ms, outcome";
+            + "message_id, project_id, step, requests, tool_calls, duration_ms, outcome, run_id";
 
     private static final RowMapper<UsageRecord> MAPPER = (rs, i) -> new UsageRecord(rs.getString(1),
             rs.getObject(2, LocalDateTime.class).toInstant(ZoneOffset.UTC), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
             rs.getString(7), rs.getString(8), rs.getString(9), rs.getLong(10), rs.getLong(11), rs.getLong(12),
             rs.getLong(13), rs.getLong(14), rs.getLong(15), rs.getLong(16), (Double) rs.getObject(17, Double.class),
             (Double) rs.getObject(18, Double.class), rs.getString(19), rs.getString(20), rs.getString(21), rs.getInt(22),
-            rs.getInt(23), rs.getLong(24), rs.getString(25));
+            rs.getInt(23), rs.getLong(24), rs.getString(25), rs.getString(26));
 
     private final JdbcTemplate jdbc;
     private final boolean clickHouse;
@@ -124,6 +126,7 @@ public class JdbcUsageStore implements UsageStore {
         ensureColumn("tool_calls", "INT", "Nullable(Int32)");
         ensureColumn("duration_ms", "BIGINT", "Nullable(Int64)");
         ensureColumn("outcome", "VARCHAR(16)", "Nullable(String)");
+        ensureColumn("run_id", "VARCHAR(64)", "Nullable(String)");
         ensureIndex("idx_usage_project_at", "(company_id, project_id, at)");
         ensureIndex("idx_usage_message", "(company_id, message_id)");
     }
@@ -238,11 +241,22 @@ public class JdbcUsageStore implements UsageStore {
     @Override
     public void save(UsageRecord r) {
         jdbc.update("INSERT INTO token_usage (company_id, " + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                        + "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 TenantSchema.company(), r.id(), utc(r.at()), r.user(), r.source(), r.agentId(), r.taskId(), r.sessionId(), r.cli(),
                 r.model(), r.input(), r.cacheRead(), r.cacheWrite(), r.cacheWrite1h(), r.output(), r.reasoning(),
                 r.contextTokens(), r.costUsd(), r.cliCostUsd(), r.messageId(), r.projectId(), r.step(), r.requests(),
-                r.toolCalls(), r.durationMs(), r.outcome());
+                r.toolCalls(), r.durationMs(), r.outcome(), r.runId());
+    }
+
+    /**
+     * Read path keeps one row per {@code (company_id, id)} (latest {@code at}).
+     * MySQL PK already enforces uniqueness; ClickHouse MergeTree may append duplicates on replay.
+     */
+    private static String dedupedSelect(String whereAndOrder) {
+        return "SELECT " + COLUMNS + " FROM ("
+                + "SELECT " + COLUMNS + ", ROW_NUMBER() OVER (PARTITION BY company_id, id ORDER BY at DESC) AS _rn "
+                + "FROM token_usage WHERE company_id = ? " + whereAndOrder
+                + ") _u WHERE _rn = 1";
     }
 
     @Override
@@ -262,20 +276,23 @@ public class JdbcUsageStore implements UsageStore {
         }
         List<Object> args = new ArrayList<>(List.of(TenantSchema.company()));
         args.addAll(messageIds);
-        return jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND message_id IN ("
-                + String.join(", ", java.util.Collections.nCopies(messageIds.size(), "?")) + ") ORDER BY at", MAPPER, args.toArray());
+        return jdbc.query(dedupedSelect("AND message_id IN ("
+                + String.join(", ", java.util.Collections.nCopies(messageIds.size(), "?")) + ")") + " ORDER BY at",
+                MAPPER, args.toArray());
     }
 
     @Override
     public UsageRecord latestChatTurn(String sessionId) {
-        List<UsageRecord> found = jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND session_id = ? "
-                + "AND source IN ('chat', 'superagent') ORDER BY at DESC LIMIT 1", MAPPER, TenantSchema.company(), sessionId);
+        List<UsageRecord> found = jdbc.query(
+                dedupedSelect("AND session_id = ? AND source IN ('chat', 'superagent')")
+                        + " ORDER BY at DESC LIMIT 1",
+                MAPPER, TenantSchema.company(), sessionId);
         return found.isEmpty() ? null : found.get(0);
     }
 
     @Override
     public List<UsageRecord> forTask(String taskId) {
-        return jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND task_id = ? ORDER BY at", MAPPER,
+        return jdbc.query(dedupedSelect("AND task_id = ?") + " ORDER BY at", MAPPER,
                 TenantSchema.company(), taskId);
     }
 
@@ -287,7 +304,8 @@ public class JdbcUsageStore implements UsageStore {
             byUser = " AND user_name = ?";
             args.add(user);
         }
-        return jdbc.query("SELECT " + COLUMNS + " FROM token_usage WHERE company_id = ? AND at >= ? AND at < ?" + byUser + " ORDER BY at",
+        return jdbc.query(
+                dedupedSelect("AND at >= ? AND at < ?" + byUser) + " ORDER BY at",
                 MAPPER, args.toArray());
     }
 

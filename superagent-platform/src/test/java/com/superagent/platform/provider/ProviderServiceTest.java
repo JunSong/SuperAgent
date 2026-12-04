@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -120,14 +122,23 @@ class ProviderServiceTest {
     /** Node double: a fixed version on this "machine" (null = none). */
     private static final class FakeNode extends NodeRuntimeService {
         final String version;
+        /** When set, {@link #ensure} blocks until the latch is released (keeps status "installing"). */
+        final CountDownLatch holdEnsure;
         FakeNode(ProviderProbe probe, String version) {
+            this(probe, version, null);
+        }
+        FakeNode(ProviderProbe probe, String version, CountDownLatch holdEnsure) {
             super(new CliPaths(System.getProperty("java.io.tmpdir") + "/sa-test-node"), probe);
             this.version = version;
+            this.holdEnsure = holdEnsure;
         }
         @Override public Optional<String> version() { return Optional.ofNullable(version).map(v -> v.replace("v", "")); }
         /** The automatic dependency install, as if the server can't reach nodejs.org. */
-        @Override String ensure(String minNode, InstallJob job) {
+        @Override String ensure(String minNode, InstallJob job) throws InterruptedException {
             job.step("安装 Node.js");
+            if (holdEnsure != null && !holdEnsure.await(5, TimeUnit.SECONDS)) {
+                throw new InterruptedException("test gate timed out waiting to finish ensure()");
+            }
             return "自动安装 Node.js 失败：无法连接 nodejs.org";
         }
     }
@@ -156,12 +167,31 @@ class ProviderServiceTest {
      */
     private static void idle(ProviderService service, String id) {
         service.awaitBackground();
+        // Wait until a check is not running and every model has a verdict, then a few quiet polls so a
+        // refreshModelsNow task queued on the lookup executor isn't still about to start.
+        int quiet = 0;
         for (int i = 0; i < 200; i++) {
-            if (service.detail(id).checkingSince() == null && service.detail(id).models().stream().allMatch(m -> m.inferStatus() != null)) {
-                return;
+            var detail = service.detail(id);
+            if (detail.checkingSince() == null && detail.models().stream().allMatch(m -> m.inferStatus() != null)) {
+                if (++quiet >= 3) {
+                    return;
+                }
+            } else {
+                quiet = 0;
             }
             try { Thread.sleep(25); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
         }
+    }
+
+    /** Force-rechecks until the sweep actually runs (not skipped as busy) and reports unreachable. */
+    private static boolean awaitUnreachable(ProviderService service, ModelProvider p) {
+        for (int i = 0; i < 50; i++) {
+            if (!service.refreshInference(p, true)) {
+                return true;
+            }
+            try { Thread.sleep(25); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return false;
     }
 
     private static ProviderService service(ModelProviderStore store, ProviderProbe probe, FakeFetcher fetcher) {
@@ -253,6 +283,21 @@ class ProviderServiceTest {
     }
 
     @Test
+    void canAuthenticateReusesTheLoginProbeButStatusRefreshAsksAfresh() {
+        InMemoryStore store = new InMemoryStore();
+        FakeProbe probe = new FakeProbe(true, false);
+        probe.claudeAuthed = true;
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
+        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
+                new FakeNode(probe, "v24.11.0"), credentials);
+
+        assertThat(service.canAuthenticate("claude")).isTrue();
+        probe.claudeAuthed = false;
+        assertThat(service.canAuthenticate("claude")).isTrue(); // still the answer from moments ago
+    }
+
+    @Test
     void modelListIsStoredAndAFailedRefreshKeepsTheLastGoodList() {
         InMemoryStore store = new InMemoryStore();
         FakeFetcher fetcher = new FakeFetcher();
@@ -300,10 +345,10 @@ class ProviderServiceTest {
         assertThat(service.canInfer("claude", "claude-good")).isTrue();
 
         // A sweep that can't reach the gateway is no verdict on the models: they keep their status, and the
-        // caller is told to retry soon.
-        idle(service, id); // the list refresh above started a round of its own
+        // caller is told to retry soon. Retry: a list-refresh background round may still hold the per-CLI lock.
+        idle(service, id);
         inference.offline = true;
-        assertThat(service.refreshInference(store.findById(id).orElseThrow(), true)).isFalse();
+        assertThat(awaitUnreachable(service, store.findById(id).orElseThrow())).isTrue();
         assertThat(service.canInfer("claude", "claude-good")).isTrue();
         assertThat(service.canInfer("claude", "claude-listed-only")).isFalse();
         inference.offline = false;
@@ -354,8 +399,11 @@ class ProviderServiceTest {
     void minimaxInstallRequiresRecentEnoughNodeEvenWhenSupported() throws InterruptedException {
         InMemoryStore store = new InMemoryStore();
         FakeProbe probe = new FakeProbe(true, false);
+        // Hold ensure() until after we observe "installing" — a fast FakeNode otherwise finishes
+        // before install()'s return value is asserted (CI flake: expected installing, was no_auth).
+        CountDownLatch holdEnsure = new CountDownLatch(1);
         ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
-                new FakeNode(probe, "v20.11.0"), null);
+                new FakeNode(probe, "v20.11.0", holdEnsure), null);
         ProviderDto minimax = service.add("minimax");
         assertThat(minimax.installable()).isTrue();
         assertThat(minimax.supported()).isTrue();
@@ -364,7 +412,11 @@ class ProviderServiceTest {
 
         // MiniMax Code needs Node ≥ 22.19: its install first installs Node; when that fails the row says why
         // and the CLI install isn't attempted.
-        assertThat(service.install(minimax.id()).status()).isEqualTo("installing");
+        try {
+            assertThat(service.install(minimax.id()).status()).isEqualTo("installing");
+        } finally {
+            holdEnsure.countDown();
+        }
         ProviderDto after = service.detail(minimax.id());
         for (int i = 0; i < 100 && "installing".equals(after.status()); i++) {
             Thread.sleep(20);

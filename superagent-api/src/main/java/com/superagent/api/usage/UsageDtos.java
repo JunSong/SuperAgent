@@ -95,7 +95,22 @@ public final class UsageDtos {
                            */
                           Total systemTotal, List<Total> system,
                           /** Where the money went and how to spend less (see {@link Analysis}). */
-                          Analysis analysis, String displayCurrency, Double displayRate) {
+                          Analysis analysis,
+                          /**
+                           * Which source this summary used: {@code LEGACY}/{@code SHADOW} = CLI TOKENS;
+                           * {@code GATEWAY_PRIMARY} = gateway settlement projections (#34).
+                           */
+                          String reportMode,
+                          String displayCurrency, Double displayRate) {
+
+        /** Callers that don't say which source was used: the CLI tokens ({@code LEGACY}). */
+        public Summary(Instant from, Instant to, Total total, Total taskTotal, Total agentTotal, List<Total> byDay,
+                       List<Total> tasks, List<Total> agents, List<Total> byModel, List<Total> byUser,
+                       List<Total> byProject, Total systemTotal, List<Total> system, Analysis analysis,
+                       String displayCurrency, Double displayRate) {
+            this(from, to, total, taskTotal, agentTotal, byDay, tasks, agents, byModel, byUser, byProject, systemTotal,
+                    system, analysis, "LEGACY", displayCurrency, displayRate);
+        }
     }
 
     /**

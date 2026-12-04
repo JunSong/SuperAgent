@@ -132,8 +132,8 @@ public class CredentialService {
             int next = store.list(providerKey).stream().mapToInt(ProviderCredential::priority).max().orElse(0) + 1;
             Instant now = Instant.now();
             store.save(new ProviderCredential(UUID.randomUUID().toString(), providerKey, label("本机：" + f.where(), next),
-                    f.baseUrl(), cipher.encrypt(f.apiKey()), f.bearer(), next, true, ProviderCredential.UNKNOWN, null,
-                    null, now, now, ProviderCredential.MACHINE, hash));
+                    baseUrl(providerKey, f.baseUrl()), cipher.encrypt(f.apiKey()), f.bearer(), next, true,
+                    ProviderCredential.UNKNOWN, null, null, now, now, ProviderCredential.MACHINE, hash));
             added++;
             log.info("{}: imported the machine's key from {}", providerKey, f.where());
         }
@@ -256,8 +256,11 @@ public class CredentialService {
     }
 
     private RunCredential toRun(ProviderCredential c) {
-        return new RunCredential(c.id(), c.baseUrl() != null ? c.baseUrl() : defaultBaseUrl(c.providerKey()),
-                cipher.decrypt(c.keyCipher()), c.bearer());
+        String base = c.baseUrl() != null ? c.baseUrl() : defaultBaseUrl(c.providerKey());
+        if ("deepseek".equals(c.providerKey()) && base != null) {
+            base = ApiAccess.normalizeDeepseekAnthropicBase(base);
+        }
+        return new RunCredential(c.id(), base, cipher.decrypt(c.keyCipher()), c.bearer());
     }
 
     // --- checking ---
@@ -538,18 +541,24 @@ public class CredentialService {
         return l.isEmpty() ? "Key " + n : (l.length() <= 100 ? l : l.substring(0, 100));
     }
 
-    /** A plain http(s) URL or nothing (the vendor's default). */
     /**
-     * Qoder's address is only ever an enterprise Dedicated instance. The CLI ignores any other host without a word
-     * and asks the public gateway, which then rejects the token, so a wrong address is refused here, where it's typed.
+     * A plain http(s) URL or nothing (the vendor's default). DeepSeek: strip OpenAI chat/v1 suffixes and keep the
+     * Anthropic-compatible base the harness uses, so {@code /models} is not built on {@code …/chat/completions}.
+     * Qoder's address is only ever an enterprise Dedicated instance — a wrong host is refused here, where it's typed.
      */
     static String baseUrl(String providerKey, String url) {
         String u = baseUrl(url);
+        if (u == null) {
+            return null;
+        }
         String suffix = com.superagent.runtime.cli.QoderCliAgentRunner.VPC_DOMAIN;
-        if (u != null && "qoder".equals(providerKey)
+        if ("qoder".equals(providerKey)
                 && !URI.create(u).getHost().toLowerCase(java.util.Locale.ROOT).endsWith(suffix)) {
             throw new IllegalArgumentException("Qoder 的访问地址只用于企业专属版，填组织控制台的地址，形如 https://<实例名>"
                     + suffix + "；个人版和企业标准版留空：" + u);
+        }
+        if ("deepseek".equals(providerKey)) {
+            return ApiAccess.normalizeDeepseekAnthropicBase(u);
         }
         return u;
     }

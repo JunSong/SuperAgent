@@ -5,16 +5,16 @@ package com.superagent.core.usage;
  * (the task's creator, whoever sent the chat message, the SuperAgent's owner). The rest say what it was for; any may
  * be null.
  *
+ * <p>{@code sessionId} keeps its chat/task session semantics (e.g. {@code latestChatTurn}). {@code runId} is the
+ * managed-gateway identity used only for settlement shadowing (#34) — never overwrite sessionId with it.
+ *
  * @param source    one of the {@code SOURCE_*} constants
  * @param messageId the chat reply (or the task turn) the run produced, so a record leads back to it; null when none
  * @param step      a task's step the run was for (a coding phase: develop, review…), or null
+ * @param runId     managed model-run id when the CLI went through the company gateway; null otherwise
  */
 public record UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
-                           String messageId, String step) {
-
-    public UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli) {
-        this(user, source, agentId, taskId, sessionId, cli, null, null);
-    }
+                           String messageId, String step, String runId) {
 
     public static final String SOURCE_TASK = "task";
     public static final String SOURCE_CHAT = "chat";
@@ -27,4 +27,23 @@ public record UsageContext(String user, String source, String agentId, String ta
     public static final String SOURCE_REQUIREMENT = "requirement";
     public static final String SOURCE_TRANSCRIBE = "transcribe";
     public static final String SOURCE_SESSION_HANDOFF = "session_handoff";
+    /** Model-gateway settlement projection (#34); used when report mode is GATEWAY_PRIMARY. */
+    public static final String SOURCE_GATEWAY = "gateway";
+
+    /** Callers with neither a message / step nor a managed run id. */
+    public UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli) {
+        this(user, source, agentId, taskId, sessionId, cli, null, null, null);
+    }
+
+    /** Callers with a managed run id but no message / step (background model calls). */
+    public UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
+                        String runId) {
+        this(user, source, agentId, taskId, sessionId, cli, null, null, runId);
+    }
+
+    /** Callers that know the message / step but have no managed run id. */
+    public UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
+                        String messageId, String step) {
+        this(user, source, agentId, taskId, sessionId, cli, messageId, step, null);
+    }
 }

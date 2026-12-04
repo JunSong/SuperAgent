@@ -30,7 +30,11 @@ import com.superagent.core.chat.ChatStore;
 import com.superagent.core.chat.ImageAttachment;
 import com.superagent.core.chat.MessageRole;
 import com.superagent.core.chat.ReasoningEffort;
+import com.superagent.core.chat.RunCredential;
 import com.superagent.core.chat.SessionStatus;
+import com.superagent.core.error.ForbiddenException;
+import com.superagent.core.gateway.ModelRunLease;
+import com.superagent.core.gateway.ModelRunLeaseService;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.tenant.TenantPaths;
 import com.superagent.core.user.UserStore;
@@ -107,6 +111,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private final SettingsService settingsService;
     private final ProviderService providerService;
     private CredentialService credentials; // null in tests: runs use the server's environment
+    private ModelRunLeaseService modelRunLeases; // null / unmanaged: CLI still gets the company key
     private final ImageAttachmentStore images;
     private final FileService files;
     private final String defaultModel;
@@ -255,6 +260,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setCredentials(CredentialService credentials) {
         this.credentials = credentials;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setModelRunLeases(ModelRunLeaseService modelRunLeases) {
+        this.modelRunLeases = modelRunLeases;
     }
 
     // Looked up per turn: the customizer (the SuperAgent's) itself depends on this service.
@@ -645,7 +655,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 throw new ChatBusyException(running.byName() + " 触发的回复正在进行中，请稍候");
             }
         }
-        String model = pickedModel != null ? pickedModel : resolveModel(agent);
+        String model = pickedModel != null ? pickedModel : resolveModel(agent, user);
+        // #34: mint the turn id before sessionForTurn so a length handoff summary shares this turn with the reply.
+        String userMessageId = UUID.randomUUID().toString();
         try {
         if (agent != null) {
             // The agent's current session, or a new one if the model changed; never an older one the page still shows.
@@ -682,7 +694,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         final String styleForTurn = styleGuidePrompt(agent, content);
 
         // Images are stored under the user message's id before it's appended, so a bad upload stores nothing.
-        String userMessageId = UUID.randomUUID().toString();
         List<ImageAttachment> attached = new ArrayList<>(images.save(sessionId, userMessageId, uploads));
         FileService.Delivered delivered = fileIds == null || fileIds.isEmpty() ? null
                 : FileService.deliver(files.attach(fileIds, user, sessionId, userMessageId), session.workspaceDir());
@@ -819,15 +830,43 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      * Every conversation runs on the admin's default model, not on a model of its own: the chat thinks and hands out
      * work, which wants the strongest; the work itself runs in tasks, each on a model chosen for it.
      */
+    /** Display / tests without a payer: same as {@link #resolveModel(Agent, String)} with no user filter. */
     public String resolveModel(Agent agent) {
-        if (agent != null && modelRouter != null) {
-            List<String> usable = modelRouter.chatModels();
+        return resolveModel(agent, null);
+    }
+
+    /**
+     * Picks a model this payer can actually run: a company-authenticated CLI; a managed CLI additionally needs the
+     * company's own API key (the gateway never falls back to the machine's login).
+     */
+    public String resolveModel(Agent agent, String payerUserId) {
+        if (modelRouter != null) {
+            List<String> company = modelRouter.chatModels();
+            List<String> usable = company.stream().filter(this::authenticatable).toList();
             if (!usable.isEmpty()) {
-                return usable.get(0); // the default while it works; a stand-in nobody has to notice when it doesn't
+                return usable.get(0);
             }
+            if (!company.isEmpty()) {
+                throw new ForbiddenException(
+                        "可用的受管模型需要本公司配置对应 CLI 的 API Key：请管理员在「模型」里添加");
+            }
+            throw new ForbiddenException(
+                    "本公司还没有可用的大模型：请管理员在「模型」里为至少一个 CLI 配置 API Key，并确认默认/备份模型可用");
         }
         String model = settingsService.agentDefaultModel();
         return model != null ? model : defaultModel;
+    }
+
+    /** Unmanaged + company-auth → OK. Managed → the company's own API key (not the machine login) is required. */
+    private boolean authenticatable(String model) {
+        String cli = providerService.cliFor(model).orElse(null);
+        if (cli == null || !providerService.canAuthenticate(cli)) {
+            return false;
+        }
+        if (modelRunLeases == null || !modelRunLeases.managed(cli)) {
+            return true;
+        }
+        return credentials == null || credentials.hasOwnKey(cli);
     }
 
     /**
@@ -910,7 +949,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         boolean saved = false;
         try {
             Attempt attempt = attempt(session, agentType, runner, model, systemPrompt, agentMemory, prompt, attached,
-                    user, assistantMessageId, emitter, cancellation);
+                    user, userMessageId, assistantMessageId, emitter, cancellation);
             // The model itself can't run (endpoint, every key, quota, gone): the same turn again on the next model the
             // conversation may use, quietly. The failed one is passed over for a while, then tried again.
             for (int hop = 0; hop < MODEL_HOPS && agent != null && modelRouter != null && attempt.failed()
@@ -927,9 +966,10 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 model = next;
                 agentType = nextType;
                 runner = runners.get(nextType);
-                ChatSession moved = sessionForTurn(agent, next, true); // another model: a new session, from memory + recent messages
+                // Keep the same turnId (userMessageId); attempt() issues a fresh run token for the new CLI.
+                ChatSession moved = sessionForTurn(agent, next, true);
                 attempt = attempt(moved, agentType, runner, model, systemPrompt, memory.context(agent, Set.of(userMessageId), user),
-                        prompt, attached, user, assistantMessageId, emitter, cancellation);
+                        prompt, attached, user, userMessageId, assistantMessageId, emitter, cancellation);
             }
             if (agent != null && !cancellation.isCancelled()) {
                 if (!attempt.failed()) {
@@ -938,8 +978,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                     retried = true;
                     ChatSession fresh = overflowed(attempt) ? rotateForOverflow(agent, attempt.error()) : rotateSession(agent);
                     attempt = attempt(fresh, agentType, runner, model, systemPrompt,
-                            memory.context(agent, Set.of(userMessageId), user), prompt, attached, user, assistantMessageId,
-                            emitter, cancellation);
+                            memory.context(agent, Set.of(userMessageId), user), prompt, attached, user, userMessageId,
+                            assistantMessageId, emitter, cancellation);
                     if (attempt.failed()) {
                         memory.recordFailure(agent, attempt.error());
                     } else {
@@ -988,7 +1028,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** One run of the turn in {@code session}: output streams live, errors are only collected. */
     private Attempt attempt(ChatSession session, AgentType agentType, AgentRunner runner, String model,
                             String systemPrompt, String agentMemory, String prompt, List<ImageAttachment> attached,
-                            String user, String assistantMessageId, TurnStream emitter, Cancellation cancellation) {
+                            String user, String userMessageId, String assistantMessageId, TurnStream emitter,
+                            Cancellation cancellation) {
         StringBuilder textAccumulator = new StringBuilder();
         AtomicReference<String> resultText = new AtomicReference<>();
         AtomicReference<String> error = new AtomicReference<>();
@@ -1002,11 +1043,30 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         int maxToolCalls = settingsService == null ? 0 : settingsService.chatTurnMaxToolCalls();
         java.util.concurrent.atomic.AtomicInteger toolCalls = new java.util.concurrent.atomic.AtomicInteger();
 
+        String cli = agentType.cliName();
+        CredentialService.Choice choice = credentials == null ? new CredentialService.Choice(null) : credentials.current(cli);
+        boolean managed = modelRunLeases != null && modelRunLeases.managed(cli);
+        // Managed: ensure the company has a Key (gateway will decrypt it), but inject only a run token into the CLI.
+        // Issue the lease before UsageContext so CLI TOKENS share the same runId as gateway settlements.
+        ModelRunLease lease = null;
+        RunCredential runCredential = choice.credential();
+        String managedRunId = null;
+        if (managed) {
+            if (choice.credential() == null || choice.credential().apiKey() == null || choice.credential().apiKey().isBlank()) {
+                throw new ForbiddenException("本公司还没有配置 " + cli + " 的 API Key：受管网关不能使用机器上的登录态");
+            }
+            managedRunId = java.util.UUID.randomUUID().toString();
+            // turnId = userMessageId (#34): tools / hops / retries keep this; a new user message starts a new turn.
+            lease = modelRunLeases.issue(userMessageId, managedRunId, user, cli, model, java.time.Duration.ofHours(2));
+            runCredential = new RunCredential(lease.runId(), lease.gatewayBaseUrl(), lease.token(), true);
+        }
+
         // The tokens go on whoever sent the message (in a shared agent, that member), not the agent's owner.
+        // sessionId stays the chat session (tooLong / latestChatTurn); runId is only for gateway shadowing.
         com.superagent.core.usage.UsageContext paying = new com.superagent.core.usage.UsageContext(user,
                 emitter.agent() != null && emitter.agent().isSuper() ? com.superagent.core.usage.UsageContext.SOURCE_SUPERAGENT
                         : com.superagent.core.usage.UsageContext.SOURCE_CHAT,
-                session.agentId(), null, session.id(), agentType.cliName(), assistantMessageId, null);
+                session.agentId(), null, session.id(), cli, assistantMessageId, null, managedRunId);
         // Whatever the run prints is shown and kept for everyone on the conversation: mask secrets first.
         com.superagent.core.security.SecretRedactor redactor = new com.superagent.core.security.SecretRedactor();
         AgentEventSink sink = emitter.timer().tapTools(com.superagent.core.usage.UsageRecorder.tap(usage, paying, redactor.wrap(event -> {
@@ -1035,7 +1095,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 log.info("session {}: reply stopped after {} tool calls", session.id(), maxToolCalls);
                 cancellation.cancel();
             }
-        }), cancellation));
+        })));
 
         AgentTurnCustomizer special = emitter.special();
         // A SuperAgent's chat carries only the tools this message calls for; other agents keep theirs (their work
@@ -1045,8 +1105,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 ? special.openGrant(emitter.agent(), user, session, assistantMessageId, turnTools)
                 : mcpGrants == null ? null
                         : mcpGrants.openChat(user, session.agentId(), session.id(), assistantMessageId, session.workspaceDir(), turnTools);
-        String cli = agentType.cliName();
-        CredentialService.Choice choice = credentials == null ? new CredentialService.Choice(null) : credentials.current(cli);
         redactor.add(choice.credential());
         // The company's connectors, with the identity of whoever sent this message (their own authorizations).
         List<McpServerSpec> connected = connectors == null ? List.of() : connectors.mcpServersFor(user);
@@ -1070,7 +1128,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         boolean injectPrompt = systemPrompt != null && !promptHash.equals(injectedPrompts.get(session.id()));
         AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), sent, model,
                 tools, skipPermissions && (special == null || special.runsCommands(emitter.agent())), McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
-                injectPrompt ? systemPrompt : null, attached, agentMemory, choice.credential(),
+                injectPrompt ? systemPrompt : null, attached, agentMemory, runCredential,
                 // Only where this attempt's CLI takes it (a model that couldn't run may have moved the turn to another).
                 ReasoningEffort.accepts(agentType.cliName(), effortFor(agentType.cliName(), emitter.effort())) ? effortFor(agentType.cliName(), emitter.effort()) : null);
         if (special == null) {
@@ -1080,8 +1138,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             runOnce(runner, request, sink, cancellation, error, session, emitter.timer());
             // The endpoint or key failed (auth, quota, server down) before anything was said: switch to the
             // next key in the pool and try the same turn once more, so the user rarely sees the failure.
+            // Managed runs rotate Keys inside the gateway — do not put the next company Key into the CLI.
             boolean nothingSaid = textAccumulator.isEmpty() && resultText.get() == null;
-            if (credentials != null && nothingSaid && error.get() != null && !cancellation.isCancelled()) {
+            if (!managed && credentials != null && nothingSaid && error.get() != null && !cancellation.isCancelled()) {
                 Optional<CredentialService.Choice> next = credentials.failover(cli, choice, error.get());
                 if (next.isPresent()) {
                     redactor.add(next.get().credential());
@@ -1092,6 +1151,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 }
             }
         } finally {
+            if (lease != null) {
+                modelRunLeases.revoke(lease.token());
+            }
             if (grant != null) {
                 mcpGrants.close(grant);
             }

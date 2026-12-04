@@ -28,10 +28,12 @@ let modelDetailId = null;
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
-  "users", "settings", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage", "model-prices", "proxy-confirm"]);
+  "users", "settings", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage",
+  "model-prices", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
-const ADMIN_VIEWS = new Set(["settings", "environment-software", "integrations", "file-storage", "analytics", "company-usage", "models", "model-prices", "users"]);
+const ADMIN_VIEWS = new Set(["settings", "environment-software", "integrations", "file-storage", "analytics",
+  "company-usage", "models", "model-prices", "users"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -114,8 +116,9 @@ function setView(view) {
   skPane.hidden = !isSkills;
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
-  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices || isSettings || isIntegrations
-    || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isEnvironmentSoftware;
+  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
+    || isSettings || isIntegrations || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics
+    || isTodo || isFiles || isUsage || isEnvironmentSoftware;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   if (isConnectors) loadConnectors(); // Integrations loads them itself, to join the apps in one list
   if (isUsers) loadUsers();

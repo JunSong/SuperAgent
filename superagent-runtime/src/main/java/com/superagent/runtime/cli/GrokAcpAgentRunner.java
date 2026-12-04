@@ -138,7 +138,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
         // Kept under the workspace so session/load finds the previous turn's session file.
         env.put("HOME", home.toString());
         env.put("GROK_HOME", home.resolve(".grok").toString());
-        applyCredential(env, request);
+        applyCredential(env, request.credential());
         log.info("session {} running: grok agent stdio (cwd={})", request.sessionId(), request.workspaceDir());
         com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
         return CliProcesses.track(pb.start());
@@ -152,8 +152,15 @@ public class GrokAcpAgentRunner implements AgentRunner {
      * <p>The endpoint follows the shape of the key's base URL: xAI's own API speaks the
      * Responses protocol, an OpenAI-compatible relay speaks chat completions.
      */
-    private void applyCredential(Map<String, String> env, AgentRunRequest request) {
-        var credential = request.credential();
+    static void applyCredential(Map<String, String> env, com.superagent.core.chat.RunCredential credential) {
+        if (credential == null) {
+            return;
+        }
+        // Drop host/vendor leftovers so a managed run cannot inherit a real company key.
+        env.remove("XAI_API_KEY");
+        env.remove("OPENAI_API_KEY");
+        env.remove("GROK_MODELS_BASE_URL");
+        env.remove("GROK_XAI_API_BASE_URL");
         env.put("XAI_API_KEY", credential.apiKey());
         if (credential.baseUrl() == null) {
             return;

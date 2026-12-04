@@ -76,6 +76,12 @@ public class ProviderService {
     private final Map<String, InstallJob> jobs = new ConcurrentHashMap<>();
     /** Source label of the last model fetch per provider; in memory only, refilled by the next fetch. */
     private final Map<String, String> modelsSource = new ConcurrentHashMap<>();
+    /** CLI key → when its login was last asked of the machine, and the answer: the probe spawns the CLI. */
+    private final Map<String, LoginProbe> loginProbes = new ConcurrentHashMap<>();
+    private static final java.time.Duration LOGIN_PROBE_TTL = java.time.Duration.ofSeconds(30);
+
+    private record LoginProbe(Instant at, boolean loggedIn) {
+    }
     private final ExecutorService installer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "provider-install");
         t.setDaemon(true);
@@ -140,12 +146,44 @@ public class ProviderService {
         return credentials != null && credentials.hasOwnKey(providerKey);
     }
 
-    /** Without a key store (tests), the machine's own CLI login stands in. */
-    private boolean machineLogin(ProviderCatalog.Entry entry) {
+    /**
+     * Whether this company can actually call {@code providerKey}: own API key, or (when enabled) Codex CLI login.
+     * Model routing uses this so users are not assigned a CLI that will fail for want of credentials.
+     * When no credential store is wired (unit tests), returns true so probe-only fixtures keep working.
+     */
+    public boolean canAuthenticate(String providerKey) {
+        if (providerKey == null || providerKey.isBlank()) {
+            return false;
+        }
+        if (credentials == null) {
+            return true;
+        }
+        if (hasKey(providerKey)) {
+            return true;
+        }
+        return ProviderCatalog.find(providerKey).map(e -> machineLogin(e, true)).orElse(false);
+    }
+
+    /**
+     * Without a key store (tests), the machine's own CLI login stands in. The login probe runs the CLI, so routing
+     * ({@code cached}) reuses an answer up to {@link #LOGIN_PROBE_TTL} old; a status refresh asks afresh.
+     */
+    private boolean machineLogin(ProviderCatalog.Entry entry, boolean cached) {
         if (credentials != null && credentials.allowsCliLogin(entry.key())) {
-            return "claude".equals(entry.key()) ? probe.claudeLoggedIn() : probe.codexLoggedIn();
+            return loginProbe(entry.key(), cached);
         }
         return credentials == null && probe.looksAuthenticated(entry);
+    }
+
+    private boolean loginProbe(String key, boolean cached) {
+        Instant now = Instant.now();
+        LoginProbe known = loginProbes.get(key);
+        if (cached && known != null && known.at().plus(LOGIN_PROBE_TTL).isAfter(now)) {
+            return known.loggedIn();
+        }
+        boolean in = "claude".equals(key) ? probe.claudeLoggedIn() : probe.codexLoggedIn();
+        loginProbes.put(key, new LoginProbe(now, in));
+        return in;
     }
 
     /** The endpoint/key runs on this CLI use now (null = the server's environment / CLI login). */
@@ -455,7 +493,7 @@ public class ProviderService {
         Optional<Path> bin = probe.findBinary(entry.cli());
         boolean installed = bin.isPresent();
         String version = bin.flatMap(b -> probe.version(b, entry)).orElse(null);
-        boolean auth = installed && entry.supported() && (hasKey(entry.key()) || machineLogin(entry));
+        boolean auth = installed && entry.supported() && (hasKey(entry.key()) || machineLogin(entry, false));
         return update(p, cur -> {
             if (entry.supported() && version != null && cur.currentVersion() != null
                     && !version.equals(cur.currentVersion())) {
@@ -665,6 +703,13 @@ public class ProviderService {
                              java.time.Duration speechOk, java.time.Duration speechFailing) {
         ProviderCatalog.Entry entry = entryOf(p);
         if (!entry.supported()) {
+            return true;
+        }
+        // A no-op round (nothing due, no speech) must not take the per-CLI lock: refreshModelsNow queues a
+        // MANUAL recheck that often finds every model still fresh, and holding the lock for that would make a
+        // concurrent force recheck return "already running" (true) without probing.
+        boolean needSpeech = speechProbes != null && speechOk != null;
+        if (!needSpeech && parseModels(p.modelsJson()).stream().noneMatch(due)) {
             return true;
         }
         Instant started = Instant.now();

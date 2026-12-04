@@ -2,6 +2,7 @@ package com.superagent.cost.usage;
 
 import com.superagent.api.usage.UsageDtos;
 import com.superagent.core.agent.AgentStore;
+import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageRecord;
 import com.superagent.core.usage.UsageStore;
@@ -30,7 +31,8 @@ class TokenUsageServiceTest {
         @Override public UsageRecord latestChatTurn(String sessionId) { return null; }
         @Override public List<UsageRecord> forTask(String taskId) { return rows.stream().filter(r -> taskId.equals(r.taskId())).toList(); }
         @Override public List<UsageRecord> between(String user, Instant from, Instant to) {
-            return rows.stream().filter(r -> user == null || user.equals(r.user())).toList();
+            return rows.stream().filter(r -> user == null || user.equals(r.user()))
+                    .filter(r -> !r.at().isBefore(from) && r.at().isBefore(to)).toList();
         }
     };
     private final ModelPriceService prices = mock(ModelPriceService.class);
@@ -111,6 +113,64 @@ class TokenUsageServiceTest {
         // On the usage page the subtasks show under their complex task, not as tasks of their own.
         assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).tasks())
                 .singleElement().satisfies(t -> assertThat(t.key()).isEqualTo("main"));
+    }
+
+    @Test
+    void shadowGatewayRowsDoNotInflateSummaryOrCsv() {
+        Instant at = Instant.parse("2026-11-15T12:00:00Z");
+        String runId = "run-shared-1";
+        rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "chat-session-1",
+                "deepseek", "cli-model", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek",
+                "deepseek-chat", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+        // Saved GATEWAY_PRIMARY must not change product totals after the ledger split.
+        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
+
+        UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
+        assertThat(s.reportMode()).isEqualTo("LEGACY");
+        assertThat(s.total().total()).isEqualTo(600);
+        assertThat(service.exportCsv("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC))
+                .contains("cli-model")
+                .doesNotContain("gateway");
+        // Raw store still holds both sources for reconciliation.
+        assertThat(store.between("ada", Instant.EPOCH, Instant.now())).hasSize(2);
+    }
+
+    @Test
+    void shadowMismatchKeepsCliTotalAndBothRowsInStore() {
+        Instant at = Instant.parse("2026-11-15T12:00:00Z");
+        String runId = "run-diff";
+        rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "s",
+                "deepseek", "cli-model", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek",
+                "deepseek-chat", 590, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
+
+        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total()).isEqualTo(600);
+        long shadow = store.between("ada", Instant.EPOCH, Instant.now()).stream()
+                .filter(r -> UsageContext.SOURCE_GATEWAY.equals(r.source())).mapToLong(UsageRecord::total).sum();
+        assertThat(shadow).isEqualTo(590);
+    }
+
+    @Test
+    void historicalCliWithoutRunIdStillCounts() {
+        rows.add(new UsageRecord("hist", Instant.parse("2026-11-01T10:00:00Z"), "ada", UsageContext.SOURCE_CHAT,
+                "dev", null, "old-session", "deepseek", "deepseek-chat", 10, 0, 0, 0, 0, 0, 0, null, null));
+        rows.add(new UsageRecord("g1", Instant.parse("2026-11-15T12:00:00Z"), "ada", UsageContext.SOURCE_GATEWAY,
+                null, null, null, "deepseek", "deepseek-chat", 42, 0, 0, 0, 0, 0, 0, null, null, null, null, null,
+                0, 0, 0, null, "gw-turn"));
+
+        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total()).isEqualTo(10);
+    }
+
+    @Test
+    void legacySummaryIgnoresGatewaySourceRows() {
+        rows.add(new UsageRecord("g1", Instant.now(), "ada", UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek",
+                "m", 100, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, "t"));
+        service.record(new UsageContext("ada", UsageContext.SOURCE_CHAT, null, null, "s", "deepseek"),
+                "[{\"model\":\"cli\",\"input\":7,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,\"output\":0,\"reasoning\":0}]");
+        UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
+        assertThat(s.reportMode()).isEqualTo("LEGACY");
+        assertThat(s.total().total()).isEqualTo(7);
     }
 
     @Test

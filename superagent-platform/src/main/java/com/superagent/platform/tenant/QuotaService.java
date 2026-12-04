@@ -85,7 +85,10 @@ public class QuotaService {
         Used u = used.get(company);
         if (u == null || !u.month().equals(month) || u.at().plus(TOKENS_FRESH).isBefore(now)) {
             Instant from = month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
-            long total = usage.between(null, from, now).stream().mapToLong(UsageRecord::total).sum();
+            // Gateway shadow rows are for reconciliation only — counting them would double-bill the company.
+            long total = usage.between(null, from, now).stream()
+                    .filter(r -> !com.superagent.core.usage.UsageContext.SOURCE_GATEWAY.equals(r.source()))
+                    .mapToLong(UsageRecord::total).sum();
             u = new Used(month, total, now);
             used.put(company, u);
         }

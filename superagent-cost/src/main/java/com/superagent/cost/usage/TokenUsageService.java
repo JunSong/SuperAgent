@@ -4,16 +4,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.usage.UsageDtos;
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentStore;
+import com.superagent.core.gateway.GatewayReportMode;
+import com.superagent.core.gateway.GatewayReportPolicy;
 import com.superagent.core.usage.TokenUsage;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageRecord;
 import com.superagent.core.usage.UsageRecorder;
 import com.superagent.core.usage.UsageStore;
-import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.cost.ModelPriceService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -53,6 +55,7 @@ public class TokenUsageService implements UsageRecorder {
 
     private final com.superagent.core.task.TaskStore tasks;
     private com.superagent.core.task.TaskLinkStore links; // null in tests: no subtasks
+    private GatewayReportPolicy reportPolicy; // null in tests / no gateway: LEGACY
     private com.superagent.core.project.ProjectAccess projects; // null in tests: no project on the records
     private com.superagent.core.project.ProjectStore projectStore; // null in tests: projects show by id
     private com.superagent.platform.quota.UserQuotaService userQuotas; // null in tests: no personal limits
@@ -111,6 +114,16 @@ public class TokenUsageService implements UsageRecorder {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLinks(com.superagent.core.task.TaskLinkStore links) {
         this.links = links;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setGatewayReport(ObjectProvider<GatewayReportPolicy> policy) {
+        this.reportPolicy = policy == null ? null : policy.getIfAvailable();
+    }
+
+    /** Tests wire report mode without Spring. */
+    void setGatewayReportForTest(GatewayReportPolicy policy) {
+        this.reportPolicy = policy;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -201,7 +214,7 @@ public class TokenUsageService implements UsageRecorder {
                     context.agentId(), context.taskId(), context.sessionId(), context.cli(), u.model(), u.input(),
                     u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.contextTokens(), usd,
                     u.cliCostUsd(), context.messageId(), project, context.step(), u.requests(),
-                    first ? stats.toolCalls() : 0, first ? stats.durationMs() : 0, stats.outcome()));
+                    first ? stats.toolCalls() : 0, first ? stats.durationMs() : 0, stats.outcome(), context.runId()));
             first = false;
             if (usd != null) {
                 total = (total == null ? 0 : total) + usd;
@@ -225,7 +238,7 @@ public class TokenUsageService implements UsageRecorder {
     public void recordCost(UsageContext context, String model, double usd) {
         store.save(new UsageRecord(UUID.randomUUID().toString(), Instant.now(), context.user(), context.source(),
                 context.agentId(), context.taskId(), context.sessionId(), context.cli(), model, 0, 0, 0, 0, 0, 0, 0, usd,
-                null, null, projectOf(context), null, 0, 0, 0, null));
+                null, null, projectOf(context), null, 0, 0, 0, null, context.runId()));
     }
 
     /** USD by list price; null when the model has none. */
@@ -299,6 +312,7 @@ public class TokenUsageService implements UsageRecorder {
         List<String> kids = links == null ? List.of() : links.children(taskId);
         List<UsageRecord> records = new java.util.ArrayList<>(store.forTask(taskId));
         kids.forEach(k -> records.addAll(store.forTask(k)));
+        records.removeIf(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()));
         records.sort(Comparator.comparing(UsageRecord::at));
         Map<String, String> agentNames = agentNames();
         List<UsageDtos.Total> byTask = kids.isEmpty() ? List.of() : group(records, UsageRecord::taskId,
@@ -325,6 +339,9 @@ public class TokenUsageService implements UsageRecorder {
                 + "cache_write,output,reasoning,total,cost_usd,cli_cost_usd,model_calls,tool_calls,peak_context,duration_s,"
                 + "outcome,message_id,task_id\n");
         for (UsageRecord r : store.between(user, from, to)) {
+            if (UsageContext.SOURCE_GATEWAY.equals(r.source())) {
+                continue; // shadow rows stay in the store for recon; ordinary CSV matches the usage page
+            }
             String title = r.taskId() == null ? "" : titles.computeIfAbsent(r.taskId(),
                     id -> tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(""));
             String project = r.projectId() == null ? "" : projectStore == null ? r.projectId()
@@ -398,7 +415,8 @@ public class TokenUsageService implements UsageRecorder {
 
     /** Usage from {@code from} to {@code to}: {@code user}'s own, or everyone's (null) with a breakdown by person. */
     public UsageDtos.Summary summary(String user, Instant from, Instant to, ZoneId zone) {
-        List<UsageRecord> records = store.between(user, from, to);
+        GatewayReportMode mode = activeReportMode();
+        List<UsageRecord> records = loadForReport(mode, user, from, to);
         Map<String, String> agentNames = agentNames();
         Map<String, String> names = new java.util.HashMap<>();
         if (user == null) {
@@ -419,6 +437,7 @@ public class TokenUsageService implements UsageRecorder {
         List<UsageDtos.Total> byTask = group(forTasks, r -> root.apply(r.taskId()), id -> titles.get(id) == null ? "" : titles.get(id));
         List<UsageDtos.Total> byAgent = group(forAgents, r -> r.agentId() == null ? "" : r.agentId(),
                 a -> a.isEmpty() ? "" : agentNames.getOrDefault(a, ""));
+        // Gateway settlements lack task/agent ids: they land in agentTotal (taskId null) under the payer.
         Map<String, String> projectNames = projectNames(user);
         boolean adminView = user == null;
         List<UsageDtos.Total> byProject = group(people, r -> r.projectId() == null ? "" : r.projectId(),
@@ -434,7 +453,7 @@ public class TokenUsageService implements UsageRecorder {
                     return adminView ? id : "";
                 });
         java.time.Duration span = java.time.Duration.between(from, to);
-        List<UsageRecord> before = store.between(user, from.minus(span), from).stream()
+        List<UsageRecord> before = loadForReport(mode, user, from.minus(span), from).stream()
                 .filter(r -> !SYSTEM.equals(r.user())).toList();
         UsageDtos.Total system = total(forSystem);
         UsageDtos.Analysis analysis = UsageAnalysis.analyze(people, before,
@@ -454,7 +473,22 @@ public class TokenUsageService implements UsageRecorder {
                 d.totals(byDay), d.totals(latestFirst(byTask)), d.totals(byAgent), d.totals(group(records, UsageRecord::model, m -> m)),
                 user == null ? d.totals(group(people, r -> r.user() == null ? "" : r.user(), u -> names.getOrDefault(u, u))) : List.of(),
                 d.totals(byProject), d.total(system), d.totals(group(forSystem, r -> r.source() + "|" + r.model(), k -> k)), shown,
-                d.currency(), d.rate());
+                mode.name(), d.currency(), d.rate());
+    }
+
+    /**
+     * Product reports always use the CLI (and other non-gateway) rows. Saved {@code GATEWAY_PRIMARY} /
+     * {@code SHADOW} settings are ignored so an upgrade after the quota-ledger split cannot change billed totals;
+     * shadow rows remain in the store for reconciliation.
+     */
+    private GatewayReportMode activeReportMode() {
+        return GatewayReportMode.LEGACY;
+    }
+
+    private List<UsageRecord> loadForReport(GatewayReportMode mode, String user, Instant from, Instant to) {
+        return store.between(user, from, to).stream()
+                .filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source()))
+                .toList();
     }
 
     /**
