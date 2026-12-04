@@ -91,8 +91,21 @@ abstract class AbstractJdbcUserStore implements UserStore {
     protected Object[] params(User u) {
         return new Object[]{
                 TenantSchema.company(), u.id(), u.username(), nn(u.displayName()), String.join(",", u.roles()), u.enabled(),
-                nn(u.passwordHash()), nn(u.phone()), nn(u.externalId()), u.source().name(),
+                nn(u.passwordHash()), phoneOrNull(u.phone()), nn(u.externalId()), u.source().name(),
                 utc(u.createdAt()), utc(u.updatedAt()), u.mustChangePassword()};
+    }
+
+    /** NULL, not "", for no number: the unique key on phone lets any number of rows have none. */
+    protected static String phoneOrNull(String phone) {
+        return phone == null || phone.isBlank() ? null : phone;
+    }
+
+    // Deliberately not filtered by company: a phone number is unique across the whole platform.
+    @Override
+    public boolean phoneInUse(String phone, String exceptUserId) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM app_user" + userFinal() + " WHERE phone = ? AND NOT (company_id = ? AND id = ?)",
+                Integer.class, phone, TenantSchema.company(), exceptUserId == null ? "" : exceptUserId);
+        return n != null && n > 0;
     }
 
     protected void insert(User u) {

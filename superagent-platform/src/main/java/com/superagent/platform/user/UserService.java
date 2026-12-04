@@ -4,6 +4,7 @@ import com.superagent.api.user.SaveUserRequest;
 import com.superagent.api.user.UserDto;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.core.user.PhoneNumbers;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
@@ -56,7 +57,8 @@ public class UserService {
         }
         quotas.checkCanAddUser(users.listUsers().size());
         UserSource source = parseSource(request.source());
-        if (source == UserSource.PHONE && blankToNull(request.phone()) == null) {
+        String phone = storedPhone(request.phone(), null);
+        if (source == UserSource.PHONE && phone == null) {
             throw new IllegalArgumentException("phone is required");
         }
         Instant now = Instant.now();
@@ -67,7 +69,7 @@ public class UserService {
                 roles(request.roles()),
                 request.enabled() == null || request.enabled(),
                 hashIfPresent(request.password(), source),
-                blankToNull(request.phone()),
+                phone,
                 blankToNull(request.externalId()),
                 source, now, now, request.password() != null && !request.password().isBlank());
         users.save(user); // a password the admin set: the user replaces it at first sign-in
@@ -86,6 +88,7 @@ public class UserService {
         }
         UserSource source = request.source() == null || request.source().isBlank()
                 ? existing.source() : parseSource(request.source());
+        String phone = request.phone() == null ? existing.phone() : storedPhone(request.phone(), id);
         boolean resetPassword = request.password() != null && !request.password().isBlank();
         String passwordHash = resetPassword ? encoder.encode(request.password()) : existing.passwordHash();
         User updated = new User(
@@ -94,12 +97,24 @@ public class UserService {
                 request.roles() != null ? roles(request.roles()) : existing.roles(),
                 request.enabled() == null ? existing.enabled() : request.enabled(),
                 passwordHash,
-                request.phone() != null ? blankToNull(request.phone()) : existing.phone(),
+                phone,
                 request.externalId() != null ? blankToNull(request.externalId()) : existing.externalId(),
                 source, existing.createdAt(), Instant.now(), resetPassword || existing.mustChangePassword());
         requireAnAdminLeft(existing, updated);
         users.save(updated);
         return toDto(updated);
+    }
+
+    /** Blank means no number; otherwise the one stored form, which must not belong to anyone else on the platform. */
+    private String storedPhone(String raw, String userId) {
+        if (blankToNull(raw) == null) {
+            return null;
+        }
+        String phone = PhoneNumbers.normalize(raw);
+        if (users.phoneInUse(phone, userId)) {
+            throw new PhoneTakenException(phone);
+        }
+        return phone;
     }
 
     public void delete(String id) {

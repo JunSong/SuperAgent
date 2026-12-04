@@ -210,6 +210,9 @@ public class ModelPriceService implements ModelRouter {
         Map<String, String> clis = new LinkedHashMap<>();
         Map<String, Boolean> available = new LinkedHashMap<>();
         for (ProviderCatalog.Entry e : ProviderCatalog.all()) {
+            if (!providers.enabled(e.key())) {
+                continue;
+            }
             for (ProviderModelDto m : providers.storedModels(e.key())) {
                 if (m.canInfer()) {
                     providers.cliFor(m.id()).ifPresent(cli -> {

@@ -10,6 +10,7 @@ import com.superagent.api.provider.ProviderModelDto;
 import com.superagent.core.provider.ModelProvider;
 import com.superagent.core.provider.ModelProviderStore;
 import com.superagent.core.provider.ProviderCatalog;
+import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -67,6 +68,7 @@ public class ProviderService {
     private final ProviderInferenceProbe inferenceProbe;
     private final NodeRuntimeService nodeRuntime;
     private final CredentialService credentials; // null in tests: everything uses the server's environment
+    private SystemSettingStore settings;
     // Stored model lists carry per-model probe timestamps (Instant).
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     private final Object writeLock = new Object();
@@ -191,6 +193,11 @@ public class ProviderService {
         return credentials == null ? null : credentials.current(providerKey).credential();
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(SystemSettingStore settings) {
+        this.settings = settings;
+    }
+
     public List<ProviderDto> list() {
         return store.list().stream().map(this::toDto).toList();
     }
@@ -202,6 +209,11 @@ public class ProviderService {
     /** The stored model list for a catalogue key, or empty when that CLI isn't managed / not fetched yet. */
     public List<ProviderModelDto> storedModels(String key) {
         return store.findByKey(key).map(p -> parseModels(p.modelsJson())).orElse(List.of());
+    }
+
+    /** Whether this CLI is enabled for new model selection and background checks. */
+    public boolean enabled(String key) {
+        return store.findByKey(key).map(ModelProvider::enabled).orElse(false);
     }
 
     /** Whether the last background probe saw {@code modelId} (under CLI {@code key}) complete an inference. */
@@ -219,6 +231,9 @@ public class ProviderService {
         }
         Optional<String> any = Optional.empty();
         for (ModelProvider p : store.list()) {
+            if (!p.enabled()) {
+                continue;
+            }
             for (ProviderModelDto m : parseModels(p.modelsJson())) {
                 if (m.id().equals(modelId) && m.canInfer()) {
                     if (m.nativeModel()) {
@@ -247,7 +262,7 @@ public class ProviderService {
             throw new ProviderAlreadyAddedException(key);
         }
         Instant now = Instant.now();
-        ModelProvider p = new ModelProvider(UUID.randomUUID().toString(), key, false, false, null, null,
+        ModelProvider p = new ModelProvider(UUID.randomUUID().toString(), key, true, false, false, null, null,
                 entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, now, now);
         store.save(p);
         ModelProvider refreshed = entry.installable() ? refreshLocal(p) : p;
@@ -268,6 +283,14 @@ public class ProviderService {
         store.delete(id);
         lastError.remove(id);
         modelsSource.remove(id);
+    }
+
+    public ProviderDto setEnabled(String id, boolean enabled) {
+        ModelProvider p = require(id);
+        if (!enabled) {
+            rejectDisableWhenDefaultOrBackupUses(p);
+        }
+        return toDto(update(p, cur -> cur.enabled() == enabled ? cur : cur.withEnabled(enabled)));
     }
 
     /** Re-fetches the model list now (the detail page's Refresh button). Synchronous so the caller sees the result. */
@@ -485,6 +508,9 @@ public class ProviderService {
      * has no auth to check (nothing runs on it): it's just installed, or due an upgrade.
      */
     ModelProvider refreshLocal(ModelProvider p) {
+        if (!p.enabled()) {
+            return p;
+        }
         ProviderCatalog.Entry entry = entryOf(p);
         if (!entry.installable() || busy.contains(p.id())) {
             return p;
@@ -515,6 +541,9 @@ public class ProviderService {
 
     /** Network probe for the latest published version (slow cadence). */
     ModelProvider refreshLatest(ModelProvider p) {
+        if (!p.enabled()) {
+            return p;
+        }
         ProviderCatalog.Entry entry = entryOf(p);
         if (!entry.installable()) {
             return p;
@@ -528,6 +557,9 @@ public class ProviderService {
 
     /** Fetches the model list from the CLI / its credentials. A failure keeps the last good list and records why. */
     ModelProvider refreshModels(ModelProvider p) {
+        if (!p.enabled()) {
+            return p;
+        }
         ProviderCatalog.Entry entry = entryOf(p);
         if (!entry.supported()) {
             return p;
@@ -588,7 +620,7 @@ public class ProviderService {
             return;
         }
         Instant now = Instant.now();
-        store.findByKey(cli).ifPresent(p -> {
+        store.findByKey(cli).filter(ModelProvider::enabled).ifPresent(p -> {
             boolean stale = parseModels(p.modelsJson()).stream().anyMatch(m -> m.id().equals(model)
                     && (!m.canInfer() || m.inferCheckedAt() == null || m.inferCheckedAt().plus(ANSWERED_REWRITE).isBefore(now)));
             if (stale) {
@@ -606,7 +638,7 @@ public class ProviderService {
         if (cli == null || model == null) {
             return;
         }
-        lookup.execute(TenantContext.wrap(() -> store.findByKey(cli).ifPresent(p -> {
+        lookup.execute(TenantContext.wrap(() -> store.findByKey(cli).filter(ModelProvider::enabled).ifPresent(p -> {
             Instant now = Instant.now();
             sweepDue(p, m -> m.id().equals(model)
                     && (m.inferCheckedAt() == null || m.inferCheckedAt().plus(FAILURE_RECHECK_GAP).isBefore(now)), null, null);
@@ -624,6 +656,9 @@ public class ProviderService {
      */
     /** The scheduled sweep (a restart included): only the models {@link #dueForSweep} says are due. */
     boolean refreshInference(ModelProvider p) {
+        if (!p.enabled()) {
+            return true;
+        }
         java.time.Duration healthy = healthyRecheck(entryOf(p).key());
         return sweepDue(p, m -> dueForSweep(m, Instant.now(), healthy),
                 HEALTHY_RECHECK.minus(SWEEP_SLACK), FAILING_RECHECK.minus(SWEEP_SLACK));
@@ -637,6 +672,9 @@ public class ProviderService {
 
     /** {@code all}: every model (another endpoint, a new CLI); else as the scheduled sweep. */
     boolean refreshInference(ModelProvider p, boolean all) {
+        if (!p.enabled()) {
+            return true;
+        }
         return all ? refreshInference(p, java.time.Duration.ZERO) : refreshInference(p);
     }
 
@@ -844,6 +882,26 @@ public class ProviderService {
         return store.findById(id).orElseThrow(() -> new ProviderNotFoundException(id));
     }
 
+    private void rejectDisableWhenDefaultOrBackupUses(ModelProvider provider) {
+        if (settings == null) {
+            return;
+        }
+        Map<String, String> saved = settings.all();
+        Set<String> configured = new java.util.LinkedHashSet<>();
+        String defaultModel = saved.get("agent.default-model");
+        if (defaultModel != null && !defaultModel.isBlank()) {
+            configured.add(defaultModel.strip());
+        }
+        String backups = saved.get("agent.backup-models");
+        if (backups != null) {
+            Arrays.stream(backups.split(",")).map(String::strip).filter(s -> !s.isEmpty()).forEach(configured::add);
+        }
+        boolean used = parseModels(provider.modelsJson()).stream().map(ProviderModelDto::id).anyMatch(configured::contains);
+        if (used) {
+            throw new IllegalArgumentException("默认模型/备份模型在这个 CLI 上，先换掉再禁用");
+        }
+    }
+
     private static ProviderCatalog.Entry entryOf(ModelProvider p) {
         return ProviderCatalog.find(p.providerKey())
                 .orElseThrow(() -> new IllegalStateException("Provider key no longer in catalogue: " + p.providerKey()));
@@ -864,7 +922,7 @@ public class ProviderService {
         ProviderCatalog.Entry e = entryOf(p);
         String status = busy.contains(p.id()) ? INSTALLING : p.status();
         InstallJob job = jobs.get(p.id());
-        return new ProviderDto(p.id(), e.key(), e.name(), e.cli(), e.supported(), e.installable(), e.preview(),
+        return new ProviderDto(p.id(), e.key(), e.name(), e.cli(), p.enabled(), e.supported(), e.installable(), e.preview(),
                 e.minNode(), p.installed(), p.canInfer(),
                 p.currentVersion(), p.latestVersion(), ProviderProbe.isNewer(p.latestVersion(), p.currentVersion()),
                 status, e.installCommand(), e.upgradeCommand(),

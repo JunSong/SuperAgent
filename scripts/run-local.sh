@@ -6,7 +6,7 @@
 #   scripts/run-local.sh --server.port=18099 --superagent.agent.workspace-dir=/tmp/sa/workspaces
 #                                           anything after the script goes to the server as is
 #
-# Env: RUN_DIR (default <repo>/run, where superagent.env lives), JAVA_OPTS.
+# Env: RUN_DIR (default <repo>/run, where superagent.env and the jar copies live), KEEP (copies kept, default 3), JAVA_OPTS.
 # The working directory is superagent-server/, the same as under spring-boot:run, so ./data is where it always was.
 # The UI is served straight from its source folder: front-end edits show on a browser refresh.
 set -euo pipefail
@@ -18,6 +18,7 @@ mtime() {
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN_DIR="${RUN_DIR:-$ROOT/run}"
+KEEP="${KEEP:-3}"
 
 cd "$ROOT"
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
@@ -46,9 +47,17 @@ if [ -f "$RUN_DIR/superagent.env" ]; then
   set +a
 fi
 
+# Run from a copy: a rebuild while it runs replaces the jar in target, and a JVM loads classes from a jar lazily, so
+# a class not yet loaded after the replacement fails (ClassNotFoundException, e.g. logback's ThrowableProxy). Old
+# copies are pruned; one still open by another instance keeps reading its own file.
+mkdir -p "$RUN_DIR"
+copy="$RUN_DIR/superagent-$(date +%Y%m%d-%H%M%S).jar"
+cp -f "$jar" "$copy"
+ls -1t "$RUN_DIR"/superagent-*.jar | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$old"; done
+
 cd "$ROOT/superagent-server"
-echo "Running $jar (commit $sha)"
+echo "Running $copy (built from $jar, commit $sha)"
 # shellcheck disable=SC2086
-exec java ${JAVA_OPTS:-} -jar "$jar" \
+exec java ${JAVA_OPTS:-} -jar "$copy" \
   "--spring.web.resources.static-locations=file:$ROOT/superagent-ui/src/main/resources/static/,classpath:/static/" \
   "$@"

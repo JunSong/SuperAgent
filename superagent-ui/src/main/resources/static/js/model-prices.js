@@ -154,7 +154,13 @@ function mpRow(m, def) {
   };
   link("mp.edit", () => mpOpenEdit(m));
   link("mp.remove", async () => {
-    if (!window.confirm(L("mp.removeConfirm", { name: m.id }))) return;
+    if (!(await uiConfirm({
+      title: L("mp.removeTitle"),
+      label: L("mp.modelLabel"),
+      name: m.id,
+      note: L("mp.removeBody"),
+      confirmText: L("common.delete"),
+    }))) return;
     try { mpRender(await api.mpRemove(m.id)); } catch (e) { showToast(e.message, true); }
   }, "link-btn--danger");
   tr.append(name, cli, tier, price, cache, tasks, state, act);

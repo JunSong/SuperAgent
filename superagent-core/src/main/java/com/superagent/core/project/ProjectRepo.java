@@ -26,6 +26,12 @@ public record ProjectRepo(
     public static final String MERGE = "merge";
     public static final String PR = "pr";
 
+    /** A git address rather than a directory on this machine. */
+    public boolean remote() {
+        String l = location == null ? "" : location.strip();
+        return l.matches("(?i)(https?|ssh|git)://.+") || l.matches("[\\w.-]+@[\\w.-]+:.+");
+    }
+
     public ProjectRepo(String id, String projectId, String name, String location, String defaultBranch, String delivery,
                        String purpose, int position, Instant createdAt, Instant updatedAt) {
         this(id, projectId, name, location, defaultBranch, delivery, purpose, position, createdAt, updatedAt, null, null, null, null);

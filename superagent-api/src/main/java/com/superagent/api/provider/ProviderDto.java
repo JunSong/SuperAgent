@@ -13,6 +13,7 @@ public record ProviderDto(
         String key,
         String name,
         String cli,
+        boolean enabled,
         /** Tasks and chat run on it (model list, inference checks). */
         boolean supported,
         /** The Models page can install and upgrade it (supported ones, plus install-only CLIs). */

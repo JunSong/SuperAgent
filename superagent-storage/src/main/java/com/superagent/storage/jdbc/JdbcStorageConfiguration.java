@@ -86,6 +86,11 @@ public class JdbcStorageConfiguration {
         }
 
         @Bean
+        com.superagent.core.verification.VerificationStore mysqlVerificationStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlVerificationStore(mysqlJdbcTemplate);
+        }
+
+        @Bean
         UserStore mysqlUserStore(JdbcTemplate mysqlJdbcTemplate) {
             return new MysqlUserStore(mysqlJdbcTemplate);
         }

@@ -89,6 +89,9 @@ public class ProviderStatusChecker {
 
     private void refreshLocal() {
         for (ModelProvider p : store.list()) { // one CLI's failure mustn't leave the others stale
+            if (!p.enabled()) {
+                continue;
+            }
             try {
                 service.refreshLocal(p);
             } catch (RuntimeException e) {
@@ -99,6 +102,9 @@ public class ProviderStatusChecker {
 
     private void refreshLatest() {
         for (ModelProvider p : store.list()) {
+            if (!p.enabled()) {
+                continue;
+            }
             try {
                 service.refreshLatest(p);
                 service.refreshLocal(p);
@@ -118,6 +124,9 @@ public class ProviderStatusChecker {
         boolean reached = true;
         try {
             for (ModelProvider p : store.list()) {
+                if (!p.enabled()) {
+                    continue;
+                }
                 reached &= service.refreshInference(p);
             }
         } catch (RuntimeException e) {

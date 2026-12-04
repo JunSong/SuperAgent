@@ -138,7 +138,7 @@ function agentWorkRow(t) {
   btn.append(dot, body);
   btn.addEventListener("click", () => { setView("tasks"); openTask(t.id); });
   li.appendChild(btn);
-  if (isActiveStatus(t.status)) li.appendChild(agentWorkStop(t));
+  if (canStopStatus(t.status)) li.appendChild(agentWorkStop(t));
   return li;
 }
 
@@ -150,7 +150,11 @@ function agentWorkStop(t) {
   stop.textContent = L("aw.stop");
   stop.addEventListener("click", async e => {
     e.stopPropagation();
-    if (!window.confirm(L("aw.stopConfirm", { title: t.title }))) return;
+    // Waiting on a question, stopping throws the question away: say so, not just "stop?".
+    const ask = t.status === "needs_confirmation"
+      ? L("tasks.stopWaitingConfirm")
+      : L("aw.stopConfirm", { title: t.title });
+    if (!window.confirm(ask)) return;
     stop.disabled = true;
     try { await api.stopTask(t.id).then(kbJson); } catch (err) { showToast(err.message, true); }
     if (activeAgent) renderAgentWork(activeAgent);

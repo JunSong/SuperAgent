@@ -1876,6 +1876,12 @@ public class TaskService implements TaskRecovery {
                 return;
             }
         }
+        if (waiting.status() == TaskStatus.NEEDS_CONFIRMATION) {
+            // Stopped on a question: nothing is running to cancel, so it is settled here. Its session is released,
+            // the to-do item closes, and a later reply has no task to go to.
+            settle(waiting, TaskStatus.STOPPED, waiting.progress(), null, BigDecimal.ZERO);
+            return;
+        }
         if (waiting.status() == TaskStatus.PENDING && waiting.workspaceDir() == null) {
             synchronized (schedulerLock) { // not started yet: take it out of the queue
                 Deque<QueuedRun> q = queues.get(waiting.createdBy());

@@ -93,6 +93,8 @@ const task = { id: null, renderedEvents: 0, mergeEl: null, mergeType: null, tool
 
 // "waiting": a complex task whose subtasks are running; it carries on by itself.
 function isActiveStatus(s) { return s === "running" || s === "pending" || s === "waiting"; }
+// A task stopped on a question has nothing running to cancel, but the person can still end it.
+function canStopStatus(s) { return isActiveStatus(s) || s === "needs_confirmation"; }
 
 function showTaskList() {
   stopTaskPolling();
@@ -714,6 +716,7 @@ async function openTask(id, opts = {}) {
 
 function renderDetail(d) {
   const t = d.task;
+  task.title = t.title;
   task.general = !!(d.harness && d.harness.general); // before the run log is drawn: its tool calls start folded
   tel.dTitle.replaceChildren(t.title, taskNumberEl(t));
   if (t.requirement) tel.dTitle.appendChild(taskRequirementEl(t));
@@ -1275,7 +1278,7 @@ function updateStatusUi(t) {
   // agent is running in it); say so instead of "running".
   const waiting = t.status === "pending" && !!t.sessionId;
   tel.steerInput.placeholder = waiting ? L("tasks.steerWaiting") : busy ? L("tasks.steerBusy") : L("tasks.steer");
-  tel.stopBtn.disabled = !busy;
+  tel.stopBtn.disabled = !canStopStatus(t.status);
   // Carrying on: once it has come to something, and not for a subtask (its complex task carries on instead).
   // A failed or stopped task goes on as itself; "carry on" starts new work from a finished one.
   tel.resumeBtn.hidden = !!t.parentId || !["error", "stopped"].includes(t.status);
@@ -1288,11 +1291,22 @@ function updateStatusUi(t) {
 // reply box answer it in one click, and anything more goes in the box itself.
 function renderConfirmBar(t) {
   const waiting = t.status === "needs_confirmation";
-  tel.confirmBar.hidden = !waiting;
-  tel.steerForm.classList.toggle("has-confirm", waiting);
-  if (waiting) tel.confirmGo.disabled = false;
-  refreshConfirmChoices();
+  if (waiting) {
+    tel.confirmGo.disabled = false;
+    refreshConfirmChoices();
+  }
+  syncConfirmBar();
   if (waiting) loadTaskQuestion(t); else task.question = null;
+}
+
+// The one-click buttons are a shortcut, not the only way in: once you start typing an instruction they step
+// aside, and clearing the box brings them back. The box itself always reaches the task.
+function syncConfirmBar(t) {
+  const current = t || task.current;
+  const waiting = !!current && current.status === "needs_confirmation";
+  const typing = tel.steerInput.value.trim() !== "";
+  tel.confirmBar.hidden = !waiting || typing;
+  tel.steerForm.classList.toggle("has-confirm", waiting && !typing);
 }
 
 /** What the open task asks, so an answer names it; once per stop, so it is the question that was on the page. */
@@ -1552,17 +1566,24 @@ tel.steerForm.addEventListener("submit", async e => {
   tel.steerInput.value = "";
   autoGrowSteer();
   taskImages.clear();
+  // The reply was the answer: stop offering the fixed pair of buttons, whatever was typed.
+  tel.confirmBar.hidden = true;
+  tel.steerForm.classList.remove("has-confirm");
+  task.question = null;
   setTaskTab("run");
   appendStreamItem({ kind: "cmd", payload: text, images: urls, files: names });
   startTaskPolling();
 });
 tel.steerInput.addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); tel.steerForm.requestSubmit(); }
+  // Enter is a newline; sending takes Ctrl+Enter (Windows/Linux) or ⌘+Enter (macOS), so a multi-line
+  // instruction or an accidental Enter never sends half a sentence.
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); tel.steerForm.requestSubmit(); }
 });
 tel.steerInput.addEventListener("input", autoGrowSteer);
 function autoGrowSteer() {
   tel.steerInput.style.height = "auto";
   tel.steerInput.style.height = Math.min(tel.steerInput.scrollHeight, 160) + "px";
+  syncConfirmBar();
 }
 
 tel.back.addEventListener("click", async () => {
@@ -1590,7 +1611,15 @@ tel.resumeBtn.addEventListener("click", async () => {
   } catch (e) { showToast(e.message, true); }
   tel.resumeBtn.disabled = false;
 });
-tel.stopBtn.addEventListener("click", async () => { if (task.id) { try { await api.stopTask(task.id); } catch (e) { /* ignore */ } } });
+tel.stopBtn.addEventListener("click", async () => {
+  if (!task.id) return;
+  // Waiting on a question, stopping throws the question away: say so, not just "stop?".
+  const ask = task.status === "needs_confirmation"
+    ? L("tasks.stopWaitingConfirm")
+    : L("tasks.stopConfirm", { title: task.title || "" });
+  if (!window.confirm(ask)) return;
+  try { await api.stopTask(task.id); } catch (e) { showToast(e.message, true); }
+});
 tel.deleteBtn.addEventListener("click", async () => {
   if (!task.id || !window.confirm(L("tasks.deleteConfirm2"))) return;
   const id = task.id;

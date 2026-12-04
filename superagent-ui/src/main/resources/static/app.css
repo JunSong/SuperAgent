@@ -966,6 +966,11 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .ctable__actions-col { text-align: right; }
 .ctable tbody td { padding: 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .ctable tbody tr:hover { background: var(--panel); }
+.ctable tbody tr.is-disabled { color: var(--muted); background: color-mix(in srgb, var(--panel) 65%, transparent); }
+.ctable tbody tr.is-disabled:hover { background: color-mix(in srgb, var(--panel) 85%, transparent); }
+.ctable tbody tr.is-disabled code, .ctable tbody tr.is-disabled small { color: var(--muted); }
+.status-badge.is-model-disabled { color: #b91c1c; border-color: #fecaca; background: #fee2e2; }
+.model-disable-note { max-width: 760px; }
 .c-name { font-weight: 600; }
 /* Connectors: the service's mark beside its name. */
 .c-name__cell { display: flex; align-items: flex-start; gap: 12px; }
@@ -1000,7 +1005,8 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .pill--method { border: 1px solid var(--line-strong); color: var(--ink); background: var(--panel); }
 .status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
 .status__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-2); flex: 0 0 auto; }
-.status.is-connected { color: var(--ink); }
+/* Connected reads green, like the dot: it is the one state worth spotting at a glance in a long list. */
+.status.is-connected { color: #15803d; }
 .status.is-connected .status__dot { background: #16a34a; }
 .status__account {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1057,6 +1063,9 @@ button.stat-card:hover { border-color: var(--line-strong); }
   border-radius: 8px; padding: 6px 16px; font-size: 12.5px; cursor: pointer;
 }
 .btn-connect:hover { background: #262626; }
+/* Re-connect on something already connected: an outline, not the black call to action Connect is. */
+.btn-connect--ghost { background: transparent; color: var(--ink); border-color: #d4d4d4; }
+.btn-connect--ghost:hover { background: #f5f5f5; }
 
 .placeholder { text-align: center; color: var(--muted); }
 .placeholder__logo { height: 56px; opacity: .3; margin-bottom: 14px; }
@@ -4029,7 +4038,7 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 .rq-confirm__body { display: flex; flex-direction: column; gap: 6px; }
 .rq-confirm__name { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; color: var(--ink); line-height: 1.5; }
 .rq-confirm__label { flex: none; font-size: 11px; font-weight: 600; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 0 7px; font-variant-numeric: tabular-nums; }
-.rq-confirm__note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.rq-confirm__note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.7; white-space: pre-wrap; }
 /* Takes the card off the board; muted until the card is hovered, so it doesn't compete with the title. */
 .rq-card__del { margin-left: auto; border: 0; background: none; padding: 0 2px; font-size: 15px; line-height: 1; color: var(--muted); cursor: pointer; border-radius: 4px; opacity: 0; transition: opacity .12s, color .12s; }
 .rq-card:hover .rq-card__del, .rq-card:focus-within .rq-card__del { opacity: 1; }

@@ -275,7 +275,7 @@ function employeeAction(c) {
   const cell = document.createElement("div");
   cell.className = "cell-actions";
   const notReady = () => showToast(L("conn.notReady"), true);
-  const add = (labelKey, onClick) => cell.appendChild(primaryBtn(L(labelKey), onClick));
+  const add = (labelKey, onClick, ghost) => cell.appendChild(primaryBtn(L(labelKey), onClick, ghost));
   const disconnect = () => cell.appendChild(linkBtn(L("conn.disconnect"), () => revoke(part), "link-btn--muted"));
 
   if (isMessaging(c)) { // linking themselves to the company app
@@ -285,7 +285,7 @@ function employeeAction(c) {
   }
   if (part !== c) { // Feishu docs: the employee's own OAuth
     if (part.authorized) {
-      add("conn.reconnect", () => oauthConnect(part));
+      add("conn.reconnect", () => oauthConnect(part), true);
       disconnect();
     } else {
       add("conn.connect", () => part.oauthConfigured ? oauthConnect(part) : notReady());
@@ -301,7 +301,7 @@ function employeeAction(c) {
     return td;
   }
   if (part.authorized) {
-    add("conn.reconnect", () => oauthConnect(part));
+    add("conn.reconnect", () => oauthConnect(part), true);
     disconnect();
   } else {
     add("conn.connect", () => part.oauthConfigured ? oauthConnect(part) : notReady());
@@ -512,10 +512,10 @@ function linkBtn(text, onClick, extra) {
   return b;
 }
 
-function primaryBtn(text, onClick) {
+function primaryBtn(text, onClick, ghost) {
   const b = document.createElement("button");
   b.type = "button";
-  b.className = "btn-connect";
+  b.className = "btn-connect" + (ghost ? " btn-connect--ghost" : "");
   b.textContent = text;
   b.addEventListener("click", onClick);
   return b;

@@ -31,6 +31,7 @@ class ModelPriceServiceTest {
 
     ModelPriceServiceTest() {
         ProviderService providers = mock(ProviderService.class);
+        when(providers.enabled(anyString())).thenReturn(true);
         when(providers.storedModels(anyString())).thenReturn(List.of());
         when(providers.storedModels("claude")).thenReturn(running);
         when(providers.cliFor(any())).thenReturn(Optional.of("claude"));
@@ -108,6 +109,27 @@ class ModelPriceServiceTest {
         assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("c");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> prices.addModel("gone", null))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aDisabledCliDoesNotOfferItsModelsUnlessAnotherEnabledCliAlsoListsThem() {
+        ProviderService providers = mock(ProviderService.class);
+        when(providers.enabled(anyString())).thenReturn(false);
+        when(providers.enabled("claude")).thenReturn(true);
+        ProviderModelDto shared = new ProviderModelDto("shared", "shared", List.of(), null, "none", null, true)
+                .withInference("ok", null, null);
+        when(providers.storedModels(anyString())).thenReturn(List.of());
+        when(providers.storedModels("claude")).thenReturn(List.of(shared));
+        when(providers.cliFor("shared")).thenReturn(Optional.of("claude"));
+        ModelPriceService onlyClaude = new ModelPriceService(null, providers, new SystemSettingStore() {
+            @Override public Map<String, String> all() { return Map.of(); }
+            @Override public void put(String key, String value) { }
+        }, "http://unused", 600);
+        assertThat(onlyClaude.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("shared");
+        assertThat(onlyClaude.chatModels()).containsExactly("shared");
+        when(providers.enabled("claude")).thenReturn(false);
+        assertThat(onlyClaude.candidates()).isEmpty();
+        assertThat(onlyClaude.chatModels()).isEmpty();
     }
 
     @Test

@@ -95,7 +95,9 @@ final class ProjectContextBuilder {
         for (ProjectRepo r : repos) {
             String line = "- 仓库「" + r.name() + "」" + r.location();
             if (full) {
-                line += "（默认分支 " + (r.defaultBranch() == null ? "仓库默认" : r.defaultBranch()) + "，交付 " + r.delivery() + "）"
+                line += "（" + (r.remote()
+                        ? "默认分支 " + (r.defaultBranch() == null ? "仓库默认" : r.defaultBranch())
+                        : "起始用当前所在的分支") + "，交付 " + r.delivery() + "）"
                         + (r.purpose() == null ? "" : "：" + r.purpose());
             }
             out.add(line);

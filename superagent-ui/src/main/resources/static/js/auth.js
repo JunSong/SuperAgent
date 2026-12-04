@@ -413,11 +413,12 @@ function renderOrg() {
 function setUserKind(kind) {
   userKind = kind;
   uel.kind.querySelectorAll(".seg__btn").forEach(b => b.classList.toggle("is-active", b.dataset.kind === kind));
-  uel.form.querySelectorAll("[data-for]").forEach(f => { f.hidden = f.dataset.for !== kind; });
+  // Editing shows every field, the phone included: an admin may give a local user a number too.
+  uel.form.querySelectorAll("[data-for]").forEach(f => { f.hidden = !editingUser && f.dataset.for !== kind; });
   uel.displayLabel.textContent = L(kind === "phone" ? "users.fName" : "users.fDisplay");
   uel.displayName.placeholder = kind === "phone" ? "" : L("common.optional");
-  uel.hint.textContent = kind === "phone" ? L("users.phoneHint") : "";
-  uel.hint.hidden = kind !== "phone";
+  uel.hint.textContent = editingUser ? L("users.phoneEditHint") : kind === "phone" ? L("users.phoneHint") : "";
+  uel.hint.hidden = !editingUser && kind !== "phone";
 }
 uel.kind.querySelectorAll(".seg__btn").forEach(b => b.addEventListener("click", () => { if (!editingUser) setUserKind(b.dataset.kind); }));
 
@@ -430,7 +431,7 @@ function openUserModal(u) {
   uel.username.disabled = !!u;
   uel.displayName.value = u && u.displayName ? u.displayName : "";
   uel.phone.value = u && u.phone ? u.phone : "";
-  uel.phone.disabled = !!u;
+  uel.phone.disabled = false; // an admin may correct or add the number here
   uel.password.value = "";
   uel.passwordLabel.textContent = L(u ? "users.fNewPassword" : "users.fPassword");
   uel.password.placeholder = u ? L("users.fNewPasswordPh") : "";
@@ -446,7 +447,9 @@ uel.form.addEventListener("submit", async e => {
   e.preventDefault();
   let body;
   if (editingUser) {
-    body = { displayName: uel.displayName.value.trim(), roles: [uel.role.value] };
+    const phone = uel.phone.value.replace(/[\s\-()（）]/g, "");
+    if (phone && !/^\+?\d{6,15}$/.test(phone)) { showToast(L("users.phoneInvalid"), true); return; }
+    body = { displayName: uel.displayName.value.trim(), roles: [uel.role.value], phone };
     if (uel.password.value) body.password = uel.password.value;
   } else if (userKind === "phone") {
     const phone = uel.phone.value.replace(/[\s-]/g, "");

@@ -65,10 +65,16 @@ public class CodingTargetsMcpTools implements McpToolProvider {
         List<ProjectRepo> projectRepos = agentId == null ? List.of() : platform.projectRepos(agentId);
         if (!projectRepos.isEmpty()) {
             sb.append("本项目的仓库（项目内的编码任务优先用这些；一个任务只改一个仓库，要改多个仓库就每个仓库建一个子任务）：\n");
-            projectRepos.forEach(r -> sb.append("- ").append(r.name()).append("：").append(r.location())
-                    .append("（默认分支 ").append(r.defaultBranch() == null ? "仓库默认" : r.defaultBranch())
-                    .append("，交付方式 ").append(r.delivery()).append("）")
-                    .append(r.purpose() == null ? "" : " 用途：" + r.purpose()).append("\n"));
+            projectRepos.forEach(r -> {
+                sb.append("- ").append(r.name()).append("：").append(r.location()).append("（");
+                if (r.remote()) {
+                    sb.append("默认分支 ").append(r.defaultBranch() == null ? "仓库默认" : r.defaultBranch());
+                } else {
+                    sb.append("当前分支 ").append(currentBranch(r.location()));
+                }
+                sb.append("，交付方式 ").append(r.delivery()).append("）")
+                        .append(r.purpose() == null ? "" : " 用途：" + r.purpose()).append("\n");
+            });
         }
         List<Path> roots = platform.localRoots();
         if (roots.isEmpty()) {
@@ -87,6 +93,22 @@ public class CodingTargetsMcpTools implements McpToolProvider {
         sb.append("已授权：GitHub ").append(github ? "是" : "否（远程仓库开 PR 需要先在「连接」页授权）")
                 .append("；GitLab ").append(gitlab != null ? "是（" + gitlab + "）" : "否").append("\n");
         return sb.toString();
+    }
+
+    /** The branch a local repository is checked out on now; what a task starts from unless the user names another. */
+    private static String currentBranch(String location) {
+        try {
+            Path dir = Path.of(location);
+            if (Files.exists(dir.resolve(".git"))) {
+                String branch = new Git(java.util.Map.of()).text(dir, "rev-parse", "--abbrev-ref", "HEAD");
+                if (!branch.isBlank() && !"HEAD".equals(branch)) {
+                    return branch;
+                }
+            }
+        } catch (RuntimeException e) {
+            // not a repository this machine can read: fall back to the registered default
+        }
+        return "当前分支";
     }
 
     private static void gitReposUnder(Path dir, int depth, List<String> out) {

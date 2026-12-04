@@ -16,7 +16,7 @@ class ModelProviderStoreTest {
 
     private static ModelProvider provider(String status) {
         Instant now = Instant.now();
-        return new ModelProvider("claude", "claude", true, true, "1.0", null, status, now, null, null, null, now, now);
+        return new ModelProvider("claude", "claude", true, true, true, "1.0", null, status, now, null, null, null, now, now);
     }
 
     @Test
@@ -31,6 +31,9 @@ class ModelProviderStoreTest {
             store.delete("claude");
         });
         assertThat(store.findById("claude")).hasValueSatisfying(p -> assertThat(p.status()).isEqualTo("READY"));
+        assertThat(store.findById("claude")).hasValueSatisfying(p -> assertThat(p.enabled()).isTrue());
+        store.save(provider("READY").withEnabled(false));
+        assertThat(store.findById("claude")).hasValueSatisfying(p -> assertThat(p.enabled()).isFalse());
         assertThat(store.list()).hasSize(1);
     }
 }

@@ -58,6 +58,7 @@ FEATURE-BACKLOG.*.md
 # SuperAgent runtime data (sessions, agent workspaces)
 /data/
 superagent-server/data/*
+superagent-runtime/data/
 # Docker deployment secrets
 docker/.env
 

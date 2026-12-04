@@ -12,7 +12,16 @@ public interface UserStore {
 
     Optional<User> findByUsername(String username);
 
+    /** The user in the current company with this stored-form number; empty also when another company has it. */
     Optional<User> findByPhone(String phone);
+
+    /**
+     * Whether any company has the number under another user. Phone numbers are unique across the platform, so an
+     * admin saving one must be told when it is taken; used for that check only, never to find a user.
+     */
+    default boolean phoneInUse(String phone, String exceptUserId) {
+        return findByPhone(phone).filter(u -> !u.id().equals(exceptUserId)).isPresent();
+    }
 
     Optional<User> findByExternalId(String externalId);
 

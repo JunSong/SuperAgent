@@ -16,6 +16,7 @@ import java.time.Instant;
 public record ModelProvider(
         String id,
         String providerKey,
+        boolean enabled,
         boolean installed,
         boolean canInfer,
         String currentVersion,
@@ -30,25 +31,30 @@ public record ModelProvider(
 
     public ModelProvider withStatus(boolean installed, boolean canInfer, String currentVersion,
                                     String latestVersion, String status) {
-        return new ModelProvider(id, providerKey, installed, canInfer, currentVersion, latestVersion,
+        return new ModelProvider(id, providerKey, enabled, installed, canInfer, currentVersion, latestVersion,
                 status, Instant.now(), modelsJson, modelsError, modelsCheckedAt, createdAt, Instant.now());
     }
 
     public ModelProvider withLatestVersion(String newLatest) {
-        return new ModelProvider(id, providerKey, installed, canInfer, currentVersion, newLatest,
+        return new ModelProvider(id, providerKey, enabled, installed, canInfer, currentVersion, newLatest,
                 status, lastCheckedAt, modelsJson, modelsError, modelsCheckedAt, createdAt, Instant.now());
     }
 
     /** Records a model-list fetch: a new list (error cleared), or an error that keeps the last good list. */
     public ModelProvider withModels(String newModelsJson, String newModelsError) {
-        return new ModelProvider(id, providerKey, installed, canInfer, currentVersion, latestVersion, status,
+        return new ModelProvider(id, providerKey, enabled, installed, canInfer, currentVersion, latestVersion, status,
                 lastCheckedAt, newModelsJson != null ? newModelsJson : modelsJson, newModelsError,
                 Instant.now(), createdAt, Instant.now());
     }
 
     /** Rewrites the stored list in place (e.g. per-model probe results) without counting as a new fetch. */
     public ModelProvider withModelsJson(String newModelsJson) {
-        return new ModelProvider(id, providerKey, installed, canInfer, currentVersion, latestVersion, status,
+        return new ModelProvider(id, providerKey, enabled, installed, canInfer, currentVersion, latestVersion, status,
                 lastCheckedAt, newModelsJson, modelsError, modelsCheckedAt, createdAt, Instant.now());
+    }
+
+    public ModelProvider withEnabled(boolean newEnabled) {
+        return new ModelProvider(id, providerKey, newEnabled, installed, canInfer, currentVersion, latestVersion, status,
+                lastCheckedAt, modelsJson, modelsError, modelsCheckedAt, createdAt, Instant.now());
     }
 }

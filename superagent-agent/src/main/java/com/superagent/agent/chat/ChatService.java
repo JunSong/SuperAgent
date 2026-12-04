@@ -1122,7 +1122,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
         if (special != null && turnTools != null) {
-            sent = sent + "\n\n（这次只带了和这句话相关的工具；需要别的能力时，请用户直接说要做什么。）";
+            sent = sent + "\n\n（文档、自动化、工作类型这些工具要在用户明确提到时才会带上；需要就请他说要做哪件事。）";
         }
         String promptHash = systemPrompt == null ? null : hashOf(systemPrompt);
         boolean injectPrompt = systemPrompt != null && !promptHash.equals(injectedPrompts.get(session.id()));
@@ -1211,22 +1211,27 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return out;
     }
 
-    /** The tools every chat turn has: giving work out, steering it, and the time. */
-    static final java.util.Set<String> CORE_TOOLS = java.util.Set.of("start_task", "propose_plan", "list_tasks",
-            "get_task", "reply_task", "assign_task", "list_assigned_tasks", "list_team", "get_current_time");
+    /**
+     * The tools every chat turn has: everything the agent does as part of its normal work — tasks, files, skills,
+     * requirements, the inbox, colleagues — plus the time. They cost a few thousand tokens together, and leaving one
+     * out (requirements were) makes the agent answer "I can't see that" about work it is meant to do.
+     */
+    static final java.util.Set<String> CORE_TOOLS = java.util.Set.of(
+            "start_task", "propose_plan", "list_tasks", "get_task", "reply_task", "assign_task", "list_assigned_tasks",
+            "list_team", "get_current_time",
+            "file_", "skill_", "list_skills", "requirement_", "inbox_", "todo_",
+            "collab_", "hire_member", "update_member", "place_member");
 
-    /** Trigger words → the tool names (or name prefixes) they bring. A prefix covers a group's whole provider. */
+    /**
+     * The rare, heavy groups: brought in when the message is about them. Documents (~4k tokens) and work types
+     * (~2k) are the bulk of what is left out, and a chat rarely needs them without saying so.
+     */
     static final java.util.Map<java.util.List<String>, java.util.List<String>> TOOL_GROUPS = java.util.Map.of(
-            java.util.List.of("file_"), java.util.List.of("文件", "附件", "上传", "下载", "资料", "文件夹"),
-            java.util.List.of("skill_", "list_skills"), java.util.List.of("技能", "skill"),
-            java.util.List.of("requirement_"), java.util.List.of("需求"),
             java.util.List.of("create_automation", "list_automations", "get_automation", "update_automation",
                     "set_automation_enabled", "run_automation_now", "delete_automation"),
             java.util.List.of("自动化", "定时", "每天", "每周", "每月"),
             java.util.List.of("feishu_doc_", "dingtalk_doc_"), java.util.List.of("飞书文档", "钉钉文档", "文档"),
-            java.util.List.of("inbox_", "todo_"), java.util.List.of("收件箱", "消息", "待办", "通知"),
-            java.util.List.of("collab_", "hire_member", "update_member", "place_member"),
-            java.util.List.of("协作", "同事", "邀请"));
+            java.util.List.of("worktype_"), java.util.List.of("工作类型", "文体"));
 
     private static final int GROUPS_LAST_TURNS = 3;
     private final java.util.Map<String, Integer> sessionTurns = new java.util.concurrent.ConcurrentHashMap<>();

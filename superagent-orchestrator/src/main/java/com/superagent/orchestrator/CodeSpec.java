@@ -48,7 +48,11 @@ record CodeSpec(String repo, String branch, String delivery) {
             return code;
         }
         ProjectRepo repo = pick(projects.reposOfAgent(memberId), code.repo);
-        return coding ? new CodeSpec(repo.location(), code.branch != null ? code.branch : repo.defaultBranch(),
+        // A local repository starts from the branch it has checked out right now (Workspace.resolve); only a remote
+        // one falls back to the default branch registered for it.
+        String branch = code.branch != null ? code.branch
+                : repo.remote() ? repo.defaultBranch() : null;
+        return coding ? new CodeSpec(repo.location(), branch,
                 code.delivery != null ? code.delivery : repo.delivery())
                 : new CodeSpec(repo.location(), null, null);
     }

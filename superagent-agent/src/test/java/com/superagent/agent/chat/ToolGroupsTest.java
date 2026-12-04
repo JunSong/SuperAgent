@@ -6,7 +6,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Which tools a SuperAgent chat turn carries: the task ones, and those of what the message is about. */
+/** Which tools a SuperAgent chat turn carries: its everyday work, plus the rare groups when the message is about them. */
 class ToolGroupsTest {
 
     private ChatService chat() {
@@ -15,30 +15,31 @@ class ToolGroupsTest {
     }
 
     @Test
-    void aGreetingCarriesTheTaskToolsOnly() {
+    void everydayWorkToolsAreAlwaysThere() {
         Set<String> tools = chat().toolsForTurn("s1", "你好");
-        assertThat(tools).containsExactlyInAnyOrderElementsOf(ChatService.CORE_TOOLS);
-        assertThat(tools).doesNotContain("file_", "skill_", "feishu_doc_");
+        // Tasks, files, skills, requirements, the inbox, colleagues: leaving any out made the agent say it couldn't.
+        assertThat(tools).contains("start_task", "file_", "skill_", "requirement_", "inbox_", "todo_", "collab_");
+        // The rare, heavy groups wait for a message about them.
+        assertThat(tools).doesNotContain("feishu_doc_", "dingtalk_doc_", "worktype_", "list_automations");
     }
 
     @Test
-    void aMessageAboutFilesBringsTheFileGroupAndFollowUpsKeepIt() {
+    void aMessageAboutDocumentsBringsThatGroupAndFollowUpsKeepIt() {
         ChatService chat = chat();
-        assertThat(chat.toolsForTurn("s2", "帮我看看那个文件")).contains("file_", "start_task");
-        assertThat(chat.toolsForTurn("s2", "那就按这个来")).contains("file_"); // the follow-up keeps what it needs
+        assertThat(chat.toolsForTurn("s2", "看下那份飞书文档")).contains("feishu_doc_", "dingtalk_doc_");
+        assertThat(chat.toolsForTurn("s2", "那就按这个来")).contains("feishu_doc_"); // the follow-up keeps what it needs
         chat.toolsForTurn("s2", "还有别的吗");
         chat.toolsForTurn("s2", "嗯");
         Set<String> later = chat.toolsForTurn("s2", "嗯嗯");
-        assertThat(later).doesNotContain("file_"); // three turns on, it goes again
+        assertThat(later).doesNotContain("feishu_doc_"); // three turns on, it goes again
     }
 
     @Test
-    void eachGroupFollowsItsOwnWords() {
+    void eachRareGroupFollowsItsOwnWords() {
         ChatService chat = chat();
         assertThat(chat.toolsForTurn("s3", "每天九点整理一次")).contains("list_automations");
-        assertThat(chat.toolsForTurn("s4", "这个需求做完了吗")).contains("requirement_");
-        assertThat(chat.toolsForTurn("s5", "发个飞书文档")).contains("feishu_doc_");
-        assertThat(chat.toolsForTurn("s6", "看下收件箱")).contains("inbox_", "todo_");
+        assertThat(chat.toolsForTurn("s4", "这个文体改成演讲稿")).contains("worktype_");
+        assertThat(chat.toolsForTurn("s5", "发个钉钉文档")).contains("dingtalk_doc_");
     }
 
     @Test

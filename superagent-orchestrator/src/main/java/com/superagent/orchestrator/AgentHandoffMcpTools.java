@@ -82,7 +82,7 @@ public class AgentHandoffMcpTools implements McpToolProvider {
                                 req("kind", "string", kinds.description()),
                                 opt("work_type", "string", TaskKinds.WORK_TYPE_DESCRIPTION),
                                 opt("repo", "string", "在代码仓库里做的任务（如编码）的代码位置：本地仓库路径或 git 仓库地址（https://…）"),
-                                opt("branch", "string", "从哪个分支开始"),
+                                opt("branch", "string", "从哪个分支开始；不填就用本地仓库当前所在的分支（远程仓库用默认分支），只有用户明确说了才填"),
                                 opt("delivery", "string", "在代码仓库里做的任务的交付方式：merge 或 pr"),
                                 opt("after", "string", TaskWaits.DESCRIPTION),
                                 opt("requirement", "string", "任务关联的需求编号，如 #12；无关联时省略"),

@@ -45,7 +45,9 @@ public final class TaskConfirmPrompt {
 
     // The SuperAgent's chat: it hands the task to a member, and a project's lead works for everyone in the project.
     private static final String SUPER_CODING_TARGETS = """
-            列编码任务的表格前先定执行者，再调用 coding_targets（填上 member_id），代码位置、分支和交付方式按它给的填。改项目的代码优先交给那个项目的主 Agent（list_team 里标着），
+            列编码任务的表格前先定执行者，再调用 coding_targets（填上 member_id）：代码位置和交付方式按它给的填；
+            分支只在用户明确说了从哪个分支开始时才填，否则留空——本地仓库用当前所在的分支，远程仓库用默认分支，不要沿用记忆或以前任务里的分支。
+            改项目的代码优先交给那个项目的主 Agent（list_team 里标着），
             只能用本项目登记的仓库；在「执行者」一行写明任务说明和结果项目成员都能看到，说明里只写和项目有关的内容。
             创建失败就把原因告诉用户、更新表格，不要改成普通任务来绕过。
             """;

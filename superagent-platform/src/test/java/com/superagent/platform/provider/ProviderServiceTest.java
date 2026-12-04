@@ -3,6 +3,7 @@ package com.superagent.platform.provider;
 import com.superagent.api.provider.ProviderDto;
 import com.superagent.api.provider.ProviderModelDto;
 import com.superagent.core.provider.ModelProvider;
+import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.provider.ModelProviderStore;
 import com.superagent.core.provider.ProviderCatalog;
 import com.superagent.core.chat.RunCredential;
@@ -194,6 +195,37 @@ class ProviderServiceTest {
         return false;
     }
 
+    @Test
+    void disabledProviderSkipsRefreshesAndCanBeEnabledAgain() {
+        InMemoryStore store = new InMemoryStore();
+        FakeInference inference = new FakeInference();
+        ProviderService service = service(store, new FakeProbe(true, true), new FakeFetcher(), inference);
+        String id = service.add("codex").id();
+        service.setEnabled(id, false);
+        ModelProvider disabled = store.findById(id).orElseThrow();
+        assertThat(disabled.enabled()).isFalse();
+        assertThat(service.refreshLocal(disabled)).isSameAs(disabled);
+        assertThat(service.refreshModels(disabled)).isSameAs(disabled);
+        assertThat(service.refreshInference(disabled)).isTrue();
+        assertThat(inference.calls).isZero();
+        assertThat(service.setEnabled(id, true).enabled()).isTrue();
+    }
+
+    @Test
+    void aDefaultOrBackupModelPreventsDisablingItsCli() {
+        InMemoryStore store = new InMemoryStore();
+        ProviderService service = service(store, new FakeProbe(true, true), new FakeFetcher());
+        String id = service.add("codex").id();
+        service.refreshModelsNow(id);
+        service.setSettings(new SystemSettingStore() {
+            @Override public Map<String, String> all() { return Map.of("agent.default-model", "gpt-6-sol"); }
+            @Override public void put(String key, String value) { }
+        });
+        assertThatThrownBy(() -> service.setEnabled(id, false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("默认模型/备份模型在这个 CLI 上，先换掉再禁用");
+    }
+
     private static ProviderService service(ModelProviderStore store, ProviderProbe probe, FakeFetcher fetcher) {
         return service(store, probe, fetcher, new FakeInference());
     }
@@ -255,7 +287,7 @@ class ProviderServiceTest {
         org.mockito.Mockito.when(credentials.current("codex")).thenReturn(new CredentialService.Choice(null));
         ProviderService service = new ProviderService(store, probe, new FakeFetcher(), inference,
                 new FakeNode(probe, "v24.11.0"), credentials);
-        ModelProvider p = new ModelProvider("codex-test", "codex", false, false, null, null,
+        ModelProvider p = new ModelProvider("codex-test", "codex", true, false, false, null, null,
                 "no_auth", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(p);
         assertThat(service.refreshLocal(p).canInfer()).isTrue();
@@ -274,7 +306,7 @@ class ProviderServiceTest {
         org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
         ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
                 new FakeNode(probe, "v24.11.0"), credentials);
-        ModelProvider p = new ModelProvider("claude-test", "claude", false, false, null, null,
+        ModelProvider p = new ModelProvider("claude-test", "claude", true, false, false, null, null,
                 "no_auth", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(p);
         assertThat(service.refreshLocal(p).status()).isNotEqualTo("no_auth");

@@ -5,6 +5,7 @@ import com.superagent.api.ApiResponse;
 import com.superagent.api.provider.AddProviderRequest;
 import com.superagent.api.provider.CatalogEntryDto;
 import com.superagent.api.provider.ProviderDto;
+import com.superagent.api.provider.ProviderRequests;
 import com.superagent.api.provider.CredentialDto;
 import com.superagent.api.provider.CredentialImportDto;
 import com.superagent.api.provider.CredentialRequests;
@@ -108,6 +109,11 @@ public class ProviderController {
     public ApiResponse<Void> remove(@PathVariable String id) {
         service.remove(id);
         return ApiResponse.empty();
+    }
+
+    @PutMapping(ApiPaths.PROVIDERS + "/{id}/enabled")
+    public ApiResponse<ProviderDto> setEnabled(@PathVariable String id, @RequestBody ProviderRequests.Enabled request) {
+        return ApiResponse.ok(service.setEnabled(id, request.enabled()));
     }
 
     @PostMapping(ApiPaths.PROVIDERS + "/{id}/install")

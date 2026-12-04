@@ -35,6 +35,7 @@ abstract class AbstractJdbcModelProviderStore implements ModelProviderStore {
     private final RowMapper<ModelProvider> mapper = (rs, n) -> new ModelProvider(
             rs.getString("id"),
             rs.getString("provider_key"),
+            rs.getBoolean("enabled"),
             rs.getBoolean("installed"),
             rs.getBoolean("can_infer"),
             emptyToNull(rs.getString("current_version")),
@@ -67,18 +68,18 @@ abstract class AbstractJdbcModelProviderStore implements ModelProviderStore {
     }
 
     protected static final String COLUMNS =
-            "(company_id, id, provider_key, installed, can_infer, current_version, latest_version, status, "
+            "(company_id, id, provider_key, enabled, installed, can_infer, current_version, latest_version, status, "
                     + "last_checked_at, models_json, models_error, models_checked_at, created_at, updated_at)";
 
     protected Object[] params(ModelProvider p) {
         return new Object[]{
-                TenantSchema.company(), p.id(), p.providerKey(), p.installed(), p.canInfer(), nn(p.currentVersion()), nn(p.latestVersion()),
+                TenantSchema.company(), p.id(), p.providerKey(), p.enabled(), p.installed(), p.canInfer(), nn(p.currentVersion()), nn(p.latestVersion()),
                 p.status(), utc(p.lastCheckedAt()), nn(p.modelsJson()), nn(p.modelsError()),
                 utc(p.modelsCheckedAt()), utc(p.createdAt()), utc(p.updatedAt())};
     }
 
     protected void insert(ModelProvider p) {
-        jdbc.update("INSERT INTO model_provider " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        jdbc.update("INSERT INTO model_provider " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params(p));
     }
 

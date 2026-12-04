@@ -11,6 +11,9 @@ Object.assign(api, {
   }).then(r => r.json()),
   providerDetail: id => fetch("/api/v1/providers/" + id).then(r => r.json()),
   removeProvider: id => fetch("/api/v1/providers/" + id, { method: "DELETE" }),
+  setProviderEnabled: (id, enabled) => fetch("/api/v1/providers/" + id + "/enabled", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+  }).then(kbJson),
   installProvider: id => fetch("/api/v1/providers/" + id + "/install", { method: "POST" }).then(r => r.json()),
   upgradeProvider: id => fetch("/api/v1/providers/" + id + "/upgrade", { method: "POST" }).then(r => r.json()),
   refreshProviderModels: id => fetch("/api/v1/providers/" + id + "/models/refresh", { method: "POST" }).then(r => r.json()),
@@ -162,6 +165,12 @@ function yesNo(v, supported) {
  */
 const modelReady = p => p.status === "ok" || p.status === "needs_upgrade";
 function paintModelStatus(b, p) {
+  if (!p.enabled) {
+    b.className = "status-badge is-model-disabled";
+    b.textContent = L("models.status.disabled");
+    b.title = L("models.status.disabledHint");
+    return b;
+  }
   const ready = modelReady(p);
   b.className = "status-badge is-model-" + (ready ? "ok" : "unready");
   b.textContent = L(ready ? "models.status.ok" : "models.status.unready");
@@ -174,6 +183,7 @@ function modelStatusBadge(p) {
 
 function modelRow(p) {
   const tr = document.createElement("tr");
+  tr.classList.toggle("is-disabled", !p.enabled);
 
   const tdName = document.createElement("td");
   tdName.className = "c-name";
@@ -221,6 +231,8 @@ function modelRow(p) {
     wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
       p.message ? "link-btn--danger" : "link-btn--muted"));
   }
+  wrap.appendChild(linkBtn(L(p.enabled ? "models.disable" : "models.enable"), () => setProviderEnabled(p),
+    p.enabled ? "link-btn--muted" : ""));
   wrap.append(
     linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"),
     linkBtn(L("mp.remove"), () => removeProvider(p), "link-btn--danger"));
@@ -234,6 +246,23 @@ function modelRow(p) {
     modelCountCell(p),
     tdStatus, tdActions);
   return tr;
+}
+
+async function setProviderEnabled(p) {
+  if (!(await uiConfirm({
+    tone: "warn",
+    title: L(p.enabled ? "models.disableTitle" : "models.enableTitle"),
+    label: L("models.providerLabel"),
+    name: p.name,
+    note: L(p.enabled ? "models.disableBody" : "models.enableBody"),
+    confirmText: L(p.enabled ? "cred.disable" : "cred.enable"),
+  }))) return;
+  try {
+    await api.setProviderEnabled(p.id, !p.enabled);
+  } catch (e) {
+    showToast(e.message || L("models.enableFailed"), true);
+  }
+  refreshModels();
 }
 
 // How many models the CLI lists, and how many answered the last inference check ("not checked" counts apart).
@@ -264,7 +293,14 @@ function modelCountCell(p) {
 
 async function providerAction(p, action) {
   const cmd = action === "install" ? p.installCommand : p.upgradeCommand;
-  if (!window.confirm(L("models.confirm" + (action === "install" ? "Install" : "Upgrade"), { name: p.name, cmd }))) return;
+  if (!(await uiConfirm({
+    tone: "warn",
+    title: L(action === "install" ? "models.installTitle" : "models.upgradeTitle"),
+    label: L("models.providerLabel"),
+    name: p.name,
+    note: L("models.commandNote", { cmd }),
+    confirmText: L(action === "install" ? "models.install" : "models.upgrade"),
+  }))) return;
   try {
     await (action === "install" ? api.installProvider(p.id) : api.upgradeProvider(p.id));
   } catch (e) { /* ignore */ }
@@ -273,7 +309,13 @@ async function providerAction(p, action) {
 }
 
 async function removeProvider(p) {
-  if (!window.confirm(L("models.removeConfirm", { name: p.name }))) return;
+  if (!(await uiConfirm({
+    title: L("models.removeTitle"),
+    label: L("models.providerLabel"),
+    name: p.name,
+    note: L("models.removeBody"),
+    confirmText: L("common.delete"),
+  }))) return;
   try { await api.removeProvider(p.id); } catch (e) { /* ignore */ }
   loadCatalog();
   loadModels();

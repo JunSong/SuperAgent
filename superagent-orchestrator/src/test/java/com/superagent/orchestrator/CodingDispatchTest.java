@@ -55,6 +55,17 @@ class CodingDispatchTest {
     }
 
     @Test
+    void aLocalRepositoryStartsFromTheBranchItHasCheckedOutNotTheOneOnRecord() {
+        // A task made in chat must not inherit a branch from what the project remembers: the local checkout decides.
+        leadOf(repo("api", "/code/api", "main", "merge"));
+        assertThat(resolve("coding", CodeSpec.NONE)).isEqualTo(new CodeSpec("/code/api", null, "merge"));
+        // Asked for, it is used as given; a remote repository has no checkout here, so its registered default stands.
+        assertThat(resolve("coding", new CodeSpec(null, "dev-8", null)).branch()).isEqualTo("dev-8");
+        leadOf(repo("mono", MONO, "develop", "pr"));
+        assertThat(resolve("coding", CodeSpec.NONE).branch()).isEqualTo("develop");
+    }
+
+    @Test
     void severalRepositoriesNeedAChoiceAndOnlyTheProjectsOwnWillDo() {
         leadOf(repo("api", "/code/api", null, "merge"), repo("web", "/code/web", null, "merge"));
         assertThatThrownBy(() -> resolve("coding", CodeSpec.NONE)).hasMessageContaining("/code/api").hasMessageContaining("/code/web");

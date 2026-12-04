@@ -14,6 +14,7 @@ public class MysqlModelProviderStore extends AbstractJdbcModelProviderStore {
               company_id        VARCHAR(64) NOT NULL,
               id                VARCHAR(64) NOT NULL,
               provider_key      VARCHAR(64) NOT NULL,
+              enabled           TINYINT(1)  NOT NULL DEFAULT 1,
               installed         TINYINT(1)  NOT NULL DEFAULT 0,
               can_infer         TINYINT(1)  NOT NULL DEFAULT 0,
               current_version   VARCHAR(64),
@@ -36,6 +37,7 @@ public class MysqlModelProviderStore extends AbstractJdbcModelProviderStore {
         ensureColumn("models_json", "MEDIUMTEXT");
         ensureColumn("models_error", "VARCHAR(1024)");
         ensureColumn("models_checked_at", "DATETIME(3)");
+        ensureColumn("enabled", "TINYINT(1) NOT NULL DEFAULT 1");
     }
 
     private void ensureColumn(String column, String type) {
@@ -56,8 +58,8 @@ public class MysqlModelProviderStore extends AbstractJdbcModelProviderStore {
 
     @Override
     public ModelProvider save(ModelProvider p) {
-        jdbc.update("INSERT INTO model_provider " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                        + "ON DUPLICATE KEY UPDATE provider_key=VALUES(provider_key), installed=VALUES(installed), "
+        jdbc.update("INSERT INTO model_provider " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE provider_key=VALUES(provider_key), enabled=VALUES(enabled), installed=VALUES(installed), "
                         + "can_infer=VALUES(can_infer), current_version=VALUES(current_version), "
                         + "latest_version=VALUES(latest_version), status=VALUES(status), "
                         + "last_checked_at=VALUES(last_checked_at), models_json=VALUES(models_json), "

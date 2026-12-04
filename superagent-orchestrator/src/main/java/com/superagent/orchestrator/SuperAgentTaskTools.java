@@ -58,7 +58,7 @@ class SuperAgentTaskTools implements McpToolProvider {
                         opt("work_type", "string", com.superagent.task.TaskKinds.WORK_TYPE_DESCRIPTION),
                         opt("member_id", "string", "交给哪位现有成员（用 list_team 查），他的人设和技能会带上；没有合适的就不填，直接作为独立任务执行"),
                         opt("repo", "string", "编码任务的代码位置：coding_targets 列出的仓库（本地路径或 https 地址）；交给项目的主 Agent 时只能用本项目登记的仓库，项目只有一个仓库可以不填"),
-                        opt("branch", "string", "编码任务从哪个分支开始；不填用默认分支"),
+                        opt("branch", "string", "编码任务从哪个分支开始；不填就用本地仓库当前所在的分支（远程仓库用默认分支）。只有用户明确说了从哪个分支开始时才填，不要沿用记忆或以前任务里的分支"),
                         opt("delivery", "string", "编码任务的交付方式：merge 或 pr；不填用默认方式"),
                         opt("after", "string", com.superagent.task.TaskWaits.DESCRIPTION)),
                 "title", "brief", "kind"),

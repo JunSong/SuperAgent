@@ -222,6 +222,95 @@ kel.form.addEventListener("submit", async e => {
   }
 });
 
+/**
+ * A yes/no in the app's own style, in place of window.confirm. Resolves true on confirm, false on cancel, Esc or a
+ * click outside. {@code tone} is "danger" (the default, red) or "warn"; {@code name} names the thing being acted on
+ * and {@code label} is its kind; {@code note} explains what happens (newlines are kept).
+ */
+function uiConfirm({ tone, title, name, label, note, confirmText, confirmKey }) {
+  return new Promise(resolve => {
+    const wrap = document.createElement("div");
+    wrap.className = "modal rq-confirm rq-confirm--" + (tone || "danger");
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("aria-label", title);
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal__backdrop";
+    const card = document.createElement("div");
+    card.className = "modal__card rq-confirm__card";
+
+    const head = document.createElement("div");
+    head.className = "rq-confirm__head";
+    const mark = document.createElement("span");
+    mark.className = "rq-confirm__mark";
+    mark.innerHTML = tone === "warn"
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+        + 'stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+        + 'stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+    const h = document.createElement("h3");
+    h.className = "rq-confirm__title";
+    h.textContent = title;
+    head.append(mark, h);
+
+    const body = document.createElement("div");
+    body.className = "rq-confirm__body";
+    if (name) {
+      const line = document.createElement("p");
+      line.className = "rq-confirm__name";
+      if (label) {
+        const chip = document.createElement("span");
+        chip.className = "rq-confirm__label";
+        chip.textContent = label;
+        line.appendChild(chip);
+      }
+      line.appendChild(document.createTextNode(name));
+      body.appendChild(line);
+    }
+    if (note) {
+      const p = document.createElement("p");
+      p.className = "rq-confirm__note";
+      p.textContent = note;
+      body.appendChild(p);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "modal__actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn";
+    cancel.textContent = L("common.cancel");
+    const ok = document.createElement("button");
+    ok.type = "button";
+    ok.className = "btn btn--danger";
+    ok.textContent = confirmText || L(confirmKey || "common.delete");
+    actions.append(cancel, ok);
+    card.append(head, body, actions);
+    wrap.append(backdrop, card);
+
+    let done = false;
+    const close = answer => {
+      if (done) return;
+      done = true;
+      document.removeEventListener("keydown", onKey, true);
+      wrap.remove();
+      resolve(answer);
+    };
+    const onKey = e => {
+      if (e.key === "Escape") { e.preventDefault(); close(false); }
+      if (e.key === "Enter" && document.activeElement !== ok && document.activeElement !== cancel) {
+        e.preventDefault(); close(true);
+      }
+    };
+    cancel.addEventListener("click", () => close(false));
+    ok.addEventListener("click", () => close(true));
+    backdrop.addEventListener("click", () => close(false));
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(wrap);
+    cancel.focus(); // the safe choice holds the focus
+  });
+}
+
 
 // ---------- plugins ----------
 // A kind of task a plugin brings may draw its own part of the task page: its script (served from the plugin's jar)

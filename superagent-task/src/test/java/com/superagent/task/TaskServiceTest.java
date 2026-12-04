@@ -278,6 +278,19 @@ class TaskServiceTest {
     }
 
     @Test
+    void aTaskWaitingForAnAnswerCanBeStopped() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "NEEDS_CONFIRMATION: 用哪个数据库？"), tasks);
+        String id = service.create(brief("Ambiguous task")).id();
+        awaitStatus(tasks, id, "NEEDS_CONFIRMATION");
+
+        service.stop(id, "tester");
+
+        assertThat(tasks.findTask(id).orElseThrow().status().name()).isEqualTo("STOPPED");
+        assertThat(service.cards(List.of(id), "tester").get(0).question()).isNull(); // nothing left to answer
+    }
+
+    @Test
     void superAgentSeesWhatAWaitingTaskAsksAndAnswersItOnceInTheOwnersPlace() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         AtomicInteger turn = new AtomicInteger();
