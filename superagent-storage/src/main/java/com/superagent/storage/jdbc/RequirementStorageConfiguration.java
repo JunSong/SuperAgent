@@ -1,5 +1,6 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.requirement.RequirementSourceConfigStore;
 import com.superagent.core.requirement.RequirementStore;
 import com.superagent.core.requirement.RequirementTrailStore;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,5 +20,10 @@ public class RequirementStorageConfiguration {
     @Bean
     RequirementTrailStore mysqlRequirementTrailStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
         return new MysqlRequirementTrailStore(jdbc);
+    }
+
+    @Bean
+    RequirementSourceConfigStore mysqlRequirementSourceConfigStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new MysqlRequirementSourceConfigStore(jdbc);
     }
 }

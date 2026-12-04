@@ -5,6 +5,7 @@ import com.superagent.api.connector.SaveConnectorRequest;
 import com.superagent.api.integration.IntegrationDto;
 import com.superagent.api.integration.SaveIntegrationRequest;
 import com.superagent.core.connector.Connector;
+import com.superagent.core.connector.ConnectorCategory;
 import com.superagent.core.connector.ConnectorCredential;
 import com.superagent.core.connector.ConnectorCredentialStore;
 import com.superagent.core.connector.ConnectorStore;
@@ -42,6 +43,7 @@ class ConnectorServiceTest {
     Path tmp;
 
     private final Map<String, Connector> connectors = new LinkedHashMap<>();
+    private ConnectorStore store; // the same rows, for putting an old row in place
     private final Map<String, ConnectorCredential> credentials = new LinkedHashMap<>();
     private final Map<String, EventSource> links = new LinkedHashMap<>();
     private final Map<String, String> settings = new LinkedHashMap<>();
@@ -93,6 +95,7 @@ class ConnectorServiceTest {
             @Override public Connector save(Connector c) { connectors.put(c.id(), c); return c; }
             @Override public void delete(String id) { connectors.remove(id); }
         };
+        this.store = store;
         ConnectorCredentialStore creds = new ConnectorCredentialStore() {
             @Override public Optional<ConnectorCredential> find(String id, String owner) {
                 return Optional.ofNullable(credentials.get(id + "/" + owner));
@@ -154,10 +157,73 @@ class ConnectorServiceTest {
         // They come with the system: marked so, not edited or deleted, only turned on and off.
         assertThat(service.list("ada", true)).filteredOn(c -> c.kind().equals("mcp")).allSatisfy(c -> assertThat(c.system()).isTrue());
         assertThatThrownBy(() -> service.delete("gitee")).isInstanceOf(com.superagent.core.error.ForbiddenException.class);
-        assertThatThrownBy(() -> service.update("gitee", new SaveConnectorRequest("x", null, "oauth", "http", "https://evil", null, null, true), "admin"))
+        assertThatThrownBy(() -> service.update("gitee", new SaveConnectorRequest("x", null, "oauth", "http", "https://evil", null, null, true, null), "admin"))
                 .isInstanceOf(com.superagent.core.error.ForbiddenException.class);
         assertThat(service.setEnabled("dingtalk-tools", true, "admin").enabled()).isTrue();
         assertThat(connectors.get("gitee").endpoint()).isEqualTo("https://api.gitee.com/mcp");
+    }
+
+    @Test
+    void oneDingTalkRowThatIsConfiguredOnceAndBringsItsToolsWithIt() {
+        // Before the app is set up the row is still there (people see one DingTalk row), saying it isn't set up yet,
+        // and nobody is asked to link: there is nothing to link to.
+        assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("dingtalk")).singleElement().satisfies(c -> {
+            assertThat(c.setUp()).isFalse();
+            assertThat(c.needsAuthorization()).isFalse();
+        });
+        assertThat(service.specFor("dingtalk-tools", "ada")).isEmpty(); // no app, no tools
+
+        // The administrator sets the app up once; from then on the tools are there for every agent, with the seeded
+        // connector's own switch left alone (it starts off and stays off: the app is what decides).
+        integrations.update(IntegrationService.DINGTALK, new SaveIntegrationRequest(true,
+                Map.of("clientId", "cid", "clientSecret", "csecret")), "http://sa");
+        assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("dingtalk")).singleElement().satisfies(c -> {
+            assertThat(c.setUp()).isTrue();
+            assertThat(c.needsAuthorization()).isTrue();
+        });
+        assertThat(connectors.get("dingtalk-tools").enabled()).isFalse();
+        assertThat(service.specFor("dingtalk-tools", "ada")).hasValueSatisfying(spec -> {
+            assertThat(spec.env()).containsEntry("DINGTALK_Client_ID", "cid");
+            assertThat(spec.env().get("ACTIVE_PROFILES")).contains("dingtalk-contacts", "dingtalk-calendar");
+        });
+    }
+
+    @Test
+    void connectorsCarryTheTabTheyBelongToAndTheAdministratorCanMoveThem() {
+        // The connectors the platform ships come with their category: the page groups them by it.
+        List<ConnectorDto> all = service.list("root", true);
+        assertThat(all).filteredOn(c -> c.id().equals(ConnectorService.BUILTIN_ID)).singleElement()
+                .satisfies(c -> assertThat(c.category()).isEqualTo("system"));
+        assertThat(all).filteredOn(c -> c.id().equals("github") || c.id().equals("gitee") || c.id().equals("gitlab"))
+                .hasSize(3).allSatisfy(c -> assertThat(c.category()).isEqualTo("code"));
+        assertThat(all).filteredOn(c -> c.id().equals("notion") || c.id().equals("confluence") || c.id().equals("feishu-docs"))
+                .hasSize(3).allSatisfy(c -> assertThat(c.category()).isEqualTo("docs"));
+        assertThat(all).filteredOn(c -> c.id().equals("dingtalk-tools")).singleElement()
+                .satisfies(c -> assertThat(c.category()).isEqualTo("collab"));
+
+        // A new connector starts where the administrator puts it; an edit can move it, one that says nothing keeps it.
+        ConnectorDto crm = service.create(new SaveConnectorRequest("CRM", null, "none", "http", "https://crm.example/mcp",
+                null, null, true, "infra"), "root");
+        assertThat(crm.category()).isEqualTo("infra");
+        assertThat(service.update(crm.id(), mcp("CRM", "none", "http", "https://crm.example/mcp", null, null), "root").category())
+                .isEqualTo("infra");
+        assertThat(service.update(crm.id(), new SaveConnectorRequest("CRM", null, "none", "http", "https://crm.example/mcp",
+                null, null, true, "docs"), "root").category()).isEqualTo("docs");
+        // A category nobody defined is refused rather than stored (the API answers it with a 400).
+        assertThatThrownBy(() -> service.create(new SaveConnectorRequest("X", null, "none", "http", "https://x/mcp",
+                null, null, true, "nope"), "root")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aTableFromBeforeCategoriesHasTheShippedOnesFilledIn() {
+        // Rows written before categories existed read OTHER; the next start fills in the ones the platform ships and
+        // leaves a category somebody chose alone.
+        Connector github = connectors.get("github");
+        connectors.put("github", new Connector(github.id(), github.name(), github.description(), github.kind(),
+                github.authMethod(), github.enabled(), github.transport(), github.endpoint(), github.tokenEnv(),
+                github.createdAt(), github.updatedAt(), ConnectorCategory.OTHER));
+        service.seedDefaults();
+        assertThat(connectors.get("github").category()).isEqualTo(ConnectorCategory.CODE);
     }
 
     @Test
@@ -184,6 +250,41 @@ class ConnectorServiceTest {
         gitee.outcome = "rejected";
         assertThat(service.mcpServersFor("ada")).isEmpty();
         assertThat(credentials).doesNotContainKey("gitee/ada");
+    }
+
+    @Test
+    void sharedAndPersonalKeepsTheCompanyTokenServerSideAndHandsRunsOnlyTheirOwn() {
+        assertThatThrownBy(() -> service.create(mcp("CRM", "shared_and_personal", "http", "https://crm.example/mcp", null, null), "root"))
+                .hasMessageContaining("Token is required");
+
+        ConnectorDto crm = service.create(mcp("CRM", "shared_and_personal", "http", "https://crm.example/mcp", null, "svc-token"), "root");
+        assertThat(crm.authMethod()).isEqualTo("shared_and_personal");
+        assertThat(crm.needsAuthorization()).isTrue();
+        assertThat(crm.authorized()).isFalse(); // "root" hasn't authorized
+        assertThat(crm.companySecretSet()).isTrue();
+        assertThat(credentials.get(crm.id() + "/" + ConnectorCredential.COMPANY)).isNotNull();
+        assertThat(service.mcpServersFor("ada")).noneMatch(s -> s.url() != null && s.url().contains("crm")); // not authorized yet
+
+        // The employee authorizes with their own token; the run gets theirs, never the service account's.
+        assertThat(service.authorize(crm.id(), "ada", "ada-crm", false).authorized()).isTrue();
+        assertThat(service.mcpServersFor("ada")).filteredOn(s -> s.url() != null && s.url().contains("crm")).singleElement()
+                .satisfies(s -> assertThat(s.headers()).containsEntry("Authorization", "Bearer ada-crm"));
+        assertThat(service.mcpServersFor("bob")).noneMatch(s -> s.url() != null && s.url().contains("crm")); // no fallback to the service account
+
+        // Requirement sources read as the viewer and fall back to the service account; writes never do.
+        assertThat(service.specForRead(crm.id(), "ada")).hasValueSatisfying(s ->
+                assertThat(s.headers()).containsEntry("Authorization", "Bearer ada-crm"));
+        assertThat(service.specForRead(crm.id(), "bob")).hasValueSatisfying(s ->
+                assertThat(s.headers()).containsEntry("Authorization", "Bearer svc-token"));
+        assertThat(service.specForWrite(crm.id(), "bob")).isEmpty();
+        assertThat(service.specForWrite(crm.id(), "ada")).hasValueSatisfying(s ->
+                assertThat(s.headers()).containsEntry("Authorization", "Bearer ada-crm"));
+        assertThat(service.list("root", true)).filteredOn(c -> c.id().equals(crm.id()))
+                .singleElement().satisfies(c -> {
+                    assertThat(c.authorizedCount()).isEqualTo(1);
+                    assertThat(c.companySecretSet()).isTrue();
+                });
+        assertThat(credentials.values()).allSatisfy(c -> assertThat(c.secretCipher()).doesNotContain("svc-token").doesNotContain("ada-crm"));
     }
 
     @Test
@@ -257,7 +358,9 @@ class ConnectorServiceTest {
         integrations.update("github", new SaveIntegrationRequest(true, Map.of("clientId", "Iv1", "clientSecret", "s")), "x");
         assertThat(service.mcpServersFor("ada")).singleElement().satisfies(s -> assertThat(s.name()).isEqualTo("github"));
 
-        assertThat(service.list("ada", false)).noneMatch(c -> c.kind().equals("feishu"));
+        // Shown before the app is set up (the page is where an administrator learns it must be), but not linked.
+        assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("feishu")).singleElement()
+                .satisfies(c -> assertThat(c.name()).isEqualTo("飞书 / Lark"));
         integrations.update("feishu", new SaveIntegrationRequest(true, Map.of("appId", "cli_a", "appSecret", "s")), "x");
         ConnectorDto mine = service.newBindCode(ConnectorService.FEISHU_ID, "ada", false);
         assertThat(mine.authorized()).isFalse();
@@ -275,7 +378,7 @@ class ConnectorServiceTest {
 
     private static SaveConnectorRequest mcp(String name, String auth, String transport, String endpoint, String tokenEnv,
                                             String secret) {
-        return new SaveConnectorRequest(name, null, auth, transport, endpoint, tokenEnv, secret, true);
+        return new SaveConnectorRequest(name, null, auth, transport, endpoint, tokenEnv, secret, true, null);
     }
 
     @Test
@@ -343,12 +446,12 @@ class ConnectorServiceTest {
     }
 
     private static JiraConnectorRequest jira(String name, String product, String site) {
-        return new JiraConnectorRequest(name, null, product, site, true);
+        return new JiraConnectorRequest(name, null, product, site, true, null);
     }
 
     private static SaveConnectorRequest jiraEdit(String name, String site) {
         // transport / authMethod in an edit must be ignored for a Jira connector; the endpoint carries the site
-        return new SaveConnectorRequest(name, null, "none", "stdio", site, "X", null, true);
+        return new SaveConnectorRequest(name, null, "none", "stdio", site, "X", null, true, null);
     }
 
     @Test

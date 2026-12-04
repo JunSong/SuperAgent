@@ -31,8 +31,11 @@ let intEditing = null;
 async function loadIntegrations() {
   let list = [];
   try { list = (await api.listIntegrations()) || []; } catch (e) { showToast(e.message, true); }
+  // One page, one list: the connectors' own rows (and their switches) join the apps' rows here.
+  if (typeof loadConnectors === "function") await loadConnectors();
   intel.rows.innerHTML = "";
   list.forEach(i => intel.rows.appendChild(integrationRow(i)));
+  if (typeof renderAdminConnectorRows === "function") renderAdminConnectorRows(intel.rows, list);
 }
 
 /** off · incomplete (enabled but a field is missing) · connected / connecting / error (a live link) · ready */
@@ -44,6 +47,7 @@ function integrationState(i) {
 
 function integrationRow(i) {
   const tr = document.createElement("tr");
+  tr.dataset.key = i.key; // its connector's switches are appended to this row
   const name = document.createElement("td");
   name.className = "c-name c-name--icon";
   const cell = document.createElement("div");
@@ -56,6 +60,13 @@ function integrationRow(i) {
   text.appendChild(desc);
   cell.append(connectorIcon({ kind: i.key === "feishu" ? "feishu" : "mcp", name: i.name }), text);
   name.appendChild(cell);
+
+  const source = document.createElement("td");
+  source.className = "conn-type";
+  source.textContent = L("conn.sourceBuiltin");
+  const type = document.createElement("td");
+  type.className = "conn-type int-type"; // filled from the connector this app carries
+  type.textContent = "—";
 
   const status = document.createElement("td");
   const state = integrationState(i);
@@ -106,7 +117,7 @@ function integrationRow(i) {
   act.append(guide, edit);
   actions.appendChild(act);
 
-  tr.append(name, status, config, actions);
+  tr.append(name, source, type, status, config, actions);
   return tr;
 }
 

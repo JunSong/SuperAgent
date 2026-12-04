@@ -25,11 +25,13 @@ Object.assign(api, {
 
 const cel = {
   rows: document.getElementById("connectorRows"),
+  tabs: document.getElementById("connectorCategoryTabs"),
   empty: document.getElementById("connectorsEmpty"),
   modal: document.getElementById("connectorModal"),
   form: document.getElementById("connectorForm"),
   title: document.getElementById("connectorModalTitle"),
   name: document.getElementById("cfName"),
+  category: document.getElementById("cfCategory"),
   description: document.getElementById("cfDescription"),
   transport: document.getElementById("cfTransport"),
   authMethod: document.getElementById("cfAuthMethod"),
@@ -45,6 +47,7 @@ const cel = {
   siteField: document.getElementById("cfSiteField"),
   mcpSection: document.getElementById("cfMcpSection"),
   enabled: document.getElementById("cfEnabled"),
+  required: document.getElementById("cfRequired"),
   error: document.getElementById("cfError"),
   submit: document.getElementById("cfSubmit"),
   tokenModal: document.getElementById("connTokenModal"),
@@ -61,25 +64,89 @@ const cel = {
 let editing = null;
 let tokenFor = null;
 
+// What a connector stands for, in the order the page shows them; "all" first and picked by default.
+const CONNECTOR_TABS = ["all", "code", "docs", "collab", "infra", "system", "other"];
+let connList = [];
+let connTab = "all";
+
 async function loadConnectors() {
   let list = [];
   try { list = (await api.listConnectors()) || []; } catch (e) { showToast(e.message, true); }
-  cel.rows.innerHTML = "";
-  list = mergeFeishuDocs(list);
-  cel.empty.hidden = list.length > 0;
-  list.forEach(c => cel.rows.appendChild(connectorRow(c)));
+  connList = mergeParts(list);
+  renderConnectorTabs();
+  renderConnectorRows();
+}
+
+/** Whether a row shows under {@code tab}: one app, one row — its own category (Feishu / Lark's docs ride on it). */
+function inTab(c, tab) {
+  return tab === "all" || (c.category || "other") === tab || (c.tools && (c.tools.category || "other") === tab);
+}
+
+/** One tab per category that has something in it, plus All; each shows how many rows it holds. */
+/** Reload what is in front of the reader: Integrations (apps and connectors in one list) or the Connectors page. */
+async function reloadConnectors() {
+  if (currentView === "integrations" && typeof loadIntegrations === "function") { await loadIntegrations(); return; }
+  await loadConnectors();
+}
+
+function renderConnectorTabs() {
+  const counts = {};
+  const visible = connList.filter(c => c.enabled);
+  CONNECTOR_TABS.forEach(key => { counts[key] = key === "all" ? visible.length : visible.filter(c => inTab(c, key)).length; });
+  if (connTab !== "all" && !counts[connTab]) connTab = "all"; // its last connector went away
+  [cel.tabs].filter(Boolean).forEach(strip => {
+    strip.innerHTML = "";
+    strip.hidden = connList.length === 0;
+    CONNECTOR_TABS.forEach(key => {
+      if (key !== "all" && !counts[key]) return;
+      const active = key === connTab;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.className = "t-status-tab" + (active ? " is-active" : "");
+      b.setAttribute("aria-selected", String(active));
+      const name = document.createElement("span");
+      name.textContent = L("conn.cat." + key);
+      const n = document.createElement("span");
+      n.className = "t-status-tab__count";
+      n.textContent = counts[key];
+      b.append(name, n);
+      b.addEventListener("click", () => {
+        if (active) return;
+        connTab = key;
+        renderConnectorTabs();
+        renderConnectorRows();
+      });
+      strip.appendChild(b);
+    });
+  });
+}
+
+function renderConnectorRows() {
+  const shown = connList.filter(c => c.enabled && inTab(c, connTab)); // a disabled connector is the administrator's business
+  // The page everyone sees: connect or re-connect, nothing else. Setting one up is Admin → Integrations.
+  cel.rows.replaceChildren(...shown.map(connectorRow));
+  cel.empty.hidden = shown.length > 0;
 }
 
 /**
- * Feishu messages and Feishu / Lark docs run on the same company app, so they are one row: messages are the bot's
- * (each employee linked), docs are the employee's own authorization. The docs connector rides along as {@code docs}.
+ * One row per app: Feishu messages and Feishu / Lark docs run on the same company app, and so do DingTalk messages
+ * and DingTalk's tools. The parts ride along as {@code docs} / {@code tools}, so people see one row and configure one.
  */
-function mergeFeishuDocs(list) {
+function mergeParts(list) {
   const feishu = list.find(c => c.kind === "feishu");
   const docs = list.find(c => c.id === "feishu-docs");
-  if (!feishu || !docs) return list;
-  feishu.docs = docs;
-  return list.filter(c => c !== docs);
+  if (feishu && docs) {
+    feishu.docs = docs;
+    list = list.filter(c => c !== docs);
+  }
+  const dingtalk = list.find(c => c.kind === "dingtalk");
+  const tools = list.find(c => c.id === "dingtalk-tools");
+  if (dingtalk && tools) {
+    dingtalk.tools = tools;
+    list = list.filter(c => c !== tools);
+  }
+  return list;
 }
 
 // A recognisable mark per known service (matched on kind, name or command); anything else gets its initial.
@@ -91,6 +158,7 @@ const CONNECTOR_MARKS = [
   { test: c => c.id === "gitee" || /gitee|码云/i.test(c.name + " " + (c.endpoint || "")), cls: "gitee", text: "G" },
   { test: c => c.kind === "feishu" || /feishu|lark|飞书/i.test(c.name), cls: "feishu", text: "飞" },
   { test: c => c.kind === "dingtalk" || /dingtalk|钉钉/i.test(c.name), cls: "dingtalk", text: "钉" },
+  { test: c => c.kind === "wecom" || /wecom|企业微信/i.test(c.name), cls: "wecom", text: "企" },
   { test: c => /gitlab/i.test(c.name + " " + (c.endpoint || "")), cls: "gitlab", text: "GL" },
   { test: c => /confluence/i.test(c.name), cls: "atlassian", text: "C" },
   { test: c => c.id.startsWith("jira-") || /jira|atlassian|confluence/i.test(c.name + " " + (c.endpoint || "")), cls: "atlassian", text: "J" },
@@ -115,25 +183,19 @@ function connectorIcon(c) {
   return icon;
 }
 
-function connectorRow(c) {
-  const tr = document.createElement("tr");
-  tr.dataset.id = c.id;
-
+/** The name cell: icon, name, the built-in tag, and (admins) the command or address it runs. */
+function connectorNameCell(c, withConfig = true) {
   const name = document.createElement("td");
   name.className = "c-name c-name--icon";
   const text = document.createElement("div");
   text.className = "c-name__text";
   text.appendChild(document.createTextNode(c.docs ? L("conn.feishuMergedName") : c.name));
   const builtin = c.kind === "builtin"; // SuperAgent's own MCP: shown, never edited
-  if (builtin || c.system) {
-    const tag = document.createElement("span");
-    tag.className = "pill pill--method conn-builtin";
-    tag.textContent = L("conn.builtin");
-    text.appendChild(tag);
-  }
-  const desc = builtin ? L("conn.builtinDesc") : c.docs ? L("conn.feishuMergedDesc") : c.description;
-  if (desc) { const d = document.createElement("small"); d.textContent = desc; text.appendChild(d); }
-  const config = c.endpoint; // admins only: null for everyone else
+  // No description in the table: the name says what it is. A longer note (and a custom connector's own) is a tooltip.
+  const note = builtin ? L("conn.builtinDesc") : c.docs ? L("conn.feishuMergedDesc")
+    : c.tools ? L("conn.dingtalkMergedDesc") : c.description;
+  if (note) text.title = note;
+  const config = withConfig ? c.endpoint : null; // admins only: null for everyone else
   if (config) {
     const wrap = document.createElement("small");
     const code = document.createElement("code");
@@ -145,15 +207,152 @@ function connectorRow(c) {
   nameCell.className = "c-name__cell";
   nameCell.append(connectorIcon(c), text);
   name.appendChild(nameCell);
+  return name;
+}
 
-  const use = document.createElement("td");
-  use.textContent = L("conn.use." + c.kind);
-  if (c.docs) {
-    const more = document.createElement("small");
-    more.className = "conn-count";
-    more.textContent = L("conn.use.docs");
-    use.appendChild(more);
+/** Where a connector comes from: with the system, or added by an administrator. */
+function sourceCell(c) {
+  const td = document.createElement("td");
+  td.className = "conn-type";
+  td.textContent = L(c.kind === "builtin" || c.system ? "conn.sourceBuiltin" : "conn.sourceAdded");
+  return td;
+}
+
+/** Who authorizes it: the company once (required), or each employee (optional). */
+function typeCell(c) {
+  const td = document.createElement("td");
+  td.className = "conn-type";
+  td.textContent = L(c.required ? "conn.required" : "conn.optional");
+  td.title = L(c.required ? "conn.requiredHint" : "conn.optionalHint");
+  return td;
+}
+
+/** A person's own state, in a word: connected, not yet, or waiting for an administrator. */
+function employeeState(c) {
+  // What a person authorizes on a merged row is its own part (Feishu docs are theirs; messages are linked by phone).
+  const part = c.docs && c.docs.needsAuthorization ? c.docs : c;
+  const td = document.createElement("td");
+  td.className = "conn-status";
+  const say = (t, muted) => {
+    const span = document.createElement("span");
+    span.className = "status" + (muted ? "" : " is-connected");
+    const dot = document.createElement("span");
+    dot.className = "status__dot";
+    span.append(dot, document.createTextNode(t));
+    td.appendChild(span);
+  };
+  if (!c.enabled || !part.enabled) { say("—", true); return td; }
+  if (isMessaging(c)) {
+    if (c.authorized) { say(L("conn.feishuLinked")); return td; }
+    say(c.setUp === false ? L("conn.notSetUp") : L("conn.autoLink"), true);
+    return td;
   }
+  if (part !== c) { // the merged row's own authorization (Feishu docs)
+    if (!part.oauthConfigured) { say(L("conn.notSetUp"), true); return td; }
+    say(part.authorized ? L("conn.status.connected") : L("conn.status.notConnected"), !part.authorized);
+    return td;
+  }
+  // Required, or a token the administrator sets up for the company: not the person's to authorize.
+  const personal = !part.required && part.authMethod === "oauth" && part.needsAuthorization;
+  if (!personal) {
+    say(part.authorized ? L("conn.status.connected") : L("conn.notSetUp"), !part.authorized);
+    return td;
+  }
+  if (!part.oauthConfigured) { say(L("conn.notSetUp"), true); return td; }
+  say(part.authorized ? L("conn.status.connected") : L("conn.status.notConnected"), !part.authorized);
+  return td;
+}
+
+/**
+ * The one thing a person does with a connector. The button is always there; when the administrator hasn't set the
+ * system up yet, clicking says so — a missing button would leave people guessing.
+ */
+function employeeAction(c) {
+  const part = c.docs && c.docs.needsAuthorization ? c.docs : c;
+  const td = document.createElement("td");
+  td.className = "ctable__actions-col";
+  if (!c.enabled || !part.enabled) return td;
+  const cell = document.createElement("div");
+  cell.className = "cell-actions";
+  const notReady = () => showToast(L("conn.notReady"), true);
+  const add = (labelKey, onClick) => cell.appendChild(primaryBtn(L(labelKey), onClick));
+  const disconnect = () => cell.appendChild(linkBtn(L("conn.disconnect"), () => revoke(part), "link-btn--muted"));
+
+  if (isMessaging(c)) { // linking themselves to the company app
+    if (!c.authorized) add(c.bindCode ? "conn.newCode" : "conn.connect", () => c.setUp === false ? notReady() : newBindCode(c));
+    td.appendChild(cell);
+    return td;
+  }
+  if (part !== c) { // Feishu docs: the employee's own OAuth
+    if (part.authorized) {
+      add("conn.reconnect", () => oauthConnect(part));
+      disconnect();
+    } else {
+      add("conn.connect", () => part.oauthConfigured ? oauthConnect(part) : notReady());
+    }
+    td.appendChild(cell);
+    return td;
+  }
+  // Required, or a token the administrator sets up: nothing for this person to do once it is in place.
+  const personal = !part.required && part.authMethod === "oauth" && part.needsAuthorization;
+  if (!personal) {
+    if (!part.authorized) add("conn.connect", notReady);
+    td.appendChild(cell);
+    return td;
+  }
+  if (part.authorized) {
+    add("conn.reconnect", () => oauthConnect(part));
+    disconnect();
+  } else {
+    add("conn.connect", () => part.oauthConfigured ? oauthConnect(part) : notReady());
+  }
+  td.appendChild(cell);
+  return td;
+}
+
+/** What a person sees on Resources → Connectors: what it is, whether it's connected, and connect / re-connect. */
+function connectorRow(c) {
+  const tr = document.createElement("tr");
+  tr.dataset.id = c.id;
+  tr.append(connectorNameCell(c), typeCell(c), employeeState(c), employeeAction(c));
+  return tr;
+}
+
+/** Company apps whose connector lives on the same row: github, gitee, feishu, dingtalk, wecom. */
+const APP_CONNECTORS = new Set(["github", "gitee", "feishu", "dingtalk", "wecom"]);
+
+/**
+ * Admin → Integrations, one list: the apps' rows come from integrations.js; their connector's switches join them
+ * (a Feishu app carries the docs switch, DingTalk carries its tools), and connectors with no company app get rows of
+ * their own in the same table. One row per thing to configure, nothing twice.
+ */
+function renderAdminConnectorRows(tbody, apps) {
+  (apps || []).forEach(i => {
+    const tr = tbody.querySelector('tr[data-key="' + i.key + '"]');
+    const c = connList.find(x => x.kind === i.key || x.id === i.key);
+    if (!tr || !c) return;
+    const act = tr.lastElementChild && tr.lastElementChild.querySelector(".cell-actions");
+    if (!act) return;
+    const part = c.docs || c.tools || c; // the stored connector behind the app
+    const typeTd = tr.querySelector(".int-type");
+    if (typeTd) {
+      typeTd.textContent = L(c.required ? "conn.required" : "conn.optional");
+      typeTd.title = L(c.required ? "conn.requiredHint" : "conn.optionalHint");
+    }
+    if (canSeeTools(part)) act.appendChild(linkBtn(L("conn.tools"), () => openConnTools(part)));
+    if (part.system && part.kind === "mcp") {
+      act.appendChild(systemSwitch(part, c.docs ? L("conn.part.docs") : null));
+    }
+  });
+  connList.filter(c => !APP_CONNECTORS.has(c.kind) && !APP_CONNECTORS.has(c.id))
+    .forEach(c => tbody.appendChild(connectorSettingsRow(c)));
+}
+
+/** A connector with no company app, as a row of the Integrations table: what it is, its state, where it points, controls. */
+function connectorSettingsRow(c) {
+  const tr = document.createElement("tr");
+  tr.dataset.id = c.id;
+  const name = connectorNameCell(c, false);
 
   const status = document.createElement("td");
   const state = connState(c);
@@ -164,46 +363,38 @@ function connectorRow(c) {
   st.append(dot, document.createTextNode(L("conn.status." + state)));
   if (c.lastError) st.title = c.lastError;
   status.appendChild(st);
-  if (isAdmin && c.needsAuthorization) {
+  if (c.needsAuthorization) {
     const n = document.createElement("small");
     n.className = "conn-count";
-    n.textContent = L(isMessaging(c) ? "conn.linkedCount" : "conn.authorizedCount", { n: c.authorizedCount });
+    n.textContent = L("conn.authorizedCount", { n: c.authorizedCount });
     status.appendChild(n);
   }
-  if (c.docs) {
-    const d = document.createElement("small");
-    d.className = "conn-count";
-    d.textContent = L("conn.part.docs") + " · " + L("conn.status." + connState(c.docs))
-      + (isAdmin ? " · " + L("conn.authorizedCount", { n: c.docs.authorizedCount }) : "");
-    status.appendChild(d);
-  }
 
-  const mine = document.createElement("td");
-  if (c.docs) {
-    mine.append(connPart(L("conn.part.messages"), myAuthorization(c)), connPart(L("conn.part.docs"), myAuthorization(c.docs)));
+  const settings = document.createElement("td");
+  settings.className = "int-config";
+  if (c.endpoint) {
+    const code = document.createElement("code");
+    code.textContent = c.endpoint;
+    settings.appendChild(code);
   } else {
-    mine.appendChild(myAuthorization(c));
+    settings.textContent = "—";
   }
 
   const actions = document.createElement("td");
   const cell = document.createElement("div");
   cell.className = "cell-actions";
   actions.appendChild(cell);
-  // The merged Feishu row's tools are the docs' (the bot itself gives agents none).
-  const toolsOf = c.docs || c;
-  if (canSeeTools(toolsOf)) cell.appendChild(linkBtn(L("conn.tools"), () => openConnTools(toolsOf)));
-  if (isAdmin && c.docs) {
-    cell.appendChild(systemSwitch(c.docs, L("conn.part.docs")));
-  } else if (isAdmin && c.kind === "mcp" && c.system) {
+  if (canSeeTools(c)) cell.appendChild(linkBtn(L("conn.tools"), () => openConnTools(c)));
+  if (c.kind === "mcp" && c.system) {
     cell.appendChild(systemSwitch(c));
-  } else if (isAdmin && c.kind === "mcp") { // SuperAgent's own and Feishu are set up elsewhere
+  } else if (c.kind === "mcp") {
     const edit = linkBtn("✎", () => openConnectorModal(c), "link-btn--muted");
     edit.title = L("common.edit");
     const del = linkBtn("×", () => deleteConnector(c), "link-btn--danger");
     del.title = L("common.delete");
     cell.append(edit, del);
   }
-  tr.append(name, use, status, mine, actions);
+  tr.append(name, sourceCell(c), typeCell(c), status, settings, actions);
   return tr;
 }
 
@@ -218,7 +409,7 @@ function systemSwitch(c, label) {
   box.checked = box.defaultChecked = c.enabled;
   box.setAttribute("aria-label", label ? label + " " + L("conn.enabledLabel") : L("conn.enabledLabel"));
   box.addEventListener("change", async () => {
-    try { await api.setConnectorEnabled(c.id, box.checked); await loadConnectors(); }
+    try { await api.setConnectorEnabled(c.id, box.checked); await reloadConnectors(); }
     catch (e) { box.checked = !box.checked; showToast(e.message, true); }
   });
   const word = document.createElement("span");
@@ -239,7 +430,7 @@ function connPart(label, body) {
 }
 
 /** Feishu and DingTalk: messaging apps the company sets up once; each employee is linked, not authorized. */
-const isMessaging = c => c.kind === "feishu" || c.kind === "dingtalk";
+const isMessaging = c => c.kind === "feishu" || c.kind === "dingtalk" || c.kind === "wecom";
 
 /** disabled · connected / connecting / error (Feishu's live connection) · noToken (company token missing) · ready */
 function connState(c) {
@@ -247,6 +438,8 @@ function connState(c) {
   if (c.setUp === false) return "notSetUp"; // the OAuth app or the Confluence site isn't set under System Settings
   if (isMessaging(c) || c.kind === "builtin") return c.status || "connecting";
   if (c.authMethod === "shared_token" && !c.authorized) return "noToken";
+  // companySecretSet is for administrators: only they are told the service account is missing
+  if (c.authMethod === "shared_and_personal" && isAdmin && !c.companySecretSet) return "noServiceAccount";
   return "ready";
 }
 
@@ -269,7 +462,7 @@ function myAuthorization(c) {
     if (c.bindCode) {
       const hint = document.createElement("span");
       hint.className = "conn-bind";
-      hint.append(document.createTextNode(L(c.kind === "dingtalk" ? "conn.bindHintDingtalk" : "conn.bindHint") + " "));
+      hint.append(document.createTextNode(L(c.kind === "dingtalk" ? "conn.bindHintDingtalk" : c.kind === "wecom" ? "conn.bindHintWecom" : "conn.bindHint") + " "));
       const code = document.createElement("code");
       code.textContent = L("conn.bindWord") + " " + c.bindCode;
       hint.appendChild(code);
@@ -304,6 +497,7 @@ function myAuthorization(c) {
     text(c.account ? "@" + c.account : L("conn.tokenSet"));
     box.append(linkBtn(L("conn.changeToken"), () => openTokenModal(c)), linkBtn(L("conn.revoke"), () => revoke(c), "link-btn--muted"));
   } else {
+    if (c.authMethod === "shared_and_personal") text(L("conn.personalMissing"), true);
     box.appendChild(primaryBtn(L("conn.enterToken"), () => openTokenModal(c)));
   }
   return box;
@@ -329,7 +523,7 @@ function primaryBtn(text, onClick) {
 
 async function connectorAction(fn) {
   try { await fn(); } catch (e) { showToast(e.message, true); }
-  await loadConnectors();
+  await reloadConnectors();
 }
 
 const newBindCode = c => connectorAction(() => api.connectorBindCode(c.id));
@@ -467,6 +661,7 @@ function openConnectorModal(c) {
   editing = c;
   cel.title.textContent = L(c ? "conn.modalEdit" : "conn.modalAdd");
   cel.name.value = c ? c.name : "";
+  cel.category.value = c && c.category ? c.category : "other";
   cel.description.value = c && c.description ? c.description : "";
   cel.transport.value = c ? c.transport : "stdio";
   // OAuth exists only for the built-in GitHub connector, so it's offered only while editing that one.
@@ -478,6 +673,7 @@ function openConnectorModal(c) {
   cel.token.value = "";
   cel.secretKept.hidden = !(c && c.companySecretSet);
   cel.enabled.checked = c ? c.enabled : true;
+  cel.required.checked = c ? !!c.required : false;
   const jiraType = c ? (c.id.startsWith("jira-cloud-") ? "jira-cloud" : c.id.startsWith("jira-dc-") ? "jira-dc" : "") : "";
   cel.product.value = jiraType;
   cel.product.disabled = !!c; // the type is fixed once created
@@ -494,7 +690,7 @@ function syncConnectorForm() {
   cel.mcpSection.hidden = jira; // a Jira connector runs one fixed way: nothing to fill in but the site
   cel.siteField.hidden = cel.product.value !== "jira-dc";
   const auth = cel.authMethod.value;
-  cel.tokenField.hidden = auth !== "shared_token";
+  cel.tokenField.hidden = auth !== "shared_token" && auth !== "shared_and_personal";
   cel.tokenEnvField.hidden = cel.transport.value !== "stdio" || auth === "none";
 }
 [cel.transport, cel.authMethod, cel.product].forEach(s => s.addEventListener("change", syncConnectorForm));
@@ -503,14 +699,17 @@ function closeConnectorModal() { cel.modal.hidden = true; }
 
 /** A Jira connector's edit takes the site as its endpoint; the rest of the form doesn't apply to it. */
 function jiraEdit(body) {
-  return body.product ? { name: body.name, description: body.description, enabled: body.enabled, endpoint: body.siteUrl } : body;
+  return body.product ? { name: body.name, description: body.description, enabled: body.enabled, required: body.required,
+    endpoint: body.siteUrl,
+    category: body.category } : body;
 }
 
 cel.form.addEventListener("submit", async e => {
   e.preventDefault();
   const body = { name: cel.name.value.trim(), description: cel.description.value.trim(), transport: cel.transport.value,
     authMethod: cel.authMethod.value, endpoint: cel.endpoint.value.trim(), tokenEnv: cel.tokenEnv.value.trim(),
-    secret: cel.token.value, enabled: cel.enabled.checked, product: cel.product.value || null };
+    secret: cel.token.value, enabled: cel.enabled.checked, required: cel.required.checked, product: cel.product.value || null,
+    category: cel.category.value };
   if (cel.product.value === "jira-dc") body.siteUrl = cel.site.value.trim();
   cel.submit.disabled = true;
   cel.error.hidden = true;
@@ -520,7 +719,7 @@ cel.form.addEventListener("submit", async e => {
     else await api.createConnector(body);
     closeConnectorModal();
     showToast(L("conn.saved"), false);
-    await loadConnectors();
+    await reloadConnectors();
   } catch (err) {
     cel.error.textContent = err.message;
     cel.error.hidden = false;
@@ -567,7 +766,7 @@ cel.tokenForm.addEventListener("submit", async e => {
   try {
     await api.saveConnectorToken(tokenFor.id, cel.tokenInput.value, tokenFor.needsAccount ? cel.tokenAccount.value.trim() : null);
     cel.tokenModal.hidden = true;
-    await loadConnectors();
+    await reloadConnectors();
   } catch (err) {
     cel.tokenError.textContent = err.message;
     cel.tokenError.hidden = false;

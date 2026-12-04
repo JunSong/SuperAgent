@@ -6,10 +6,12 @@ import com.superagent.api.chat.MessageDto;
 import com.superagent.api.task.CreateTaskRequest;
 import com.superagent.api.task.TaskDetailDto;
 import com.superagent.api.task.TaskDto;
+import com.superagent.api.task.RequirementRef;
 import com.superagent.api.task.TaskEventDto;
 import com.superagent.api.task.TaskPageDto;
 import com.superagent.api.task.TaskStatsDto;
 import com.superagent.api.task.TaskPhaseDto;
+import com.superagent.core.error.ConflictException;
 import com.superagent.core.requirement.RequirementSource;
 import com.superagent.core.chat.AgentEvent;
 import com.superagent.core.chat.AgentEventSink;
@@ -512,7 +514,7 @@ public class TaskService implements TaskRecovery {
         List<TaskDto> out = new ArrayList<>();
         for (com.superagent.core.task.TaskOrigin o : taskAgents.originsForAgent(agentId)) {
             tasks.findTask(o.taskId()).filter(t -> t.status() != TaskStatus.DELETED).ifPresent(t ->
-                    out.add(toDto(t, t.workspaceDir() == null ? null : deriveSessionId(t), o.messageId(), views())));
+                    out.add(toDto(t, t.workspaceDir() == null ? null : deriveSessionId(t), o.messageId(), views(), false)));
         }
         return out;
     }
@@ -943,8 +945,8 @@ public class TaskService implements TaskRecovery {
         String via = projects == null ? null : handedFrom != null && projects.projectOfAgent(handedFrom).isPresent() ? handedFrom
                 : agentId != null ? agentId
                 : from == null || taskAgents == null ? null : taskAgents.agentOf(from).orElse(null);
-        String requirement = parentId != null ? null : blankToNull(request.requirement());
-        String requirementProject = requirement == null || projects == null || via == null ? null
+        List<String> requirements = parentId != null ? List.of() : requirements(request.requirement());
+        String requirementProject = requirements.isEmpty() || projects == null || via == null ? null
                 : projects.projectOfAgent(via).orElse(null);
         String requestedScope = request.requirementScope();
         String requirementScope = requestedScope == null ? RequirementSource.scopeOf(requirementProject)
@@ -952,7 +954,7 @@ public class TaskService implements TaskRecovery {
         if ("pool".equals(requirementScope)) {
             requirementScope = RequirementSource.POOL_SCOPE;
         }
-        if (requirement != null) {
+        if (!requirements.isEmpty()) {
             if (requirementLinks == null) {
                 throw new IllegalArgumentException("需求关联不可用");
             }
@@ -960,7 +962,10 @@ public class TaskService implements TaskRecovery {
                     || !projects.member(requirementProject, who))) {
                 throw new IllegalArgumentException("任务只能关联同一项目的需求，或公司需求池的需求");
             }
-            requirementLinks.check(requirementScope, requirement);
+            // Validate every one first: an invalid key fails the whole task, with nothing linked.
+            for (String requirement : requirements) {
+                requirementLinks.check(requirementScope, requirement);
+            }
         }
         List<String> after = parentId != null ? List.of() : TaskDependencies.named(request.after(), continuesFrom);
         if (dependencies != null) {
@@ -1005,9 +1010,20 @@ public class TaskService implements TaskRecovery {
         if (projects != null) {
             projects.recordTask(id, via);
         }
-        if (requirement != null) {
-            // The requirement's tags go on the task too, so the task list can be filtered by them.
-            List<String> tags = requirementLinks.link(id, requirementScope, requirement, agentId != null ? "agent:" + agentId : who);
+        if (!requirements.isEmpty()) {
+            // Each requirement's tags go on the task too, so the task list can be filtered by them.
+            List<String> tags = new ArrayList<>();
+            for (String requirement : requirements) {
+                List<String> mine = requirementLinks.link(id, requirementScope, requirement,
+                        agentId != null ? "agent:" + agentId : who);
+                if (mine != null) {
+                    for (String tag : mine) {
+                        if (!tags.contains(tag)) {
+                            tags.add(tag);
+                        }
+                    }
+                }
+            }
             if (tagStore != null && !tags.isEmpty()) {
                 tagStore.set(id, cleanTags(tags));
             }
@@ -1377,6 +1393,11 @@ public class TaskService implements TaskRecovery {
      * pay more only when it's needed. Not when the user picked the tier, nor once there's nothing stronger.
      */
     private boolean escalate(Task task, String error) {
+        return escalate(task, error, null);
+    }
+
+    /** {@code why}: what the task's log says instead of "failed on …" (another round asked for, not a failure). */
+    private boolean escalate(Task task, String error, String why) {
         if (selector == null || choices == null || !selector.enabled()) {
             return false;
         }
@@ -1412,8 +1433,9 @@ public class TaskService implements TaskRecovery {
         runStates.delete(task.id());
         boolean harnessed = harnessFor(task) != null; // a complex task's record doesn't make it resume mid-way
         runStore.appendEvent(AgentEvent.of(task.id(), Long.MAX_VALUE, AgentEventType.SYSTEM,
-                "在 " + task.model() + " 上失败，改用更贵的 " + up.model()
-                        + (harnessed ? " 从出错的那一步接着做。" : " 从头重新执行。")));
+                (why != null ? why + "改用更强的 " + up.model() + " 接着做。"
+                        : "在 " + task.model() + " 上失败，改用更贵的 " + up.model()
+                        + (harnessed ? " 从出错的那一步接着做。" : " 从头重新执行。"))));
         Task again = task.requeuedOn(up.model(), AgentType.fromString(up.cli()), up.tier());
         tasks.save(again);
         publish(again, null);
@@ -1566,6 +1588,92 @@ public class TaskService implements TaskRecovery {
         sendMessage(id, owner, content);
     }
 
+    // --- advancement: what SuperAgent does about a task that waits on its owner ---
+
+    /** A task stopped for its owner, and why. {@code retryReply}: what sends the stopped step round again (may be null). */
+    public record WaitingTask(Task task, String projectId, com.superagent.api.task.TaskCardDto.Question question,
+                              com.superagent.core.advancement.WaitKind kind, String retryReply, String step) {
+    }
+
+    /**
+     * Every task in the current company that waits on its owner's answer. Not a task held back before it started (a
+     * confirmation taken back: that one is the person's), nor one that runs on its own (it never waits).
+     */
+    public List<WaitingTask> waitingTasks() {
+        List<WaitingTask> out = new ArrayList<>();
+        for (Task t : tasks.listTasks()) {
+            if (t.status() != TaskStatus.NEEDS_CONFIRMATION || t.workspaceDir() == null || onItsOwn(t)) {
+                continue;
+            }
+            com.superagent.api.task.TaskCardDto.Question q = questionOf(t);
+            if (q == null) {
+                continue;
+            }
+            var state = harnessState(t.id()).orElse(null);
+            com.superagent.core.advancement.WaitKind kind = state == null ? com.superagent.core.advancement.WaitKind.QUESTION
+                    : java.util.Optional.ofNullable(com.superagent.core.advancement.WaitKind.parse(state.waitKind))
+                            .orElse(com.superagent.core.advancement.WaitKind.BLOCKED);
+            var step = state == null ? null : state.current();
+            out.add(new WaitingTask(t, projects == null ? null : projects.projectOfTask(t.id()).orElse(null), q, kind,
+                    state == null ? null : state.retryReply, step == null ? null : step.name));
+        }
+        return out;
+    }
+
+    /** What the task was asked to do, with the requirement it serves (if any), for answering its questions. */
+    public String requirementText(String taskId) {
+        return requirementLinks == null ? null : requirementLinks.textOf(taskId).orElse(null);
+    }
+
+    /** The task's last messages, oldest first: what was said around its question. */
+    public List<ChatMessage> recentMessages(String taskId, int limit) {
+        List<ChatMessage> all = runStore.listMessages(taskId);
+        return all.subList(Math.max(0, all.size() - limit), all.size());
+    }
+
+    /**
+     * SuperAgent answers {@code questionId} in the owner's place (by the owner's rule): the task's log says so, then the
+     * answer goes on as the owner's reply would. Refused (TaskQuestionChangedException) once the task asks something else.
+     */
+    public void answerFor(String id, String owner, String questionId, String text, String note) {
+        synchronized (schedulerLock) {
+            Task task = require(id, owner);
+            com.superagent.api.task.TaskCardDto.Question q = questionOf(task);
+            if (q == null || !q.id().equals(questionId)) {
+                throw new TaskQuestionChangedException(q == null);
+            }
+            runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM, note));
+            send(task, owner, text, List.of(), List.of());
+        }
+    }
+
+    /**
+     * The stopped step goes round once more on a stronger model: the task is requeued on it and starts with
+     * {@code retryReply} at the step it stopped on. False, with nothing changed, when there is no stronger model to move
+     * to (the owner picked the model, it is the top one, or routing is off).
+     */
+    public boolean retryStronger(String id, String owner, String questionId, String retryReply, String why) {
+        synchronized (schedulerLock) {
+            Task task = require(id, owner);
+            com.superagent.api.task.TaskCardDto.Question q = questionOf(task);
+            if (q == null || !q.id().equals(questionId)) {
+                throw new TaskQuestionChangedException(q == null);
+            }
+            var state = harnessState(id).orElse(null);
+            if (state == null || retryReply == null) {
+                return false;
+            }
+            state.pendingReply = retryReply;
+            phaseStore.save(id, state.toJson());
+            if (escalate(task, why, why)) {
+                return true;
+            }
+            state.pendingReply = null;
+            phaseStore.save(id, state.toJson());
+            return false;
+        }
+    }
+
     /** How these tasks stand, those {@code user} may see; what one waits for is shown to its owner only. */
     public List<com.superagent.api.task.TaskCardDto> cards(java.util.Collection<String> ids, String user) {
         return ids.stream().distinct().limit(MAX_CARDS).map(id -> visible(id, user)).flatMap(java.util.Optional::stream)
@@ -1586,6 +1694,14 @@ public class TaskService implements TaskRecovery {
     /** Call under schedulerLock. */
     private void send(Task task, String owner, String text, List<ImageUploadDto> uploads, List<String> fileIds) {
         String id = task.id();
+        if (task.status() == TaskStatus.ERROR && bareRetry(text)) {
+            com.superagent.plugin.api.HarnessState.Step failed = harnessState(id).map(s -> s.current()).orElse(null);
+            if (failed != null && failed.failedRetries >= 1) {
+                // The same words already sent it round once and it failed the same way: only new information can help.
+                throw new ConflictException("这一步上次用同样的回复重试过，失败原因没变：\n" + failed.note
+                        + "\n\n说明你改好了什么（比如「写入权限已恢复」）或者要改什么，再回；同样的回复不会再一次跑。");
+            }
+        }
         if (task.status() == TaskStatus.NEEDS_CONFIRMATION && task.workspaceDir() == null) {
             // Held before it started (a confirmation taken back): the owner's yes lets it go.
             Task pending = task.withStatus(TaskStatus.PENDING);
@@ -1635,6 +1751,17 @@ public class TaskService implements TaskRecovery {
                     .addLast(new QueuedRun(id, content, false, sessionId));
             log.info("task {} steering queued: its session {} is held by another task", id, sessionId);
         }
+    }
+
+    /** A reply that only says "go on" (the page's confirm button included): it carries no new information. */
+    static boolean bareRetry(String text) {
+        if (text == null) {
+            return false;
+        }
+        String t = text.strip().toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[\\p{Punct}\\s，。！？、；：…“”‘’]", "");
+        return java.util.Set.of("确认", "继续", "重试", "同意", "可以", "好的", "好", "ok", "okay", "yes", "retry",
+                "continue", "确认按你的方案继续执行", "confirmedgoaheadasyouproposed").contains(t);
     }
 
     private static String withNote(String prompt, FileService.Delivered delivered) {
@@ -2209,7 +2336,10 @@ public class TaskService implements TaskRecovery {
                 model,
                 tools, skipPermissions && !readOnly, McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
                 taskSystemPrompt(task, grant != null, independentCheck),
-                nextTurnImages.remove(task.id()), null, runCredential);
+                nextTurnImages.remove(task.id()), null, runCredential)
+                // A judging turn reports on what is there; past a few thousand thinking tokens the answer isn't better,
+                // only dearer and slower (a review of a 161-line change once spent 67k output tokens).
+                .withThinkingTokens(independentCheck ? REVIEW_THINKING_TOKENS : null);
         try {
             timer.attemptStarted();
             try {
@@ -2399,6 +2529,11 @@ public class TaskService implements TaskRecovery {
             phaseStore.save(task.id(), s.toJson());
             return s;
         });
+        if (reply == null && state.pendingReply != null) {
+            reply = state.pendingReply; // given while it was requeued on a stronger model
+            state.pendingReply = null;
+            phaseStore.save(task.id(), state.toJson());
+        }
         if (harness.usesTaskSession()) {
             state.conversation = agentSessionId; // the pool's session: it changes when the task moves to a new one
             state.conversationStarted = !sessionFirstTurn;
@@ -2439,6 +2574,19 @@ public class TaskService implements TaskRecovery {
         }
 
         @Override
+        public Turn turnOn(Task task, Model model, String prompt, String conversation, boolean first, String label, Cancellation c) {
+            if (model == null || !runners.containsKey(AgentType.fromString(model.cli()))) {
+                return turn(task, prompt, conversation, first, label, c);
+            }
+            Task on = task.withModel(model.model(), AgentType.fromString(model.cli()), task.tier());
+            // It does the work (a fix round), so it gets the working tools; the short label says which model did it.
+            TurnResult r = executeTurn(on, prompt, conversation, first, false, null, c,
+                    label == null ? null : label + " · " + model.model());
+            addSpend(task.id(), r.cost());
+            return new Turn(r.finalText(), r.cost(), r.cancelled());
+        }
+
+        @Override
         public java.util.Optional<Model> checkerModel(Task task) {
             if (selector == null) {
                 return java.util.Optional.empty();
@@ -2449,6 +2597,35 @@ public class TaskService implements TaskRecovery {
                     .filter(c -> c.model() != null && c.cli() != null && runners.containsKey(AgentType.fromString(c.cli())));
             choice.ifPresent(TaskService.this::recordChoice);
             return choice.map(c -> new Model(c.model(), c.cli()));
+        }
+
+        @Override
+        public Model fixerModel(Task task) {
+            if (selector == null) {
+                return null;
+            }
+            Set<String> clis = runners.keySet().stream().map(AgentType::cliName).collect(java.util.stream.Collectors.toSet());
+            var choice = selector.fixer(tasks.findTask(task.id()).orElse(task), clis)
+                    .filter(c -> c.model() != null && c.cli() != null && runners.containsKey(AgentType.fromString(c.cli())));
+            choice.ifPresent(TaskService.this::recordChoice);
+            return choice.map(c -> new Model(c.model(), c.cli())).orElse(null);
+        }
+
+        @Override
+        public Model plannerModel(Task task) {
+            if (selector == null) {
+                return null;
+            }
+            Set<String> clis = runners.keySet().stream().map(AgentType::cliName).collect(java.util.stream.Collectors.toSet());
+            var choice = selector.planner(tasks.findTask(task.id()).orElse(task), clis)
+                    .filter(c -> c.model() != null && c.cli() != null && runners.containsKey(AgentType.fromString(c.cli())));
+            choice.ifPresent(TaskService.this::recordChoice);
+            return choice.map(c -> new Model(c.model(), c.cli())).orElse(null);
+        }
+
+        @Override
+        public String requirement(Task task) {
+            return requirementLinks == null ? null : requirementLinks.textOf(task.id()).orElse(null);
         }
 
         @Override
@@ -2652,6 +2829,12 @@ public class TaskService implements TaskRecovery {
 
     /** What an independent check may use: reading only (with permissions not skipped, nothing else runs). */
     static final List<String> READ_ONLY_TOOLS = List.of("Read", "Grep", "Glob");
+    /**
+     * How much a judging turn (review, check) may think before it answers. It reads the change and reports; the verdict
+     * is reached in a few thousand tokens of thinking, and what it thinks beyond that is billed as output and waited on.
+     * Set on the Claude CLI as {@code MAX_THINKING_TOKENS}.
+     */
+    static final int REVIEW_THINKING_TOKENS = 6_000;
     private static final String SELF_CHECK = "交付前自己检查一遍是否满足要求。";
     private static final String PLATFORM_CHECK = "做完后平台会按验收清单独立检查。";
     private static final java.util.regex.Pattern MATERIAL = java.util.regex.Pattern.compile("→ 文件 ([0-9a-f-]{36})（([^）]+)）");
@@ -3087,20 +3270,51 @@ public class TaskService implements TaskRecovery {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    /** The requirements to link: comma-separated keys (#12, external ones), trimmed, no repeats, in the order given. */
+    private static List<String> requirements(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String part : raw.split(",")) {
+            String key = part.strip();
+            if (!key.isEmpty() && !out.contains(key)) {
+                out.add(key);
+            }
+        }
+        return out;
+    }
+
     private TaskDto toDto(Task t) {
-        return toDto(t, t.workspaceDir() == null ? null : boundSessionId(t), null, viewsOf(t));
+        return toDto(t, t.workspaceDir() == null ? null : boundSessionId(t), null, viewsOf(t), true);
     }
 
     /** List view: session id from the workspace name only, so listing N tasks doesn't cost N run-state reads. */
     private TaskDto toListDto(Task t, Views v) {
-        return toDto(t, t.workspaceDir() == null ? null : deriveSessionId(t), null, v);
+        return toDto(t, t.workspaceDir() == null ? null : deriveSessionId(t), null, v, false);
     }
 
-    private TaskDto toDto(Task t, String sessionId, String originMessageId, Views v) {
+    private TaskDto toDto(Task t, String sessionId, String originMessageId, Views v, boolean withRequirementTitle) {
         List<Task> kids = v.kids(t.id());
         String agentId = v.agentOf(t.id());
         com.superagent.core.task.TaskLink link = v.link(t.id());
         TaskDependencies.Wait wait = waitOf(t, v);
+        List<RequirementRef> requirements = List.of();
+        String requirement = null;
+        if (requirementLinks != null) {
+            List<String> labels = requirementLinks.labelsOf(t.id());
+            requirement = labels.isEmpty() ? null : labels.get(0);
+            if (withRequirementTitle && !labels.isEmpty()) {
+                List<String> links = requirementLinks.linksOf(t.id());
+                List<String> titles = requirementLinks.titlesOf(t.id());
+                List<RequirementRef> refs = new ArrayList<>();
+                for (int i = 0; i < labels.size(); i++) {
+                    refs.add(new RequirementRef(labels.get(i), i < titles.size() ? titles.get(i) : null,
+                            i < links.size() ? links.get(i) : null));
+                }
+                requirements = refs;
+            }
+        }
         return new TaskDto(t.id(), t.title(), t.source().name().toLowerCase(),
                 t.repo(), t.branch(), t.flow(), t.status().name().toLowerCase(),
                 t.progress(), t.spend(), t.model(), t.createdBy(), t.error(),
@@ -3111,7 +3325,10 @@ public class TaskService implements TaskRecovery {
                 kids.size(), (int) kids.stream().filter(this::finished).count(), v.totalSpend(t), v.number(t.id()),
                 wait == null ? List.of() : TaskDependencies.refs(wait), wait == null ? null : TaskDependencies.blocked(wait),
                 workTypeOf(t), pluginLabel(t), splits(t),
-                requirementLinks == null ? null : requirementLinks.labelOf(t.id()).orElse(null));
+                requirement,
+                requirements.isEmpty() ? null : requirements.get(0).title(),
+                requirements.isEmpty() ? null : requirements.get(0).link(),
+                requirements);
     }
 
     /** The name a plugin gives the task's kind, or null for the core's own kinds. */

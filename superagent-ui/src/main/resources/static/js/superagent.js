@@ -98,13 +98,29 @@ async function attachSuperInviteCards() {
 const bgel = {
   state: document.getElementById("superBgState"),
   drawer: document.getElementById("superBgDrawer"),
+  tabs: document.getElementById("superBgTabs"),
+  rounds: document.getElementById("superBgRounds"),
+  actions: document.getElementById("superBgActions"),
   list: document.getElementById("superBgList"),
   empty: document.getElementById("superBgEmpty"),
+  actionList: document.getElementById("superBgActionList"),
+  actionEmpty: document.getElementById("superBgActionEmpty"),
 };
+let bgView = "rounds";
 
 function renderBackgroundState(state) {
   bgel.state.textContent = state.running ? L("super.bgRunning") : L("super.bgIdle");
   bgel.state.classList.toggle("is-running", !!state.running);
+}
+
+/** Two views of the same autonomy: the rounds it worked through, and the moves it actually made. */
+function setBgView(view) {
+  bgView = view;
+  bgel.tabs.querySelectorAll(".auto-tab").forEach(t => t.classList.toggle("is-active", t.dataset.view === view));
+  bgel.rounds.hidden = view !== "rounds";
+  bgel.actions.hidden = view !== "actions";
+  if (view === "actions") loadSuperActions();
+  else openBackgroundRounds();
 }
 
 /**
@@ -113,6 +129,10 @@ function renderBackgroundState(state) {
  */
 async function openBackgroundRecord() {
   bgel.drawer.hidden = false;
+  setBgView(bgView);
+}
+
+async function openBackgroundRounds() {
   bgel.list.replaceChildren();
   const items = (await api.superBackground().catch(() => null)) || [];
   const rounds = [];
@@ -123,6 +143,42 @@ async function openBackgroundRecord() {
   if (inputs.length) rounds.push({ inputs, reply: null });
   bgel.empty.hidden = rounds.length > 0;
   rounds.reverse().forEach(r => bgel.list.appendChild(backgroundRound(r)));
+}
+
+/**
+ * The moves it made, newest first — written by the platform where each one happened (a to-do it recorded, a notice
+ * it sent, a plan it filed, a task it assigned). Read-only.
+ */
+async function loadSuperActions() {
+  const agentId = activeAgentId;
+  bgel.actionList.replaceChildren();
+  const res = await fetch("/api/v1/agents/" + agentId + "/logs?category=action&limit=300")
+    .then(kbJson).catch(() => null);
+  if (bgView !== "actions" || activeAgentId !== agentId) return;
+  const rows = (res && res.data) || [];
+  bgel.actionEmpty.hidden = rows.length > 0;
+  bgel.actionEmpty.textContent = (res && res.message) || L("super.bgActionsEmpty");
+  rows.forEach(e => bgel.actionList.appendChild(actionRow(e)));
+}
+
+function actionRow(e) {
+  const li = document.createElement("li");
+  li.className = "bg-round";
+  const head = document.createElement("div");
+  head.className = "bg-round__head";
+  const when = document.createElement("time");
+  when.textContent = formatDateTime(e.at);
+  const what = document.createElement("span");
+  what.textContent = e.summary;
+  head.append(when, what);
+  li.appendChild(head);
+  if (e.detail) {
+    const detail = document.createElement("pre");
+    detail.className = "bg-round__note";
+    detail.textContent = e.detail;
+    li.appendChild(detail);
+  }
+  return li;
 }
 
 function backgroundRound(r) {
@@ -156,6 +212,10 @@ function backgroundRound(r) {
 }
 
 document.getElementById("superBgBtn").addEventListener("click", openBackgroundRecord);
+bgel.tabs.addEventListener("click", e => {
+  const t = e.target.closest(".auto-tab");
+  if (t) setBgView(t.dataset.view);
+});
 bgel.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { bgel.drawer.hidden = true; }));
 
 // ---------- what each reply handed out ----------

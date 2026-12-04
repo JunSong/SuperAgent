@@ -666,6 +666,8 @@ public class SuperAgentService {
             events.publishEvent(new NoticeEvents.PlanChanged(owner, plan.id(), plan.summary(), true));
             logSuper(owner, "info", "提交计划 #" + plan.id() + "（" + members.size() + " 名成员，" + assignments.size()
                     + " 个任务），等待确认", plan.summary());
+            logAction(owner, "提了计划 #" + plan.id() + "，等人确认",
+                    plan.summary() + "\n" + members.size() + " 名成员，" + assignments.size() + " 个任务");
         }
         return plan;
     }
@@ -691,6 +693,7 @@ public class SuperAgentService {
             applyPlace(owner, hired.id(), group);
         }
         logSuper(owner, "info", "新建 Agent「" + hired.name() + "」", persona);
+        logAction(owner, "新建了 Agent「" + hired.name() + "」", persona);
         return hired;
     }
 
@@ -794,6 +797,7 @@ public class SuperAgentService {
                     SuperAgentWork.RUNNING, null, now, null, now, messageId));
             event(taskId, owner, "assigned", "派给 " + doer);
             logSuper(owner, "info", "派出任务「" + title.strip() + "」给「" + doer + "」", "任务 " + taskId);
+            logAction(owner, "把任务「" + title.strip() + "」派给了「" + doer + "」", "任务 " + taskId + "\n" + fullBrief);
         }
         log.info("superagent of {} assigned task {} to {}", owner, taskId, doer);
         return taskId;
@@ -930,6 +934,7 @@ public class SuperAgentService {
         chats.appendMessage(new ChatMessage(UUID.randomUUID().toString(), sessionId(sa), MessageRole.ASSISTANT,
                 text.strip(), Instant.now(), BACKGROUND_AUTHOR));
         logSuper(grant.owner(), "info", "后台告知用户", text.strip());
+        logAction(grant.owner(), "在聊天里告诉你一件事", text.strip());
     }
 
     /**
@@ -1000,6 +1005,11 @@ public class SuperAgentService {
                 default -> runLog.info(sa, AgentLogService.SUPERAGENT, summary, detail);
             }
         });
+    }
+
+    /** A move on the behaviour record the owner reads: what it did, on what, and why. */
+    private void logAction(String owner, String summary, String detail) {
+        agents.findSuperAgent(owner).ifPresent(sa -> runLog.action(sa.id(), owner, summary, detail));
     }
 
     /** The SuperAgent's current chat session. */

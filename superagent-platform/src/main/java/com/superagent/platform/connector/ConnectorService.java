@@ -6,6 +6,7 @@ import com.superagent.core.connector.Connector;
 import com.superagent.core.connector.ConnectorAuthMethod;
 import com.superagent.core.connector.ConnectorCredential;
 import com.superagent.core.connector.ConnectorCredentialStore;
+import com.superagent.core.connector.ConnectorCategory;
 import com.superagent.core.connector.ConnectorKind;
 import com.superagent.core.connector.ConnectorStore;
 import com.superagent.core.connector.ConnectorTransport;
@@ -56,6 +57,7 @@ public class ConnectorService {
     /** The Feishu row: shown while the Feishu integration is enabled; configured only under System Settings. */
     public static final String FEISHU_ID = "feishu";
     public static final String DINGTALK_ID = "dingtalk";
+    public static final String WECOM_ID = "wecom";
 
     private final ConnectorStore store;
     private final ConnectorCredentialStore credentials;
@@ -89,13 +91,16 @@ public class ConnectorService {
     public List<ConnectorDto> list(String viewer, boolean admin) {
         List<ConnectorDto> out = new ArrayList<>();
         out.add(builtin(admin));
-        if (integrations.ready(IntegrationService.FEISHU)) {
-            out.add(feishuRow(viewer, admin));
-        }
-        if (integrations.ready(IntegrationService.DINGTALK)) {
-            out.add(messagingRow(DINGTALK_ID, "钉钉", "dingtalk", IntegrationService.DINGTALK, "clientId", EventSource.DINGTALK,
-                    viewer, admin));
-        }
+        // Always shown, set up or not, like DingTalk: the page has one Feishu / Lark row (messages and docs together),
+        // and it is where the administrator learns the app still has to be set up.
+        out.add(feishuRow(viewer, admin));
+        // Always shown, set up or not: the page has one DingTalk row, and it is where the administrator learns that
+        // the app still has to be set up. Its tools follow the app's setup, not a switch of their own.
+        out.add(messagingRow(DINGTALK_ID, "钉钉", "dingtalk", IntegrationService.DINGTALK, "clientId", EventSource.DINGTALK,
+                viewer, admin));
+        // Shown the same way: one WeCom row, where the administrator learns the app still has to be set up.
+        out.add(messagingRow(WECOM_ID, "企业微信", "wecom", IntegrationService.WECOM, "corpId", EventSource.WECOM,
+                viewer, admin));
         store.listConnectors().forEach(c -> out.add(toDto(c, viewer, admin)));
         return out;
     }
@@ -114,17 +119,18 @@ public class ConnectorService {
         };
         return new ConnectorDto(BUILTIN_ID, "SuperAgent", null, "builtin", "none", true, "http", status,
                 admin ? st.error() : null, false, true, null, null, false, admin ? grants.selfUrl() : null, null,
-                false, 0, null, st.checkedAt(), true, true, null, false);
+                false, 0, null, st.checkedAt(), true, true, null, false, ConnectorCategory.SYSTEM.key(), true);
     }
 
     /** Feishu as an employee sees it: whether they're linked, and the code to link if matching by phone didn't. */
     private ConnectorDto feishuRow(String viewer, boolean admin) {
-        return messagingRow(FEISHU_ID, "飞书", "feishu", IntegrationService.FEISHU, "appId", EventSource.FEISHU, viewer, admin);
+        return messagingRow(FEISHU_ID, "飞书 / Lark", "feishu", IntegrationService.FEISHU, "appId", EventSource.FEISHU, viewer, admin);
     }
 
     /** A messaging app (Feishu, DingTalk) as an employee sees it: linked or not, and their bind code. */
     private ConnectorDto messagingRow(String id, String name, String kind, String integration, String appField,
                                       String sourceType, String viewer, boolean admin) {
+        boolean ready = integrations.ready(integration);
         String appId = integrations.value(integration, appField).orElse(null);
         EventSource link = links.find(viewer, sourceType).orElse(null);
         boolean linked = link != null && link.linkedTo(appId);
@@ -132,8 +138,8 @@ public class ConnectorService {
                 .filter(s -> sourceType.equals(s.type()) && s.linkedTo(appId)).count() : 0;
         return new ConnectorDto(id, name, null, kind, "none", true, "http",
                 integrations.status(integration), admin ? integrations.lastError(integration) : null,
-                true, linked, null, linked || link == null ? null : link.bindCode(), false, null, null, false, count,
-                null, null, true, true, null, false);
+                ready, linked, null, linked || link == null ? null : link.bindCode(), false, null, null, false, count,
+                null, null, true, ready, null, false, ConnectorCategory.COLLAB.key(), true);
     }
 
     // --- administration ---
@@ -141,7 +147,7 @@ public class ConnectorService {
     public ConnectorDto create(SaveConnectorRequest request, String viewer) {
         Instant now = Instant.now();
         Connector connector = validated(new Connector(UUID.randomUUID().toString(), null, null, ConnectorKind.MCP, null,
-                true, null, null, null, now, now), request);
+                true, null, null, null, now, now, ConnectorCategory.OTHER), request);
         requireSecret(connector, request);
         store.save(connector);
         saveCompanySecret(connector, request.secret());
@@ -157,7 +163,8 @@ public class ConnectorService {
         }
         Instant now = Instant.now();
         String id = product + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        Connector c = jiraConnector(id, product, r.name(), r.description(), r.siteUrl(), r.enabled() == null || r.enabled(), now, now);
+        Connector c = jiraConnector(id, product, r.name(), r.description(), r.siteUrl(), r.enabled() == null || r.enabled(),
+                now, now, categoryOr(r.category(), ConnectorCategory.OTHER));
         store.save(c);
         log.info("created connector {} ({})", c.id(), c.name());
         return toDto(c, viewer, true);
@@ -165,13 +172,13 @@ public class ConnectorService {
 
     /** A Jira connector runs the one way its product does; only its name, description, site and on/off are the admin's. */
     private static Connector jiraConnector(String id, String product, String name, String description, String site,
-                                           boolean enabled, Instant created, Instant now) {
+                                           boolean enabled, Instant created, Instant now, ConnectorCategory category) {
         boolean cloud = JiraSite.CLOUD.equals(product);
         return new Connector(id, cleanName(name, "Jira"), blank(description), ConnectorKind.MCP,
                 cloud ? ConnectorAuthMethod.OAUTH : ConnectorAuthMethod.PERSONAL_TOKEN, enabled,
                 cloud ? ConnectorTransport.HTTP : ConnectorTransport.STDIO,
                 cloud ? JIRA_CLOUD_MCP_URL : JiraSite.endpointFor(JiraSite.normalize(site), MCP_ATLASSIAN_COMMAND),
-                cloud ? null : "JIRA_PERSONAL_TOKEN", created, now);
+                cloud ? null : "JIRA_PERSONAL_TOKEN", created, now, category);
     }
 
     private ConnectorDto updateJira(Connector existing, SaveConnectorRequest r, String viewer) {
@@ -179,7 +186,7 @@ public class ConnectorService {
         String oldSite = JiraSite.siteOf(existing.endpoint());
         Connector updated = jiraConnector(existing.id(), product, r.name(), r.description(),
                 r.endpoint() != null ? r.endpoint() : oldSite, r.enabled() == null ? existing.enabled() : r.enabled(),
-                existing.createdAt(), Instant.now());
+                existing.createdAt(), Instant.now(), categoryOr(r.category(), existing.category()));
         if (!java.util.Objects.equals(JiraSite.siteOf(updated.endpoint()), oldSite)) {
             credentials.deleteAll(existing.id()); // tokens made on another Jira no longer apply
         }
@@ -225,7 +232,7 @@ public class ConnectorService {
      */
     public ConnectorDto authorize(String id, String viewer, String token, String account, boolean admin) {
         Connector c = require(id);
-        if (c.authMethod() != ConnectorAuthMethod.PERSONAL_TOKEN) {
+        if (c.authMethod() != ConnectorAuthMethod.PERSONAL_TOKEN && c.authMethod() != ConnectorAuthMethod.SHARED_AND_PERSONAL) {
             throw new IllegalArgumentException("This connector doesn't take a personal token");
         }
         if (blank(token) == null) {
@@ -257,18 +264,46 @@ public class ConnectorService {
 
     /** A fresh code the viewer sends the company Feishu bot ("绑定 XXXX") to link themselves when matching by phone didn't. */
     public ConnectorDto newBindCode(String id, String viewer, boolean admin) {
-        boolean dingtalk = DINGTALK_ID.equals(id);
-        String integration = dingtalk ? IntegrationService.DINGTALK : IntegrationService.FEISHU;
-        if (!(FEISHU_ID.equals(id) || dingtalk) || !integrations.ready(integration)) {
-            throw new IllegalArgumentException("Binding is only for Feishu or DingTalk, once enabled in System Settings");
+        ConnectorDto row = messagingRowFor(id, viewer, admin);
+        if (row == null || !integrations.ready(messagingIntegration(id))) {
+            throw new IllegalArgumentException("Binding is only for Feishu, DingTalk or WeCom, once enabled in System Settings");
         }
-        String type = dingtalk ? EventSource.DINGTALK : EventSource.FEISHU;
         String code = bindCode();
+        String type = messagingType(id);
         links.save(links.find(viewer, type).map(s -> s.withBindCode(code))
                 .orElseGet(() -> EventSource.create(viewer, type, null, null, code, DIGEST_TIME,
                         ZONE.getId(), LocalDate.now(ZONE))));
-        return dingtalk ? messagingRow(DINGTALK_ID, "钉钉", "dingtalk", IntegrationService.DINGTALK, "clientId",
-                EventSource.DINGTALK, viewer, admin) : feishuRow(viewer, admin);
+        return messagingRowFor(id, viewer, admin);
+    }
+
+    /** The messaging app's row, or null when {@code id} isn't one. */
+    private ConnectorDto messagingRowFor(String id, String viewer, boolean admin) {
+        return switch (id == null ? "" : id) {
+            case FEISHU_ID -> feishuRow(viewer, admin);
+            case DINGTALK_ID -> messagingRow(DINGTALK_ID, "钉钉", "dingtalk", IntegrationService.DINGTALK, "clientId",
+                    EventSource.DINGTALK, viewer, admin);
+            case WECOM_ID -> messagingRow(WECOM_ID, "企业微信", "wecom", IntegrationService.WECOM, "corpId",
+                    EventSource.WECOM, viewer, admin);
+            default -> null;
+        };
+    }
+
+    private static String messagingIntegration(String id) {
+        return switch (id == null ? "" : id) {
+            case FEISHU_ID -> IntegrationService.FEISHU;
+            case DINGTALK_ID -> IntegrationService.DINGTALK;
+            case WECOM_ID -> IntegrationService.WECOM;
+            default -> throw new IllegalArgumentException("Not a messaging connector: " + id);
+        };
+    }
+
+    private static String messagingType(String id) {
+        return switch (id == null ? "" : id) {
+            case FEISHU_ID -> EventSource.FEISHU;
+            case DINGTALK_ID -> EventSource.DINGTALK;
+            case WECOM_ID -> EventSource.WECOM;
+            default -> throw new IllegalArgumentException("Not a messaging connector: " + id);
+        };
     }
 
     // --- what agent runs use ---
@@ -282,7 +317,7 @@ public class ConnectorService {
         List<McpServerSpec> out = new ArrayList<>();
         for (Connector c : store.listConnectors()) {
             if (!OWN_TOOLS.contains(c.id())) {
-                specFor(c, owner).ifPresent(out::add);
+                specFor(c, owner, false).ifPresent(out::add);
             }
         }
         return out;
@@ -290,23 +325,55 @@ public class ConnectorService {
 
     /** The MCP server {@code owner}'s agents would get for this connector; empty while it isn't usable for them. */
     public Optional<McpServerSpec> specFor(String id, String owner) {
-        return store.findConnector(id).flatMap(c -> specFor(c, owner));
+        return store.findConnector(id).flatMap(c -> specFor(c, owner, false));
     }
 
-    private Optional<McpServerSpec> specFor(Connector c, String owner) {
-        if (c.kind() != ConnectorKind.MCP || !c.enabled() || c.endpoint() == null) {
+    /**
+     * Reading an external system on {@code viewer}'s behalf: their own authorization first, the company's as fallback.
+     * Empty when neither is in place.
+     */
+    public Optional<McpServerSpec> specForRead(String id, String viewer) {
+        return store.findConnector(id).flatMap(c -> specFor(c, viewer, true));
+    }
+
+    /**
+     * Writing to an external system: only with {@code viewer}'s own authorization, never the company's shared one, so
+     * the far side records who really did it. Empty when the viewer hasn't authorized.
+     */
+    public Optional<McpServerSpec> specForWrite(String id, String viewer) {
+        return store.findConnector(id).flatMap(c -> specFor(c, viewer, false));
+    }
+
+    /** How this connector authenticates, for a caller deciding who may read or write through it. */
+    public Optional<ConnectorAuthMethod> authMethod(String id) {
+        return store.findConnector(id).map(Connector::authMethod);
+    }
+
+    /** The connector's name, for "请先授权 xx" and the admin page. */
+    public Optional<String> connectorName(String id) {
+        return store.findConnector(id).map(Connector::name);
+    }
+
+    private Optional<McpServerSpec> specFor(Connector c, String owner, boolean companyFallback) {
+        // The DingTalk tools are part of the company's DingTalk app, not a switch of their own: once the app is set
+        // up (System Settings → integrations) every agent has them, so the page shows one DingTalk row to configure once.
+        boolean followsTheApp = DINGTALK_TOOLS_ID.equals(c.id());
+        if (c.kind() != ConnectorKind.MCP || c.endpoint() == null || (!followsTheApp && !c.enabled())) {
             return Optional.empty();
         }
-        if (DINGTALK_TOOLS_ID.equals(c.id()) && !integrations.ready(IntegrationService.DINGTALK)) {
-            return Optional.empty(); // runs on the company's DingTalk app: nothing to run it with until that's set up
+        if (followsTheApp && !integrations.ready(IntegrationService.DINGTALK)) {
+            return Optional.empty(); // nothing to run it with until the app is set up
         }
         if (c.authMethod() == ConnectorAuthMethod.OAUTH && !oauth.isConfigured(oauth.providerFor(c.id()))) {
             return Optional.empty(); // its app is switched off under System Settings
         }
         String token = null;
         if (c.authMethod() != ConnectorAuthMethod.NONE) {
-            String who = c.authMethod().personal() ? owner : ConnectorCredential.COMPANY;
-            Optional<ConnectorCredential> cred = credentials.find(c.id(), who);
+            Optional<String> who = credentialOwner(c, owner, companyFallback);
+            if (who.isEmpty()) {
+                return Optional.empty();
+            }
+            Optional<ConnectorCredential> cred = credentials.find(c.id(), who.get());
             if (cred.isEmpty()) {
                 return Optional.empty();
             }
@@ -345,6 +412,26 @@ public class ConnectorService {
             spec = new McpServerSpec(spec.name(), spec.transport(), spec.url(), spec.headers(), spec.command(), spec.args(), env);
         }
         return Optional.of(spec);
+    }
+
+    /**
+     * Whose stored credential this call uses: personal-first, falling back to the company's own only when the caller
+     * asked for it (a requirement source reading on someone's behalf); the company's alone for a shared-token
+     * connector. Empty when the one it needs isn't there.
+     */
+    private Optional<String> credentialOwner(Connector c, String owner, boolean companyFallback) {
+        return switch (c.authMethod()) {
+            case NONE -> Optional.of(ConnectorCredential.COMPANY);
+            case SHARED_TOKEN -> Optional.of(ConnectorCredential.COMPANY);
+            case PERSONAL_TOKEN, OAUTH -> blank(owner) == null ? Optional.empty() : Optional.of(owner);
+            case SHARED_AND_PERSONAL -> {
+                boolean personal = blank(owner) != null && credentials.find(c.id(), owner).isPresent();
+                if (personal) {
+                    yield Optional.of(owner);
+                }
+                yield companyFallback ? Optional.of(ConnectorCredential.COMPANY) : Optional.empty();
+            }
+        };
     }
 
     /** Whether the viewer has authorized a connector that needs their own authorization. */
@@ -407,21 +494,24 @@ public class ConnectorService {
         } else {
             tokenEnv = null;
         }
+        ConnectorCategory category = categoryOr(r.category(), base.category());
+        boolean required = r.required() == null ? base.required() : r.required();
         return new Connector(base.id(), cleanName(r.name(), "MCP"), blank(r.description()), ConnectorKind.MCP, method,
-                enabled, transport, endpoint, tokenEnv, base.createdAt(), now);
+                enabled, transport, endpoint, tokenEnv, base.createdAt(), now, category, required);
     }
 
     private void requireSecret(Connector c, SaveConnectorRequest r) {
         if (blank(r.secret()) != null) {
             return;
         }
-        if (c.authMethod() == ConnectorAuthMethod.SHARED_TOKEN) {
+        if (c.authMethod() == ConnectorAuthMethod.SHARED_TOKEN || c.authMethod() == ConnectorAuthMethod.SHARED_AND_PERSONAL) {
             throw new IllegalArgumentException("Token is required");
         }
     }
 
     private void saveCompanySecret(Connector c, String secret) {
-        if (c.authMethod() == ConnectorAuthMethod.SHARED_TOKEN && blank(secret) != null) {
+        if ((c.authMethod() == ConnectorAuthMethod.SHARED_TOKEN || c.authMethod() == ConnectorAuthMethod.SHARED_AND_PERSONAL)
+                && blank(secret) != null) {
             credentials.save(new ConnectorCredential(c.id(), ConnectorCredential.COMPANY, cipher.encrypt(secret.strip()),
                     null, Instant.now()));
         }
@@ -431,8 +521,8 @@ public class ConnectorService {
         if (BUILTIN_ID.equals(id)) {
             throw new ForbiddenException("SuperAgent's own connector is built in and can't be changed");
         }
-        if (FEISHU_ID.equals(id)) {
-            throw new ForbiddenException("Feishu is set up under System Settings → integrations");
+        if (FEISHU_ID.equals(id) || DINGTALK_ID.equals(id) || WECOM_ID.equals(id)) {
+            throw new ForbiddenException("This messaging app is set up under System Settings → integrations");
         }
         return store.findConnector(id).orElseThrow(() -> new ConnectorNotFoundException(id));
     }
@@ -450,7 +540,7 @@ public class ConnectorService {
             store.save(new Connector(ConnectorOAuthService.GITHUB, "GitHub",
                     "Repositories, issues and pull requests via the official GitHub MCP server.", ConnectorKind.MCP,
                     ConnectorAuthMethod.OAUTH, true, ConnectorTransport.STDIO, "npx -y @modelcontextprotocol/server-github",
-                    "GITHUB_PERSONAL_ACCESS_TOKEN", now, now));
+                    "GITHUB_PERSONAL_ACCESS_TOKEN", now, now, ConnectorCategory.CODE));
             log.info("seeded the GitHub connector");
         }
         String giteeSeeded = "connector.seeded." + ConnectorOAuthService.GITEE;
@@ -458,32 +548,56 @@ public class ConnectorService {
             if (store.findConnector(ConnectorOAuthService.GITEE).isEmpty()) {
                 store.save(new Connector(ConnectorOAuthService.GITEE, "Gitee（码云）",
                         "仓库、Issue、Pull Request、发行版，通过 Gitee 官方的远程 MCP 服务。", ConnectorKind.MCP,
-                        ConnectorAuthMethod.OAUTH, true, ConnectorTransport.HTTP, GITEE_MCP_URL, null, now, now));
+                        ConnectorAuthMethod.OAUTH, true, ConnectorTransport.HTTP, GITEE_MCP_URL, null, now, now,
+                        ConnectorCategory.CODE));
                 log.info("seeded the Gitee connector");
             }
             settings.put(giteeSeeded, "true");
         }
         seedOnce(FEISHU_DOCS_ID, new Connector(FEISHU_DOCS_ID, "飞书 / Lark 文档",
                 "以员工本人身份搜索、阅读、新建和修改飞书 / Lark 云文档（新版文档）。用公司的飞书应用登录，无需另建应用。",
-                ConnectorKind.MCP, ConnectorAuthMethod.OAUTH, true, ConnectorTransport.HTTP, null, null, now, now));
+                ConnectorKind.MCP, ConnectorAuthMethod.OAUTH, true, ConnectorTransport.HTTP, null, null, now, now,
+                ConnectorCategory.DOCS));
         seedOnce(NOTION_ID, new Connector(NOTION_ID, "Notion",
                 "员工连接自己的 Notion 工作区（授权时选择共享哪些页面），通过 Notion 官方 MCP 服务读写页面和数据库。",
                 ConnectorKind.MCP, ConnectorAuthMethod.OAUTH, true, ConnectorTransport.STDIO,
-                "npx -y @notionhq/notion-mcp-server", "NOTION_TOKEN", now, now));
+                "npx -y @notionhq/notion-mcp-server", "NOTION_TOKEN", now, now, ConnectorCategory.DOCS));
         seedOnce(CONFLUENCE_ID, new Connector(CONFLUENCE_ID, "Confluence",
                 "以员工本人身份搜索、阅读、新建和修改 Confluence 页面（公司自建版和 Cloud 都支持）。管理员在系统设置里填站点地址，员工用自己的令牌授权。",
                 ConnectorKind.MCP, ConnectorAuthMethod.PERSONAL_TOKEN, true, ConnectorTransport.STDIO, CONFLUENCE_COMMAND,
-                "CONFLUENCE_PERSONAL_TOKEN", now, now));
+                "CONFLUENCE_PERSONAL_TOKEN", now, now, ConnectorCategory.DOCS));
         // Each employee's own GitLab token (any host: the company's own GitLab or gitlab.com). Coding tasks push their
         // branch and open the merge request with it, as that employee; it starts no MCP server of its own.
         seedOnce(GITLAB_ID, new Connector(GITLAB_ID, "GitLab",
                 "任务用你自己的 GitLab 身份推送分支、创建 Merge Request（公司自建的 GitLab 和 gitlab.com 都行）。"
                         + "在 GitLab 的「偏好设置 → 访问令牌」里建一个带 api、write_repository 权限的个人访问令牌，粘贴到这里。",
-                ConnectorKind.MCP, ConnectorAuthMethod.PERSONAL_TOKEN, true, ConnectorTransport.HTTP, null, null, now, now));
+                ConnectorKind.MCP, ConnectorAuthMethod.PERSONAL_TOKEN, true, ConnectorTransport.HTTP, null, null, now, now,
+                ConnectorCategory.CODE));
+        backfillCategories();
         // App identity, not each employee's: off until an administrator turns it on knowingly.
         seedOnce(DINGTALK_TOOLS_ID, new Connector(DINGTALK_TOOLS_ID, "钉钉工具",
                 "钉钉官方 MCP：通讯录、日程、待办、日志。以公司钉钉应用的身份调用，所有员工的 Agent 共用这个身份，开启前请确认应用权限。",
-                ConnectorKind.MCP, ConnectorAuthMethod.NONE, false, ConnectorTransport.STDIO, DINGTALK_TOOLS_COMMAND, null, now, now));
+                ConnectorKind.MCP, ConnectorAuthMethod.NONE, false, ConnectorTransport.STDIO, DINGTALK_TOOLS_COMMAND, null, now,
+                now, ConnectorCategory.COLLAB));
+    }
+
+    /**
+     * The shipped connectors' categories, for tables from before categories existed (their column reads OTHER). Only
+     * fills in where nothing was chosen yet: a category an administrator picked is kept.
+     */
+    private void backfillCategories() {
+        Map<String, ConnectorCategory> known = Map.of(
+                ConnectorOAuthService.GITHUB, ConnectorCategory.CODE,
+                ConnectorOAuthService.GITEE, ConnectorCategory.CODE,
+                GITLAB_ID, ConnectorCategory.CODE,
+                FEISHU_DOCS_ID, ConnectorCategory.DOCS,
+                NOTION_ID, ConnectorCategory.DOCS,
+                CONFLUENCE_ID, ConnectorCategory.DOCS,
+                DINGTALK_TOOLS_ID, ConnectorCategory.COLLAB);
+        known.forEach((id, category) -> store.findConnector(id)
+                .filter(c -> c.category() == ConnectorCategory.OTHER)
+                .ifPresent(c -> store.save(new Connector(c.id(), c.name(), c.description(), c.kind(), c.authMethod(),
+                        c.enabled(), c.transport(), c.endpoint(), c.tokenEnv(), c.createdAt(), c.updatedAt(), category))));
     }
 
     /** The connectors the system ships: an administrator can turn them on or off, nothing else. */
@@ -505,7 +619,7 @@ public class ConnectorService {
     public ConnectorDto setEnabled(String id, boolean enabled, String viewer) {
         Connector c = require(id);
         Connector next = new Connector(c.id(), c.name(), c.description(), c.kind(), c.authMethod(), enabled, c.transport(),
-                c.endpoint(), c.tokenEnv(), c.createdAt(), Instant.now());
+                c.endpoint(), c.tokenEnv(), c.createdAt(), Instant.now(), c.category());
         store.save(next);
         log.info("connector {} {}", id, enabled ? "enabled" : "disabled");
         return toDto(next, viewer, true);
@@ -590,7 +704,8 @@ public class ConnectorService {
                 authorizedCount, c.createdAt(), c.updatedAt(), isSystem(c.id()), setUp(c),
                 CONFLUENCE_ID.equals(c.id()) ? confluenceSite().orElse(null) : JiraSite.siteOf(c.endpoint()),
                 CONFLUENCE_ID.equals(c.id()) && confluenceSite().map(ConfluenceSite::isCloud).orElse(false)
-                        || GITLAB_ID.equals(c.id()));
+                        || GITLAB_ID.equals(c.id()),
+                c.category().key(), c.required());
     }
 
     /** Whether employees can authorize yet: the OAuth app or the Confluence site is set up under System Settings. */
@@ -639,5 +754,10 @@ public class ConnectorService {
 
     private static String blank(String value) {
         return value == null || value.isBlank() ? null : value.strip();
+    }
+
+    /** The category a save asks for; blank means it didn't say, so the connector keeps {@code fallback}. */
+    private static ConnectorCategory categoryOr(String raw, ConnectorCategory fallback) {
+        return raw == null || raw.isBlank() ? fallback : ConnectorCategory.of(raw);
     }
 }

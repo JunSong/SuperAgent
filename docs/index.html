@@ -367,7 +367,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <div><b>3</b><span>已实现</span></div>
       <div><b>7</b><span>部分实现</span></div>
       <div><b>2</b><span>未开发</span></div>
-      <div><b>12</b><span>技术方案</span></div>
+      <div><b>13</b><span>技术方案</span></div>
     </div>
     <div class="stack-text prose" style="margin-top:14px">
       <p>「部分实现」指主干能力已在跑，文档里还有没落地的部分；「未开发」指只有方案、代码里还没有对应的服务或模块。状态按代码现状校准，不按文档写作时的状态。</p>
@@ -383,6 +383,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><a href="superagent-project.html">项目实现方案</a></td><td>项目作为所有功能的轴：一群人 + 一个项目 SuperAgent；项目内 Agent、需求、任务、文件、仓库、上下文、渠道、成本</td><td><span class="pill pill--mid">部分实现</span></td><td>项目、成员（人）、多仓库、项目目录、brief、记忆、lead 已有；项目 SuperAgent 作为唯一推动者、项目内 Agent、项目收件箱、项目成本待做</td></tr>
         <tr><td><a href="superagent-plugins.html">任务插件化</a></td><td>任务类型作为插件：编码、写作、复杂任务搬出核心</td><td><span class="pill pill--hi">已实现</span></td><td>三个插件已搬出核心，核心不点名插件由 <code>PluginBoundaryTest</code> 守住；新增类型只加插件</td></tr>
         <tr><td><a href="superagent-requirements.html">需求空间</a></td><td>需求=标题+说明+状态；看板；待办转需求；任务挂需求</td><td><span class="pill pill--hi">已实现（第一版）</span></td><td>需求页、看板、来源、待办转需求、任务关联已上线；其余按文档</td></tr>
+        <tr><td><a href="superagent-knowledge.html">资料检索与分层记忆</a></td><td>让沉淀的文件、任务、记忆、需求被 Agent 按内容找到；内置 MySQL 全文，可换外部引擎、向量、外部知识源；Agent 记忆拆成原子事实</td><td><span class="pill pill--low">未开发</span></td><td>文件只能按名称和标签找、记忆是一段 3000 字摘要；第一期内置检索 + 分层记忆，二期外部引擎，三期外部知识源</td></tr>
         <tr><td><a href="model-routing.html">选模型策略</a></td><td>判难度、按档位选模型、reviewer 规则、小改流程</td><td><span class="pill pill--hi">已实现（持续调优）</span></td><td>判难度 + 档位、reviewer 档位规则、小改流程已上线；成本与速度仍在调</td></tr>
         <tr><td><a href="superagent-cost-reduction.html">降本</a></td><td>审查预算、验证复用、平台失败不重问、增量审查</td><td><span class="pill pill--mid">部分实现</span></td><td>审查预算与小改流程、按树复用验证、失败不重问、只看增量、reviewer 档位已上线；其余分批</td></tr>
       </tbody>
@@ -406,9 +407,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table class="comps idx-table">
       <thead><tr><th>方案</th><th>解决什么</th><th>进度</th><th>现状与下一步</th></tr></thead>
       <tbody>
-        <tr><td><a href="superagent-channels.html">消息渠道与对外连接</a></td><td>飞书、钉钉、企微、微信、QQ 的接入与发送；消息入 inbox</td><td><span class="pill pill--mid">部分实现</span></td><td>飞书长连接、钉钉 Stream、inbox 入库与 DM 通知已有；统一连接层、其余渠道、附件、出站队列待做</td></tr>
+        <tr><td><a href="superagent-channels.html">消息渠道与对外连接</a></td><td>飞书、钉钉、企微、微信、QQ 的接入与发送；消息入 inbox</td><td><span class="pill pill--mid">部分实现</span></td><td>飞书长连接、钉钉 Stream、企业微信自建应用回调（私聊 + @应用、绑定码、应用消息）、inbox 入库与 DM 通知已有；统一连接层、其余渠道、附件、出站队列待做；企业微信媒体/群机器人/智能机器人待做</td></tr>
         <tr><td><a href="superagent-event-pipeline.html">事件分拣与任务沉淀</a></td><td>过滤、分拣、聚合、决策、自动建任务、人确认</td><td><span class="pill pill--mid">部分实现</span></td><td>分拣规则、批处理、计划确认、代确认已有；事件簇聚合与自动建任务待做</td></tr>
-        <tr><td><a href="superagent-advancement.html">自主推进</a></td><td>个人分身与项目 AI 管理者推进任务；自动或确认</td><td><span class="pill pill--mid">部分实现</span></td><td>任务重试/升档/看门狗、计划确认、代确认已有；推进循环、授权策略、项目管理者待做</td></tr>
+        <tr><td><a href="superagent-advancement.html">自主推进</a></td><td>个人分身与项目 AI 管理者推进任务；自动或确认</td><td><span class="pill pill--mid">部分实现</span></td><td>任务自动推进已上线：中途提问和方案按资料代答、检查用尽换强模型再做一轮、其余交给本人并提醒（代我确认默认开）；需求/待办/事件簇、项目管理者待做</td></tr>
       </tbody>
     </table></div>
   </section>

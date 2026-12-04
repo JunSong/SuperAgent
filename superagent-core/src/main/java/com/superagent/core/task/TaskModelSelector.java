@@ -49,4 +49,21 @@ public interface TaskModelSelector {
     default Optional<TaskModelChoice> checker(Task task, java.util.Set<String> runnableClis) {
         return reviewer(task, ReviewPurpose.CHECK, runnableClis);
     }
+
+    /**
+     * The model that writes a task's spec: planning reads the code and writes criteria, it doesn't write the product,
+     * so a cheaper model does it well enough. Empty: the task's own model (when nothing cheaper can run).
+     */
+    default Optional<TaskModelChoice> planner(Task task, java.util.Set<String> runnableClis) {
+        return Optional.empty();
+    }
+
+    /**
+     * The model that fixes a failed verification: the failing command already points at the file and line, so it is a
+     * narrow job a standard model does well — and it repeats (a failed check, a fix, another check), which is where the
+     * money went. Empty: the task's own model (nothing cheaper can run, or nothing should).
+     */
+    default Optional<TaskModelChoice> fixer(Task task, java.util.Set<String> runnableClis) {
+        return Optional.empty();
+    }
 }

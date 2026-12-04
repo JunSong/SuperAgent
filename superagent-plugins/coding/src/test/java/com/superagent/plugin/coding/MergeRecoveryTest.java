@@ -50,6 +50,26 @@ class MergeRecoveryTest {
     }
 
     @Test
+    void aFailedRecheckAfterRebaseIsRunAgainOnTheNextGoInsteadOfMergingUnverified() throws Exception {
+        CodingState s = taskWithCommit("t-recheck");
+        Path root = Path.of(s.repoRoot);
+        Files.writeString(root.resolve("base.txt"), "moved on\n"); // the base branch moved: a rebase is due
+        sh(root, "git", "add", "-A");
+        sh(root, "git", "commit", "-qm", "base moves on");
+        String baseBefore = s.baseSha;
+        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+
+        Workspace.Merge first = new Workspace(git).mergeLocal(s, "deliver t-recheck", () -> checks.incrementAndGet() > 1);
+        assertThat(first.problem()).contains("验证没有通过");
+        assertThat(s.baseSha).isEqualTo(baseBefore); // the new base is only recorded once the rebased tree passed
+
+        Workspace.Merge second = new Workspace(git).mergeLocal(s, "deliver t-recheck", () -> checks.incrementAndGet() > 1);
+        assertThat(second.problem()).isNull();
+        assertThat(checks.get()).isEqualTo(2); // "继续" re-verified instead of merging on the old answer
+        assertThat(sh(root, "git", "show", "--stat", "--oneline", "-1")).contains("deliver t-recheck");
+    }
+
+    @Test
     void aRebaseStoppedInTheTasksWorktreeIsAborted() throws Exception {
         CodingState s = taskWithCommit("t2");
         Path root = Path.of(s.repoRoot);

@@ -3,7 +3,6 @@ package com.superagent.core.requirement;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * What SuperAgent keeps about a requirement whatever its source: the tasks done for it, its tags and its progress
@@ -26,7 +25,8 @@ public interface RequirementTrailStore {
 
     void linkTask(String taskId, String scopeId, String ref);
 
-    Optional<TaskLink> requirementOf(String taskId);
+    /** The requirements the task serves, in the order they were linked. */
+    List<TaskLink> requirementsOf(String taskId);
 
     /** Task ids of the requirement, oldest first. */
     List<String> tasks(String scopeId, String ref);
@@ -40,6 +40,12 @@ public interface RequirementTrailStore {
     Map<String, List<Tag>> tagsByRequirement(String scopeId);
 
     void setTags(String scopeId, String ref, List<Tag> tags);
+
+    /**
+     * Moves everything keyed by {@code fromRef} onto {@code toRef}: a proposal stored here first, then created in an
+     * external tool, keeps its tasks, tags and record under the external ref.
+     */
+    void repoint(String scopeId, String fromRef, String toRef);
 
     void append(Event event);
 

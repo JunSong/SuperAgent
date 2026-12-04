@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuperAgent 连接器（Connectors）设计与现状</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin-right:4px;color:var(--muted)}
+</style>
+</head>
+<body><div class="page">
+<h1>连接器（Connectors）设计与现状</h1>
+<blockquote>版本：2026-12-04 · 状态：第一版已实现（两页、必须/可选、OAuth 授权、启停）· 相关：<a href="superagent-requirement-mcp.html">需求空间接入外部需求系统</a>、<a href="superagent-knowledge.html">资料检索方案</a></blockquote>
+
+<p>连接器是 SuperAgent 接入外部系统的唯一入口：代码托管、文档、办公协作、数据库，以及公司自己部署的 MCP 服务。Agent 通过连接器使用这些系统，而不是各接各的。</p>
+<p>这一版的核心决定只有一句：<b>配置是管理员的事，员工只做「连接」这一个动作。</b></p>
+
+<h2>一、两个页面，两类使用者</h2>
+<div class="scroll"><table>
+<thead><tr><th>页面</th><th>谁用</th><th>能做什么</th><th>看不到什么</th></tr></thead>
+<tbody>
+<tr><td>Resources → Connectors</td><td>所有人（管理员也在这里以员工身份出现）</td><td>看连接状态；点「连接 / 重新连接 / 断开连接」授权自己</td><td>新增、编辑、删除、启停、任何地址或 Token</td></tr>
+<tr><td>Admin → Integrations</td><td>仅管理员</td><td>公司应用配置（GitHub OAuth app、飞书应用…）、新增连接器、编辑、启停、删除、查看每个人的授权情况、加连接器</td><td>—</td></tr>
+</tbody>
+</table></div>
+<p>两个页面用的是同一份连接器数据，职责不重叠：员工页只有「连自己」，管理员页只有「配系统」。</p>
+
+<h2>二、核心概念</h2>
+<h3>2.1 连接器</h3>
+<p>一个连接器 = 一个外部系统在 SuperAgent 里的入口。它记录：指向哪里（命令或地址）、怎么认证、属于哪一类、是必须还是可选、是否启用。</p>
+
+<h3>2.2 类型：必须 / 可选</h3>
+<div class="scroll"><table>
+<thead><tr><th>类型</th><th>含义</th><th>员工看到什么</th><th>典型例子</th></tr></thead>
+<tbody>
+<tr><td><b>必须</b></td><td>管理员用公司账号配置一次，所有员工直接可用，不需要个人授权</td><td>状态「已连接」；没有需要自己点的按钮（未配置时显示「连接」，点击提示找管理员）</td><td>SuperAgent 自带工具、飞书 / Lark、钉钉、企业微信</td></tr>
+<tr><td><b>可选</b></td><td>每个员工用自己的账号授权，Agent 才能以他本人的身份使用</td><td>未授权「连接」；已授权「重新连接 / 断开连接」</td><td>GitHub、Gitee、Notion、飞书文档</td></tr>
+</tbody>
+</table></div>
+<p>类型决定了「授权」发生在谁身上：必须类型发生在公司，可选类型发生在每个员工。</p>
+
+<h3>2.3 授权方式（底层实现，员工不需要知道）</h3>
+<div class="scroll"><table>
+<thead><tr><th>auth_method</th><th>怎么用</th><th>员工需要做什么</th></tr></thead>
+<tbody>
+<tr><td><code>oauth</code></td><td>员工点「连接」→ 跳转对方系统授权 → 回到平台</td><td>点一次，登录对方账号</td></tr>
+<tr><td><code>shared_token</code></td><td>公司一个 Token，服务端使用</td><td>什么都不用做</td></tr>
+<tr><td><code>shared_and_personal</code></td><td>公司 Token 做读取和后台；写操作只用发起人的个人凭据</td><td>点一次授权</td></tr>
+<tr><td><code>personal_token</code></td><td>个人令牌</td><td><b>不再允许员工填写</b>：统一由管理员配置，或改成 OAuth</td></tr>
+<tr><td><code>none</code> / 消息类</td><td>飞书、钉钉、企业微信按手机号关联（绑定码兜底）</td><td>关联一次</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.4 公司应用与连接器</h3>
+<p>GitHub、Gitee、飞书、钉钉、企业微信需要公司先有一个「应用」（Client ID / Secret、App ID / Secret）。这个应用在 Admin → Integrations 里配置，和对外的连接器是一一对应的，所以页面上<b>一行同时显示「应用配置」和「连接器状态、开关」</b>，不重复出现两行。</p>
+<p>不需要公司应用的连接器（Confluence、Notion、GitLab、SuperAgent 自带、自定义 MCP）直接作为同样的行接在下面。</p>
+
+<h3>2.5 分类与启停</h3>
+<ul>
+<li>分类：代码托管、文档与知识、办公协作、基础设施、平台、其他。只用于员工页的分组筛选。</li>
+<li>启停：管理员可以停用任意连接器；停用后员工页完全不显示，Agent 也拿不到它的工具。</li>
+</ul>
+
+<h2>三、员工视角（Resources → Connectors）</h2>
+<ul>
+<li>列表三列：连接器、状态、操作。每行显示「必须 / 可选」标签。</li>
+<li>状态只有几种：已连接、未连接、未配置（等管理员）、待关联（消息类，附绑定码）。</li>
+<li><b>按钮永远在</b>：未连接「连接」，已连接「重新连接」和「断开连接」。</li>
+<li>系统没配置好时点「连接」弹提示「还没配置好，请联系管理员」——而不是按钮消失，让人以为没有这个功能。</li>
+<li><b>员工不填任何 Token</b>：Token 类系统的凭据由管理员或公司统一配置。</li>
+<li>停用的连接器不显示。</li>
+</ul>
+
+<h2>四、管理员视角（Admin → Integrations）</h2>
+<ul>
+<li>一张表：System / Status / Settings / 操作。公司应用行和连接器行合在一起。</li>
+<li>公司应用行：配置摘要（哪些字段已填，密钥只显示「已设置」）、Setup guide、Edit；行尾带连接器的开关（如飞书的 Docs 开关、钉钉的工具开关、GitHub 的启用开关）。</li>
+<li>其他连接器行：状态（含已授权人数）、地址或命令、Capabilities、启用、编辑、删除。</li>
+<li>新增 / 编辑弹窗：名称、分类、传输方式、认证方式、地址、Token 环境变量、Token、<b>必须 / 可选</b>、启用。</li>
+<li>右上角 <code>+ Add connector</code>。</li>
+</ul>
+
+<h2>五、授权流程</h2>
+<h3>OAuth（可选类型）</h3>
+<ol>
+<li>员工点「连接」→ 平台跳到对方系统的授权页。</li>
+<li>员工登录并同意 → 回到平台的回调地址。</li>
+<li>平台保存这个员工的令牌（加密），员工页显示「已连接」，Agent 之后以他的身份调用。</li>
+<li>「重新连接」换账号或刷新权限；「断开连接」删除他的令牌。</li>
+</ol>
+<h3>必须类型</h3>
+<ol>
+<li>管理员配好公司应用 / Token 并启用。</li>
+<li>员工页显示「已连接」，员工不需要任何操作。</li>
+</ol>
+<h3>消息类（飞书 / 钉钉 / 企业微信）</h3>
+<ol>
+<li>员工默认按手机号自动关联；匹配不上时，员工点「连接」拿到绑定码，发给公司机器人完成关联。</li>
+<li>已关联显示「已关联」。</li>
+</ol>
+
+<h2>六、数据模型</h2>
+<pre><code>CREATE TABLE connector (
+  company_id  VARCHAR(64)  NOT NULL,
+  id          VARCHAR(64)  NOT NULL,
+  name        VARCHAR(255) NOT NULL,
+  description VARCHAR(1024),
+  kind        VARCHAR(16)  NOT NULL,   -- builtin / mcp / feishu / dingtalk / wecom
+  auth_method VARCHAR(32)  NOT NULL,   -- none / shared_token / personal_token / oauth / shared_and_personal
+  enabled     TINYINT      NOT NULL,
+  transport   VARCHAR(16)  NOT NULL,   -- stdio / http / sse
+  endpoint    VARCHAR(2048),
+  token_env   VARCHAR(128),
+  category    VARCHAR(16)  NOT NULL,   -- code / docs / collab / infra / system / other
+  is_required TINYINT      NOT NULL DEFAULT 0,  -- 必须（公司账号，所有人直接用）/ 可选（各自授权）
+  created_at  DATETIME(3)  NOT NULL,
+  updated_at  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (company_id, id)
+);</code></pre>
+<ul>
+<li>凭据单独加密存储（<code>connector_credential</code>），公司凭据 owner 为空，个人凭据按员工。</li>
+<li>消息类关联单独存在事件源表（按员工 + 类型），不放进连接器表。</li>
+<li>内置 / 预置连接器带 <code>system</code> 标记，只能启停，不能删除。</li>
+</ul>
+
+<h2>七、接口</h2>
+<div class="scroll"><table>
+<thead><tr><th>接口</th><th>用途</th><th>谁</th></tr></thead>
+<tbody>
+<tr><td><code>GET /api/v1/connectors</code></td><td>连接器列表（每人看到的「我的授权」不同）</td><td>登录用户</td></tr>
+<tr><td><code>POST /api/v1/connectors</code></td><td>新增连接器</td><td>管理员</td></tr>
+<tr><td><code>PUT /api/v1/connectors/{id}</code></td><td>编辑（名称、地址、认证方式、必须/可选、启用）</td><td>管理员</td></tr>
+<tr><td><code>DELETE /api/v1/connectors/{id}</code></td><td>删除</td><td>管理员</td></tr>
+<tr><td><code>PUT /api/v1/connectors/{id}/enabled</code></td><td>启用 / 停用</td><td>管理员</td></tr>
+<tr><td><code>PUT /api/v1/connectors/{id}/token</code></td><td>保存个人凭据（员工页不再使用；保留给管理员配置）</td><td>本人 / 管理员</td></tr>
+<tr><td><code>DELETE /api/v1/connectors/{id}/token</code></td><td>取消授权 / 断开连接</td><td>本人</td></tr>
+<tr><td><code>POST /api/v1/connectors/{id}/bind-code</code></td><td>消息类获取绑定码</td><td>本人</td></tr>
+<tr><td><code>GET /api/v1/connectors/{id}/tools</code></td><td>这个连接器能提供的工具列表</td><td>登录用户</td></tr>
+<tr><td><code>GET/PUT /api/v1/admin/integrations</code></td><td>公司应用配置</td><td>管理员</td></tr>
+</tbody>
+</table></div>
+
+<h2>八、安全</h2>
+<ul>
+<li>凭据加密存储，接口永远不回传密钥原文，只回「已设置」。</li>
+<li>停用连接器 = 员工看不到 + Agent 拿不到工具，双重生效。</li>
+<li>员工只能看到和操作自己的授权；取消授权只删自己的凭据。</li>
+<li>消息类按手机号关联，绑定码一次性、限时。</li>
+<li>OAuth 回调校验 state，绑定到发起授权的人。</li>
+</ul>
+
+<h2>九、已实现与待定</h2>
+<h3>已实现</h3>
+<ul>
+<li>两页分离：员工页只有状态和连接按钮；管理员页集中配置。</li>
+<li>必须 / 可选类型（新增 <code>is_required</code> 字段与界面标签、编辑项）。</li>
+<li>按钮始终显示，未配置时点击提示。</li>
+<li>员工不再填写 Token（个人 Token 输入从员工页移除）。</li>
+<li>启停：管理员可停用，员工页隐藏。</li>
+<li>公司应用与连接器合并成一行。</li>
+</ul>
+<h3>待定 / 后续</h3>
+<ul>
+<li><b>个人 Token 类连接器的归宿</b>：改为 OAuth，或由管理员配公司 Token 并设为「必须」。目前员工页对这类只显示状态和一个提示性按钮。</li>
+<li><b>消息类解除关联</b>：目前没有解绑接口；需要的话加一个「解除关联」。</li>
+<li><b>必须类型的 OAuth 语义</b>：如果某个 OAuth 连接器被设为「必须」，需要明确用谁的账号（建议禁止这样配，必须类型只允许公司凭据）。</li>
+<li>分类是否允许管理员自定义（目前固定几种）。</li>
+<li>连接器健康检查（定时探测可用性），目前状态来自配置完成度与服务端实时结果。</li>
+</ul>
+
+<h2>十、需要对齐的判断</h2>
+<div class="scroll"><table>
+<thead><tr><th>问题</th><th>建议</th></tr></thead>
+<tbody>
+<tr><td>必须类型的连接器，员工还要不要看到按钮？</td><td>不要；显示「已连接」即可。未配置时显示「连接」，点击提示找管理员。</td></tr>
+<tr><td>员工页要不要显示「必须 / 可选」标签？</td><td>要，一行小标签，让人知道这个系统是否需要自己授权。</td></tr>
+<tr><td>Token 类连接器如何处理？</td><td>统一由管理员配置公司账号，设为「必须」；不再提供员工填 Token。</td></tr>
+<tr><td>停用的连接器，员工页与 Agent 工具是否都隐藏？</td><td>都隐藏。</td></tr>
+</tbody>
+</table></div>
+</div></body>
+</html>

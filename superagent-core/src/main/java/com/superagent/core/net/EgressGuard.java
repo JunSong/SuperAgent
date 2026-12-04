@@ -17,6 +17,8 @@ import java.util.Set;
  * to public hosts. The host is resolved and every address it resolves to is checked, so a public name pointing at a
  * private address is refused too; callers following redirects check every hop. Loopback, private, link-local (cloud
  * metadata), carrier-grade NAT and unique-local ranges are refused unless an administrator allowed that host or range.
+ * Anything else is read only on common web ports (80, 443, 8080, 8443); a host an administrator named is reached on
+ * whatever port it runs, since allowing the host was the trust decision.
  *
  * <p>Residual gap: behind an HTTP proxy the proxy resolves the name again, so a host that changes its DNS answer in
  * between (rebinding) could still get through. Proxy configs should keep private ranges direct, which this refuses.
@@ -49,12 +51,12 @@ public final class EgressGuard {
         if (host == null || host.isBlank()) {
             throw new EgressDeniedException("链接里没有域名");
         }
-        if (!PORTS.contains(uri.getPort())) {
-            throw new EgressDeniedException("不读这个端口上的地址");
-        }
         String h = host.toLowerCase(Locale.ROOT).replace("[", "").replace("]", "");
         if (allowedHost(h)) {
-            return uri;
+            return uri; // an administrator allowed this host: on whatever port it runs
+        }
+        if (!PORTS.contains(uri.getPort())) {
+            throw new EgressDeniedException("不读这个端口上的地址");
         }
         if (h.equals("localhost") || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) {
             throw internal();

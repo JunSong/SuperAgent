@@ -18,6 +18,8 @@ public final class GeneralPrompts {
 
     /** The line an agent starts with when it has to ask the user (the same marker the single-pass run used). */
     static final String CONFIRM = "NEEDS_CONFIRMATION";
+    /** The reply to a stop after the check's last round that sends the work round once more (never read as "deliver"). */
+    public static final String ANOTHER_ROUND = "按上面列出的问题再修改一轮，逐条解决后重新检查";
     static final String ADDED = "[补全]";
 
     private static final int FILE_CHARS = 6_000, ALL_FILES_CHARS = 40_000, REPLY_CHARS = 8_000;

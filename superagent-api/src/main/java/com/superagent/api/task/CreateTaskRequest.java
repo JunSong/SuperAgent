@@ -29,7 +29,7 @@ public record CreateTaskRequest(
         java.util.List<String> after,
         /** A writing task's genre: the name of a genre pack (a company skill) or its id; null: the company's fallback, 通用长文. */
         String genre,
-        /** The requirement this task is done for (#12 or an external key); null = none. */
+        /** The requirements this task is done for (#12 or an external key), comma-separated for several; null = none. */
         String requirement,
         /**
          * A coding task's change size: {@code small} for a change of one or two files (the spec step is skipped and the

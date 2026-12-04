@@ -164,7 +164,14 @@ function rqRender() {
   rqel.newForm.hidden = rqContext.host !== rqel.main && (!d.writable || !d.capabilities.create);
   rqel.working.textContent = d.agentsWorking ? L("rq.working", { n: d.agentsWorking }) : "";
   rqel.working.classList.toggle("is-on", !!d.agentsWorking);
-  rqel.source.textContent = d.sourceLabel ? L("rq.source", { name: d.sourceLabel }) : "";
+  const source = [];
+  if (d.sourceLabel) source.push(L("rq.source", { name: d.sourceLabel }));
+  if (d.sourceState === "needs-review") source.push(L("rq.sourceNeedsReview"));
+  if (d.sourceState === "unbound") source.push(L("rq.sourceUnbound"));
+  if (d.sourceNote) source.push(d.sourceNote);
+  if (d.truncated) source.push(L("rq.sourceTruncated"));
+  rqel.source.textContent = source.join(" · ");
+  rqel.source.classList.toggle("is-review", d.sourceState === "needs-review");
   const needing = d.cards.filter(c => c.needsYou).length;
   rqel.needs.hidden = !needing && !rqNeedsOnly;
   rqel.needs.textContent = L("rq.needsN", { n: needing });
@@ -264,6 +271,20 @@ function rqCard(c) {
     more.textContent = "+" + (c.tags.length - 2);
     top.appendChild(more);
   }
+  if (c.writable) {
+    // Off the board without opening it: the same confirmed delete the panel offers.
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "rq-card__del";
+    del.textContent = "×";
+    del.title = L("rq.delete");
+    del.setAttribute("aria-label", L("rq.delete"));
+    del.addEventListener("click", async e => {
+      e.stopPropagation();
+      await rqDo(c, "delete");
+    });
+    top.appendChild(del);
+  }
   const title = document.createElement("div");
   title.className = "rq-card__title";
   title.textContent = c.title;
@@ -330,10 +351,96 @@ function rqQuickActions(c) {
   return [];
 }
 
+/**
+ * A yes/no in the app's own style, in place of window.confirm: the requirement is named by its title (never just
+ * its number), and the choice that destroys something is the red one.
+ */
+function rqConfirm({ tone, title, name, label, note, confirmKey }) {
+  return new Promise(resolve => {
+    const wrap = document.createElement("div");
+    wrap.className = "modal rq-confirm rq-confirm--" + (tone || "danger");
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("aria-label", title);
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal__backdrop";
+    const card = document.createElement("div");
+    card.className = "modal__card rq-confirm__card";
+
+    const head = document.createElement("div");
+    head.className = "rq-confirm__head";
+    const mark = document.createElement("span");
+    mark.className = "rq-confirm__mark";
+    mark.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'
+      + '<path d="M10 11v6M14 11v6"/></svg>'; // our own constant markup
+    const h = document.createElement("h3");
+    h.className = "rq-confirm__title";
+    h.textContent = title;
+    head.append(mark, h);
+
+    const body = document.createElement("div");
+    body.className = "rq-confirm__body";
+    if (name) {
+      const line = document.createElement("p");
+      line.className = "rq-confirm__name";
+      const chip = document.createElement("span");
+      chip.className = "rq-confirm__label";
+      chip.textContent = label;
+      line.append(chip, document.createTextNode(name));
+      body.appendChild(line);
+    }
+    if (note) {
+      const p = document.createElement("p");
+      p.className = "rq-confirm__note";
+      p.textContent = note;
+      body.appendChild(p);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "modal__actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn";
+    cancel.textContent = L("common.cancel");
+    const ok = document.createElement("button");
+    ok.type = "button";
+    ok.className = "btn btn--danger";
+    ok.textContent = L(confirmKey);
+    actions.append(cancel, ok);
+    card.append(head, body, actions);
+    wrap.append(backdrop, card);
+
+    const close = answer => {
+      document.removeEventListener("keydown", onKey, true);
+      wrap.remove();
+      resolve(answer);
+    };
+    const onKey = e => {
+      if (e.key === "Escape") { e.preventDefault(); close(false); }
+      if (e.key === "Enter" && document.activeElement !== ok && document.activeElement !== cancel) {
+        e.preventDefault(); close(true);
+      }
+    };
+    cancel.addEventListener("click", () => close(false));
+    ok.addEventListener("click", () => close(true));
+    backdrop.addEventListener("click", () => close(false));
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(wrap);
+    cancel.focus(); // the safe choice holds the focus
+  });
+}
+
 async function rqDo(card, action, note) {
   const { projectId, key } = card;
-  if (action === "reject" && !window.confirm(L("rq.rejectConfirm"))) return false;
-  if (action === "delete" && !window.confirm(L("rq.deleteConfirm", { label: card.label }))) return false;
+  if (action === "reject" && !(await rqConfirm({
+    tone: "warn", title: L("rq.rejectTitle"), name: card.title, label: card.label,
+    note: L("rq.rejectBody"), confirmKey: "rq.reject",
+  }))) return false;
+  if (action === "delete" && !(await rqConfirm({
+    tone: "danger", title: L("rq.deleteTitle"), name: card.title, label: card.label,
+    note: L("rq.deleteBody"), confirmKey: "rq.delete",
+  }))) return false;
   try {
     await api.rqAct(projectId, key, action, note);
   } catch (e) {
@@ -450,7 +557,15 @@ function rqRenderDetail(d) {
     rqel.dTitle.replaceChildren(label, document.createTextNode(" " + c.title));
   }
   rqel.dMore.replaceChildren();
-  if (writable) rqel.dMore.appendChild(rqMoreButton(d));
+  if (writable) {
+    // In plain sight, not buried in the ⋯ menu: deleting a requirement is a normal thing people do.
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn--sm btn--danger";
+    del.textContent = L("rq.delete");
+    del.addEventListener("click", () => rqDo(c, "delete"));
+    rqel.dMore.append(del, rqMoreButton(d));
+  }
   const body = [];
 
   const state = document.createElement("div");
@@ -709,7 +824,6 @@ function rqMoreButton(d) {
         el.input.focus();
       }
     } });
-    items.push({ sep: true }, { label: L("rq.delete"), danger: true, onClick: () => rqDo(c, "delete") });
     openMenu(b, items);
   });
   return b;

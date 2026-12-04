@@ -35,6 +35,7 @@ public class IntegrationService {
     public static final String FEISHU = "feishu";
     public static final String GITEE = "gitee";
     public static final String DINGTALK = "dingtalk";
+    public static final String WECOM = "wecom";
     public static final String NOTION = "notion";
     /** The OAuth app employees authorize Jira Cloud connectors through. */
     public static final String ATLASSIAN = "atlassian";
@@ -76,6 +77,13 @@ public class IntegrationService {
             new Definition(DINGTALK, "钉钉", null, List.of(
                     new FieldDef("clientId", "Client ID（AppKey）", false),
                     new FieldDef("clientSecret", "Client Secret（AppSecret）", true))),
+            // The callback URL is shown per company (the path ends in the company's id): see toDto.
+            new Definition(WECOM, "企业微信", "/api/v1/wecom/callback", List.of(
+                    new FieldDef("corpId", "企业 ID（CorpId）", false),
+                    new FieldDef("agentId", "应用 AgentId", false),
+                    new FieldDef("secret", "应用 Secret", true),
+                    new FieldDef("callbackToken", "回调 Token", true),
+                    new FieldDef("encodingAesKey", "回调 EncodingAESKey", true))),
             new Definition(NOTION, "Notion", "/api/v1/oauth/notion/callback", List.of(
                     new FieldDef("clientId", "OAuth Client ID", false),
                     new FieldDef("clientSecret", "OAuth Client Secret", true))),
@@ -219,8 +227,12 @@ public class IntegrationService {
         }).toList();
         boolean enabled = "true".equals(all.get(name(d.key(), "enabled")));
         boolean configured = fields.stream().allMatch(IntegrationDto.Field::set);
+        String callback = d.callbackPath(); // WeCom's ends in the company: one URL per company, in its own app
+        if (WECOM.equals(d.key()) && callback != null) {
+            callback = callback + "/" + com.superagent.core.tenant.TenantContext.require();
+        }
         return new IntegrationDto(d.key(), d.name(), enabled, configured,
-                d.callbackPath() == null ? null : trimSlash(baseUrl) + d.callbackPath(),
+                callback == null ? null : trimSlash(baseUrl) + callback,
                 enabled ? status(d.key()) : null, enabled ? lastError(d.key()) : null, fields);
     }
 

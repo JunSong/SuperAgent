@@ -120,7 +120,7 @@ function setView(view) {
     || isSettings || isIntegrations || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics
     || isTodo || isFiles || isUsage || isEnvironmentSoftware;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
-  if (isConnectors) loadConnectors();
+  if (isConnectors) loadConnectors(); // Integrations loads them itself, to join the apps in one list
   if (isUsers) loadUsers();
   if (isSettings) loadSettingsForm();
   if (isEnvironmentSoftware) loadEnvironmentSoftware();

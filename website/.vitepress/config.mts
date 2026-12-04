@@ -9,7 +9,7 @@ export default defineConfig({
   title: 'OryxWork',
   titleTemplate: ':title — OryxWork',
   description:
-    'AI collaborative work system for companies, not personal assistants. Everyone works with AI in one system, and the work becomes company assets.',
+    'Open-source alternative to commercial AI work platforms. Cheaper and freer: self-hosted, on your own model keys.',
   base,
   cleanUrls: true,
   appearance: false, // light only
@@ -58,7 +58,6 @@ export default defineConfig({
               items: [
                 { text: 'What is OryxWork', link: '/docs/what' },
                 { text: 'Why OryxWork', link: '/docs/why' },
-                { text: 'Architecture', link: '/docs/architecture' },
               ],
             },
             {
@@ -66,7 +65,7 @@ export default defineConfig({
               items: [{ text: 'Quick Start', link: '/docs/getting-started' }],
             },
             {
-              text: 'Capabilities',
+              text: 'Features',
               items: [
                 { text: 'Capability map', link: '/docs/features' },
                 { text: 'Agents & collaboration', link: '/docs/agents' },
@@ -77,6 +76,10 @@ export default defineConfig({
                 { text: 'Models & cost', link: '/docs/models' },
                 { text: 'Administration & security', link: '/docs/admin' },
               ],
+            },
+            {
+              text: 'Architecture',
+              items: [{ text: 'How it is built', link: '/docs/architecture' }],
             },
             {
               text: 'More',
@@ -109,7 +112,6 @@ export default defineConfig({
               items: [
                 { text: 'OryxWork 是什么', link: '/zh/docs/what' },
                 { text: '为什么选 OryxWork', link: '/zh/docs/why' },
-                { text: '技术架构', link: '/zh/docs/architecture' },
               ],
             },
             {
@@ -117,7 +119,7 @@ export default defineConfig({
               items: [{ text: '快速开始', link: '/zh/docs/getting-started' }],
             },
             {
-              text: '能力',
+              text: '功能说明',
               items: [
                 { text: '能力地图', link: '/zh/docs/features' },
                 { text: 'Agent 与协作', link: '/zh/docs/agents' },
@@ -128,6 +130,10 @@ export default defineConfig({
                 { text: '模型与成本', link: '/zh/docs/models' },
                 { text: '管理与安全', link: '/zh/docs/admin' },
               ],
+            },
+            {
+              text: '技术架构',
+              items: [{ text: '架构总览', link: '/zh/docs/architecture' }],
             },
             {
               text: '更多',

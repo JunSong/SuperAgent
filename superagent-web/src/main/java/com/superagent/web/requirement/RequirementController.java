@@ -84,6 +84,13 @@ public class RequirementController {
         return ApiResponse.ok(requirements.binding(projectId, auth.getName()));
     }
 
+    /** The external tool's projects, for the picker; empty when it has no such tool. */
+    @GetMapping(ApiPaths.PROJECTS + "/{projectId}/requirement-source/external-projects")
+    public ApiResponse<List<RequirementDtos.ExternalOption>> externalProjects(@PathVariable String projectId,
+                                                                              Authentication auth) {
+        return ApiResponse.ok(requirements.externalProjects(projectId, auth.getName()));
+    }
+
     @PutMapping(ApiPaths.PROJECTS + "/{projectId}/requirement-source")
     public ApiResponse<RequirementDtos.Binding> setSource(@PathVariable String projectId, @RequestBody RequirementDtos.Binding body,
                                                           Authentication auth) {

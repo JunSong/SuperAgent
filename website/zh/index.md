@@ -1,7 +1,7 @@
 ---
 layout: page
-title: OryxWork — 企业的 AI 协作工作系统
-description: 为公司而建,不是个人助手。全员与 AI 在一个系统里协作,工作自动沉淀为公司资产。
+title: OryxWork — 开源的企业 AI 协作办公平台
+description: 商业 AI 办公平台的开源平替。更省钱，更自由：自托管，用你自己的模型 Key。
 ---
 
 <Home />

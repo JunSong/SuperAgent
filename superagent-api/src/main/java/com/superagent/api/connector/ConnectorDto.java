@@ -51,5 +51,9 @@ public record ConnectorDto(
         /** Confluence: the site address, so people know where to make their token; null otherwise. */
         String site,
         /** Authorizing takes an account name with the token (Confluence Cloud: the employee's email). */
-        boolean needsAccount) {
+        boolean needsAccount,
+        /** code | docs | collab | infra | system | other: the tab it is grouped under. */
+        String category,
+        /** Required: set up once for the company, usable by everyone; optional: each employee authorizes it. */
+        boolean required) {
 }

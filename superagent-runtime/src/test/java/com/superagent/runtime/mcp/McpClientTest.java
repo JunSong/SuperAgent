@@ -187,4 +187,84 @@ class McpClientTest {
             http.stop(0);
         }
     }
+
+    @Test
+    void callsHttpAndHandlesResultsAndErrors() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<JsonNode> requests = new ArrayList<>();
+        server.createContext("/mcp", ex -> {
+            JsonNode request = mapper.readTree(ex.getRequestBody());
+            requests.add(request);
+            if (!request.has("id")) { ex.sendResponseHeaders(202, -1); ex.close(); return; }
+            String name = request.path("params").path("name").asText();
+            String response = switch (name) {
+                case "structured" -> "{\"result\":{\"structuredContent\":{\"value\":1}}}";
+                case "json" -> "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"[1,2]\"}]}}";
+                case "prose" -> "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hello world\"}]}}";
+                case "tool-error" -> "{\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"bad arguments\"}]}}";
+                case "rpc-error" -> "{\"error\":{\"message\":\"unknown tool\"}}";
+                default -> "{\"result\":{}}";
+            };
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, body.length); ex.getResponseBody().write(body); ex.close();
+        });
+        server.start();
+        try {
+            var spec = new McpServerSpec("x", ConnectorTransport.HTTP, "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp", Map.of(), null, List.of(), Map.of());
+            var args = mapper.readTree("{\"key\":3}");
+            assertThat(client.callTool(spec, "structured", args, Duration.ofSeconds(5)).structuredContent().path("value").asInt()).isEqualTo(1);
+            assertThat(requests.get(2).path("params").path("arguments")).isEqualTo(args);
+            assertThat(requests.subList(0, 3)).extracting(r -> r.path("method").asText()).containsExactly("initialize", "notifications/initialized", "tools/call");
+            assertThat(client.callTool(spec, "json", args, Duration.ofSeconds(5)).structuredContent().isArray()).isTrue();
+            var prose = client.callTool(spec, "prose", args, Duration.ofSeconds(5));
+            assertThat(prose.structured()).isFalse();
+            assertThat(prose.text()).isEqualTo("hello world");
+            assertThatThrownBy(() -> client.callTool(spec, "tool-error", args, Duration.ofSeconds(5))).isInstanceOf(McpToolException.class).hasMessageContaining("bad arguments");
+            assertThatThrownBy(() -> client.callTool(spec, "rpc-error", args, Duration.ofSeconds(5))).isInstanceOf(IOException.class).hasMessageContaining("unknown tool");
+            assertThatThrownBy(() -> client.callTool(spec, "x", args, Duration.ZERO)).isInstanceOf(IOException.class);
+        } finally { server.stop(0); }
+    }
+
+    @Test
+    void callsStdio(@TempDir Path dir) throws Exception {
+        Path server = dir.resolve("call.sh");
+        Files.writeString(server, "read l; echo '{\"id\":1,\"result\":{}}'\nread l\nread l; echo '{\"id\":2,\"result\":{\"structuredContent\":{\"ok\":true}}}'\n");
+        var spec = new McpServerSpec("x", ConnectorTransport.STDIO, null, Map.of(), SH, List.of(server.toString()), Map.of());
+        assertThat(client.callTool(spec, "x", new ObjectMapper().createObjectNode(), Duration.ofSeconds(5)).structuredContent().path("ok").asBoolean()).isTrue();
+    }
+
+    @Test
+    void callsLegacySse() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var executor = java.util.concurrent.Executors.newCachedThreadPool();
+        server.setExecutor(executor);
+        var output = new java.util.concurrent.ArrayBlockingQueue<OutputStream>(1);
+        server.createContext("/events", ex -> {
+            ex.getResponseHeaders().set("Content-Type", "text/event-stream");
+            ex.sendResponseHeaders(200, 0);
+            try (OutputStream stream = ex.getResponseBody()) {
+                stream.write("event: endpoint\ndata: /messages\n\n".getBytes(StandardCharsets.UTF_8)); stream.flush();
+                output.put(stream);
+                while (!Thread.currentThread().isInterrupted()) Thread.sleep(1000);
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        });
+        server.createContext("/messages", ex -> {
+            JsonNode request = mapper.readTree(ex.getRequestBody());
+            if (request.has("id")) {
+                String result = request.path("id").asInt() == 1 ? "{}" : "{\"structuredContent\":{\"ok\":true}}";
+                String event = "event: message\ndata: {\"id\":" + request.path("id").asInt() + ",\"result\":" + result + "}\n\n";
+                try { OutputStream stream = output.take(); stream.write(event.getBytes(StandardCharsets.UTF_8)); stream.flush(); output.put(stream); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            ex.sendResponseHeaders(202, -1); ex.close();
+        });
+        server.start();
+        try {
+            var spec = new McpServerSpec("x", ConnectorTransport.SSE, "http://127.0.0.1:" + server.getAddress().getPort() + "/events", Map.of(), null, List.of(), Map.of());
+            assertThat(client.callTool(spec, "x", mapper.createObjectNode(), Duration.ofSeconds(5)).structuredContent().path("ok").asBoolean()).isTrue();
+        } finally { server.stop(0); executor.shutdownNow(); }
+    }
 }

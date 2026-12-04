@@ -160,8 +160,13 @@ class ProviderServiceTest {
         }
     }
 
-    /** Waits until no round of model checks is running for the provider (they run in the background). */
+    /**
+     * Waits until no round of model checks is running for the provider (they run in the background). The queue is
+     * drained first: a round queued a moment ago may not have started yet, and the next check would then collide
+     * with it and report "already running".
+     */
     private static void idle(ProviderService service, String id) {
+        service.awaitBackground();
         // Wait until a check is not running and every model has a verdict, then a few quiet polls so a
         // refreshModelsNow task queued on the lookup executor isn't still about to start.
         int quiet = 0;

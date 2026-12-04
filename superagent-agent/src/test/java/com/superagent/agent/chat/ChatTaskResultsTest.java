@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -109,6 +110,69 @@ class ChatTaskResultsTest {
         when(agents.find("sa")).thenReturn(Optional.of(agent("sa", AgentKind.SUPER)));
         results.onTaskStatus(new NoticeEvents.TaskStatusChanged("t2", "ada", "x", "web_chat", "error", "boom", null, null));
         verify(chats, never()).appendMessage(any());
+    }
+
+    @Test
+    void proxyConfirmationReportsOnceWithChineseTypeAndReason() {
+        source("t5");
+        NoticeEvents.ProxyConfirmed event = new NoticeEvents.ProxyConfirmed("r5", "ada", "CODING_SPEC", "task",
+                "t5", "规格完整", true, false);
+
+        results.onProxyConfirmed(event);
+        results.onProxyConfirmed(event);
+
+        ArgumentCaptor<ChatMessage> posted = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chats).appendMessage(posted.capture());
+        assertThat(posted.getValue().content()).contains("SuperAgent 已代你确认：规格", "t5", "规格完整");
+        verify(chats, times(1)).appendMessage(any());
+    }
+
+    @Test
+    void regularTaskReportsAreNotDeduplicatedByProxyNotifications() {
+        source("t9");
+        results.onTaskStatus(new NoticeEvents.TaskStatusChanged("t9", "ada", "任务", "web_chat", "done", null, null, null));
+        results.onTaskStatus(new NoticeEvents.TaskStatusChanged("t9", "ada", "任务", "web_chat", "done", null, null, null));
+
+        verify(chats, times(2)).appendMessage(any());
+    }
+
+    @Test
+    void revokedAndNonTaskProxyEventsAreNotPosted() {
+        source("t6");
+        results.onProxyConfirmed(new NoticeEvents.ProxyConfirmed("r6", "ada", "TASK_PARAMS", "task", "t6",
+                "无待确认项", true, true));
+        results.onProxyConfirmed(new NoticeEvents.ProxyConfirmed("r7", "ada", "TASK_PARAMS", "requirement", "t6",
+                "无待确认项", true, false));
+
+        verify(chats, never()).appendMessage(any());
+    }
+
+    @Test
+    void proxyReferReportsReasonOrRuleFallback() {
+        source("t7");
+        source("t8");
+        results.onProxyRefer(new NoticeEvents.ProxyRefer("ada", "TASK_PARAMS", "task", "t7", "参数还有 1 项"));
+        results.onProxyRefer(new NoticeEvents.ProxyRefer("ada", "TASK_PARAMS", "task", "t8", null));
+
+        ArgumentCaptor<ChatMessage> posted = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chats, times(2)).appendMessage(posted.capture());
+        assertThat(posted.getAllValues().get(0).content()).contains("没有代你确认：任务参数", "参数还有 1 项", "等你处理");
+        assertThat(posted.getAllValues().get(1).content()).contains("按你的规则这项不代确认，等你处理");
+    }
+
+    @Test
+    void proxyEventWithoutSourceChatDoesNotThrowOrPost() {
+        when(taskAgents.origin("missing")).thenReturn(Optional.empty());
+        results.onProxyConfirmed(new NoticeEvents.ProxyConfirmed("r8", "ada", "TASK_PARAMS", "task", "missing",
+                "理由", true, false));
+
+        verify(chats, never()).appendMessage(any());
+    }
+
+    private void source(String taskId) {
+        when(taskAgents.origin(taskId)).thenReturn(Optional.of(new TaskOrigin(taskId, "dev", "s", "m")));
+        when(agents.find("dev")).thenReturn(Optional.of(agent("dev", AgentKind.STANDARD)));
+        when(chats.listSessionsByAgent("dev")).thenReturn(List.of(session("s", 1)));
     }
 
     private static Agent agent(String id, AgentKind kind) {

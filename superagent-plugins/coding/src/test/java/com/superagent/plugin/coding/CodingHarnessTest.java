@@ -9,6 +9,7 @@ import com.superagent.core.task.TaskStatus;
 import com.superagent.plugin.api.HarnessHost;
 import com.superagent.plugin.api.HarnessRun;
 import com.superagent.plugin.api.HarnessState;
+import com.superagent.plugin.api.SettingSpec;
 import com.superagent.plugin.api.TaskParams;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -65,10 +66,13 @@ class CodingHarnessTest {
         final List<Boolean> repeats = new ArrayList<>();
         final List<String> notes = new ArrayList<>(); // what the run log was told
         int specFailures; // spec turns that throw failMessage
+        int unusableSpecs; // spec turns that answer without checkable criteria or commands
         String failMessage = "API Error: 400 invalid_request_error: Invalid signature in thinking block";
         int idleDevelops; // develop turns that change nothing
+        int idleFixes; // verify fix turns that change nothing
+        int misplacedFixes; // verify fix turns that put the file somewhere else: a failure that differs from the last
         final String file;
-        final String spec;
+        String spec; // the spec it answers with (a test may replace it)
         TaskStatus status;
         String output;
         Boolean escalated; // what the last settle said about moving to a stronger model
@@ -79,7 +83,9 @@ class CodingHarnessTest {
         final List<Integer> reviewBudgets = new ArrayList<>(); // the budget each review turn was given
         String reviewerModel;
         BigDecimal spent = BigDecimal.ZERO;
-        ReviewLoop.Limits limits = new ReviewLoop.Limits(8, 30);
+        ReviewLoop.Limits limits = new ReviewLoop.Limits(CodingHarness.REVIEW_ROUNDS_DEFAULT,
+                CodingHarness.REVIEW_SPEND_DEFAULT);
+        boolean defaultSettings; // the company stored neither setting: the harness's own defaults apply
         List<Path> roots = List.of();
         CodingState saved;
 
@@ -113,6 +119,35 @@ class CodingHarnessTest {
             return answer(task, label);
         }
 
+        /** The cheaper model the platform offers for the spec; null: none (the task's own model). */
+        HarnessHost.Model planner;
+
+        @Override
+        public HarnessHost.Model plannerModel(Task task) {
+            return planner;
+        }
+
+        @Override
+        public Turn turnOn(Task task, HarnessHost.Model model, String prompt, String conversation, String label, Cancellation c) {
+            calls.add(new Call(label, conversation, true, model == null ? null : model.model(), prompt));
+            return answer(task, label);
+        }
+
+        @Override
+        public Turn turnOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
+                           String label, Cancellation c) {
+            calls.add(new Call(label, conversation, first, model == null ? null : model.model(), prompt));
+            return answer(task, label);
+        }
+
+        /** The cheaper model the first fix round runs on; null: the task's own. */
+        HarnessHost.Model fixer;
+
+        @Override
+        public HarnessHost.Model fixerModel(Task task) {
+            return fixer;
+        }
+
         @Override
         public Turn reviewTurn(Task task, Model model, String prompt, String conversation, String label, int maxTools,
                                Cancellation c) {
@@ -132,6 +167,10 @@ class CodingHarnessTest {
                         if (specFailures-- > 0) {
                             throw new IllegalStateException(failMessage);
                         }
+                        if (unusableSpecs > 0) { // the model wrote a spec with no checkable criteria or commands
+                            unusableSpecs--;
+                            return new Turn("## 目标\n先把这件事做了。", BigDecimal.ZERO, false);
+                        }
                         return new Turn(spec, BigDecimal.ZERO, false);
                     }
                     case CodingHarness.DEVELOP -> {
@@ -150,6 +189,16 @@ class CodingHarnessTest {
                         return new Turn(reply, BigDecimal.ZERO, false);
                     }
                     case CodingHarness.VERIFY -> {
+                        if (idleFixes > 0) { // a fix round that leaves the failure exactly as it was
+                            idleFixes--;
+                            return new Turn("看了一下，没找到原因", BigDecimal.ZERO, false);
+                        }
+                        if (misplacedFixes > 0) { // wrote the content, but to the wrong path: the failure moves
+                            misplacedFixes--;
+                            Files.deleteIfExists(dir.resolve(file));
+                            Files.writeString(dir.resolve(file + ".bak"), "hi\n");
+                            return new Turn("改了一下", BigDecimal.ZERO, false);
+                        }
                         Files.writeString(dir.resolve(file), "hi\n");
                         return new Turn("把内容改成了 hi", BigDecimal.ZERO, false);
                     }
@@ -212,8 +261,13 @@ class CodingHarnessTest {
         @Override public Optional<String> connectorSite(String connectorId, String owner) { return Optional.empty(); }
         List<String> projectRepos; // null: the task is in no project
         @Override public List<String> projectRepos(Task task) { return projectRepos; }
+        String requirement; // what the linked requirement says, when the test gives one
+        @Override public String requirement(Task task) { return requirement; }
         @Override public List<Path> localRoots() { return roots.isEmpty() ? List.of(tmp.resolve("project")) : roots; }
         @Override public String setting(String kind, String key) {
+            if (defaultSettings) {
+                return null;
+            }
             return switch (key) {
                 case CodingHarness.REVIEW_MAX_ROUNDS -> String.valueOf(limits.maxRounds());
                 case CodingHarness.REVIEW_MAX_SPEND -> String.valueOf(limits.maxSpend());
@@ -244,6 +298,91 @@ class CodingHarnessTest {
         assertThat(s.specApproved).isTrue();
         assertThat(host.asks).isEmpty();
         assertThat(s.waitingOn).isNotEqualTo(CodingHarness.SPEC);
+    }
+
+    @Test
+    void aSpecThatKeepsFailingItsFormatIsRetriedTwiceThenAskedOfThePerson() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0221-aaaa", repo, "加 v.txt");
+        Host host = new Host("v.txt");
+        host.unusableSpecs = 10; // every spec the model writes lacks the two sections
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        assertThat(host.calls(CodingHarness.SPEC)).hasSize(2); // one go + one format retry
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+
+        // A bare "go ahead" adds nothing: it is not passed on as a revision, and one more entry is allowed.
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.calls(CodingHarness.SPEC)).hasSize(4);
+        assertThat(host.calls(CodingHarness.SPEC).get(2).prompt()).doesNotContain("用户看了上一版规格后的意见");
+
+        // Twice is the cap: after that the platform stops rewriting and asks for the sections.
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.calls(CodingHarness.SPEC)).hasSize(4); // no third entry
+        assertThat(host.asks).last().asString().contains("不再自动重写");
+    }
+
+    @Test
+    void aFailedVerifyIsFixedByTheCheaperFixerModelThenTheTaskOwn() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0221-aaaa", repo, "加 v.txt");
+        Host host = new Host("v.txt");
+        host.fixer = new HarnessHost.Model("kimi-k3", "kimi");
+        // One command whose failure says a different thing each round (the file there but wrong, then gone), so two
+        // fix rounds are distinguishable rather than looking unchanged.
+        host.spec = """
+                ## 目标
+                加一个 v.txt。
+
+                ## 不做
+                无
+
+                ## 验收标准
+                1. v.txt 存在
+                2. 内容是 hi
+
+                ## 验证命令
+                ```
+                if [ ! -f v.txt ]; then echo missing file; exit 1; fi; grep -q '^hi$' v.txt || { echo wrong content; exit 1; }
+                ```
+
+                ## 实现思路
+                新建文件。
+                """;
+        host.misplacedFixes = 1; // the cheaper model's fix lands in the wrong place: a different failure next round
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        List<Call> fixes = host.calls(CodingHarness.VERIFY);
+        assertThat(fixes).hasSize(2); // a different failure, so a second fix round is worth it
+        assertThat(fixes.get(0).model()).isEqualTo("kimi-k3"); // a failing command says where to look: the cheaper model
+        assertThat(fixes.get(0).first()).isTrue();
+        assertThat(fixes.get(1).model()).isNull(); // still not fixed: back to the task's own, same conversation
+        assertThat(fixes.get(1).conversation()).isEqualTo(fixes.get(0).conversation());
+        assertThat(fixes.get(1).first()).isFalse();
+        // The fix conversation never saw the develop step: it opens with what the task is and what changed.
+        assertThat(fixes.get(0).prompt()).contains("v.txt").contains("验收标准");
+    }
+
+    @Test
+    void theSpecIsWrittenByTheCheaperPlannerModelInAConversationOfItsOwn() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0220-aaaa", repo, "加 u.txt");
+        Host host = new Host("u.txt");
+        host.planner = new HarnessHost.Model("kimi-k3", "kimi");
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        Call spec = host.calls(CodingHarness.SPEC).get(0);
+        assertThat(spec.model()).isEqualTo("kimi-k3"); // planning is cheap work: the cheaper model writes the spec
+        assertThat(spec.conversation()).isNotEqualTo(s.conversation); // in a conversation of its own
+        assertThat(host.calls(CodingHarness.DEVELOP).get(0).model()).isNull(); // the work stays on the task's own model
+        assertThat(s.criteria).hasSize(2); // the spec it wrote is used as before
     }
 
     @Test
@@ -506,11 +645,27 @@ class CodingHarnessTest {
         Path repo2 = Files.createDirectories(tmp.resolve("other"));
         Host dear = new Host("d.txt");
         dear.roots = List.of(tmp);
-        dear.spent = new BigDecimal("31");
+        dear.spent = new BigDecimal("101"); // past the default spend limit
         dear.reviews.add("- [严重] 甲问题 | d.txt:1\nVERDICT: FAIL");
         CodingState d = approved(harness, task("t-0107-aaaa", repo(repo2), "加 d.txt"), dear);
         assertThat(dear.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
         assertThat(d.stopReason).contains("费用上限");
+    }
+
+    @Test
+    void theReviewLimitsDefaultToTwelveRoundsAndOneHundredDollarsWhenNothingIsStored() {
+        Host host = new Host("d.txt");
+        host.defaultSettings = true;
+        ReviewLoop.Limits limits = CodingHarness.reviewLimits(host);
+        assertThat(limits.maxRounds()).isEqualTo(12);
+        assertThat(limits.maxSpend()).isEqualTo(100.0);
+
+        // The settings page shows the same defaults, so a company that never set them sees what the loop uses.
+        List<SettingSpec> specs = new CodingHarness(60).settings();
+        assertThat(specs).filteredOn(s -> s.key().equals(CodingHarness.REVIEW_MAX_ROUNDS))
+                .singleElement().extracting(SettingSpec::defaultValue).isEqualTo("12");
+        assertThat(specs).filteredOn(s -> s.key().equals(CodingHarness.REVIEW_MAX_SPEND))
+                .singleElement().extracting(SettingSpec::defaultValue).isEqualTo("100.0");
     }
 
     @Test
@@ -615,6 +770,23 @@ class CodingHarnessTest {
         assertThat(git(repo, "status", "--porcelain")).isEmpty();
         // The platform's folder that a skill install wiped came back with the merge, not as part of the task's change.
         assertThat(Files.readString(repo.resolve(".superagent/skills/a/SKILL.md"))).isEqualTo("tracked skill\n");
+    }
+
+    @Test
+    void aConflictReviewThatNeverConcludesAsksThePersonInsteadOfCallingTheResolutionWrong() throws Exception {
+        Path repo = sharedRepo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0202-aaaa", repo, "改 shared.txt");
+        Host host = new Host("shared.txt");
+        host.resolveReviews.add(""); // the first look: no verdict
+        host.resolveReviews.add(""); // asked again: still none
+        CodingState s = conflicted(harness, task, host, repo);
+
+        // Nobody judged it — so it is not "the resolution is wrong" and nothing goes back to be re-resolved.
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(host.asks).last().asString().contains("两次都没有给出结论");
+        assertThat(host.calls(CodingHarness.RESOLVE)).hasSize(1);
+        assertThat(s.conflicts).isEmpty();
     }
 
     @Test
@@ -924,8 +1096,119 @@ class CodingHarnessTest {
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
         assertThat(host.calls(CodingHarness.SPEC)).isEmpty(); // no separate spec turn
         assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(1); // plan and code in one go
+        // What the task is, first in the turn: the steps alone leave nothing to do (task #106's stall).
+        assertThat(host.calls(CodingHarness.DEVELOP).get(0).prompt()).contains("## 任务", "加 n.txt", "按说明做");
         assertThat(s.criteria).hasSize(2); // checked from the plan, by the platform
         assertThat(s.verifyCommands).isNotEmpty();
+    }
+
+    @Test
+    void theRequirementItselfIsReadWhereItLivesNotJustTheCopiedBrief() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0214-aaaa", repo, "加 o.txt");
+        Host host = new Host("o.txt");
+        host.requirement = "让平台能调用 MCP 工具\n\n在 McpClient 上加 callTool。";
+        host.developText = """
+                ## 改动点
+                - o.txt — 新建
+
+                ## 验收标准
+                1. o.txt 存在
+
+                ## 验证命令
+                test -f o.txt
+                """;
+        CodingState s = harness.start(task,
+                new com.superagent.plugin.api.TaskParams(repo.toString(), null, null, null, "small"));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        assertThat(host.calls(CodingHarness.DEVELOP).get(0).prompt())
+                .contains("## 需求（需求空间里的原文）", "让平台能调用 MCP 工具", "在 McpClient 上加 callTool");
+    }
+
+    @Test
+    void aTaskWithNothingSayingWhatToDoAsksThePersonInsteadOfGuessing() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = new Task("t-0215-aaaa", "取个名字", null, TaskSource.WEB_CHAT, repo.toString(), null, "coding",
+                TaskStatus.RUNNING, 0, BigDecimal.ZERO, null, AgentType.CLAUDE, null, "tester", null,
+                Instant.now(), Instant.now(), null, Instant.now(), null);
+        Host host = new Host("p.txt");
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(host.asks).singleElement().asString().contains("没有说明要做什么");
+        assertThat(host.calls).isEmpty(); // no turn spent guessing
+    }
+
+    @Test
+    void proseInTheCommandListIsDroppedAndABrokenCommandAsksInsteadOfLoopingFixes() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0216-aaaa", repo, "加 q.txt");
+        Host host = new Host("q.txt");
+        // What the model wrote: the real command, one with an explanation glued to it, and a sentence as a "command".
+        host.developText = """
+                ## 改动点
+                - q.txt — 新建
+
+                ## 验收标准
+                1. q.txt 存在
+
+                ## 验证命令
+                test -f q.txt
+                grep -q hello q.txt`（文件是刚才写进去的，内容 hello，只影响这次检查）
+                实现已提交在本地 `f9950948`，插件测试全部通过。
+                """;
+        CodingState s = harness.start(task,
+                new com.superagent.plugin.api.TaskParams(repo.toString(), null, null, null, "small"));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        // The prose never became a command; the quoted one is a real command and stays, cut of its explanation.
+        assertThat(s.verifyCommands).containsExactly("test -f q.txt", "grep -q hello q.txt");
+        assertThat(host.status).isEqualTo(TaskStatus.DONE); // the explanation never ran, so the real commands pass
+    }
+
+    @Test
+    void aFixRoundThatChangesNothingStopsInsteadOfUsingUpTheRounds() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0218-aaaa", repo, "加 s.txt");
+        Host host = new Host("s.txt");
+        host.idleFixes = 1; // one fix round that changes nothing: the same failure a second time
+        CodingState s = approved(harness, task, host);
+
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(host.asks).last().asString().contains("和上一轮的失败完全一样");
+        assertThat(s.fixBudget).isGreaterThan(0); // it stopped early, not by using the rounds up
+    }
+
+    @Test
+    void aCommandThatCannotRunAsksForTheRightOneInsteadOfThreeFakeFixRounds() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0217-aaaa", repo, "加 r2.txt");
+        Host host = new Host("r2.txt");
+        host.developText = """
+                ## 改动点
+                - r2.txt — 新建
+
+                ## 验收标准
+                1. r2.txt 存在
+
+                ## 验证命令
+                test -f r2.txt
+                no-such-tool --check
+                """;
+        CodingState s = harness.start(task,
+                new com.superagent.plugin.api.TaskParams(repo.toString(), null, null, null, "small"));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(host.asks).singleElement().asString().contains("验证命令跑不起来", "no-such-tool", "回复正确的验证命令");
+        assertThat(host.calls(CodingHarness.VERIFY)).isEmpty(); // no fix round spent on a command that never ran
     }
 
     @Test

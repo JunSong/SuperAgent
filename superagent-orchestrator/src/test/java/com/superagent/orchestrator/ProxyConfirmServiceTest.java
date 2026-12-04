@@ -97,17 +97,21 @@ class ProxyConfirmServiceTest {
     }
 
     @Test
-    void offByDefaultThenTierOneConfirmsOnlyWhenNothingIsOpen() {
+    void onByDefaultForTierOneConfirmingOnlyWhenNothingIsOpenAndOffWhenTurnedOff() {
         TenantContext.run("acme-" + UUID.randomUUID(), () -> {
             ProxyConfirmService s = service();
-            assertThat(params(s, null, 0).confirmed()).isFalse(); // feature off: as before
-            assertThat(store.records("ada", 10)).isEmpty();
-
-            s.save("ada", null, on());
+            assertThat(s.rule("ada", null).enabled()).isTrue(); // never set: on, with tier 1
+            assertThat(s.allows("ada", null, ConfirmType.TASK_ANSWER)).isTrue();
+            assertThat(s.allows("ada", null, ConfirmType.MERGE_LOCAL)).isFalse();
             assertThat(params(s, null, 2).confirmed()).isFalse(); // a ❓ is left
             assertThat(params(s, null, 0).confirmed()).isTrue();
             assertThat(store.records("ada", 10)).singleElement().satisfies(r -> assertThat(r.reason()).isNotBlank());
-            assertThat(events).hasSize(1);
+            assertThat(events).filteredOn(e -> e instanceof com.superagent.core.notice.NoticeEvents.ProxyConfirmed).hasSize(1);
+
+            s.save("ada", null, new ProxyConfirmDtos.SaveRule(false, null));
+            assertThat(params(s, null, 0).confirmed()).isFalse(); // turned off: as before
+            assertThat(s.allows("ada", null, ConfirmType.TASK_ANSWER)).isFalse();
+            s.save("ada", null, on());
 
             Map<String, Object> spec = Map.of("criteria", 3, "commands", 1, "prdAligned", true);
             assertThat(s.decide("ada", null, ConfirmType.CODING_SPEC, "task", "t2", spec).confirmed()).isTrue();
@@ -156,7 +160,8 @@ class ProxyConfirmServiceTest {
             assertThat(s.decide("bob", "p-on", ConfirmType.TASK_PARAMS, "task", "t9", Map.of("openParams", 0)).confirmed()).isTrue();
             assertThat(s.decide("bob", "p-other", ConfirmType.TASK_PARAMS, "task", "t9", Map.of("openParams", 0)).confirmed()).isFalse();
 
-            TenantContext.run("other-" + UUID.randomUUID(), () -> assertThat(params(service(), null, 0).confirmed()).isFalse());
+            // bob turned it off in this company only: elsewhere he has the default
+            TenantContext.run("other-" + UUID.randomUUID(), () -> assertThat(service().allows("bob", null, ConfirmType.TASK_PARAMS)).isTrue());
         });
     }
 

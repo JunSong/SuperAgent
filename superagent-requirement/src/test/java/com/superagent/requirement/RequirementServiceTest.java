@@ -165,8 +165,7 @@ class RequirementServiceTest {
         assertThatThrownBy(() -> service.act("p1", "#1", "ada", "done", null)).hasMessageContaining("进行中");
         assertThat(service.link("t1", "p1", "#1", "ada")).isEmpty();
         assertThat(service.detail("p1", "1", "ada").card().status()).isEqualTo("doing");
-        assertThat(service.labelOf("t1")).contains("#1");
-
+        assertThat(service.labelsOf("t1")).containsExactly("#1");
         task("t1", TaskStatus.RUNNING);
         assertThat(service.board("p1", "ada").cards().get(0).activity()).isEqualTo("正在做：做 t1");
         task("t1", TaskStatus.DONE); // all its tasks are over and no lead agent checks: a person confirms
@@ -222,5 +221,61 @@ class RequirementServiceTest {
         assertThat(service.detail("p1", "#3", "ada").card().status()).isEqualTo("todo");
         service.act("p1", "#3", "ada", "delete", null);
         assertThat(service.board("p1", "ada").cards()).extracting(RequirementDtos.Card::key).containsExactly("1");
+    }
+
+    @Test
+    void aTaskServesSeveralRequirementsInTheOrderLinked() throws Exception {
+        write("p1", "第一条", false, List.of());
+        write("p1", "第二条", false, List.of());
+        service.link("t1", "p1", "#2", "ada");
+        Thread.sleep(3); // a distinct created_at, so the order is the linking order and not the keys'
+        service.link("t1", "p1", "#1", "ada");
+
+        assertThat(service.labelsOf("t1")).containsExactly("#2", "#1");
+        assertThat(service.titlesOf("t1")).containsExactly("第二条", "第一条");
+        assertThat(service.linksOf("t1")).containsExactly("p1|2", "p1|1");
+        assertThat(service.detail("p1", "#1", "ada").card().status()).isEqualTo("doing");
+        assertThat(service.detail("p1", "#2", "ada").card().status()).isEqualTo("doing");
+
+        // Linking the same one again keeps a single row.
+        service.link("t1", "p1", "#1", "ada");
+        assertThat(service.labelsOf("t1")).containsExactly("#2", "#1");
+
+        // Finishing the task settles each of them.
+        task("t1", TaskStatus.DONE);
+        assertThat(service.detail("p1", "#1", "ada").card().needsYou()).isEqualTo("confirm_done");
+        assertThat(service.detail("p1", "#2", "ada").card().needsYou()).isEqualTo("confirm_done");
+    }
+
+    @Test
+    void oneTaskCanServeAPoolRequirementAndAProjectRequirement() {
+        write(null, "池内需求", false, List.of());
+        write("p1", "项目需求", false, List.of());
+        service.link("t1", "", "#1", "ada");
+        service.link("t1", "p1", "#1", "ada");
+        assertThat(service.linksOf("t1")).containsExactlyInAnyOrder("|1", "p1|1");
+    }
+
+    @Test
+    void aLinkFromBeforeTasksCouldServeSeveralRequirementsStillReads() {
+        jdbc.execute("DROP TABLE requirement_task");
+        jdbc.execute("CREATE TABLE requirement_task (company_id VARCHAR(64) NOT NULL, task_id VARCHAR(64) NOT NULL,"
+                + " scope_id VARCHAR(64) NOT NULL, req_ref VARCHAR(255) NOT NULL, created_at DATETIME(3) NOT NULL,"
+                + " PRIMARY KEY (company_id, task_id))");
+        jdbc.update("INSERT INTO requirement_task VALUES (?, ?, ?, ?, ?)", "acme", "t1", "p1", "builtin:1",
+                java.sql.Timestamp.from(Instant.now()));
+
+        MysqlRequirementTrailStore trail = new MysqlRequirementTrailStore(jdbc); // upgrades the key in place
+        assertThat(trail.requirementsOf("t1")).extracting(l -> l.ref()).containsExactly("builtin:1");
+        trail.linkTask("t1", "p1", "builtin:2");
+        assertThat(trail.requirementsOf("t1")).extracting(l -> l.ref()).containsExactly("builtin:1", "builtin:2");
+    }
+
+    @Test
+    void anotherCompanyDoesNotSeeTheLinks() {
+        write("p1", "隔离", false, List.of());
+        service.link("t1", "p1", "#1", "ada");
+        assertThat(service.labelsOf("t1")).containsExactly("#1");
+        TenantContext.run("other", () -> assertThat(service.labelsOf("t1")).isEmpty());
     }
 }

@@ -2,6 +2,7 @@ package com.superagent.storage.jdbc;
 
 import com.superagent.core.connector.Connector;
 import com.superagent.core.connector.ConnectorAuthMethod;
+import com.superagent.core.connector.ConnectorCategory;
 import com.superagent.core.connector.ConnectorKind;
 import com.superagent.core.connector.ConnectorStore;
 import com.superagent.core.connector.ConnectorTransport;
@@ -24,8 +25,8 @@ import java.util.Optional;
 abstract class AbstractJdbcConnectorStore implements ConnectorStore {
 
     protected static final String COLUMNS = "(company_id, id, name, description, kind, auth_method, enabled, transport, endpoint, "
-            + "token_env, created_at, updated_at)";
-    protected static final String VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "token_env, created_at, updated_at, category, is_required)";
+    protected static final String VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     protected final JdbcTemplate jdbc;
 
@@ -50,7 +51,10 @@ abstract class AbstractJdbcConnectorStore implements ConnectorStore {
             emptyToNull(rs.getString("endpoint")),
             emptyToNull(rs.getString("token_env")),
             instant(rs, "created_at"),
-            instant(rs, "updated_at"));
+            instant(rs, "updated_at"),
+            // Rows written before categories existed read as OTHER.
+            categoryOf(rs.getString("category")),
+            rs.getInt("is_required") != 0);
 
     @Override
     public List<Connector> listConnectors() {
@@ -68,7 +72,18 @@ abstract class AbstractJdbcConnectorStore implements ConnectorStore {
     protected Object[] params(Connector c) {
         return new Object[]{TenantSchema.company(), c.id(), c.name(), nn(c.description()), c.kind().name(), c.authMethod().name(),
                 c.enabled() ? 1 : 0, c.transport().name(), nn(c.endpoint()), nn(c.tokenEnv()),
-                utc(c.createdAt()), utc(c.updatedAt())};
+                utc(c.createdAt()), utc(c.updatedAt()), c.category().name(), c.required() ? 1 : 0};
+    }
+
+    private static ConnectorCategory categoryOf(String name) {
+        if (name == null || name.isBlank()) {
+            return ConnectorCategory.OTHER;
+        }
+        try {
+            return ConnectorCategory.valueOf(name);
+        } catch (IllegalArgumentException e) {
+            return ConnectorCategory.OTHER;
+        }
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

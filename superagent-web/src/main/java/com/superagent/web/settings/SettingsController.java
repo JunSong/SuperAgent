@@ -40,6 +40,18 @@ public class SettingsController {
         return ApiResponse.ok(settingsService.update(request));
     }
 
+    /** The inbox's rules: how long a conversation stays quiet before it is handled, and when the digest goes out. */
+    @GetMapping(ApiPaths.SETTINGS + "/inbox")
+    public ApiResponse<com.superagent.api.settings.InboxSettingsDto> inbox() {
+        return ApiResponse.ok(settingsService.inboxSettings());
+    }
+
+    @PutMapping(ApiPaths.SETTINGS + "/inbox")
+    public ApiResponse<com.superagent.api.settings.InboxSettingsDto> updateInbox(
+            @RequestBody com.superagent.api.settings.InboxSettingsDto request) {
+        return ApiResponse.ok(settingsService.updateInbox(request));
+    }
+
     /** Whether a company logo replaces SuperAgent's. */
     @GetMapping(ApiPaths.SETTINGS + "/logo")
     public ApiResponse<Boolean> hasLogo() {

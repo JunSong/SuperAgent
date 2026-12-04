@@ -124,6 +124,7 @@ async function loadTasks() {
   loadTaskFacets();
   renderWorkSide();
   if (!taskStatus) { await renderTaskSections(); return; }
+  statusTabsEl.hidden = true;
   try { const res = await api.listTasks(taskPage, taskStatus, taskNarrow); page = res && res.data; } catch (e) { /* ignore */ }
   list = (page && page.items) || [];
   tfEl.sum.textContent = page && taskNarrow.tag
@@ -241,7 +242,7 @@ function wsPreview(projectId, row) {
       const li = document.createElement("li");
       li.className = "ws-task" + (taskNarrow.project === projectId && taskStatus === sec.key ? " is-active" : "");
       const dot = document.createElement("span");
-      dot.className = "ws-dot is-" + (sec.key === "active" ? "running" : sec.key);
+      dot.className = sec.key === "all" ? "" : "ws-dot is-" + (sec.key === "active" ? "running" : sec.key);
       const name = document.createElement("span");
       name.className = "ws-task__title";
       name.textContent = L(sec.label);
@@ -258,6 +259,7 @@ function wsPreview(projectId, row) {
 
 function pickWorkView(key) {
   taskStatus = key;
+  taskTab = null;
   taskNarrow.project = "";
   taskPage = 1;
   loadTasks();
@@ -265,94 +267,78 @@ function pickWorkView(key) {
 
 function pickWorkProject(id, status) {
   taskNarrow.project = id;
+  taskTab = null;
   taskStatus = status || "";
   workOpenProjects.add(id);
   taskPage = 1;
   loadTasks();
 }
 
-// ---------- the list in sections by status: what needs the user first, finished work last ----------
-// Each section asks for its own tasks, so paging doesn't split a section across pages.
+// ---------- "all tasks" as tabs by status: what needs the user first, finished work last ----------
+// Each tab pages through its own status; with none picked, "All" opens.
 const TASK_SECTIONS = [
-  { key: "needs_confirmation", label: "work.secConfirm", limit: 20 },
-  { key: "active", label: "work.secActive", limit: 20 },
-  { key: "error", label: "work.secError", limit: 20 },
-  { key: "done", label: "work.secDone", limit: 10 },
-  { key: "stopped", label: "work.secStopped", limit: 10, folded: true },
+  { key: "needs_confirmation", label: "work.secConfirm" },
+  { key: "active", label: "work.secActive" },
+  { key: "error", label: "work.secError" },
+  { key: "done", label: "work.secDone" },
+  { key: "stopped", label: "work.secStopped" },
 ];
-const sectionLimit = {};
-const sectionFolded = new Set(TASK_SECTIONS.filter(x => x.folded).map(x => x.key));
+const TASK_TABS = [{ key: "all", label: "work.secAll" }, ...TASK_SECTIONS];
+const statusTabsEl = document.getElementById("taskStatusTabs");
+let taskTab = null;
 let sectionsToken = 0;
 
 async function renderTaskSections() {
   const token = ++sectionsToken;
-  const pages = await Promise.all(TASK_SECTIONS.map(sec =>
-    api.listTasks(1, sec.key, taskNarrow, sectionLimit[sec.key] || sec.limit)
-      .then(res => (res && res.data) || null).catch(() => null)));
+  const counts = await Promise.all(TASK_TABS.map(sec => api.listTasks(1, sec.key === "all" ? "" : sec.key, taskNarrow, 1)
+    .then(res => (res && res.data) || null).catch(() => null)));
   if (token !== sectionsToken) return; // a newer load is drawing the list
-  tel.pager.hidden = true;
+  if (!taskTab) taskTab = "all";
+  let page = null;
+  try { const res = await api.listTasks(taskPage, taskTab === "all" ? "" : taskTab, taskNarrow); page = res && res.data; } catch (e) { /* ignore */ }
+  if (token !== sectionsToken) return;
+  renderStatusTabs(counts);
+  const all = counts[0];
+  tfEl.sum.textContent = taskNarrow.tag ? L("tasks.filterSum", { n: (all && all.total) || 0,
+    spend: "$" + Number((all && all.spend) || 0).toFixed(2) }) : "";
+  if (page) taskPage = page.page;
+  renderTaskPager(page);
+  const list = (page && page.items) || [];
   tel.rows.innerHTML = "";
-  const total = pages.reduce((n, p) => n + (p ? p.total : 0), 0);
-  tfEl.sum.textContent = taskNarrow.tag ? L("tasks.filterSum", { n: total,
-    spend: "$" + pages.reduce((n, p) => n + Number((p && p.spend) || 0), 0).toFixed(2) }) : "";
-  tel.empty.hidden = total > 0;
-  const all = pages.flatMap(p => (p && p.items) || []);
-  tel.rows.closest("table").classList.toggle("is-solo", new Set(all.map(t => t.createdBy)).size <= 1);
-  TASK_SECTIONS.forEach((sec, i) => {
-    const page = pages[i];
-    if (!page || !page.total) return;
-    const folded = sectionFolded.has(sec.key);
-    tel.rows.appendChild(sectionHead(sec, page.total, folded));
-    if (folded) return;
-    page.items.forEach(t => {
-      tel.rows.appendChild(taskRow(t));
-      if (taskExpanded.has(t.id)) showSubtaskRows(t);
+  tel.empty.hidden = list.length > 0;
+  tel.rows.closest("table").classList.toggle("is-solo", new Set(list.map(t => t.createdBy)).size <= 1);
+  list.forEach(t => {
+    tel.rows.appendChild(taskRow(t));
+    if (taskExpanded.has(t.id)) showSubtaskRows(t);
+  });
+}
+
+function renderStatusTabs(counts) {
+  statusTabsEl.hidden = false;
+  statusTabsEl.innerHTML = "";
+  TASK_TABS.forEach((sec, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    const active = sec.key === taskTab;
+    b.className = "t-status-tab" + (active ? " is-active" : "");
+    b.setAttribute("aria-selected", String(active));
+    const dot = document.createElement("span");
+    dot.className = sec.key === "all" ? "" : "ws-dot is-" + (sec.key === "active" ? "running" : sec.key);
+    const name = document.createElement("span");
+    name.textContent = L(sec.label);
+    const n = document.createElement("span");
+    n.className = "t-status-tab__count";
+    n.textContent = (counts[i] && counts[i].total) || 0;
+    if (sec.key === "all") b.append(name, n); else b.append(dot, name, n);
+    b.addEventListener("click", () => {
+      if (active) return;
+      taskTab = sec.key;
+      taskPage = 1;
+      renderTaskSections();
     });
-    if (page.total > page.items.length) tel.rows.appendChild(sectionMore(sec, page.total - page.items.length));
+    statusTabsEl.appendChild(b);
   });
-}
-
-function sectionHead(sec, count, folded) {
-  const tr = document.createElement("tr");
-  tr.className = "t-section is-" + sec.key + (folded ? " is-folded" : "");
-  const td = document.createElement("td");
-  td.colSpan = 9;
-  const caret = document.createElement("span");
-  caret.className = "t-section__caret";
-  const dot = document.createElement("span");
-  dot.className = "ws-dot is-" + (sec.key === "active" ? "running" : sec.key);
-  const name = document.createElement("span");
-  name.className = "t-section__name";
-  name.textContent = L(sec.label);
-  const n = document.createElement("span");
-  n.className = "t-section__count";
-  n.textContent = count;
-  td.append(caret, dot, name, n);
-  tr.appendChild(td);
-  tr.title = L(folded ? "work.expand" : "work.collapse");
-  tr.addEventListener("click", () => {
-    if (folded) sectionFolded.delete(sec.key); else sectionFolded.add(sec.key);
-    renderTaskSections();
-  });
-  return tr;
-}
-
-function sectionMore(sec, left) {
-  const tr = document.createElement("tr");
-  tr.className = "t-section-more";
-  const td = document.createElement("td");
-  td.colSpan = 9;
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "link-btn";
-  b.textContent = L("work.showMore", { n: left });
-  b.addEventListener("click", () => {
-    sectionLimit[sec.key] = (sectionLimit[sec.key] || sec.limit) + 30;
-    renderTaskSections();
-  });
-  td.appendChild(b);
-  tr.appendChild(td);
-  return tr;
 }
 
 // ---------- a complex task's subtasks, as a tree under it in the list ----------
@@ -1369,6 +1355,33 @@ function taskModelLabel(t) {
 
 function renderFacts(t) {
   fillFacts(tel.facts, factsOf(t));
+  renderTaskRequirement(t);
+}
+
+/** The requirements the task serves, under the facts: each one's title, and a click opens it. */
+function renderTaskRequirement(t) {
+  const box = document.getElementById("taskReq");
+  const list = document.getElementById("taskReqList");
+  const refs = (t.requirements && t.requirements.length)
+    ? t.requirements
+    : (t.requirement ? [{ label: t.requirement, title: t.requirementTitle || "", link: t.requirementLink }] : []);
+  box.hidden = refs.length === 0;
+  list.textContent = "";
+  refs.forEach(r => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "task-req__link";
+    const label = document.createElement("span");
+    label.className = "task-req__label";
+    label.textContent = r.label;
+    btn.append(label, document.createTextNode(r.title || ""));
+    btn.onclick = r.link ? () => {
+      const [projectId, key] = r.link.split("|");
+      rqOpenIn(projectId || null, key);
+    } : null;
+    btn.disabled = !r.link;
+    list.append(btn);
+  });
 }
 
 function factsOf(t) {

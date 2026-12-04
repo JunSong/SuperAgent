@@ -8,7 +8,7 @@ Object.assign(api, {
   ibEvents: () => fetch("/api/v1/inbox/events?limit=500").then(kbJson),
 });
 
-const IB_SOURCES = { feishu: "ib.source.feishu", dingtalk: "ib.source.dingtalk" };
+const IB_SOURCES = { feishu: "ib.source.feishu", dingtalk: "ib.source.dingtalk", wecom: "ib.source.wecom" };
 const IB_HANDLINGS = ["delivered", "notified", "todo", "task", "read", "ignored"];
 
 const ibel = {

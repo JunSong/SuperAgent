@@ -359,20 +359,23 @@
       </div>
     </section>
 
+    <!-- What a person does with connectors: see whether it's connected and connect it. Setting one up is the
+         administrator's, under Admin → Connectors. -->
     <section class="admin" data-pane="connectors" aria-label="Connectors" hidden>
       <div class="admin__head">
         <div>
           <h2 class="admin__title" data-i18n="conn.title">Connectors</h2>
           <p class="admin__sub" data-i18n="conn.sub">How the company links to outside systems.</p>
         </div>
-        <button class="btn btn--primary" id="addConnectorBtn" type="button" data-i18n="conn.add" hidden>+ Add connector</button>
       </div>
       <div class="admin__body">
+        <div class="t-status-tabs" id="connectorCategoryTabs" role="tablist" hidden></div>
         <table class="ctable conn-table">
           <thead>
             <tr>
-              <th data-i18n="conn.colConnector">Connector</th><th data-i18n="conn.colUse">Used for</th>
-              <th data-i18n="conn.colStatus">Status</th><th data-i18n="conn.colMine">Your authorization</th>
+              <th data-i18n="conn.colConnector">Connector</th>
+              <th data-i18n="conn.colType">Type</th>
+              <th data-i18n="conn.colStatus">Status</th>
               <th class="ctable__actions-col"></th>
             </tr>
           </thead>
@@ -392,6 +395,8 @@
             <div class="tag-bar" id="taskTagBar" role="tablist" data-i18n-title="tasks.filterTag" aria-label="Tags"></div>
             <span class="task-filter__sum" id="taskFilterSum"></span>
           </div>
+          <!-- In "all tasks": one tab per status, each paging through its own tasks. -->
+          <div class="t-status-tabs" id="taskStatusTabs" role="tablist" hidden></div>
           <table class="ttable">
             <thead>
               <tr>
@@ -490,6 +495,10 @@
             <div class="progress"><div class="progress__bar" id="taskProgressBar"></div></div>
             <p class="progress__pct" id="taskProgressPct">0%</p>
             <dl class="task-facts" id="taskFacts"></dl>
+            <div class="task-req" id="taskReq" hidden>
+              <h3 class="panel__title panel__title--spaced" data-i18n="tasks.requirement">Requirement</h3>
+              <div class="task-req__list" id="taskReqList"></div>
+            </div>
             <h3 class="panel__title panel__title--spaced" data-i18n="tasks.tags">Tags</h3>
             <div class="task-tags" id="taskTags"></div>
             <div class="task-follow" id="taskFollowList" hidden>
@@ -896,15 +905,18 @@
           <h2 class="admin__title" data-i18n="int.title">Integrations</h2>
           <p class="admin__sub" data-i18n="int.sub">The company's own apps on outside systems.</p>
         </div>
+        <button class="btn btn--primary" id="addConnectorBtn" type="button" data-i18n="conn.add" hidden>+ Add connector</button>
       </div>
       <div class="admin__body">
         <table class="ctable">
           <thead>
-            <tr><th data-i18n="int.colSystem">System</th><th data-i18n="int.colStatus">Status</th>
+            <tr><th data-i18n="int.colSystem">System</th><th data-i18n="conn.colSource">Source</th>
+              <th data-i18n="conn.colType">Type</th><th data-i18n="int.colStatus">Status</th>
               <th data-i18n="int.colConfig">Settings</th><th class="ctable__actions-col"></th></tr>
           </thead>
           <tbody id="intRows"></tbody>
         </table>
+
       </div>
     </section>
 
@@ -937,6 +949,8 @@
         <button type="button" class="model-tab" data-settings-tab="models" data-i18n="settings.tabModels">Models</button>
         <button type="button" class="model-tab" data-settings-tab="tasks" data-i18n="settings.tabTasks">Tasks</button>
         <button type="button" class="model-tab" data-settings-tab="chat" data-i18n="settings.tabChat">Conversations</button>
+        <button type="button" class="model-tab" data-settings-tab="inbox" data-i18n="settings.tabInbox">Inbox</button>
+        <button type="button" class="model-tab" data-settings-tab="reqsource" data-i18n="rqsrc.tab">Requirement source</button>
         <button type="button" class="model-tab" data-settings-tab="audit" data-i18n="settings.tabAudit">Confirm-for-me audit</button>
       </div>
       <div class="admin__body settings-body">
@@ -1029,11 +1043,49 @@
                 <select id="sfDocStyleSkill"></select></label>
             </section>
           </div>
+          <div class="settings-panel" data-settings-panel="inbox" hidden>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="settings.sectionInbox">Incoming messages</h3>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxQuiet">Quiet window before a conversation is handled (minutes)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxQuietHint">A conversation is handed to SuperAgent only after it has been quiet this long, so a discussion still going on is handled in one piece. Urgent messages (@you, direct messages) are not delayed.</span></span></span>
+                <input type="number" id="sfInboxQuiet" min="1" max="240" step="1" /></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxDigest">Daily digest time</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxDigestHint">Routine group messages wait for this daily summary. Leave it empty for 09:00.</span></span></span>
+                <input type="time" id="sfInboxDigest" step="60" /></label>
+              <label class="check-field"><input type="checkbox" id="sfInboxUpgradeNotify" /><span class="field__label"><span data-i18n="settings.inboxUpgradeNotify">A private message is at least a notice</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeNotifyHint">Even when SuperAgent judges a private message routine, it won't file it away silently: it tells you at least once. Turn off to let it stay a record.</span></span></span></label>
+              <label class="check-field"><input type="checkbox" id="sfInboxUpgradeTodo" /><span class="field__label"><span data-i18n="settings.inboxUpgradeTodo">A request with a deadline is at least a to-do</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeTodoHint">When a message asks you to do something and names a deadline, SuperAgent records at least a to-do, whatever else it decides.</span></span></span></label>
+            </section>
+          </div>
           <div class="settings-form__actions" id="settingsActions">
             <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
             <span class="settings-form__status" id="sfStatus" role="status"></span>
           </div>
         </form>
+        <!-- The external requirement tool: read its tools, propose a mapping, try the first few, then confirm. -->
+        <div class="settings-panel" data-settings-panel="reqsource" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="rqsrc.title">External requirement source</h3>
+            <p class="field-hint" data-i18n="rqsrc.hint">Requirements stay built-in until a mapping is confirmed here. Reading uses each person's own authorization, the company's as fallback; writing only ever uses the person's own.</p>
+            <p class="rqsrc-state" id="rqsrcState"></p>
+            <label class="field"><span data-i18n="rqsrc.connector">Connector</span>
+              <select id="rqsrcConnector"></select></label>
+            <div class="rqsrc-actions">
+              <button type="button" class="btn" id="rqsrcDiscover" data-i18n="rqsrc.discover">Read tools and propose a mapping</button>
+              <button type="button" class="btn" id="rqsrcTrial" data-i18n="rqsrc.trial">Try the first 5</button>
+              <button type="button" class="btn btn--primary" id="rqsrcConfirm" data-i18n="rqsrc.confirm">Confirm and use it</button>
+            </div>
+            <p class="field-hint kb-modal__error" id="rqsrcError" hidden></p>
+            <div class="rqsrc-notes" id="rqsrcNotes"></div>
+            <label class="field"><span class="field__label"><span data-i18n="rqsrc.mapping">Mapping</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="rqsrc.mappingHint">Which tool each operation calls and where its fields are. Proposed by the model; edit it if something is off, then try it.</span></span></span>
+              <textarea id="rqsrcMapping" rows="14" spellcheck="false"></textarea></label>
+            <div id="rqsrcTrialBox" hidden>
+              <h4 class="rqsrc-subhead" data-i18n="rqsrc.trialTitle">What it would show</h4>
+              <table class="ctable rqsrc-trial"><thead><tr>
+                <th data-i18n="rqsrc.colKey">Key</th><th data-i18n="rqsrc.colTitle">Title</th>
+                <th data-i18n="rqsrc.colStatus">Status</th><th data-i18n="rqsrc.colPriority">Priority</th>
+              </tr></thead><tbody id="rqsrcTrialRows"></tbody></table>
+              <p class="field-hint" id="rqsrcTrialEmpty" data-i18n="rqsrc.trialEmpty" hidden>Nothing came back; check the mapping or the other side's project.</p>
+            </div>
+          </section>
+        </div>
         <!-- Read-only, so outside the form; loaded when its tab opens. -->
         <div class="settings-panel" data-settings-panel="audit" hidden>
           <section class="settings-card">
@@ -1309,17 +1361,25 @@
     <form class="modal__card" id="connectorForm">
       <h3 class="modal__title" id="connectorModalTitle" data-i18n="conn.modalAdd">Add connector</h3>
       <label class="field"><span data-i18n="conn.fName">Name</span><input type="text" id="cfName" /></label>
-      <label class="field"><span data-i18n="conn.fDescription">Description</span>
-        <input type="text" id="cfDescription" data-i18n-ph="common.optional" /></label>
-      <label class="field" id="cfProductField"><span data-i18n="conn.fProduct">Type</span>
-        <select id="cfProduct">
-          <option value="" data-i18n="conn.product.custom">Custom MCP server</option>
-          <option value="jira-cloud">Jira Cloud</option>
-          <option value="jira-dc">Jira Data Center</option>
-        </select></label>
+      <div class="field-row">
+        <label class="field" id="cfCategoryField"><span data-i18n="conn.fCategory">Category</span>
+          <select id="cfCategory">
+            <option value="code" data-i18n="conn.cat.code">Code hosting</option>
+            <option value="docs" data-i18n="conn.cat.docs">Docs & knowledge</option>
+            <option value="collab" data-i18n="conn.cat.collab">Office collaboration</option>
+            <option value="infra" data-i18n="conn.cat.infra">Infrastructure</option>
+            <option value="other" data-i18n="conn.cat.other">Other</option>
+          </select></label>
+        <label class="field" id="cfProductField"><span data-i18n="conn.fProduct">Product</span>
+          <select id="cfProduct">
+            <option value="" data-i18n="conn.product.custom">Custom MCP server</option>
+            <option value="jira-cloud">Jira Cloud</option>
+            <option value="jira-dc">Jira Data Center</option>
+          </select></label>
+      </div>
       <label class="field" id="cfSiteField" hidden><span data-i18n="conn.fSite">Jira address</span>
         <input type="url" id="cfSite" placeholder="https://jira.example.com" autocomplete="off" /></label>
-      <!-- An MCP server: how agents reach it and whose identity it acts with. -->
+      <!-- How agents reach it and whose identity it acts with. -->
       <div class="conn-section" id="cfMcpSection">
         <div class="field-row">
           <label class="field"><span data-i18n="conn.fTransport">Transport</span>
@@ -1334,11 +1394,11 @@
               <option value="none" data-i18n="conn.auth.none">None</option>
               <option value="shared_token" data-i18n="conn.auth.shared_token">One company token</option>
               <option value="personal_token" data-i18n="conn.auth.personal_token">Each employee's own token</option>
+              <option value="shared_and_personal" data-i18n="conn.auth.shared_and_personal">Company account + each employee authorizes</option>
               <option value="oauth" data-i18n="conn.auth.oauth" hidden>Each employee's own account (OAuth)</option>
             </select>
           </label>
         </div>
-        <p class="field-hint" data-i18n="conn.transportHint"></p>
         <label class="field"><span data-i18n="conn.fEndpoint">Command or URL</span>
           <input type="text" id="cfEndpoint" data-i18n-ph="conn.fEndpointPh" /></label>
         <label class="field" id="cfTokenField"><span data-i18n="conn.fToken">Company token</span>
@@ -1346,9 +1406,15 @@
         <label class="field" id="cfTokenEnvField"><span data-i18n="conn.fTokenEnv">Token environment variable</span>
           <input type="text" id="cfTokenEnv" autocomplete="off" />
           <small class="field-hint" data-i18n="conn.fTokenEnvHint"></small></label>
+        <p class="field-hint" data-i18n="conn.transportHint"></p>
       </div>
+      <label class="field"><span data-i18n="conn.fDescription">Description</span>
+        <input type="text" id="cfDescription" data-i18n-ph="common.optional" /></label>
       <p class="field-hint" id="cfSecretKept" data-i18n="conn.secretKept" hidden></p>
-      <label class="check-field"><input type="checkbox" id="cfEnabled" checked /><span data-i18n="conn.fEnabled">Enabled</span></label>
+      <div class="check-row">
+        <label class="check-field"><input type="checkbox" id="cfEnabled" checked /><span data-i18n="conn.fEnabled">Enabled</span></label>
+        <label class="check-field" data-i18n-title="conn.requiredHint"><input type="checkbox" id="cfRequired" /><span data-i18n="conn.fRequiredShort">Required (company account)</span></label>
+      </div>
       <p class="field-hint kb-modal__error" id="cfError" hidden></p>
       <div class="modal__actions">
         <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
@@ -1561,6 +1627,7 @@
           <button type="button" class="model-tab" data-tab="repos"><span data-i18n="proj.tabRepos">Repositories</span> <b></b></button>
           <button type="button" class="model-tab" data-tab="context"><span data-i18n="proj.tabContext">Brief &amp; memory</span> <b></b></button>
           <button type="button" class="model-tab" data-tab="members"><span data-i18n="proj.tabMembers">Members</span> <b></b></button>
+          <button type="button" class="model-tab" data-tab="reqsource"><span data-i18n="rqsrc.projectTab">Requirement source</span> <b></b></button>
         </div>
         <div class="admin__body">
           <!-- What the current tab can add (a repository, a memory entry…), and the brief on the context tab. -->
@@ -1880,9 +1947,20 @@
         <h3 class="drawer__title" data-i18n="super.bgRecordTitle">Background record</h3>
       </div>
       <div class="drawer__body">
-        <p class="super-bg__hint" data-i18n="super.bgHint"></p>
-        <ol class="bg-rounds" id="superBgList"></ol>
-        <p class="super-work__empty" id="superBgEmpty" data-i18n="super.bgEmpty" hidden>Nothing yet.</p>
+        <div class="auto-tabs super-bg__tabs" id="superBgTabs">
+          <button type="button" class="auto-tab is-active" data-view="rounds" data-i18n="super.bgTabRounds">处理轮次</button>
+          <button type="button" class="auto-tab" data-view="actions" data-i18n="super.bgTabActions">自动处理</button>
+        </div>
+        <div id="superBgRounds">
+          <p class="super-bg__hint" data-i18n="super.bgHint"></p>
+          <ol class="bg-rounds" id="superBgList"></ol>
+          <p class="super-work__empty" id="superBgEmpty" data-i18n="super.bgEmpty" hidden>Nothing yet.</p>
+        </div>
+        <div id="superBgActions" hidden>
+          <p class="super-bg__hint" data-i18n="super.bgActionsHint"></p>
+          <ol class="bg-rounds" id="superBgActionList"></ol>
+          <p class="super-work__empty" id="superBgActionEmpty" data-i18n="super.bgActionsEmpty" hidden>Nothing yet.</p>
+        </div>
       </div>
     </div>
   </div>
@@ -2013,6 +2091,7 @@
   <script src="/js/auth.js"></script>
   <script src="/js/models.js"></script>
   <script src="/js/settings.js"></script>
+  <script src="/js/requirement-source.js"></script>
   <script src="/js/model-prices.js"></script>
   <script src="/js/integrations.js"></script>
   <script src="/js/file-storage.js"></script>

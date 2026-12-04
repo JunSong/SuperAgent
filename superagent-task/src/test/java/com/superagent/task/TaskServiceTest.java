@@ -3,6 +3,7 @@ package com.superagent.task;
 import com.superagent.api.chat.ImageUploadDto;
 import com.superagent.api.task.CreateTaskRequest;
 import com.superagent.api.task.TaskDetailDto;
+import com.superagent.api.task.TaskCardDto;
 import com.superagent.api.task.TaskDto;
 import com.superagent.api.task.TaskPageDto;
 import com.superagent.core.chat.AgentEvent;
@@ -246,6 +247,58 @@ class TaskServiceTest {
     }
 
     @Test
+    void aFailedStepAlreadyRetriedOnceAsksForNewInformationInsteadOfTheSameReplyAgain() {
+        assertThat(com.superagent.task.TaskService.bareRetry("继续")).isTrue();
+        assertThat(com.superagent.task.TaskService.bareRetry("Confirmed. Go ahead as you proposed.")).isTrue();
+        assertThat(com.superagent.task.TaskService.bareRetry("确认，按你的方案继续执行。")).isTrue();
+        assertThat(com.superagent.task.TaskService.bareRetry("写入权限已恢复，继续")).isFalse();
+
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        InMemoryTaskPhaseStore phases = new InMemoryTaskPhaseStore();
+        TaskService service = service(new FakeRunner(() -> "done"), tasks, phases, 1);
+        String id = service.create(brief("Fails the same way twice")).id();
+        awaitStatus(tasks, id, "DONE");
+
+        com.superagent.plugin.api.HarnessState st = new com.superagent.plugin.api.HarnessState();
+        com.superagent.plugin.api.HarnessState.Step step = new com.superagent.plugin.api.HarnessState.Step("develop", "开发");
+        step.status = com.superagent.plugin.api.HarnessState.Status.FAILED;
+        step.note = "开发这一步没有改任何文件";
+        step.failedNote = step.note;
+        step.failedRetries = 1; // it already went round once with the same reply
+        st.steps = new ArrayList<>(List.of(step));
+        phases.save(id, st.toJson());
+        tasks.save(tasks.findTask(id).orElseThrow().withStatus(com.superagent.core.task.TaskStatus.ERROR));
+
+        assertThatThrownBy(() -> service.sendMessage(id, "tester", "继续"))
+                .isInstanceOf(com.superagent.core.error.ConflictException.class)
+                .hasMessageContaining("失败原因没变", "同样的回复不会再一次跑");
+        // The card says so too instead of offering the same "继续" again.
+        TaskCardDto.Question q = TaskQuestions.of(tasks.findTask(id).orElseThrow(), st, List::of, true);
+        assertThat(q.text()).contains("不会再跑一遍").doesNotContain("回复「继续」");
+    }
+
+    @Test
+    void superAgentSeesWhatAWaitingTaskAsksAndAnswersItOnceInTheOwnersPlace() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AtomicInteger turn = new AtomicInteger();
+        TaskService service = service(new FakeRunner(() ->
+                turn.getAndIncrement() == 0 ? "NEEDS_CONFIRMATION: 用哪个数据库？" : "已完成。"), tasks);
+        String id = service.create(brief("Ambiguous task")).id();
+        awaitStatus(tasks, id, "NEEDS_CONFIRMATION");
+
+        var waiting = service.waitingTasks().stream().filter(w -> w.task().id().equals(id)).findFirst().orElseThrow();
+        assertThat(waiting.kind()).isEqualTo(com.superagent.core.advancement.WaitKind.QUESTION); // a plain task's question
+        assertThat(waiting.question().text()).isEqualTo("用哪个数据库？");
+        assertThat(service.retryStronger(id, "tester", waiting.question().id(), "继续", "x")).isFalse(); // no flow to send round
+
+        service.answerFor(id, "tester", waiting.question().id(), "用 MySQL", "SuperAgent 替你回答了");
+        assertThatThrownBy(() -> service.answerFor(id, "tester", waiting.question().id(), "用 MySQL", "again"))
+                .isInstanceOf(TaskQuestionChangedException.class);
+        awaitStatus(tasks, id, "DONE");
+        assertThat(service.waitingTasks()).noneMatch(w -> w.task().id().equals(id));
+    }
+
+    @Test
     void sendMessageToRunningTaskIsRejected() throws Exception {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         // Runner blocks so the task stays RUNNING while we poke it.
@@ -337,6 +390,43 @@ class TaskServiceTest {
         String id = service.create(pool, "tester", "a1", null, null).id();
         org.mockito.Mockito.verify(links).check("", "#1");
         org.mockito.Mockito.verify(links).link(id, "", "#1", "agent:a1");
+    }
+
+    @Test
+    void aTaskCanLinkToSeveralRequirements() {
+        TaskService service = service(new FakeRunner(() -> "done"), new InMemoryTaskStore());
+        var links = org.mockito.Mockito.mock(com.superagent.core.requirement.RequirementTaskLinks.class);
+        org.mockito.Mockito.when(links.link(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of());
+        service.setRequirementLinks(links);
+
+        var request = new CreateTaskRequest("做需求", "完成需求", null, null, null, null, null, null,
+                "general", null, null, null, null, null, "#1, #2", null, "pool");
+        String id = service.create(request, "tester", "a1", null, null).id();
+
+        var inOrder = org.mockito.Mockito.inOrder(links);
+        inOrder.verify(links).check("", "#1");
+        inOrder.verify(links).check("", "#2");
+        inOrder.verify(links).link(id, "", "#1", "agent:a1");
+        inOrder.verify(links).link(id, "", "#2", "agent:a1");
+    }
+
+    @Test
+    void oneInvalidRequirementFailsTheWholeTaskAndLinksNone() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done"), tasks);
+        var links = org.mockito.Mockito.mock(com.superagent.core.requirement.RequirementTaskLinks.class);
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("#2 还没被批准")).when(links).check("", "#2");
+        service.setRequirementLinks(links);
+
+        var request = new CreateTaskRequest("做需求", "完成需求", null, null, null, null, null, null,
+                "general", null, null, null, null, null, "#1,#2", null, "pool");
+        assertThatThrownBy(() -> service.create(request, "tester", "a1", null, null))
+                .hasMessageContaining("#2");
+        assertThat(tasks.listTasks()).isEmpty();
+        org.mockito.Mockito.verify(links, org.mockito.Mockito.never())
+                .link(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test
@@ -1472,10 +1562,12 @@ class TaskServiceTest {
     @Test
     void independentCheckTurnsLeaveOutTheDoerButKeepTheProject() {
         List<String> systemPrompts = Collections.synchronizedList(new ArrayList<>());
+        List<Integer> thinking = Collections.synchronizedList(new ArrayList<>());
         AgentRunner runner = new AgentRunner() {
             @Override public AgentType type() { return AgentType.CLAUDE; }
             @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
                 systemPrompts.add(req.systemPrompt());
+                thinking.add(req.thinkingTokens());
                 sink.emit(new AgentEvent(req.sessionId(), null, 0, AgentEventType.RESULT, "好了。", Instant.now()));
             }
         };
@@ -1501,6 +1593,7 @@ class TaskServiceTest {
         Task task = tasks.findTask(id).orElseThrow();
 
         systemPrompts.clear();
+        thinking.clear();
         service.harnessHost.turn(task, "开发", "s-dev", true, "dev", new Cancellation());
         service.harnessHost.reviewTurn(task, null, "审查", "s-review", "review", new Cancellation());
         service.harnessHost.turnOn(task, null, "检查", "s-check", "check", new Cancellation());
@@ -1512,6 +1605,8 @@ class TaskServiceTest {
         assertThat(systemPrompts.subList(1, 3)).allSatisfy(p -> assertThat(p)
                 .contains("## 项目共同上下文（项目「看板」）", "金额两位小数")
                 .doesNotContain("你是「", "这个任务由你自己执行", "人设：严谨的工程师", "你的记忆", "记忆：用户偏好中文"));
+        // A judging turn (review, check) thinks at most this much; the turn that does the work has no cap.
+        assertThat(thinking).containsExactly(null, TaskService.REVIEW_THINKING_TOKENS, TaskService.REVIEW_THINKING_TOKENS);
     }
 
     @Test

@@ -232,7 +232,7 @@ public class WorkTypeHarness implements TaskHarness {
             return;
         }
         String ask = GeneralPrompts.asks(turn.text()) ? GeneralPrompts.question(turn.text()) : turn.text().strip();
-        run.waitFor(step, WorkTypePrompts.withConfirmButton(ask));
+        run.waitFor(step, WorkTypePrompts.withConfirmButton(ask), com.superagent.core.advancement.WaitKind.CONFIRM_PLAN, null);
     }
 
     /** A part of the work, in the task's conversation; it may stop to ask the user. */
@@ -390,7 +390,7 @@ public class WorkTypeHarness implements TaskHarness {
             run.note("评审 " + s.round + " 轮仍未通过，按现在的样子交付并列出问题");
             run.done(step, "未通过，照现状交付");
         } else {
-            run.waitFor(step, GeneralPrompts.stuck(s, r.issues()));
+            run.waitFor(step, GeneralPrompts.stuck(s, r.issues()), com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, GeneralPrompts.ANOTHER_ROUND);
         }
     }
 
@@ -578,7 +578,7 @@ public class WorkTypeHarness implements TaskHarness {
         if (!GeneralPrompts.asks(turn.text()) || run.host().onItsOwn(run.task())) {
             return false;
         }
-        run.waitFor(step, GeneralPrompts.question(turn.text()));
+        run.waitFor(step, GeneralPrompts.question(turn.text()), com.superagent.core.advancement.WaitKind.QUESTION, null);
         return true;
     }
 

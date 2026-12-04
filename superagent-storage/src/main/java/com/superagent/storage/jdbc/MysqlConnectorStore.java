@@ -23,12 +23,25 @@ public class MysqlConnectorStore extends AbstractJdbcConnectorStore {
               token_env   VARCHAR(128),
               created_at  DATETIME(3)   NOT NULL,
               updated_at  DATETIME(3)   NOT NULL,
+              category    VARCHAR(16)   NOT NULL DEFAULT 'OTHER',
               PRIMARY KEY (company_id, id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """);
 
     public MysqlConnectorStore(JdbcTemplate jdbc) {
         super(jdbc, SCHEMA);
+        // Tables made before categories existed don't get the column from CREATE TABLE IF NOT EXISTS (MySQL has no
+        // ADD COLUMN IF NOT EXISTS).
+        Integer has = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA()"
+                + " AND LOWER(table_name) = 'connector' AND LOWER(column_name) = 'category'", Integer.class);
+        if (has == null || has == 0) {
+            jdbc.execute("ALTER TABLE connector ADD COLUMN category VARCHAR(16) NOT NULL DEFAULT 'OTHER'");
+        }
+        Integer required = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA()"
+                + " AND LOWER(table_name) = 'connector' AND LOWER(column_name) = 'is_required'", Integer.class);
+        if (required == null || required == 0) {
+            jdbc.execute("ALTER TABLE connector ADD COLUMN is_required TINYINT NOT NULL DEFAULT 0");
+        }
     }
 
     @Override

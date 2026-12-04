@@ -254,10 +254,7 @@ public class NoticeService {
     /** The admins hear when conversations leave the default model, and when they're back on it (same item). */
     @EventListener
     public void onDefaultModel(NoticeEvents.DefaultModelChanged e) {
-        Set<String> admins = new LinkedHashSet<>();
-        if (users != null) {
-            users.listUsers().stream().filter(u -> u.enabled() && u.isAdmin()).forEach(u -> admins.add(u.id()));
-        }
+        Set<String> admins = admins();
         String title = e.down() ? "默认模型 " + e.defaultModel() + " 用不了，对话已自动改用 " + e.inUse()
                 : "默认模型 " + e.defaultModel() + " 已恢复，对话已改回";
         String body = e.down() ? "用户无感知。原因：" + (e.reason() == null || e.reason().isBlank() ? "未知" : e.reason())
@@ -265,6 +262,25 @@ public class NoticeService {
         for (String admin : admins) {
             guard(() -> upsert(admin, "default-model", Notice.Kind.NOTICE, title, body, "系统", null, null));
         }
+    }
+
+    /** One item per reason when the external requirement source's tools changed and an administrator must look again. */
+    @EventListener
+    public void onRequirementSource(NoticeEvents.RequirementSourceNeedsReview e) {
+        String reason = e.reason() == null || e.reason().isBlank() ? "对方的工具定义变了" : e.reason();
+        String key = "requirement-source:" + Integer.toHexString(reason.hashCode());
+        for (String admin : admins()) {
+            guard(() -> upsert(admin, key, Notice.Kind.CONFIRM, "需求来源需要重新确认",
+                    reason + "。到「系统设置 → 需求来源」重新读取工具并确认。", "系统", "settings", null));
+        }
+    }
+
+    private Set<String> admins() {
+        Set<String> admins = new LinkedHashSet<>();
+        if (users != null) {
+            users.listUsers().stream().filter(u -> u.enabled() && u.isAdmin()).forEach(u -> admins.add(u.id()));
+        }
+        return admins;
     }
 
     /** One-time import of what was already waiting before the to-do page existed. */

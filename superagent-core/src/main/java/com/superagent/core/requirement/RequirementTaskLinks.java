@@ -17,6 +17,25 @@ public interface RequirementTaskLinks {
      */
     List<String> link(String taskId, String scopeId, String key, String actor);
 
-    /** The requirement the task is for, as shown ("#12"), if any. */
-    Optional<String> labelOf(String taskId);
+    /** The requirements the task is for, as shown ("#12", an external key), in the order they were linked. */
+    List<String> labelsOf(String taskId);
+
+    /**
+     * What the task is for, in full: each requirement's title and description, in the order they were linked. So a run
+     * reads the requirements where they live instead of whatever a chat copied into the task's brief. Empty when the
+     * task has no requirement.
+     */
+    default Optional<String> textOf(String taskId) {
+        return Optional.empty();
+    }
+
+    /** "projectId|key" of each requirement the task is for (projectId empty for the company pool), in link order. */
+    default List<String> linksOf(String taskId) {
+        return List.of();
+    }
+
+    /** The title of each requirement the task is for, in the order they were linked. */
+    default List<String> titlesOf(String taskId) {
+        return List.of();
+    }
 }

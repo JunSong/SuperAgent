@@ -124,7 +124,7 @@ class InboxServiceTest {
     }
 
     @Test
-    void urgentRunsAtOnceHourlyAndDigestRunOnSchedule() {
+    void urgentRunsAtOnceAndQuietConversationsAreHandledTogether() {
         Events events = new Events();
         Sources sources = new Sources();
         Recorder processor = new Recorder();
@@ -133,19 +133,27 @@ class InboxServiceTest {
         List<String> pushed = new ArrayList<>();
         inbox.registerNotifier(EventSource.FEISHU, (s, text) -> pushed.add(text));
 
+        // 08:00 local: the messages arrive now, so the time a tick sees lines up with them.
+        Instant eight = ZonedDateTime.of(2026, 11, 5, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai")).toInstant();
+        inbox.useClock(() -> eight);
         inbox.ingest(sources.rows.get("ada"), msg("a", "p2p", true, "老板", "今天必须上线"), false, false);
         inbox.ingest(sources.rows.get("ada"), msg("a", "p2p", true, "老板", "今天必须上线"), false, false); // redelivery
         inbox.ingest(sources.rows.get("ada"), msg("b", "p2p", true, "同事", "帮忙 review"), false, false);
         inbox.ingest(sources.rows.get("ada"), msg("c", "group", false, "同事", "周五团建"), false, false);
         assertThat(events.rows).hasSize(3);
 
-        // 08:00 local: P0 + the first hourly window run; the 09:00 digest hasn't come yet.
-        Instant eight = ZonedDateTime.of(2026, 11, 5, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai")).toInstant();
+        // Urgent goes at once; the P1 conversation just got a message, so it is not handed over yet.
         inbox.tick(eight);
-        assertThat(processor.calls).containsExactly("P0:1", "P1:1");
+        assertThat(processor.calls).containsExactly("P0:1");
         assertThat(pushed).containsExactly("紧急");
-        inbox.tick(eight.plusSeconds(600));
-        assertThat(processor.calls).hasSize(2); // nothing pending, hour not up
+        inbox.tick(eight.plusSeconds(600)); // 08:10: still talking
+        assertThat(processor.calls).hasSize(1);
+
+        // 08:31: the conversation has been quiet for 30 minutes — hand its messages over as one batch.
+        inbox.tick(eight.plusSeconds(31 * 60));
+        assertThat(processor.calls).containsExactly("P0:1", "P1:1");
+        inbox.tick(eight.plusSeconds(31 * 60 + 60));
+        assertThat(processor.calls).hasSize(2); // nothing pending
 
         inbox.tick(eight.plusSeconds(3600 + 60)); // 09:01: digest
         assertThat(processor.calls).containsExactly("P0:1", "P1:1", "P2:1");
@@ -153,9 +161,17 @@ class InboxServiceTest {
         inbox.tick(eight.plusSeconds(3600 + 120));
         assertThat(processor.calls).hasSize(3); // once a day
 
-        // SuperAgent asks to tell the owner something: it goes out through their source.
+        // SuperAgent asks to tell the owner something: it goes out through their source, and is kept as sent.
+        List<com.superagent.core.notify.NotificationLog> kept = new ArrayList<>();
+        inbox.setNotificationLog(new com.superagent.core.notify.NotificationLogStore() {
+            @Override public void save(com.superagent.core.notify.NotificationLog n) { kept.add(n); }
+            @Override public List<com.superagent.core.notify.NotificationLog> recent(String owner, int limit) { return kept; }
+        });
         inbox.onNotify(new InboxNotifyRequested("ada", "老板在等你回复"));
         assertThat(pushed).containsExactly("紧急", "老板在等你回复");
+        assertThat(kept).extracting(com.superagent.core.notify.NotificationLog::status)
+                .endsWith(com.superagent.core.notify.NotificationLog.SENT);
+        assertThat(kept).extracting(com.superagent.core.notify.NotificationLog::channel).contains("feishu");
         assertThat(events.rows.values()).filteredOn(InboxEvent::processed).extracting(InboxEvent::handling)
                 .containsOnly("delivered");
     }

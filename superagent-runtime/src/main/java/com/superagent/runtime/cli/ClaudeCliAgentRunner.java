@@ -144,6 +144,31 @@ public class ClaudeCliAgentRunner implements AgentRunner {
         pb.environment().put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         // Some platform tools take minutes (transcribing an hour of audio).
         pb.environment().put("MCP_TOOL_TIMEOUT", String.valueOf(com.superagent.runtime.mcp.McpGrants.TOOL_TIMEOUT_SECONDS * 1000L));
+        applyContextLimits(pb);
+        if (request.thinkingTokens() != null) {
+            pb.environment().put("MAX_THINKING_TOKENS", String.valueOf(request.thinkingTokens()));
+        }
+    }
+
+    /** What a command prints is kept in the conversation and re-read on every later request: cap it at this. */
+    static final int BASH_OUTPUT_CHARS = 12_000;
+    /** An MCP tool's result, likewise (in tokens). */
+    static final int MCP_OUTPUT_TOKENS = 8_000;
+    /**
+     * Compact when the conversation reaches this share of the window, instead of near the end: every request re-reads
+     * the whole conversation, so a long turn at 190k tokens costs about twice as much per request as one kept at 100k.
+     */
+    static final int AUTOCOMPACT_PERCENT = 55;
+
+    /**
+     * Keeps a long run's context, and so the cost of each of its requests, down. The output that's cut is the middle of
+     * a long log; the CLI keeps its head and tail, which is where a build's or a test's result is.
+     */
+    static void applyContextLimits(ProcessBuilder pb) {
+        var env = pb.environment();
+        env.putIfAbsent("BASH_MAX_OUTPUT_LENGTH", String.valueOf(BASH_OUTPUT_CHARS));
+        env.putIfAbsent("MAX_MCP_OUTPUT_TOKENS", String.valueOf(MCP_OUTPUT_TOKENS));
+        env.putIfAbsent("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", String.valueOf(AUTOCOMPACT_PERCENT));
     }
 
     static void applyCredential(ProcessBuilder pb, com.superagent.core.chat.RunCredential credential) {

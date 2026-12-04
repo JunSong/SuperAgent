@@ -70,14 +70,24 @@ public class MysqlRequirementStore implements RequirementStore {
                 CREATE TABLE IF NOT EXISTS requirement_binding (
                   company_id    VARCHAR(64)  NOT NULL,
                   project_id    VARCHAR(64)  NOT NULL,
-                  source_key    VARCHAR(32)  NOT NULL,
-                  connector_id  VARCHAR(64),
                   external_proj VARCHAR(255),
+                  external_proj_label VARCHAR(200),
                   next_number   INT          NOT NULL,
                   updated_at    DATETIME(3)  NOT NULL,
                   PRIMARY KEY (company_id, project_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """);
+        // The source and its connector moved to the company's requirement_source_config; a binding keeps
+        // only which of the other side's projects this project is (the per-project number counter stays).
+        if (TenantSchema.hasColumn(jdbc, "requirement_binding", "source_key")) {
+            jdbc.execute("ALTER TABLE requirement_binding DROP COLUMN source_key");
+        }
+        if (TenantSchema.hasColumn(jdbc, "requirement_binding", "connector_id")) {
+            jdbc.execute("ALTER TABLE requirement_binding DROP COLUMN connector_id");
+        }
+        if (!TenantSchema.hasColumn(jdbc, "requirement_binding", "external_proj_label")) {
+            jdbc.execute("ALTER TABLE requirement_binding ADD COLUMN external_proj_label VARCHAR(200)");
+        }
     }
 
     private static final String COLUMNS = "id, project_id, number, title, description, priority, status, needs_you, "
@@ -147,9 +157,9 @@ public class MysqlRequirementStore implements RequirementStore {
 
     private int nextProjectNumber(String projectId) {
         String company = TenantSchema.company();
-        jdbc.update("INSERT INTO requirement_binding (company_id, project_id, source_key, next_number, updated_at)"
-                        + " VALUES (?, ?, ?, 2, ?) ON DUPLICATE KEY UPDATE next_number = next_number + 1",
-                company, projectId, RequirementSource.BUILTIN, Timestamp.from(Instant.now()));
+        jdbc.update("INSERT INTO requirement_binding (company_id, project_id, next_number, updated_at)"
+                        + " VALUES (?, ?, 2, ?) ON DUPLICATE KEY UPDATE next_number = next_number + 1",
+                company, projectId, Timestamp.from(Instant.now()));
         return jdbc.queryForObject("SELECT next_number FROM requirement_binding WHERE company_id = ? AND project_id = ?",
                 Integer.class, company, projectId) - 1;
     }
@@ -164,19 +174,19 @@ public class MysqlRequirementStore implements RequirementStore {
 
     @Override
     public Optional<RequirementSource.SourceBinding> binding(String projectId) {
-        return jdbc.query("SELECT project_id, source_key, connector_id, external_proj FROM requirement_binding"
+        return jdbc.query("SELECT project_id, external_proj, external_proj_label FROM requirement_binding"
                         + " WHERE company_id = ? AND project_id = ?",
-                (rs, i) -> new RequirementSource.SourceBinding(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)),
+                (rs, i) -> new RequirementSource.SourceBinding(rs.getString(1), rs.getString(2), rs.getString(3)),
                 TenantSchema.company(), projectId).stream().findFirst();
     }
 
     @Override
     public void saveBinding(RequirementSource.SourceBinding b) {
-        jdbc.update("INSERT INTO requirement_binding (company_id, project_id, source_key, connector_id, external_proj,"
-                        + " next_number, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)"
-                        + " ON DUPLICATE KEY UPDATE source_key = VALUES(source_key), connector_id = VALUES(connector_id),"
-                        + " external_proj = VALUES(external_proj), updated_at = VALUES(updated_at)",
-                TenantSchema.company(), b.projectId(), b.sourceKey(), b.connectorId(), b.externalProject(),
+        jdbc.update("INSERT INTO requirement_binding (company_id, project_id, external_proj, external_proj_label,"
+                        + " next_number, updated_at) VALUES (?, ?, ?, ?, 1, ?)"
+                        + " ON DUPLICATE KEY UPDATE external_proj = VALUES(external_proj),"
+                        + " external_proj_label = VALUES(external_proj_label), updated_at = VALUES(updated_at)",
+                TenantSchema.company(), b.projectId(), b.externalProject(), b.externalProjectLabel(),
                 Timestamp.from(Instant.now()));
     }
 

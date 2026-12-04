@@ -89,7 +89,12 @@ public class McpController {
 
     private ObjectNode toolsList(McpGrants.Grant grant) {
         ArrayNode tools = mapper.createArrayNode();
-        providersFor(grant).forEach(p -> tools.addAll(p.tools()));
+        providersFor(grant).forEach(p -> p.tools().forEach(t -> {
+            // A turn is given a slice of the tools (the chat loads the rest only when the message asks for that work).
+            if (grant.offers(t.path("name").asText(""))) {
+                tools.add(t);
+            }
+        }));
         ObjectNode result = mapper.createObjectNode();
         result.set("tools", tools);
         return result;
@@ -97,6 +102,9 @@ public class McpController {
 
     private ObjectNode callTool(McpGrants.Grant grant, JsonNode params) {
         String name = params.path("name").asText("");
+        if (!grant.offers(name)) {
+            throw new McpToolException("这个工具这次没有带过来：" + name); // not listed for this turn
+        }
         McpToolProvider provider = providersFor(grant).stream().filter(p -> p.handles(name)).findFirst()
                 .orElseThrow(() -> new McpToolException("Unknown tool: " + name));
         McpToolResult r = provider.call(grant, name, params.path("arguments"));

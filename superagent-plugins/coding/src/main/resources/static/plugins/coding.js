@@ -129,6 +129,9 @@ function paintDiff(pre, text) {
   }));
 }
 
+/** Exit codes that mean the shell never ran the command: 2 syntax, 126 not runnable, 127 not found. */
+const HN_NOT_RUN = [2, 126, 127];
+
 function renderHarnessVerify(h) {
   cdEl.verify.replaceChildren();
   const head = hnEl2("div", "hn-section__head");
@@ -141,14 +144,18 @@ function renderHarnessVerify(h) {
   const box = hnEl2("div", "hn-box");
   [...h.rounds].reverse().forEach(r => {
     const round = hnEl2("div", "hn-round");
-    const failed = r.checks.filter(c => c.exitCode !== 0).length;
-    round.append(hnEl2("div", "hn-round__head " + (r.passed ? "is-ok" : "is-bad"),
-      L(r.passed ? "hn.roundPassed" : "hn.roundFailed", { n: r.round, time: formatDateTime(r.at).slice(11, 16), failed })));
+    const failed = r.checks.filter(c => c.exitCode !== 0);
+    // A command the shell couldn't start (2 / 126 / 127) is not a failing test: say so, in its own colour.
+    const broken = failed.length > 0 && failed.every(c => HN_NOT_RUN.includes(c.exitCode));
+    round.append(hnEl2("div", "hn-round__head " + (r.passed ? "is-ok" : broken ? "is-broken" : "is-bad"),
+      L(r.passed ? "hn.roundPassed" : broken ? "hn.roundBroken" : "hn.roundFailed",
+        { n: r.round, time: formatDateTime(r.at).slice(11, 16), failed: failed.length })));
     r.checks.forEach(c => {
       const row = hnEl2("div", "hn-check");
       const cmd = hnEl2("code", null, c.command);
-      const exit = hnEl2("span", "hn-exit " + (c.exitCode === 0 ? "is-ok" : "is-bad"),
-        L(c.exitCode === 0 ? "hn.passed" : "hn.exitFailed", { code: c.exitCode }));
+      const notRun = c.exitCode !== 0 && HN_NOT_RUN.includes(c.exitCode);
+      const exit = hnEl2("span", "hn-exit " + (c.exitCode === 0 ? "is-ok" : notRun ? "is-broken" : "is-bad"),
+        L(c.exitCode === 0 ? "hn.passed" : notRun ? "hn.exitNotRun" : "hn.exitFailed", { code: c.exitCode }));
       row.append(cmd, exit, hnEl2("span", "hn-check__time", tmDuration(c.millis)));
       round.appendChild(row);
       if (c.exitCode !== 0 && c.logTail) round.appendChild(hnEl2("pre", "hn-log", c.logTail));

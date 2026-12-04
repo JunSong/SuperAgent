@@ -1,53 +1,86 @@
 ---
 title: Why OryxWork
-description: The judgments behind OryxWork, who it's for, and where it's going.
+description: Compared with commercial AI work platforms, OryxWork is cheaper and freer, and your data stays yours. Plus the thinking behind it and who it's for.
 ---
 
 # Why OryxWork
 
-**AI can do the work now, but companies don't have a place for AI to do it.** Employees use AI on their own: their own tokens, their own agents, their own laptops. The company needs one system that gathers that use up, so it is controlled, kept and paid for well.
+**In one line: AI is already doing work in your company, but the company keeps none of it.** That's what OryxWork is here to fix.
+
+## Compared with commercial AI work platforms
+
+### Cheaper
+
+It runs on the company's own model keys. No per-seat subscription: you pay the model vendors directly for what you actually use.
+
+Easy work goes to cheap models and only hard work to expensive ones; the system picks automatically. Each person has a monthly quota, and you can see who spent what, on which task.
+
+### Freer
+
+Use whichever vendor's models are cheapest or best right now, and switch any time. No vendor can lock you in. It also works with a company's own model gateway or self-hosted models.
+
+OryxWork is open source, so you can read the code. If something's missing, you can change it or add it yourself; new kinds of tasks, for example, plug in as plugins.
+
+### Your data stays yours
+
+It runs on the company's own servers. Data, files and keys never leave the company, and the files, memory and skills the company builds up aren't locked into any vendor.
 
 ## What we believe
 
-1. **Scattered AI use will be gathered up by companies.** Every technology that enters a company starts with individuals and ends with the company managing it. AI is no different. The lasting value of the system that does this is **control, accumulation and cost**.
-2. **Leave the intelligence to the models and official agents.** Calling model APIs and building our own agent loop could never keep up with official agents, which are tuned together with their models and improve every week. So OryxWork doesn't rebuild them: it drives the official agent CLIs directly. Every improvement in models and agents becomes an improvement in OryxWork.
-3. **The value is at the company level.** However capable an agent is, it does one job well in one session for one person. A company needs more: who owns the results, who can see them, how work is handed over, who does what, what it costs, which systems it touches. These span people, time and systems, and only a company-wide system can carry them. OryxWork helps companies **use AI well, cut cost and get more done**.
-4. **Stay neutral about model vendors.** Any vendor's models can be used, along with a company's own model gateway and self-hosted models. Each task goes to the model that fits it: the hardest work to the strongest model, everyday work to one that is good and cheap. The model landscape changes fast; neutrality means a company always uses what's best right now, and what it builds up belongs to the company, not to any model.
-5. **Agents must follow the rules before companies let them work.** An agent can run any command and touch any file. That's its power, and the reason companies hesitate. OryxWork keeps each agent isolated, holds the credentials centrally, records what it does, and brings the important decisions back to people. **What can be controlled can be trusted with more.**
-6. **The more complex the work, the more it needs a system to run it.** Tasks grow from minutes to hours, from one person to a team, from once to every day. Companies need something to **assign, schedule, track and run** them so they finish reliably and cheaply.
+### 1. Companies will end up managing the AI their people use
 
-![Models and official agents do each job well; OryxWork helps the company use agents well](/diagrams/core-division-of-labour-en.jpg)
+Almost every tool that enters a company goes the same way. Employees start using it on their own. Once enough people do, the company finds it can't manage it, can't tell what it costs and can't keep what it produces, so it buys and runs it centrally. Computers, email, file storage and chat all went this way.
+
+AI will go the same way, and faster. AI isn't just a tool; it **does work for the company**. What it produces, what it learns and what it costs should belong to the company.
+
+### 2. Don't compete with official agents; build the company layer
+
+The obvious approach is to call model APIs and build your own agent. That race can't be won. Official agents like Claude Code and Codex are tuned together with their own models and improve every week; a homemade agent won't keep up.
+
+So we don't rebuild the agent. We **use the official ones**. They do the job well; OryxWork handles what the company needs around them:
+
+- Who owns the results, and who can see them
+- How work is handed over when people leave
+- Who a big job gets split out to
+- Which model to use, and what it costs
+- Which company systems it may touch
+
+A single agent can't handle these. Only a company-wide system can. And when the official agents get better, OryxWork gets better with them.
+
+### 3. AI has to follow the rules before companies let go
+
+An agent can run any command and read or write any file. That's what makes it powerful, and why companies hesitate.
+
+OryxWork runs each agent isolated, keeps the keys centrally, records what it does, and brings important decisions back to people. **What you can control, you can trust with more.**
 
 ## Who it's for
 
-OryxWork is built for **companies**, and used by everyone in them.
+OryxWork is built for **companies**, and everyone in the company uses it. Different people care about different things:
 
 | Who | What they care about | What OryxWork gives them |
 | --- | --- | --- |
-| Employees | Easy to use, gets the work done | An AI team from their first day: say what's needed, and it gets broken down, done and followed up |
-| Team leads | Moving together, no gaps when people change | Work around the same agent; good methods become team skills; a successor inherits an agent that knows the work |
-| Company leaders | Efficiency, cost, risk, and what the company keeps | Audit, analytics and control over AI across the company; cost optimized by the system; assets that keep growing |
-| IT and security | Deployment, permissions, data, compliance | Deploy once for everyone; central keys and authorization; isolated, recorded agents; self-hosted |
+| Employees | Easy to use, gets the work done | An AI team from day one. Say what you need; it breaks it down, does it and follows up. |
+| Team leads | Working together, no gaps when people change | The team works around the same agent; good methods become team skills; a newcomer inherits an agent that already knows the work. |
+| Leadership | Efficiency, cost, risk, and what the company keeps | A clear view of how AI is used across the company; cost optimized by the system; assets that keep growing. |
+| IT and security | Deployment, permissions, data, compliance | Deploy once for everyone; keys and access managed centrally; agents isolated and logged; self-hosted. |
 
-The first companies to need it do a lot of knowledge work, already have employees using AI on their own, and want to bring it under control and spread it further.
+**The companies that need it first** usually do a lot of knowledge work, already have employees using AI on their own, and want to bring it under control and roll it out further.
 
 ## Where it's going
 
-**Automated, intelligent, always on.** The same people do more; the same work needs fewer people.
+Today, OryxWork helps each person and AI get work done together, with people confirming the key points.
 
-Today, OryxWork helps each person and AI finish work together. As models get stronger, the software matures and each company's knowledge builds up, people need to step in less and less:
+As models get stronger, the system matures, and each company builds up more files, memory and skills, people will need to step in less and less:
 
-1. **People work with AI.** People are involved at every step.
-2. **AI finishes, people confirm key points.** Common work is done by AI on its own; people step in before delivery and at real decisions.
-3. **Processes run, people check results.** Recurring work becomes automation; people handle the exceptions.
-4. **Always on, people set direction.** The system keeps taking work in and delivering it; people own the goals and the decisions that matter.
+1. **People work with AI**: people are there at every step.
+2. **AI finishes, people confirm the key points**: common work is done by AI; people step in before delivery and for real decisions.
+3. **Processes run, people check results**: recurring work is automated; people handle the exceptions.
+4. **Always on, people set direction**: the system keeps taking work in and delivering it; people own the goals and the big decisions.
 
-![Over time, agents finish more work on their own, people step in less, and each job costs less](/diagrams/product-automation-trend-en.jpg)
+Every file, memory and skill kept today is the groundwork for tomorrow's automation.
 
-Every file, memory and skill kept today is fuel for tomorrow's automation. The aim always lands on the work itself: OryxWork is a place to get work done, not a platform for building AI.
+## Read next
 
-## Next
-
-- [Architecture](./architecture): how it's built.
-- [Capability map](./features): everything it can do today.
-- [Quick Start](./getting-started): deploy it.
+- [What is OryxWork](./what): what it actually does.
+- [Capability map](./features): everything that works today.
+- [Quick Start](./getting-started): deploy it for your company.

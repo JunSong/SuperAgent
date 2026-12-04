@@ -72,6 +72,7 @@ public class SecurityConfig {
                         .requestMatchers("/mcp").permitAll() // gated by X-MCP-Token in McpController
                         // Model data plane: gated by per-run opaque token in GatewayController (not session).
                         .requestMatchers("/api/v1/gateway/model/**").permitAll()
+                        .requestMatchers("/api/v1/wecom/callback/**").permitAll() // signature-checked per company
                         // External callers: gated by the automation's own X-Automation-Token in AutomationService.
                         .requestMatchers(HttpMethod.POST, "/api/v1/automations/*/trigger").permitAll()
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")

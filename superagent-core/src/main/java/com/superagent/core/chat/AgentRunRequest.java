@@ -35,13 +35,19 @@ public record AgentRunRequest(
          * Directories outside the workspace this run may write: the admin's configured code directories, so a chat
          * can fix a real repository in place. Everything else stays out of reach where the platform enforces it.
          */
-        List<String> addDirs) {
+        List<String> addDirs,
+        /**
+         * The most the model may think before answering (null: the CLI's own default). A judging turn (a review, a
+         * check) reports on what is there; thinking past a few thousand tokens is paid for in output tokens and
+         * wall-clock without making the verdict better.
+         */
+        Integer thinkingTokens) {
 
     public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
                            List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
                            List<ImageAttachment> images, String memory, RunCredential credential, String effort) {
         this(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions, mcpConfig,
-                systemPrompt, images, memory, credential, effort, List.of());
+                systemPrompt, images, memory, credential, effort, List.of(), null);
     }
 
     public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
@@ -67,23 +73,29 @@ public record AgentRunRequest(
     /** The same run continuing (or, with null, starting fresh) another CLI conversation; nothing else changes. */
     public AgentRunRequest withAgentSessionId(String other) {
         return new AgentRunRequest(sessionId, other, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs);
+                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, thinkingTokens);
     }
 
     /** The same run on another endpoint/key (used to retry after the first one failed). */
     public AgentRunRequest withCredential(RunCredential other) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, other, effort, addDirs);
+                mcpConfig, systemPrompt, images, memory, other, effort, addDirs, thinkingTokens);
     }
 
     public AgentRunRequest withEffort(String level) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, level, addDirs);
+                mcpConfig, systemPrompt, images, memory, credential, level, addDirs, thinkingTokens);
+    }
+
+    /** The same turn with a cap on how much the model may think; null leaves the CLI's own default. */
+    public AgentRunRequest withThinkingTokens(Integer tokens) {
+        return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
+                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, tokens);
     }
 
     public AgentRunRequest withAddDirs(List<String> dirs) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, effort, dirs);
+                mcpConfig, systemPrompt, images, memory, credential, effort, dirs, thinkingTokens);
     }
 
     /** A turn without long-term memory. */

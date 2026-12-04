@@ -138,6 +138,10 @@ Object.assign(api, {
   updateSettings: body => fetch("/api/v1/settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
+  getInboxSettings: () => fetch("/api/v1/settings/inbox").then(r => r.json()),
+  updateInboxSettings: body => fetch("/api/v1/settings/inbox", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()),
 });
 
 const sel = {
@@ -155,6 +159,10 @@ const sel = {
   publicUrl: document.getElementById("sfPublicUrl"),
   codeRoots: document.getElementById("sfCodeRoots"),
   chatMaxToolCalls: document.getElementById("sfChatMaxToolCalls"),
+  inboxQuiet: document.getElementById("sfInboxQuiet"),
+  inboxDigest: document.getElementById("sfInboxDigest"),
+  inboxUpgradeNotify: document.getElementById("sfInboxUpgradeNotify"),
+  inboxUpgradeTodo: document.getElementById("sfInboxUpgradeTodo"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   missing: document.getElementById("sfAgentModelMissing"),
@@ -174,8 +182,9 @@ function showSettingsTab(tab) {
     b.setAttribute("aria-selected", String(on));
   });
   document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
-  document.getElementById("settingsActions").hidden = tab === "audit";
+  document.getElementById("settingsActions").hidden = tab === "audit" || tab === "reqsource";
   if (tab === "audit") renderProxyAudit(document.getElementById("proxyAuditBody"));
+  if (tab === "reqsource") renderRequirementSourcePanel();
 }
 settingsTabs.addEventListener("click", e => {
   const b = e.target.closest("[data-settings-tab]");
@@ -202,6 +211,14 @@ async function loadSettingsForm() {
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
+  try {
+    const inbox = await api.getInboxSettings();
+    const s = (inbox && inbox.data) || {};
+    sel.inboxQuiet.value = s.quietMinutes ?? 30;
+    sel.inboxDigest.value = s.digestTime || "09:00";
+    sel.inboxUpgradeNotify.checked = s.upgradeNotify !== false;
+    sel.inboxUpgradeTodo.checked = s.upgradeTodo !== false;
+  } catch (e) { /* keep the defaults */ }
 
   renderModelChoices(groups, listed, failed, current);
   backupModels = (systemSettings.backupModels || []).slice();
@@ -466,6 +483,19 @@ sel.form.addEventListener("submit", async e => {
     });
     if (!res || !res.data) throw new Error((res && res.message) || "no data");
     await savePluginSettings();
+    // The inbox rules live on their own endpoint; blank digest time restores the default.
+    const inbox = await api.updateInboxSettings({
+      quietMinutes: sel.inboxQuiet.value === "" ? null : Number(sel.inboxQuiet.value),
+      digestTime: sel.inboxDigest.value || "",
+      upgradeNotify: sel.inboxUpgradeNotify.checked,
+      upgradeTodo: sel.inboxUpgradeTodo.checked,
+    });
+    if (inbox && inbox.data) {
+      sel.inboxQuiet.value = inbox.data.quietMinutes;
+      sel.inboxDigest.value = inbox.data.digestTime;
+      sel.inboxUpgradeNotify.checked = inbox.data.upgradeNotify !== false;
+      sel.inboxUpgradeTodo.checked = inbox.data.upgradeTodo !== false;
+    }
     systemSettings = res.data;
     sel.codeRoots.value = (systemSettings.codeRoots || []).join("\n");
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;

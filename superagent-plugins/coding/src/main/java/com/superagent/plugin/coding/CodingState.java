@@ -46,9 +46,13 @@ public class CodingState extends HarnessState {
     public boolean specApproved;
     public List<String> verifyCommands = new ArrayList<>();
     public List<ChangedFile> files = new ArrayList<>();
+    /** Uncommitted files in the user's checkout when the task started: what a merge may collide with. */
+    public List<String> dirtyAtStart = new ArrayList<>();
     public Map<String, String> patches = new LinkedHashMap<>();
     public List<Round> rounds = new ArrayList<>();
     public int fixBudget = 3;
+    /** Times the spec step was entered without a usable spec; past the cap the platform stops rewriting it. */
+    public int specEntries;
     public int reviewRounds;
     /** HEAD when the last review sent work back: the next review only looks at what changed since (null: the whole change). */
     public String reviewedSha;
@@ -81,6 +85,12 @@ public class CodingState extends HarnessState {
     /** The verification that passed, by the tree it ran on: the same content is not verified twice. */
     public String verifiedTree;
     public Round verifiedRound;
+    /**
+     * Where verification failures are fixed: a conversation of its own, not the developer's. That one carries the whole
+     * develop step (well over 100k tokens), and every request of a fix round would read it all again.
+     */
+    public String fixConversation;
+    public boolean fixConversationStarted;
     /** The review that passed, by the tree it looked at. */
     public String reviewedTree;
     public String reviewedVerdict;

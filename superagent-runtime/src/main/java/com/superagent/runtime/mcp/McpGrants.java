@@ -55,7 +55,27 @@ public class McpGrants {
      * {@code messageId} (the reply being written) for chats with an agent.
      */
     public record Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
-                        String messageId, Path workspace) {
+                        String messageId, Path workspace,
+                        /** Tool names or name prefixes this run may see; null: every tool of its kind. */
+                        java.util.Set<String> tools) {
+
+        public Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
+                     String messageId, Path workspace) {
+            this(token, kind, owner, taskId, agentId, sessionId, messageId, workspace, null);
+        }
+
+        /** Whether {@code name} is one this run was given: its exact name or a prefix in the set. */
+        public boolean offers(String name) {
+            if (tools == null) {
+                return true;
+            }
+            for (String t : tools) {
+                if (name.equals(t) || name.startsWith(t)) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /** SuperAgent's inbox tools as the Claude CLI sees them (server "superagent"), for its round allowlist. */
@@ -238,7 +258,7 @@ public class McpGrants {
         Thread t = new Thread(() -> {
             // A ping touches no company's data; the grant still needs one.
             Grant probe = TenantContext.call(Company.DEFAULT_ID,
-                    () -> open(Kind.CHAT, "__selfcheck__", null, null, null, null, null));
+                    () -> open(Kind.CHAT, "__selfcheck__", null, null, null, null, null, null));
             try {
                 HttpRequest req = HttpRequest.newBuilder(URI.create(selfUrl)).timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json").header("Authorization", "Bearer " + probe.token())
@@ -272,7 +292,14 @@ public class McpGrants {
     }
 
     public Grant openChat(String owner, String agentId, String sessionId, String messageId, String workspaceDir) {
-        return open(Kind.CHAT, owner, null, agentId, sessionId, messageId, workspaceDir == null ? null : Path.of(workspaceDir));
+        return openChat(owner, agentId, sessionId, messageId, workspaceDir, null);
+    }
+
+    /** {@code tools}: what this turn may use (names or prefixes); null: every chat tool. */
+    public Grant openChat(String owner, String agentId, String sessionId, String messageId, String workspaceDir,
+                          java.util.Set<String> tools) {
+        return open(Kind.CHAT, owner, null, agentId, sessionId, messageId,
+                workspaceDir == null ? null : Path.of(workspaceDir), tools);
     }
 
     /** A SuperAgent round for {@code owner}; {@code agentId} is that user's SuperAgent. */
@@ -282,18 +309,25 @@ public class McpGrants {
 
     /** A SuperAgent chat turn: its session and reply, so what it proposes (an invitation) shows under that reply. */
     public Grant openSuper(String owner, String agentId, String sessionId, String messageId, String workspaceDir) {
-        return open(Kind.SUPER, owner, null, agentId, sessionId, messageId, workspaceDir == null ? null : Path.of(workspaceDir));
+        return openSuper(owner, agentId, sessionId, messageId, workspaceDir, null);
+    }
+
+    /** {@code tools}: what this turn may use (names or prefixes); null: every tool a SuperAgent has. */
+    public Grant openSuper(String owner, String agentId, String sessionId, String messageId, String workspaceDir,
+                           java.util.Set<String> tools) {
+        return open(Kind.SUPER, owner, null, agentId, sessionId, messageId,
+                workspaceDir == null ? null : Path.of(workspaceDir), tools);
     }
 
     public Grant openTask(String owner, String taskId, String workspaceDir) {
-        return open(Kind.TASK, owner, taskId, null, null, null, Path.of(workspaceDir));
+        return open(Kind.TASK, owner, taskId, null, null, null, Path.of(workspaceDir), null);
     }
 
     private Grant open(Kind kind, String owner, String taskId, String agentId, String sessionId, String messageId,
-                       Path workspace) {
+                       Path workspace, java.util.Set<String> tools) {
         byte[] bytes = new byte[24];
         random.nextBytes(bytes);
-        Grant grant = new Grant(HexFormat.of().formatHex(bytes), kind, owner, taskId, agentId, sessionId, messageId, workspace);
+        Grant grant = new Grant(HexFormat.of().formatHex(bytes), kind, owner, taskId, agentId, sessionId, messageId, workspace, tools);
         companies.put(grant.token(), TenantContext.require());
         grants.put(grant.token(), grant);
         return grant;

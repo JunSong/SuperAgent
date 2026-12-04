@@ -17,5 +17,24 @@ public record Connector(
         String endpoint,
         String tokenEnv,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        /** What kind of system it stands for, for grouping on the page; never null. */
+        ConnectorCategory category,
+        /**
+         * Required: set up once by an administrator with the company's own account, and usable by everyone without
+         * authorizing. Optional: each employee authorizes it with their own account before agents can act as them.
+         */
+        boolean required) {
+
+    public Connector(String id, String name, String description, ConnectorKind kind, ConnectorAuthMethod authMethod,
+                     boolean enabled, ConnectorTransport transport, String endpoint, String tokenEnv,
+                     Instant createdAt, Instant updatedAt, ConnectorCategory category) {
+        this(id, name, description, kind, authMethod, enabled, transport, endpoint, tokenEnv, createdAt, updatedAt,
+                category, false);
+    }
+
+    public Connector withRequired(boolean value) {
+        return new Connector(id, name, description, kind, authMethod, enabled, transport, endpoint, tokenEnv,
+                createdAt, updatedAt, category, value);
+    }
 }

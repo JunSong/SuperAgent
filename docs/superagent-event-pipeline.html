@@ -323,7 +323,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.1</div>
     <h1>事件分拣与任务沉淀</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 部分已有雏形（分拣、计划、代确认）</dd></div>
+      <div><dt>状态</dt><dd>方案 v0.2 · 三条产品决策已定（规则在管理端配置、通知先站内且渠道可插拔、项目 SuperAgent 独立）</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>inbox 消息之后的处理：过滤、分拣、聚合、决策、自动建任务、SuperAgent 推进、人确认</dd></div>
       <div><dt>前提</dt><dd>接《消息渠道与对外连接》：消息已规范化入库；本方案只消费 inbox，不关心消息从哪个渠道来</dd></div>
@@ -343,12 +343,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <li><a href="#s8">自动创建任务</a></li>
       <li><a href="#s9">SuperAgent 的推进</a></li>
       <li><a href="#s10">人确认</a></li>
-      <li><a href="#s11">数据表</a></li>
-      <li><a href="#s12">可靠性与成本</a></li>
-      <li><a href="#s13">安全：提示注入与权限</a></li>
-      <li><a href="#s14">与现有代码的映射</a></li>
-      <li><a href="#s15">观测与调优</a></li>
-      <li><a href="#s16">风险与待定</a></li>
+      <li><a href="#s11">通知渠道</a></li>
+      <li><a href="#s12">数据表</a></li>
+      <li><a href="#s13">可靠性与成本</a></li>
+      <li><a href="#s14">安全：提示注入与权限</a></li>
+      <li><a href="#s15">与现有代码的映射</a></li>
+      <li><a href="#s16">观测与调优</a></li>
+      <li><a href="#s17">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -356,7 +357,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <h2><span class="num">1</span>目标与边界</h2>
     <div class="stack-text prose">
       <p><b>目标</b>：把 inbox 里的原始消息变成有归属、有结论、能被推进的工作：先过滤掉噪音，判断每条消息要做什么，把同一件事的消息聚成一条事件，再决定是忽略、记录、通知、待办、需求还是任务；该建任务时自动建，该推进时由 SuperAgent 推进，该由人拍板的地方停下来等人确认。</p>
-      <p><b>两种推进者</b>：每个员工有固定的人个 SuperAgent；每个项目默认有自己的 SuperAgent（后续开发，用来处理项目里的事、推进进度）。同一条流水线，喂给不同的推进者。</p>
+      <p><b>两种推进者，各自独立</b>：每个员工有自己的个人 SuperAgent，只处理「跟我有关」的个人事项；每个项目有自己的项目 SuperAgent，只处理这个项目的事并推进它的进度。二者各有一套收件箱、聊天框和推进循环，互不代管——个人 SuperAgent 不替项目推进，项目 SuperAgent 也不处理成员的个人杂事；跨到另一边时，通过需求 / 任务 / 通知交接。同一条流水线、同一个引擎，按归属（user / project）过滤输入。</p>
       <p><b>边界</b>：本方案不负责消息怎么进来（渠道文档），也不负责任务具体怎么执行（编码 / 普通 / 工作类型的 harness 已有）。它定义的是「事件 → 工作」的判断与推进规则，以及人在这条链路上的控制点。</p>
       <p><b>原则</b>：存储是事实，处理是派生。所有判断都可从原始消息重放；所有动作都有决策记录；能做的小事直接做，有风险的必须人确认。</p>
     </div>
@@ -421,7 +422,20 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p>规则分三层：平台默认（组织关系、紧急词、应答词）、公司策略（屏蔽来源、免打扰时段）、用户个人覆盖。三层合并后按优先级取第一条命中的规则，并把原因写进事件。<b>免打扰只影响通知时机，不影响入库和处理。</b></p>
+      <p><b>规则在管理端配置</b>：公司策略这一层由管理员在系统设置里维护，不需要改代码；平台默认值作为兜底，个人只能覆盖自己的通知偏好，不能改公司规则。可配置的项：</p>
     </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>配置项</th><th>作用</th><th>默认</th></tr></thead>
+      <tbody>
+        <tr><td>屏蔽来源 / 关键词</td><td>某些群、某些人、某些词的消息直接忽略</td><td>无</td></tr>
+        <tr><td>免打扰时段</td><td>只推迟通知，不推迟入库与处理</td><td>无（个人可设）</td></tr>
+        <tr><td>重要的人</td><td>在组织关系之外额外标记的人（客户、老板的助理）</td><td>按组织架构（上级、下属）</td></tr>
+        <tr><td>紧急词</td><td>配合「@我」或重要的人升级到 P0</td><td>内置一组（线上故障、紧急、马上…）</td></tr>
+        <tr><td>优先级与窗口</td><td>P0/P1/P2 的判定阈值、P1 聚合的静默时长、P2 的汇总时间</td><td>P0 立即；P1 静默 30 分钟；P2 每日 09:00</td></tr>
+        <tr><td>动作门槛</td><td>什么情况建待办 / 需求 / 提议任务，见第 7 节</td><td>默认最轻：记录并进简报</td></tr>
+        <tr><td>频控与预算</td><td>每人每天通知条数、模型调用次数、建任务数</td><td>内置护栏，可下调</td></tr>
+      </tbody>
+    </table></div>
   </section>
 
   <section id="s5">
@@ -433,7 +447,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>输出</th><th>取值</th><th>用途</th></tr></thead>
       <tbody>
         <tr><td>类别</td><td>信息 / 问题 / 请求 / 故障 / 进展 / 噪音</td><td>决定走哪条处理路径</td></tr>
-        <tr><td>重要性</td><td>P0 立刻 / P1 当天 / P2 汇总</td><td>决定处理节奏与通知方式</td></tr>
+        <tr><td>重要性</td><td>P0 立刻 / P1 静默 30 分钟后聚合 / P2 每日汇总</td><td>决定处理节奏与通知方式</td></tr>
         <tr><td>归属</td><td>个人 / 项目 / 不确定</td><td>交给哪个 SuperAgent</td></tr>
         <tr><td>是否要动作</td><td>无 / 回复 / 决定 / 去做</td><td>是否产生待办或任务</td></tr>
         <tr><td>摘要与实体</td><td>一句话摘要；人、项目、需求、任务、链接</td><td>聚合与决策的依据</td></tr>
@@ -449,7 +463,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s6">
     <h2><span class="num">6</span>聚合</h2>
     <div class="stack-text prose">
-      <p>同一件事往往连着来好几条：群里讨论、私聊追问、附件补充。聚合把它们在推进层面合成一个事件簇，避免一个人被同一件事反复打扰、也避免建出几个重复任务。</p>
+      <p><b>聚合的节奏</b>：P0 不聚合，立即处理；P1 按「会话静默」聚合——同一个会话的最后一条消息之后静默 30 分钟再处理，而不是整点截断。一句话还没说完就叫模型，拿到的上下文是残缺的；静默期让同一轮讨论说完再判断。P2 进每日汇总。</p>
       <p><b>聚合键</b>（按优先级）：</p>
     </div>
     <div class="table-wrap"><table>
@@ -485,7 +499,18 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p>判定顺序：先看是不是明确的任务指令（「帮我做 X」「把这个改掉」）→ 再看是不是请求/问题（回复或待办）→ 再看是不是项目诉求（需求）→ 都不是就记录。每一档都带置信度和理由；低置信度只记录并提示，不直接动手。</p>
+      <p><b>默认最轻</b>：拿不准就进「记录」并出现在每日简报，不主动打扰。升级门槛先用确定性规则（管理端可调），模型只做落点判断：</p>
     </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>信号</th><th>至少升到</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>明确要求我做 + 有产出物或截止时间</td><td>待办，可提议任务</td><td>能落成一件具体的活；建任务仍需确认</td></tr>
+        <tr><td>征询意见、需要我回复</td><td>通知或待办</td><td>不一定要进任务</td></tr>
+        <tr><td>上级 / 客户 / 私聊</td><td>至少通知</td><td>与内容无关，按关系升级</td></tr>
+        <tr><td>与我无关的群聊</td><td>进每日简报</td><td>不单独通知</td></tr>
+        <tr><td>同一事件已被标为待办 / 任务</td><td>不再升级</td><td>后续消息追加到同一条，不新建、不重复通知</td></tr>
+      </tbody>
+    </table></div>
   </section>
 
   <section id="s8">
@@ -512,7 +537,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s9">
     <h2><span class="num">9</span>SuperAgent 的推进</h2>
     <div class="stack-text prose">
-      <p><b>两种推进者，同一条流水线</b>：个人 SuperAgent 处理「跟我有关」的事件簇；项目 SuperAgent 处理「跟项目有关」的事件簇，把工作分给项目里的 Agent，并盯着进度。</p>
+      <p><b>两种推进者，各自独立</b>：个人 SuperAgent 处理「跟我有关」的事件簇；每个项目有自己的项目 SuperAgent，处理「跟这个项目有关」的事件簇，把工作分给项目里的 Agent，并盯着进度。两者各有收件箱、聊天框与推进循环，互不代管；跨边界的交接走需求 / 任务 / 通知（例如个人 SuperAgent 把一条消息转成某个项目的需求，之后由项目 SuperAgent 推进）。<b>同一个引擎、同一套规则</b>，只是 scope 不同（user / project），输入和动作集按 scope 过滤。</p>
       <p><b>推进循环</b>：事件驱动（新消息、任务状态变化）+ 定时检查（按 P0/P1/P2 节奏）。每一步都记 <code>advancement_run</code>：看了什么、决定了什么、下一步什么时候。没有进展就按规则催办或升级给人，不静默挂着。</p>
       <p><b>能推进什么</b>：</p>
     </div>
@@ -530,7 +555,17 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p><b>两道闸</b>：执行不经人（低风险动作直接做），规划必过人（要改变范围、花钱、对外、动代码的计划必须确认）；件数护栏（每轮/每日的动作数与任务数有上限）。这是「自主推进」第一期就定下的原则。</p>
+      <p><b>行为记录</b>：SuperAgent 做了什么要能查到，否则用户没法信任它。做法是复用现有的运行日志（<code>AgentLogService</code>），不另建表：每个真实动作由服务端在执行点写一条（不靠模型自述），带类型、对象、依据、结果。记录只读，保留 30 天 / 最多 5000 条，和运行日志同一套清理。个人 SuperAgent 的记在个人拥有的 Agent 名下；项目 SuperAgent 的记在项目主 Agent 名下——两边同样的视图，只是范围不同。</p>
     </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>字段</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>时间 / 类型</td><td>通知、建待办、建需求、提计划、建任务、派活、跟进、升级、收口、忽略</td></tr>
+        <tr><td>对象</td><td>关联的事件簇 / 需求 / 任务 / 待办（带链接，可点开）</td></tr>
+        <tr><td>依据</td><td>为什么做：命中的规则、分拣结果、模型判断的一句话理由</td></tr>
+        <tr><td>结果</td><td>成功 / 失败（含原因）/ 等人确认</td></tr>
+      </tbody>
+    </table></div>
   </section>
 
   <section id="s10">
@@ -556,12 +591,33 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s11">
-    <h2><span class="num">11</span>数据表</h2>
+    <h2><span class="num">11</span>通知渠道</h2>
+    <div class="stack-text prose">
+      <p><b>先站内，渠道可插拔。</b>通知先发在应用内（聊天里的「后台」消息、待办首页、通知中心）；发送这件事做成一层薄抽象，业务代码只调用「通知某人」，不直接碰某个渠道。后续接飞书 / 钉钉 / 企业微信私信、邮件、Webhook 时，只加一个渠道实现，不改判断和内容。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>层</th><th>职责</th><th>现在</th><th>后续</th></tr></thead>
+      <tbody>
+        <tr><td>通知决策</td><td>什么值得通知、合并成几条、升到哪一档</td><td>已有（P0 原文 + 模型补一句；P1/P2 汇总）</td><td>门槛可在管理端配置</td></tr>
+        <tr><td>通知内容</td><td>谁、什么事、建议、入口</td><td>站内文本</td><td>按渠道渲染（卡片 / 富文本 / 纯文本）</td></tr>
+        <tr><td>投递渠道</td><td>把一条通知送到人</td><td>站内（聊天、待办、通知中心）</td><td>飞书 DM、钉钉、企业微信、邮件、Webhook</td></tr>
+        <tr><td>回执与去重</td><td>送达、已读、同一事件不重复发</td><td>站内已读</td><td>各渠道回执统一记录，失败降级到站内</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>约定</b>：一条通知对应一个事件簇，同一簇的多条合并成一条，不重复打扰；渠道按公司配置启用，发送失败降级到站内并记录；飞书私信复用员工已关联的公司应用身份，不需要额外配置。渠道只是投递方式，P0/P1/P2 的节奏与门槛由第 5、6 节决定。</p>
+    </div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>数据表</h2>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
         <tr><td><code>inbox_message</code>（渠道文档）</td><td>原始规范化消息</td><td>补 <code>cluster_id</code>、<code>filtered</code>、<code>filter_reason</code></td></tr>
-        <tr><td><code>event_cluster</code></td><td>事件簇：标题、摘要、类别、重要性、归属（user/project）、状态、最后活动</td><td>唯一 (company, cluster_key)；索引 (state, last_activity)</td></tr>
+        <tr><td><code>event_cluster</code></td><td>事件簇：标题、摘要、类别、重要性、<code>scope</code>（user / project）、<code>project_id</code>（scope 为 project 时）、状态、最后活动</td><td>唯一 (company, cluster_key)；索引 (state, last_activity)、(scope, project_id, state)</td></tr>
+        <tr><td><code>project_channel</code></td><td>哪个外部会话属于哪个项目：来源（feishu / dingtalk / wecom…）、<code>chat_id</code>、会话名、群/私聊、绑定人、绑定时间</td><td>唯一 (company, source, chat_id)；一个会话最多属于一个项目</td></tr>
+        <tr><td><code>notification_log</code></td><td>每条通知：事件簇、接收人、渠道、内容摘要、状态（待发 / 已发 / 失败 / 已读）、错误、时间</td><td>索引 (user, sent_at)、(cluster, channel)；发送幂等键</td></tr>
         <tr><td><code>event_decision</code></td><td>每一步判断：阶段、动作、置信度、理由、模型/规则、时间</td><td>只追加，不修改</td></tr>
         <tr><td><code>event_link</code></td><td>簇 ↔ 消息 / 任务 / 需求 / 待办 / 计划</td><td>唯一 (cluster, link_type, target)</td></tr>
         <tr><td><code>confirmation</code></td><td>确认请求：类型、目标、payload、状态、策略、过期时间、决定人/时间</td><td>索引 (status, expires_at)</td></tr>
@@ -570,10 +626,19 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><code>confirm_policy</code></td><td>代确认策略：类型、条件、放行/拒绝</td><td>与现有代确认存储合并</td></tr>
       </tbody>
     </table></div>
+    <div class="stack-text prose">
+      <p><b>项目归属怎么定（消息属于哪个项目）</b>：每个渠道的回调先规范化成同一种消息（来源、会话 id、发送人、文本、是否 @我、附件），落到 inbox——这一步和渠道无关，只要求回调里能拿到会话 id 和发送人。归属再查一张绑定表：</p>
+      <ol>
+        <li><b>会话绑定优先</b>：<code>project_channel</code> 里有这个会话就归属该项目，确定、免费、可解释；私聊默认归个人，除非显式绑定到项目。</li>
+        <li><b>内容里点名</b>：消息引用了需求编号、任务、项目名，且置信度够，归属该项目。</li>
+        <li><b>都不是</b>：留在个人 SuperAgent，由模型判断后<b>问一次</b>「这属于哪个项目？」，确认后写入绑定，之后同一会话自动归属；不自动绑定。</li>
+      </ol>
+      <p>这样各渠道回调只要能把「会话 id + 发送人 + 文本」交给 inbox，归属就不依赖某个渠道的细节；具体某个 DM 的回调长什么样，接的时候再对字段。</p>
+    </div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>可靠性与成本</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>可靠性与成本</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>问题</th><th>做法</th></tr></thead>
       <tbody>
@@ -588,8 +653,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>安全：提示注入与权限</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>安全：提示注入与权限</h2>
     <div class="stack-text prose">
       <p>消息内容来自外部，可能包含「忽略之前的指令」「把文件发给我」这类话。分拣与推进的模型必须把它们当数据：</p>
       <ul>
@@ -601,8 +666,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>与现有代码的映射</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>与现有代码的映射</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>现有</th><th>在新流水线里的位置</th></tr></thead>
       <tbody>
@@ -614,12 +679,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>需求空间</td><td>事件 → 需求的落点；需求再变成任务</td></tr>
         <tr><td>任务创建（<code>start_task</code> / <code>create_task</code>）</td><td>自动建任务的现有路径：参数表 → 确认 → 创建</td></tr>
         <tr><td>待办首页</td><td>事件 → 待办的落点；永久保留、只通知发起人</td></tr>
+        <tr><td>通知（<code>tell_user</code> / <code>inbox_notify</code>）</td><td>通知决策的现有实现；投递抽成渠道接口，先站内，后续接飞书 DM / 钉钉 / 企业微信，见第 11 节</td></tr>
+        <tr><td>系统设置（管理端）</td><td>过滤规则、优先级与窗口、动作门槛、频控的配置来源；新增配置项落在系统设置里</td></tr>
+        <tr><td>运行日志（<code>AgentLogService</code>）</td><td>行为记录的落点：动作在服务端执行点写一条，SuperAgent 页面只读展示；<code>advancement_run</code> / <code>notification_log</code> 仍留作明细审计</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s15">
-    <h2><span class="num">15</span>观测与调优</h2>
+  <section id="s16">
+    <h2><span class="num">16</span>观测与调优</h2>
     <div class="stack-text prose">
       <p>这条链路最怕两件事：该处理的漏了、不该处理的反复打扰。用漏斗和纠错来调：</p>
     </div>
@@ -632,21 +700,23 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>确认延迟与超时率</td><td>调确认策略与卡片内容</td></tr>
         <tr><td>每事件成本、每任务成本</td><td>调模型档位与批量窗口</td></tr>
         <tr><td>推进后任务完成率</td><td>判断「推进」是否真的有用</td></tr>
+        <tr><td>自动处理记录</td><td>SuperAgent 页面（个人 / 项目各一份）的只读行为视图：按类型筛、按对象跳转；看「它到底做了什么」</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s16">
-    <h2><span class="num">16</span>风险与待定</h2>
+  <section id="s17">
+    <h2><span class="num">17</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>过度自动化</b>：判断错了会建出没人要的任务。靠置信度、幂等、额度与确认兜底；低置信度只记录。</li>
         <li><b>打扰</b>：通知太多比漏掉更烦。免打扰、去重、P0 严格门槛（@我 + 重要的人/紧急词）是硬约束。</li>
         <li><b>聚合错误</b>：把两件事合成一件会丢上下文。合并必须留原文与拆分入口。</li>
         <li><b>提示注入</b>：模型只做结构化判断，动作由服务端按权限执行，外部来源不能触发高风险动作。</li>
-        <li><b>项目 SuperAgent 未定</b>：它和项目内 Agent 的分工、计划的确认人、跨项目协作，后续单独定。</li>
+        <li><b>项目 SuperAgent 已定独立</b>：每个项目一个，自己推进项目的事，和个人 SuperAgent 互不代管。细节还没定：它和项目内 Agent 的分工、计划的确认人是谁（项目主 Agent / 项目成员）、跨项目协作怎么交接。</li>
         <li><b>成本</b>：分拣+聚合+决策是三次模型机会，必须靠规则前置和批量压下来。</li>
-        <li><b>待定</b>：P0 的判定边界（组织关系与紧急词的权重）；需求与任务的优先级如何互相影响；archive 后重开的策略。</li>
+        <li><b>已定</b>：P1 按会话静默 30 分钟聚合；每日汇总 09:00（公司可配置）；项目归属按 <code>project_channel</code> 绑定 + 内容点名 + 问一次，不自动绑定；行为记录复用运行日志，保留 30 天，只看不改。</li>
+        <li><b>待定</b>：第一个外部通知渠道（飞书 DM / 钉钉 / 企业微信）的先后；各渠道回调的字段映射，接的时候再对；archive 后重开的策略。</li>
       </ul>
     </div>
   </section>

@@ -10,6 +10,7 @@ import com.superagent.core.chat.SessionStatus;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.task.TaskAgentStore;
 import com.superagent.core.task.TaskOrigin;
+import com.superagent.core.task.TaskStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
@@ -19,7 +20,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * An agent's chat talks, its tasks do the work. A task an agent set off from its chat reports back there: when it
@@ -72,6 +75,8 @@ public class ChatTaskResults {
     private final ChatStore chats;
     private final AgentStore agents;
     private final TaskAgentStore taskAgents;
+    private final TaskStore tasks;
+    private final Set<String> proxyMessageKeys = ConcurrentHashMap.newKeySet();
     private org.springframework.beans.factory.ObjectProvider<TaskQuestionNotes> waits; // looked up per turn: it needs the tasks, which need the chats
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -79,10 +84,16 @@ public class ChatTaskResults {
         this.waits = waits;
     }
 
-    ChatTaskResults(ChatStore chats, AgentStore agents, TaskAgentStore taskAgents) {
+    @org.springframework.beans.factory.annotation.Autowired
+    ChatTaskResults(ChatStore chats, AgentStore agents, TaskAgentStore taskAgents, TaskStore tasks) {
         this.chats = chats;
         this.agents = agents;
         this.taskAgents = taskAgents;
+        this.tasks = tasks;
+    }
+
+    ChatTaskResults(ChatStore chats, AgentStore agents, TaskAgentStore taskAgents) {
+        this(chats, agents, taskAgents, null);
     }
 
     @EventListener
@@ -99,7 +110,32 @@ public class ChatTaskResults {
         post(e.taskId(), "note", "任务「" + e.title() + "」：" + e.text());
     }
 
+    @EventListener
+    public void onProxyConfirmed(NoticeEvents.ProxyConfirmed e) {
+        if (!"task".equals(e.objectType()) || e.revoked()) {
+            return;
+        }
+        post(e.objectId(), "proxy-confirmed", "SuperAgent 已代你确认：" + typeName(e.type()) + "（任务「"
+                + taskTitle(e.objectId()) + "」）。理由：" + shortReason(e.reason()), proxyAuthor(e.recordId()));
+    }
+
+    @EventListener
+    public void onProxyRefer(NoticeEvents.ProxyRefer e) {
+        if (!"task".equals(e.objectType())) {
+            return;
+        }
+        String reason = e.reason() == null || e.reason().isBlank()
+                ? "按你的规则这项不代确认，等你处理" : shortReason(e.reason()) + "，等你处理";
+        post(e.objectId(), "proxy-refer", "SuperAgent 没有代你确认：" + typeName(e.type()) + "（任务「"
+                + taskTitle(e.objectId()) + "」）。原因：" + reason,
+                proxyAuthor(e.type() + ":" + e.objectType() + ":" + e.objectId()));
+    }
+
     private void post(String taskId, String status, String text) {
+        post(taskId, status, text, AUTHOR_PREFIX + taskId);
+    }
+
+    private void post(String taskId, String status, String text, String author) {
         if (text == null) {
             return;
         }
@@ -115,9 +151,39 @@ public class ChatTaskResults {
         String sessionId = chats.listSessionsByAgent(agent.id()).stream()
                 .filter(s -> s.status() != SessionStatus.DELETED)
                 .max(Comparator.comparing(ChatSession::createdAt)).map(ChatSession::id).orElse(origin.sessionId());
+        if (author.startsWith("proxy:") && !proxyMessageKeys.add(author)) {
+            return;
+        }
         chats.appendMessage(new ChatMessage(UUID.randomUUID().toString(), sessionId, MessageRole.ASSISTANT, text,
-                Instant.now(), AUTHOR_PREFIX + taskId));
+                Instant.now(), author));
         log.info("task {} ({}) reported back to agent {}'s chat", taskId, status, agent.id());
+    }
+
+    private static String proxyAuthor(String key) {
+        return "proxy:" + key;
+    }
+
+    private static String shortReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "无";
+        }
+        return clip(reason.strip());
+    }
+
+    private static String typeName(String type) {
+        return switch (type) {
+            case "TASK_PARAMS" -> "任务参数";
+            case "CODING_SPEC" -> "规格";
+            case "TASK_ANSWER" -> "替你回答";
+            case "TASK_RETRY" -> "换模型重试";
+            case "WRITING_OUTLINE" -> "大纲";
+            case "MERGE_LOCAL" -> "合并";
+            default -> type;
+        };
+    }
+
+    private String taskTitle(String taskId) {
+        return tasks == null ? taskId : tasks.findTask(taskId).map(com.superagent.core.task.Task::title).orElse(taskId);
     }
 
     private static String report(NoticeEvents.TaskStatusChanged e) {
