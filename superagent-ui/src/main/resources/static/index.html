@@ -535,7 +535,7 @@
         <div class="nav__group" data-group="models">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.models">Models</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
-            <a class="nav__item nav__item--sub" href="#models" data-view="models"><span data-i18n="nav.modelConfig">Configuration</span></a>
+            <a class="nav__item nav__item--sub" href="#api-keys" data-view="api-keys"><span data-i18n="nav.apiKeys">API Keys</span></a>
             <a class="nav__item nav__item--sub" href="#model-prices" data-view="model-prices"><span data-i18n="nav.modelPrices">Prices</span></a>
           </div>
         </div>
@@ -550,6 +550,8 @@
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.settings">System Settings</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Basic</span></a>
+            <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login</span></a>
+            <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement</span></a>
             <a class="nav__item nav__item--sub" href="#environment-software" data-view="environment-software"><span data-i18n="environment.nav">Software</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
@@ -741,6 +743,65 @@
     </section>
 
     <!-- Model prices: what each model that can run costs; tasks are matched to the cheapest able one, usage priced. -->
+    <section class="admin" data-pane="api-keys" aria-label="API Keys" hidden>
+      <div id="akListView">
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="apikeys.title">API Keys</h2>
+          <p class="admin__sub" data-i18n="apikeys.sub">One key can serve an OpenAI-compatible endpoint and an Anthropic-compatible one; every CLI uses it, in priority order.</p>
+        </div>
+        <div class="model-add">
+          <button class="btn" id="akImportAll" type="button" data-i18n="models.importAll" hidden>Import all from this server</button>
+          <button class="btn btn--primary" id="akAddBtn" type="button" data-i18n="apikeys.add">+ Add key</button>
+        </div>
+      </div>
+      <div class="admin__body">
+        <table class="ctable">
+          <thead><tr>
+            <th data-i18n="apikeys.colPriority">Priority</th><th data-i18n="apikeys.colName">Name</th>
+            <th data-i18n="apikeys.colOpenai">OpenAI endpoint</th><th data-i18n="apikeys.colAnthropic">Anthropic endpoint</th>
+            <th data-i18n="apikeys.colKey">Key</th><th data-i18n="apikeys.colStatus">Status</th>
+            <th class="ctable__actions-col" data-i18n="apikeys.colActions">Actions</th>
+          </tr></thead>
+          <tbody id="akRows"></tbody>
+        </table>
+        <p class="admin__empty" id="akEmpty" data-i18n="apikeys.empty" hidden>No API keys yet.</p>
+      </div>
+      </div>
+      <div class="task-detail-view" id="akDetailView" hidden>
+        <div class="task-detail__head">
+          <button class="task-back" id="akBackBtn" type="button" aria-label="Back">←</button>
+          <div class="task-detail__title-wrap">
+            <h2 class="task-detail__title" id="akDetailTitle">API Key</h2>
+            <div class="task-detail__meta" id="akDetailMeta"></div>
+          </div>
+          <span class="status-badge" id="akDetailStatus">—</span>
+        </div>
+        <div class="admin__body">
+          <dl class="task-facts model-facts" id="akFacts"></dl>
+          <div class="model-panel">
+            <div class="model-panel__head">
+              <span class="model-panel__meta" id="akModelsMeta"></span>
+              <button class="btn" id="akModelsRefresh" type="button" data-i18n="models.refresh">Refresh</button>
+            </div>
+            <div class="model-status-bar">
+              <span class="model-status-summary" id="akModelsSummary"></span>
+              <div class="auto-tabs" id="akModelTabs">
+                <button type="button" class="auto-tab is-active" data-ms="ok" data-i18n="models.tabHealthy">Healthy</button>
+                <button type="button" class="auto-tab" data-ms="fail" data-i18n="models.tabFailing">Failing</button>
+              </div>
+            </div>
+            <table class="ctable model-table">
+              <thead><tr><th data-i18n="mp.colModel">Model</th><th data-i18n="mp.colCli">Runs on</th>
+                <th data-i18n="apikeys.colSource">Source</th><th data-i18n="mp.colState">Status</th></tr></thead>
+              <tbody id="akModelsRows"></tbody>
+            </table>
+            <p class="admin__empty" id="akModelsEmpty" data-i18n="apikeys.modelsEmpty" hidden>No models found.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="admin" data-pane="model-prices" aria-label="Supported models" hidden>
       <div class="admin__head">
         <div>
@@ -756,15 +817,25 @@
               <p class="field-hint" id="mtStatus"></p>
             </div>
             <div class="mt-panel__actions">
-              <button type="button" class="btn btn--sm" id="mtRefresh" data-i18n="mp.refresh">Update prices</button>
+              <button type="button" class="btn btn--sm" id="mtRefresh" data-i18n="mp.refresh">Refresh prices &amp; tiers</button>
+              <button type="button" class="btn btn--sm" id="mtAddAll" data-i18n="mp.addAll" data-i18n-title="mp.addAllHint">Add all runnable</button>
               <button type="button" class="btn btn--sm btn--primary" id="mtAdd" data-i18n="mp.add">+ Add model</button>
             </div>
           </div>
+          <p class="mp-cli-warning" id="mpCliWarning" hidden></p>
+          <div class="mt-bulk" id="mtBulk" hidden>
+            <span class="mt-bulk__count" id="mtBulkCount"></span>
+            <button type="button" class="btn btn--sm" data-bulk="enable" data-i18n="mp.bulkEnable">Turn on</button>
+            <button type="button" class="btn btn--sm" data-bulk="disable" data-i18n="mp.bulkDisable">Turn off</button>
+            <button type="button" class="btn btn--sm" data-bulk="tasks-on" data-i18n="mp.bulkTasksOn">For tasks: on</button>
+            <button type="button" class="btn btn--sm" data-bulk="tasks-off" data-i18n="mp.bulkTasksOff">For tasks: off</button>
+            <button type="button" class="btn btn--sm btn--danger" data-bulk="remove" data-i18n="mp.bulkDelete">Remove</button>
+          </div>
           <div class="mt-table-wrap"><table class="ctable mt-table"><thead><tr>
+            <th class="mt-select"><input type="checkbox" id="mtSelectAll" aria-label="Select all" /></th>
             <th data-i18n="mp.colModel">Model</th><th data-i18n="mp.colCli">Runs on</th>
             <th data-i18n="mp.colTier" data-i18n-title="mp.tierHint">Tier</th>
             <th class="num" data-i18n="mp.colPrice" data-i18n-title="mp.unitHint">Input / output</th>
-            <th class="num" data-i18n="mp.colCache" data-i18n-title="mp.unitHint">Cache read / write</th>
             <th data-i18n="mp.colTasks" data-i18n-title="mp.tasksHint">For tasks</th>
             <th data-i18n="mp.colState">Status</th><th></th>
           </tr></thead><tbody id="mtRows"></tbody></table></div>
@@ -773,104 +844,57 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="models" aria-label="Models" hidden>
-      <div class="task-list-view" id="modelListView">
-        <div class="admin__head">
-          <div>
-            <h2 class="admin__title" data-i18n="models.title">Models</h2>
-            <p class="admin__sub" data-i18n="models.sub">The model-vendor CLIs the runtime calls on this machine.</p>
-            <p class="admin__sub model-disable-note" data-i18n="models.disableHint">Disable hides a CLI's models and stops checks while keeping it installed. Remove takes it out of this list; it does not uninstall the CLI.</p>
-          </div>
-          <div class="model-add">
-            <select id="modelCatalog" aria-label="Add model CLI"></select>
-            <button class="btn btn--primary" id="modelAddBtn" type="button" data-i18n="models.add">+ Add</button>
-          </div>
-        </div>
-        <div class="admin__body">
-          <table class="ctable">
-            <thead>
-              <tr>
-                <th data-i18n="models.colName">CLI</th><th data-i18n="models.colInstalled">Installed</th>
-                <th data-i18n="models.colInfer">Can infer</th><th data-i18n="models.colVersion">Version</th>
-                <th data-i18n="models.colLatest">Latest</th><th data-i18n="models.colCount">Models</th>
-                <th data-i18n="models.colStatus">Status</th>
-                <th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="modelRows"></tbody>
-          </table>
-          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No model CLIs yet — add one from the top right.</p>
-        </div>
-      </div>
 
-      <div class="task-detail-view" id="modelDetailView" hidden>
-        <div class="task-detail__head">
-          <button class="task-back" id="modelBackBtn" type="button" aria-label="Back">←</button>
-          <div class="task-detail__title-wrap">
-            <h2 class="task-detail__title" id="modelDetailTitle">Model</h2>
-            <div class="task-detail__meta" id="modelDetailMeta"></div>
-          </div>
-          <span class="status-badge" id="modelDetailStatus">—</span>
+    <!-- Add a model CLI: pick one from the catalogue in a dialog, then add it. -->
+    <div class="modal" id="modelPickModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="modelPickForm">
+        <h3 class="modal__title" data-i18n="models.addTitle">Add a model CLI</h3>
+        <p class="modal__hint" data-i18n="models.addHint">Choose the vendor CLI to add. Ones already added are marked ✓.</p>
+        <div class="model-pick" id="modelPickList" role="radiogroup" aria-label="Model CLI"></div>
+        <p class="field-hint kb-modal__error" id="modelPickError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.add">Add</button>
         </div>
-        <div class="model-tabs" id="modelTabs">
-          <button type="button" class="model-tab is-active" data-tab="info" data-i18n="models.tabInfo">Basic info</button>
-          <button type="button" class="model-tab" data-tab="models" data-i18n="models.tabModels">Models</button>
-          <button type="button" class="model-tab" data-tab="keys" id="modelKeysTab" data-i18n="cred.tab" hidden>API Key</button>
+      </form>
+    </div>
+
+    <!-- A CLI's API key: endpoints + key, in the dialog its row or the add button opens. -->
+    <div class="modal" id="akModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="akForm">
+        <h3 class="modal__title" id="akModalTitle" data-i18n="apikeys.addTitle">Add API key</h3>
+        <label class="field"><span data-i18n="apikeys.fName">Name</span><input type="text" id="akName" maxlength="100" /></label>
+        <label class="field"><span data-i18n="apikeys.fOpenai">OpenAI-compatible endpoint</span><input type="url" id="akOpenai" placeholder="https://…/v1" /></label>
+        <label class="field"><span data-i18n="apikeys.fAnthropic">Anthropic-compatible endpoint</span><input type="url" id="akAnthropic" placeholder="https://…/anthropic" /></label>
+        <label class="field"><span data-i18n="apikeys.fKey">API key</span><input type="password" id="akKey" autocomplete="off" /></label>
+        <label class="check-field"><input type="checkbox" id="akBearer" /><span data-i18n="apikeys.fBearer">Send the key as a Bearer token on the Anthropic endpoint</span></label>
+        <p class="field-hint kb-modal__error" id="akError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
         </div>
-        <div class="admin__body">
-          <dl class="task-facts model-facts" id="modelInfo" data-panel="info"></dl>
-          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
-            <div class="model-panel__head">
-              <span class="model-panel__meta" id="modelModelsMeta"></span>
-              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
-            </div>
-            <p class="model-error" id="modelModelsError" hidden></p>
-            <table class="ctable model-table">
-              <thead>
-                <tr>
-                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
-                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
-                  <th data-i18n="models.colInference">Inference</th>
-                </tr>
-              </thead>
-              <tbody id="modelModels"></tbody>
-            </table>
-            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
-          </div>
-          <!-- Claude Code / Codex: endpoints + keys in priority order; runs use the best healthy one. -->
-          <div class="model-panel" id="modelKeysPanel" data-panel="keys" hidden>
-            <div class="model-panel__head">
-              <span class="model-panel__meta" id="credHint" data-i18n="cred.hint"></span>
-              <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
-              <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
-            </div>
-            <form class="cred-form" id="credForm" hidden>
-              <div class="field-row">
-                <label class="field"><span data-i18n="cred.fLabel">Name</span><input type="text" id="credLabel" maxlength="100" data-i18n-ph="cred.fLabelPh" /></label>
-                <label class="field cred-form__url"><span data-i18n="cred.fUrl">Endpoint</span><input type="url" id="credUrl" data-i18n-ph="cred.fUrlPh" /></label>
-              </div>
-              <label class="field"><span data-i18n="cred.fKey">API key</span><input type="password" id="credKey" autocomplete="off" /></label>
-              <label class="check-field" id="credBearerField"><input type="checkbox" id="credBearer" checked /><span data-i18n="cred.fBearer">Send as Bearer token (relays / gateways)</span></label>
-              <p class="field-hint kb-modal__error" id="credError" hidden></p>
-              <div class="modal__actions">
-                <button type="button" class="btn" id="credCancel" data-i18n="common.cancel">Cancel</button>
-                <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
-              </div>
-            </form>
-            <table class="ctable cred-table">
-              <thead>
-                <tr>
-                  <th class="cred-col-order" data-i18n="cred.colOrder">Priority</th><th data-i18n="cred.colLabel">Name</th>
-                  <th data-i18n="cred.colUrl">Endpoint</th><th data-i18n="cred.colKey">Key</th>
-                  <th data-i18n="cred.colStatus">Status</th><th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="credRows"></tbody>
-            </table>
-          </div>
+      </form>
+    </div>
+
+    <div class="modal" id="credModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="credForm">
+        <h3 class="modal__title" id="credModalTitle" data-i18n="cred.addTitle">Add API key</h3>
+        <div class="field-row">
+          <label class="field"><span data-i18n="cred.fLabel">Name</span><input type="text" id="credLabel" maxlength="100" data-i18n-ph="cred.fLabelPh" /></label>
+          <label class="field"><span data-i18n="cred.fUrl">Endpoint</span><input type="url" id="credUrl" data-i18n-ph="cred.fUrlPh" /></label>
         </div>
-      </div>
-    </section>
+        <label class="field"><span data-i18n="cred.fKey">API key</span><input type="password" id="credKey" autocomplete="off" /></label>
+        <label class="check-field" id="credBearerField"><input type="checkbox" id="credBearer" checked /><span data-i18n="cred.fBearer">Send as Bearer token (relays / gateways)</span></label>
+        <p class="field-hint kb-modal__error" id="credError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" id="credCancel" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
 
     <!-- Company-wide settings for outside systems (the GitHub OAuth app, the Feishu app). -->
     <!-- Where Files keeps content: pick a store, fill in its settings, test, save. -->
@@ -900,6 +924,63 @@
       </div>
     </section>
 
+    <section class="admin" data-pane="login-config" aria-label="Login configuration" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="lc.title">Login configuration</h2>
+          <p class="admin__sub" data-i18n="lc.sub">Sign-in methods, SMS provider parameters and verification limits for this company.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <form class="settings-form" id="loginConfigForm">
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secMethods">Sign-in methods</h3>
+            <label class="check-field"><input type="checkbox" id="lcPasswordEnabled" checked />
+              <span data-i18n="lc.passwordEnabled">Enable username &amp; password sign-in</span></label>
+            <label class="check-field"><input type="checkbox" id="lcPhoneEnabled" />
+              <span data-i18n="lc.phoneEnabled">Enable phone verification-code sign-in</span></label>
+            <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
+          </section>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secSms">SMS provider &amp; template</h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.smsProvider">Active SMS provider</span>
+                <select id="lcSmsProvider">
+                  <option value="aliyun" data-i18n="lc.providerAliyun">Alibaba Cloud SMS</option>
+                </select></label>
+              <label class="field"><span data-i18n="lc.signName">SMS signature</span>
+                <input type="text" id="lcSignName" maxlength="64" data-i18n-ph="lc.signNamePh" autocomplete="off" /></label>
+              <label class="field"><span data-i18n="lc.templateCode">Template code</span>
+                <input type="text" id="lcTemplateCode" maxlength="64" data-i18n-ph="lc.templateCodePh" autocomplete="off" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.accessKeyId">AccessKey ID</span>
+                <input type="text" id="lcAccessKeyId" maxlength="128" data-i18n-ph="lc.accessKeyPh" autocomplete="off" /></label>
+              <label class="field"><span data-i18n="lc.accessKeySecret">AccessKey Secret</span>
+                <input type="password" id="lcAccessKeySecret" maxlength="128" data-i18n-ph="lc.accessKeyPh" autocomplete="new-password" /></label>
+            </div>
+            <p class="field-hint" id="lcCredHint"></p>
+          </section>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secRules">Verification code limits</h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.codeTtl">Code validity (minutes)</span>
+                <input type="number" id="lcCodeTtl" min="1" max="60" step="1" value="5" /></label>
+              <label class="field"><span data-i18n="lc.resendInterval">Resend interval (seconds)</span>
+                <input type="number" id="lcResendInterval" min="10" max="600" step="1" value="60" /></label>
+              <label class="field"><span data-i18n="lc.dailyLimit">Daily limit per number</span>
+                <input type="number" id="lcDailyLimit" min="1" max="100" step="1" value="10" /></label>
+            </div>
+          </section>
+          <p class="field-hint kb-modal__error" id="lcError" hidden></p>
+          <div class="settings-actions">
+            <button type="submit" class="btn btn--primary" id="lcSaveBtn" data-i18n="common.save">Save</button>
+            <span class="settings-status" id="lcStatus"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+
     <section class="admin" data-pane="integrations" aria-label="Integrations" hidden>
       <div class="admin__head">
         <div>
@@ -925,7 +1006,102 @@
       <div class="admin__head"><div><h2 class="admin__title" data-i18n="environment.title">Software</h2>
         <p class="admin__sub" data-i18n="environment.sub">Software used by the execution environment.</p></div>
         <button class="btn btn--sm" id="environmentRefresh" type="button" data-i18n="environment.refresh">Refresh</button></div>
-      <div class="admin__body environment-body"><p id="environmentIdentity" class="environment-identity"></p>
+      <div class="admin__body">
+        <div class="auto-tabs software-tabs" id="softwareTabs" role="tablist">
+          <button type="button" class="auto-tab is-active" data-sw="cli" data-i18n="environment.tabCli">CLI</button>
+          <button type="button" class="auto-tab" data-sw="base" data-i18n="environment.tabBase">Base software</button>
+        </div>
+        <div id="softwareCli">
+      <div class="task-list-view" id="modelListView">
+        <div class="admin__body">
+          <div class="model-list__bar">
+            <div class="auto-tabs model-region-tabs" id="modelRegionTabs" role="tablist">
+              <button type="button" class="auto-tab is-active" data-region="domestic" data-i18n="models.tabDomestic">Domestic</button>
+              <button type="button" class="auto-tab" data-region="intl" data-i18n="models.tabIntl">International</button>
+              <button type="button" class="auto-tab" data-region="oss" data-i18n="models.tabOss">Open source</button>
+            </div>
+            <div class="cli-bulk">
+              <button type="button" class="btn btn--sm" id="cliInstallMissing" data-i18n="models.installMissing">Install missing</button>
+              <button type="button" class="btn btn--sm" id="cliUpgradeOutdated" data-i18n="models.upgradeOutdated">Update all</button>
+            </div>
+          </div>
+          <table class="ctable">
+            <thead>
+              <tr>
+                <th data-i18n="models.colName">CLI</th><th data-i18n="models.colInstalled">Installed</th>
+                <th data-i18n="models.colVersion">Version</th>
+                <th data-i18n="models.colLatest">Latest</th>
+                <th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="modelRows"></tbody>
+          </table>
+          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No CLI in this tab.</p>
+        </div>
+      </div>
+
+      <div class="task-detail-view" id="modelDetailView" hidden>
+        <div class="task-detail__head">
+          <button class="task-back" id="modelBackBtn" type="button" aria-label="Back">←</button>
+          <div class="task-detail__title-wrap">
+            <h2 class="task-detail__title" id="modelDetailTitle">Model</h2>
+            <div class="task-detail__meta" id="modelDetailMeta"></div>
+          </div>
+          <span class="status-badge" id="modelDetailStatus">—</span>
+        </div>
+        <div class="model-tabs" id="modelTabs">
+          <button type="button" class="model-tab is-active" data-tab="info" data-i18n="models.tabInfo">Basic info</button>
+          <button type="button" class="model-tab" data-tab="models" data-i18n="models.tabModels">Models</button>
+        </div>
+        <div class="admin__body">
+          <dl class="task-facts model-facts" id="modelInfo" data-panel="info"></dl>
+          <!-- Claude Code / Codex: endpoints + keys in priority order; runs use the best healthy one. -->
+          <div class="model-panel" id="modelKeysPanel" data-panel="info" hidden>
+            <div class="model-panel__head model-panel__head--end">
+              <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
+              <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
+            </div>
+            <table class="ctable cred-table">
+              <thead>
+                <tr>
+                  <th class="cred-col-order" data-i18n="cred.colOrder">Priority</th><th data-i18n="cred.colLabel">Name</th>
+                  <th data-i18n="cred.colUrl">Endpoint</th><th data-i18n="cred.colKey">Key</th>
+                  <th data-i18n="cred.colStatus">Status</th><th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="credRows"></tbody>
+            </table>
+          </div>
+          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
+            <div class="model-panel__head">
+              <span class="model-panel__meta" id="modelModelsMeta"></span>
+              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
+            </div>
+            <p class="model-error" id="modelModelsError" hidden></p>
+            <div class="model-status-bar">
+              <span class="model-status-summary" id="modelStatusSummary"></span>
+              <div class="auto-tabs" id="modelStatusTabs">
+                <button type="button" class="auto-tab is-active" data-ms="ok" data-i18n="models.tabHealthy">Healthy</button>
+                <button type="button" class="auto-tab" data-ms="fail" data-i18n="models.tabFailing">Failing</button>
+              </div>
+            </div>
+            <table class="ctable model-table">
+              <thead>
+                <tr>
+                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
+                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
+                  <th data-i18n="models.colInference">Inference</th>
+                </tr>
+              </thead>
+              <tbody id="modelModels"></tbody>
+            </table>
+            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
+          </div>
+        </div>
+      </div>
+        </div>
+        <div id="softwareBase" hidden>
+<p id="environmentIdentity" class="environment-identity"></p>
         <p id="environmentMessage" role="status" class="environment-message"></p>
         <div id="environmentFilters" class="environment-filters" role="group" aria-label="Software filters">
           <button type="button" data-filter="all" class="is-active" aria-pressed="true"><span data-i18n="environment.filterAll">All</span> <span class="environment-filter__count">0</span></button>
@@ -935,6 +1111,7 @@
         </div>
         <p id="environmentEmpty" class="environment-empty" hidden></p>
         <div id="environmentRows" class="environment-list" aria-live="polite"></div>
+              </div>
       </div>
     </section>
     <section class="admin" data-pane="settings" aria-label="System Settings" hidden>
@@ -951,8 +1128,6 @@
         <button type="button" class="model-tab" data-settings-tab="tasks" data-i18n="settings.tabTasks">Tasks</button>
         <button type="button" class="model-tab" data-settings-tab="chat" data-i18n="settings.tabChat">Conversations</button>
         <button type="button" class="model-tab" data-settings-tab="inbox" data-i18n="settings.tabInbox">Inbox</button>
-        <button type="button" class="model-tab" data-settings-tab="reqsource" data-i18n="rqsrc.tab">Requirement source</button>
-        <button type="button" class="model-tab" data-settings-tab="audit" data-i18n="settings.tabAudit">Confirm-for-me audit</button>
       </div>
       <div class="admin__body settings-body">
         <form class="settings-form" id="settingsForm">
@@ -998,9 +1173,13 @@
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="settings.sectionAgent">Agent</h3>
               <div id="sfModelFields">
-                <label class="field"><span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
-                  <select id="sfAgentModel"></select>
-                </label>
+                <div class="field">
+                  <span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
+                  <div class="multi-select" id="sfAgentModel">
+                    <button type="button" class="multi-select__trigger" id="sfAgentModelTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
+                    <div class="multi-select__menu" id="sfAgentModelMenu" role="listbox" hidden></div>
+                  </div>
+                </div>
                 <p class="field-hint" id="sfAgentModelMissing" data-i18n="settings.modelsMissing" hidden></p>
                 <p class="field-hint" id="sfAgentModelFiltered" hidden></p>
                 <div class="field">
@@ -1060,40 +1239,39 @@
             <span class="settings-form__status" id="sfStatus" role="status"></span>
           </div>
         </form>
-        <!-- The external requirement tool: read its tools, propose a mapping, try the first few, then confirm. -->
-        <div class="settings-panel" data-settings-panel="reqsource" hidden>
-          <section class="settings-card">
-            <h3 class="settings-card__title" data-i18n="rqsrc.title">External requirement source</h3>
-            <p class="field-hint" data-i18n="rqsrc.hint">Requirements stay built-in until a mapping is confirmed here. Reading uses each person's own authorization, the company's as fallback; writing only ever uses the person's own.</p>
-            <p class="rqsrc-state" id="rqsrcState"></p>
-            <label class="field"><span data-i18n="rqsrc.connector">Connector</span>
-              <select id="rqsrcConnector"></select></label>
-            <div class="rqsrc-actions">
-              <button type="button" class="btn" id="rqsrcDiscover" data-i18n="rqsrc.discover">Read tools and propose a mapping</button>
-              <button type="button" class="btn" id="rqsrcTrial" data-i18n="rqsrc.trial">Try the first 5</button>
-              <button type="button" class="btn btn--primary" id="rqsrcConfirm" data-i18n="rqsrc.confirm">Confirm and use it</button>
-            </div>
-            <p class="field-hint kb-modal__error" id="rqsrcError" hidden></p>
-            <div class="rqsrc-notes" id="rqsrcNotes"></div>
-            <label class="field"><span class="field__label"><span data-i18n="rqsrc.mapping">Mapping</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="rqsrc.mappingHint">Which tool each operation calls and where its fields are. Proposed by the model; edit it if something is off, then try it.</span></span></span>
-              <textarea id="rqsrcMapping" rows="14" spellcheck="false"></textarea></label>
-            <div id="rqsrcTrialBox" hidden>
-              <h4 class="rqsrc-subhead" data-i18n="rqsrc.trialTitle">What it would show</h4>
-              <table class="ctable rqsrc-trial"><thead><tr>
-                <th data-i18n="rqsrc.colKey">Key</th><th data-i18n="rqsrc.colTitle">Title</th>
-                <th data-i18n="rqsrc.colStatus">Status</th><th data-i18n="rqsrc.colPriority">Priority</th>
-              </tr></thead><tbody id="rqsrcTrialRows"></tbody></table>
-              <p class="field-hint" id="rqsrcTrialEmpty" data-i18n="rqsrc.trialEmpty" hidden>Nothing came back; check the mapping or the other side's project.</p>
-            </div>
-          </section>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="req-source" aria-label="Requirement" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="rqsrc.title">Requirement</h2>
         </div>
-        <!-- Read-only, so outside the form; loaded when its tab opens. -->
-        <div class="settings-panel" data-settings-panel="audit" hidden>
-          <section class="settings-card">
-            <p class="field-hint" data-i18n="settings.auditHint">Every decision an Agent confirmed on someone's behalf, and the ones they took back. Read-only.</p>
-            <div id="proxyAuditBody"></div>
-          </section>
-        </div>
+      </div>
+      <div class="admin__body">
+        <section class="settings-card">
+          <p class="field-hint" data-i18n="rqsrc.hint">Requirements stay built-in until a mapping is confirmed here. Reading uses each person's own authorization, the company's as fallback; writing only ever uses the person's own.</p>
+          <p class="rqsrc-state" id="rqsrcState"></p>
+          <label class="field"><span data-i18n="rqsrc.connector">Connector</span>
+            <select id="rqsrcConnector"></select></label>
+          <div class="rqsrc-actions">
+            <button type="button" class="btn" id="rqsrcDiscover" data-i18n="rqsrc.discover">Read tools and propose a mapping</button>
+            <button type="button" class="btn" id="rqsrcTrial" data-i18n="rqsrc.trial">Try the first 5</button>
+            <button type="button" class="btn btn--primary" id="rqsrcConfirm" data-i18n="rqsrc.confirm">Confirm and use it</button>
+          </div>
+          <p class="field-hint kb-modal__error" id="rqsrcError" hidden></p>
+          <div class="rqsrc-notes" id="rqsrcNotes"></div>
+          <label class="field"><span class="field__label"><span data-i18n="rqsrc.mapping">Mapping</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="rqsrc.mappingHint">Which tool each operation calls and where its fields are. Proposed by the model; edit it if something is off, then try it.</span></span></span>
+            <textarea id="rqsrcMapping" rows="14" spellcheck="false"></textarea></label>
+          <div id="rqsrcTrialBox" hidden>
+            <h4 class="rqsrc-subhead" data-i18n="rqsrc.trialTitle">What it would show</h4>
+            <table class="ctable rqsrc-trial"><thead><tr>
+              <th data-i18n="rqsrc.colKey">Key</th><th data-i18n="rqsrc.colTitle">Title</th>
+              <th data-i18n="rqsrc.colStatus">Status</th><th data-i18n="rqsrc.colPriority">Priority</th>
+            </tr></thead><tbody id="rqsrcTrialRows"></tbody></table>
+            <p class="field-hint" id="rqsrcTrialEmpty" data-i18n="rqsrc.trialEmpty" hidden>Nothing came back; check the mapping or the other side's project.</p>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -1531,7 +1709,7 @@
       <label class="field"><span data-i18n="users.handoverTo">Successor</span>
         <select id="hoTo" required></select>
       </label>
-      <label class="field field--check"><input type="checkbox" id="hoDisable" checked />
+      <label class="check-field"><input type="checkbox" id="hoDisable" checked />
         <span data-i18n="users.handoverDisable">Disable the leaving account after handover</span></label>
       <div class="field-hint" id="hoPreview" hidden></div>
       <ul class="field-hint" id="hoWarnings" hidden></ul>
@@ -2061,6 +2239,28 @@
   <script src="/vendor/marked.min.js"></script>
   <script src="/vendor/purify.min.js"></script>
   <script src="/vendor/highlight.min.js"></script>
+  <!-- A model's detail: what it costs, which keys list it, which CLI may run it. -->
+  <div class="drawer" id="mpDetailDrawer" hidden>
+    <div class="drawer__backdrop" data-close></div>
+    <div class="drawer__panel drawer__panel--wide">
+      <div class="drawer__head">
+        <button type="button" class="drawer__close" data-close aria-label="Close">×</button>
+        <h3 class="drawer__title" id="mpDetailTitle">Model</h3>
+      </div>
+      <div class="drawer__body mp-detail">
+        <dl class="task-facts model-facts" id="mpFacts"></dl>
+        <section class="mp-detail__section">
+          <h4 class="mp-detail__title" id="mpKeysMeta"></h4>
+          <ul class="model-keys" id="mpDetailKeys"></ul>
+        </section>
+        <section class="mp-detail__section mp-detail__cli">
+          <span class="mp-detail__label" data-i18n="mp.cliTitle">Runs on</span>
+          <span id="mpDetailCli"></span>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/core.js"></script>
   <script src="/js/mermaid-view.js"></script>
   <script src="/js/images.js"></script>
@@ -2092,8 +2292,10 @@
   <script src="/js/auth.js"></script>
   <script src="/js/models.js"></script>
   <script src="/js/settings.js"></script>
+  <script src="/js/login-config.js"></script>
   <script src="/js/requirement-source.js"></script>
   <script src="/js/model-prices.js"></script>
+  <script src="/js/api-keys.js"></script>
   <script src="/js/integrations.js"></script>
   <script src="/js/file-storage.js"></script>
   <script src="/js/analytics.js"></script>

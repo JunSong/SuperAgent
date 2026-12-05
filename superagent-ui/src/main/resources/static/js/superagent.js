@@ -74,7 +74,8 @@ async function refreshSuper(force) {
   attachTimings(activeAgentId);
   attachDispatchCards();
   attachQuickReplies();
-  if (force || nearBottom || !last || last.role !== "assistant") scrollToBottom();
+  // After the browser lays the re-render out: cards, timings and the cost line grow it a moment later.
+  if (force || nearBottom || !last || last.role !== "assistant") scrollToBottomSoon();
 }
 
 /**

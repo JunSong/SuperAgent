@@ -793,14 +793,6 @@ function oauthConnect(c) {
 }
 
 // ---------- toast + OAuth return ----------
-function showToast(message, isError) {
-  const t = document.createElement("div");
-  t.className = "toast" + (isError ? " toast--error" : "");
-  t.textContent = message;
-  document.body.appendChild(t);
-  requestAnimationFrame(() => t.classList.add("is-show"));
-  setTimeout(() => { t.classList.remove("is-show"); setTimeout(() => t.remove(), 300); }, 4000);
-}
 
 const OAUTH_ERRORS = {
   not_configured: "oauth.err.not_configured",

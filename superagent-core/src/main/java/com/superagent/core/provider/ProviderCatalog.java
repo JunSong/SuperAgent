@@ -100,7 +100,11 @@ public final class ProviderCatalog {
             // when it finds one, which is no use for a headless run.
             npmEntry("qoder", "Qoder CN（阿里）", "qoderclicn", true, "@qodercn-ai/qoderclicn", "20.18.1", true,
                     // The key's address, when set, is an enterprise Dedicated instance (https://<name>.vpc.qoder.com.cn).
-                    List.of(), new Access(OTHER, null, "QODERCN_PERSONAL_ACCESS_TOKEN", "QODERCN_VPC_ENDPOINT")));
+                    List.of(), new Access(OTHER, null, "QODERCN_PERSONAL_ACCESS_TOKEN", "QODERCN_VPC_ENDPOINT")),
+            // OpenCode: an open-source, provider-neutral agent CLI; headless with `opencode run`. It brings its own
+            // provider config, so a company can point it at a relay or a local model.
+            npmEntry("opencode", "OpenCode", "opencode", true, "opencode-ai", "22.0.0", true, List.of(),
+                    new Access(OPENAI, "https://api.openai.com/v1", "OPENAI_API_KEY", "OPENAI_BASE_URL")));
 
     public static List<Entry> all() {
         return ENTRIES;

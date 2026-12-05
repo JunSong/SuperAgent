@@ -42,6 +42,13 @@ public class CodingState extends HarnessState {
     public String baseSha;
     public String branch;        // agent/<task>
     public String delivery;      // merge | pr
+    /** The branch this delivery merges into; null: baseBranch. The user may name another one at the delivery stop. */
+    public String deliveryTarget;
+
+    /** Where delivery lands: the branch the user named at the stop, else the one the task started on. */
+    public String deliveryBranch() {
+        return deliveryTarget == null || deliveryTarget.isBlank() ? baseBranch : deliveryTarget;
+    }
     public String spec;
     public boolean specApproved;
     public List<String> verifyCommands = new ArrayList<>();

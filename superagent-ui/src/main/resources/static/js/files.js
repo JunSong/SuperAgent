@@ -422,6 +422,7 @@ async function attachFileCards(agent) {
   let list = [];
   try { list = (await api.listFiles(agent.id)) || []; } catch (e) { return; }
   if (activeAgent !== agent) return;
+  const pinned = atMessageBottom(240); // cards add height under their replies
   // A link someone sent is already in their message's text; it's kept in Files, but needs no card there.
   list.filter(f => !(f.kind === "link" && f.origin === "upload")).forEach(f => (f.messageIds || []).forEach(mid => {
     const msg = el.messages.querySelector('.msg[data-mid="' + CSS.escape(mid) + '"]');
@@ -429,6 +430,7 @@ async function attachFileCards(agent) {
     // A picture someone sent shows as a thumbnail; everything else as a card.
     fileCardsBox(msg).appendChild(f.origin === "upload" && f.kind === "image" ? fileThumb(f) : fileCard(f));
   }));
+  if (pinned) scrollToBottomSoon();
 }
 
 function fileThumb(f) {

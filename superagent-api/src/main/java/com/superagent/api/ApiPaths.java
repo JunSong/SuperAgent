@@ -41,6 +41,9 @@ public final class ApiPaths {
     public static final String AUTOMATIONS = V1 + "/automations";
 
     public static final String AUTH = V1 + "/auth";
+    public static final String AUTH_PHONE_CODE = AUTH + "/phone/code";
+    public static final String AUTH_PHONE_LOGIN = AUTH + "/phone/login";
+    public static final String AUTH_LOGIN_OPTIONS = AUTH + "/login-options";
     /** The signed-in user's own account (avatar, password). */
     public static final String ACCOUNT = V1 + "/account";
 
@@ -58,7 +61,6 @@ public final class ApiPaths {
     /** "Confirm for me": the caller's rules and records. */
     public static final String PROXY_CONFIRM = V1 + "/proxy-confirm";
     /** Every proxy confirmation in the company (admins, read-only). */
-    public static final String ADMIN_PROXY_CONFIRM = V1 + "/admin/proxy-confirm";
 
     /** Everyone's token usage (admins). */
     public static final String ADMIN_USAGE = V1 + "/admin/usage";
@@ -69,6 +71,7 @@ public final class ApiPaths {
     public static final String FILE_STORAGE = V1 + "/admin/file-storage";
     /** What each model that can run costs (admins). */
     public static final String ADMIN_MODEL_PRICES = V1 + "/admin/model-prices";
+    public static final String ADMIN_API_KEYS = V1 + "/admin/api-keys";
     /** The models a chat may be switched to, for every signed-in user. */
     public static final String CHAT_MODELS = V1 + "/chat-models";
 
@@ -80,6 +83,7 @@ public final class ApiPaths {
 
     /** Company model-gateway policy (managed CLI list); admin write, same auth as other settings writes. */
     public static final String SETTINGS_GATEWAY = SETTINGS + "/gateway";
+    public static final String LOGIN_SETTINGS = SETTINGS + "/login";
     /** Company-wide settings for outside systems (GitHub, Feishu); administrators only. */
     public static final String INTEGRATIONS = V1 + "/admin/integrations";
     /** The company logo; public, since the sign-in page shows it. */

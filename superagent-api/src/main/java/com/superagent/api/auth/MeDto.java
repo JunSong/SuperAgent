@@ -13,5 +13,12 @@ import java.util.List;
  */
 public record MeDto(String id, String username, String displayName, List<String> roles, boolean admin, List<String> teams,
                     String companyName, String companyShortName, Long avatarVersion, boolean canChangePassword,
-                    String org, boolean mustChangePassword) {
+                    String org, boolean mustChangePassword, String lastLoginMethod) {
+
+    public MeDto(String id, String username, String displayName, List<String> roles, boolean admin, List<String> teams,
+                 String companyName, String companyShortName, Long avatarVersion, boolean canChangePassword,
+                 String org, boolean mustChangePassword) {
+        this(id, username, displayName, roles, admin, teams, companyName, companyShortName, avatarVersion,
+                canChangePassword, org, mustChangePassword, null);
+    }
 }

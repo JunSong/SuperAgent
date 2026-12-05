@@ -12,8 +12,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -72,6 +74,47 @@ abstract class AbstractJdbcUserStore implements UserStore {
     public Optional<User> findByPhone(String phone) {
         return phone == null ? Optional.empty()
                 : one("SELECT * FROM app_user" + userFinal() + " WHERE company_id = ? AND phone = ?", phone);
+    }
+
+    @Override
+    public Optional<PhoneAccount> findByPhoneGlobal(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query("SELECT * FROM app_user" + userFinal() + " WHERE phone = ?",
+                (rs, n) -> new PhoneAccount(rs.getString("company_id"), mapper.mapRow(rs, n)), phone)
+                .stream().findFirst();
+    }
+
+    @Override
+    public void recordLastLoginMethod(String userId, String method) {
+        if (userId == null || method == null) {
+            return;
+        }
+        jdbc.update("UPDATE app_user SET last_login_method = ? WHERE company_id = ? AND id = ?",
+                method, TenantSchema.company(), userId);
+    }
+
+    @Override
+    public Optional<String> lastLoginMethod(String userId) {
+        if (userId == null) {
+            return Optional.empty();
+        }
+        return jdbc.query("SELECT last_login_method FROM app_user" + userFinal() + " WHERE company_id = ? AND id = ?",
+                (rs, n) -> emptyToNull(rs.getString("last_login_method")), TenantSchema.company(), userId)
+                .stream().filter(java.util.Objects::nonNull).findFirst();
+    }
+
+    @Override
+    public Map<String, String> lastLoginMethods() {
+        Map<String, String> out = new HashMap<>();
+        jdbc.query("SELECT id, last_login_method FROM app_user" + userFinal() + " WHERE company_id = ?", rs -> {
+            String m = emptyToNull(rs.getString("last_login_method"));
+            if (m != null) {
+                out.put(rs.getString("id"), m);
+            }
+        }, TenantSchema.company());
+        return out;
     }
 
     @Override

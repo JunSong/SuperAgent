@@ -13,5 +13,11 @@ public record UserDto(
         String phone,
         String externalId,
         String source,
-        Instant createdAt) {
+        Instant createdAt,
+        String lastLoginMethod) {
+
+    public UserDto(String id, String username, String displayName, List<String> roles, boolean enabled,
+                   String phone, String externalId, String source, Instant createdAt) {
+        this(id, username, displayName, roles, enabled, phone, externalId, source, createdAt, null);
+    }
 }

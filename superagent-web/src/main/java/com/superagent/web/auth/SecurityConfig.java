@@ -1,9 +1,13 @@
 package com.superagent.web.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.core.tenant.TenantContext;
+import com.superagent.core.user.UserStore;
 import com.superagent.platform.user.AccountService;
-import jakarta.servlet.http.HttpServletResponse;
+import com.superagent.platform.user.PhoneLoginService;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -49,7 +53,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, AccountService account) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, AccountService account, UserStore users) throws Exception {
         http
                 .addFilterBefore(new OrgLoginFilter(), UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new TenantFilter(), AuthorizationFilter.class)
@@ -64,7 +68,8 @@ public class SecurityConfig {
                         .requestMatchers("/login", "/login.html", "/login.css", "/login.js", "/app.css", "/js/**",
                                 "/fonts/**", "/superagent-logo.png", "/favicon.ico", "/error").permitAll()
                         .requestMatchers("/api/v1/meta", "/actuator/health", "/api/v1/branding/logo").permitAll()
-                        .requestMatchers("/api/v1/auth/login", "/api/v1/auth/phone/**").permitAll()
+                        .requestMatchers("/api/v1/auth/login", "/api/v1/auth/phone/code", "/api/v1/auth/phone/login",
+                                "/api/v1/auth/login-options").permitAll()
                         // Anyone may register an organization, where the server allows it.
                         .requestMatchers(HttpMethod.POST, "/api/v1/orgs").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orgs/registration").permitAll()
@@ -90,7 +95,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .formLogin(form -> form
                         .loginProcessingUrl("/api/v1/auth/login")
-                        .successHandler(successHandler())
+                        .successHandler(successHandler(users))
                         .failureHandler(failureHandler()))
                 .logout(logout -> logout
                         .logoutUrl("/api/v1/auth/logout")
@@ -99,11 +104,19 @@ public class SecurityConfig {
         return http.build();
     }
 
-    private AuthenticationSuccessHandler successHandler() {
-        return (request, response, authentication) -> writeJson(response, HttpStatus.OK, Map.of(
-                "userId", authentication.getName(),
-                "username", authentication.getPrincipal() instanceof TenantUser u ? u.loginName() : authentication.getName(),
-                "roles", roles(authentication)));
+    private AuthenticationSuccessHandler successHandler(UserStore users) {
+        return (request, response, authentication) -> {
+            HttpSession session = request.getSession(true);
+            session.setAttribute(AuthController.SESSION_LOGIN_METHOD, PhoneLoginService.METHOD_PASSWORD);
+            if (authentication.getPrincipal() instanceof TenantUser u) {
+                TenantContext.run(u.companyId(), () -> users.recordLastLoginMethod(u.getUsername(), PhoneLoginService.METHOD_PASSWORD));
+            }
+            writeJson(response, HttpStatus.OK, Map.of(
+                    "userId", authentication.getName(),
+                    "username", authentication.getPrincipal() instanceof TenantUser u ? u.loginName() : authentication.getName(),
+                    "roles", roles(authentication),
+                    "loginMethod", PhoneLoginService.METHOD_PASSWORD));
+        };
     }
 
     private AuthenticationFailureHandler failureHandler() {

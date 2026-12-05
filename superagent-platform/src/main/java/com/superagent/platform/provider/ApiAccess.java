@@ -45,8 +45,31 @@ record ApiAccess(String base, String key, boolean bearer) {
         return switch (providerKey) {
             case "deepseek" -> deepseekApiRoot(base) + "/models";
             case "glm" -> base.replaceFirst("/api/anthropic$", "/api/paas/v4") + "/models";
-            default -> base + "/models";
+            default -> {
+                String plan = planRoot(base);
+                yield (plan == null ? base : plan + "/v1") + "/models";
+            }
         };
+    }
+
+    /**
+     * A plan endpoint's site root ({@code https://host/plan/v3} → {@code https://host}). The plan path serves
+     * inference only; the site's {@code /v1/models} carries the catalogue (Tencent TokenHub works this way).
+     */
+    static String planRoot(String base) {
+        if (blank(base)) {
+            return null;
+        }
+        try {
+            java.net.URI u = java.net.URI.create(base.strip().replaceAll("/+$", ""));
+            String path = u.getPath() == null ? "" : u.getPath();
+            if (path.matches(".*/plan(/[^/]+)?") && u.getScheme() != null && u.getRawAuthority() != null) {
+                return u.getScheme() + "://" + u.getRawAuthority();
+            }
+        } catch (RuntimeException ignored) {
+            // not a URL we can read: fall back to the provider's normal models path
+        }
+        return null;
     }
 
     /**
@@ -61,9 +84,20 @@ record ApiAccess(String base, String key, boolean bearer) {
         return b;
     }
 
-    /** Anthropic-compatible base the DeepSeek harness uses ({@code …/anthropic}). */
+    /** Anthropic-compatible base the DeepSeek harness uses ({@code …/anthropic}); a gateway states its own. */
     static String normalizeDeepseekAnthropicBase(String base) {
-        return deepseekApiRoot(base) + "/anthropic";
+        String b = blank(base) ? "https://api.deepseek.com" : base.strip().replaceAll("/+$", "");
+        if (b.endsWith("/anthropic")) {
+            return b;
+        }
+        String root = deepseekApiRoot(b);
+        try {
+            java.net.URI u = java.net.URI.create(root);
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(java.util.Locale.ROOT);
+            return host.endsWith("deepseek.com") ? root + "/anthropic" : root;
+        } catch (RuntimeException e) {
+            return root + "/anthropic";
+        }
     }
 
     boolean viaGateway() {

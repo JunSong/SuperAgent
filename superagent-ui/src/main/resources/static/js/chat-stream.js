@@ -65,7 +65,9 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
     handles.text.classList.remove("is-streaming");
     setStreaming(false);
     if (handles.interrupted) return; // keep the notice: the server going down has nothing newer to show
+    const pinned = atMessageBottom(240); // a reader who scrolled up stays where they were
     await selectSession(activeSessionId); // refresh with ids so messages become editable
+    if (pinned) scrollToBottomSoon();
     loadAgents();
     if (activeAgent) renderAgentWork(activeAgent); // a turn may have set off a task
   }
@@ -177,7 +179,7 @@ function handleFrame(frame, handles) {
     default:
       break;
   }
-  scrollToBottom();
+  if (atMessageBottom()) scrollToBottomSoon();
 }
 
 /** "mcp__superagent__list_tasks" reads as "list_tasks": the server prefix is noise to a person (full name on hover). */

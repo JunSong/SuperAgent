@@ -126,7 +126,7 @@ function addUserBubble(text, imageUrls, fileNames) {
   msg.appendChild(bubble);
   if (isShared(activeAgent)) addAuthor(msg, L("co.me"));
   el.messages.appendChild(msg);
-  scrollToBottom();
+  scrollToBottomSoon();
   return msg;
 }
 
@@ -153,7 +153,7 @@ function addAssistantBubble() {
   bubble.append(thinking, tools, text);
   msg.appendChild(bubble);
   el.messages.appendChild(msg);
-  scrollToBottom();
+  scrollToBottomSoon();
   return { thinking, thinkingBody, tools, text };
 }
 
@@ -833,32 +833,43 @@ function setNoChatModel(on) {
 
 // Chat models across every runnable CLI (the backend runs a turn under the CLI that owns the chosen
 // model), keeping only those the background probe saw answer: being listed isn't enough.
-const CLI_LABELS = { claude: "Claude Code", codex: "Codex" };
+const CLI_LABELS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 async function loadChatModels() {
-  let options = [];
+  let models = [];
   let failed = false; // couldn't ask: don't conclude there are no models
-  try { const res = await api.taskAgents(); options = (res && res.data) || []; } catch (e) { failed = true; }
-  let listed = 0;
-  const groups = options.map(o => {
-    const models = o.models || [];
-    listed += models.length;
-    return { key: o.key, label: CLI_LABELS[o.key] || o.name || o.key, models: models.filter(m => m.inferStatus === "ok") };
-  }).filter(g => g.models.length);
-  return { groups, listed, failed };
+  try {
+    const res = await api.chatModels();
+    models = (res && res.data && res.data.models) || [];
+  } catch (e) { failed = true; }
+  // The company's model list (Supported models: on the list, switched on and runnable) — not every model a CLI has.
+  const byCli = new Map();
+  models.forEach(m => {
+    const key = m.cli || m.vendor || "other";
+    if (!byCli.has(key)) byCli.set(key, []);
+    byCli.get(key).push(m);
+  });
+  const groups = [...byCli.entries()].map(([key, list]) => ({
+    key, label: CLI_LABELS[key] || key, models: list,
+  }));
+  return { groups, listed: models.length, failed };
 }
 
-function fillModelGroups(select, groups, label) {
-  groups.forEach(gr => {
-    const g = document.createElement("optgroup");
-    g.label = gr.label;
-    gr.models.forEach(m => {
-      const o = document.createElement("option");
-      o.value = m.id;
-      o.textContent = label(m);
-      g.appendChild(o);
-    });
-    select.appendChild(g);
+/** The picker's three tiers, in that order; a model with no known tier goes last, under the CLI it came from. */
+function tierGroups(groups) {
+  const out = MPICK_TIERS.map(t => ({ label: L("mp.tier." + t), models: [] }));
+  const rest = [];
+  groups.forEach(g => (g.models || []).forEach(m => {
+    const i = MPICK_TIERS.indexOf(m.tier);
+    if (i >= 0) out[i].models.push(m);
+    else rest.push({ group: g.label, model: m });
+  }));
+  const result = out.filter(g => g.models.length);
+  let last = null;
+  rest.forEach(({ group, model }) => {
+    if (group !== last) { result.push({ label: group, models: [] }); last = group; }
+    result[result.length - 1].models.push(model);
   });
+  return result;
 }
 
 

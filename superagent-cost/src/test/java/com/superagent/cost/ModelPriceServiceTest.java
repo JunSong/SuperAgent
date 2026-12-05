@@ -174,4 +174,33 @@ class ModelPriceServiceTest {
         when(settings.agentDefaultModel()).thenReturn(null);
         assertThat(prices.chatModels()).containsExactly("mid", "strong", "fast");
     }
+
+    @Test
+    void anAdminCanPickTheRecommendedModelInATier() throws Exception {
+        for (String id : List.of("cheap", "dear")) {
+            running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
+        }
+        prices.useCatalog(ModelCatalog.parse(new ByteArrayInputStream("""
+                {"openai":{"models":{"cheap":{"cost":{"input":1,"output":2}},"dear":{"cost":{"input":10,"output":20}}}}}
+                """.getBytes(StandardCharsets.UTF_8))));
+        prices.addModel("cheap", null);
+        prices.addModel("dear", null);
+        prices.setTier("cheap", "basic");
+        prices.setTier("dear", "basic");
+
+        assertThat(recommendedIn("basic")).isEqualTo("cheap"); // automatic: the cheapest usable one
+        prices.setRecommended("dear", true);
+        assertThat(recommendedIn("basic")).isEqualTo("dear");
+        assertThat(prices.overview().models()).filteredOn(m -> m.id().equals("dear")).singleElement()
+                .satisfies(m -> assertThat(m.recommendedManual()).isTrue());
+        prices.setRecommended("dear", false);
+        assertThat(recommendedIn("basic")).isEqualTo("cheap"); // back to automatic
+    }
+
+    private String recommendedIn(String tier) {
+        return prices.overview().models().stream()
+                .filter(m -> tier.equals(m.tier()) && m.recommended())
+                .map(com.superagent.api.provider.ModelPricesDto.Model::id)
+                .findFirst().orElse(null);
+    }
 }

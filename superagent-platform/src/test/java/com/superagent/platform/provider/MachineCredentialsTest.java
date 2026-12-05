@@ -42,4 +42,34 @@ class MachineCredentialsTest {
     void noModelAnywhereIsNoModel() throws Exception {
         assertThat(with(Map.of(), null).claudeModel()).isNull();
     }
+
+    @Test
+    void aVendorKeyInTheClaudeSettingsBelongsToThatVendor() throws Exception {
+        MachineCredentials mc = with(Map.of(),
+                "{\"env\":{\"ANTHROPIC_BASE_URL\":\"https://open.bigmodel.cn/api/anthropic\","
+                        + "\"ANTHROPIC_API_KEY\":\"sk-zhipu\"}}");
+
+        assertThat(mc.find("glm")).extracting(MachineCredentials.Found::apiKey).containsExactly("sk-zhipu");
+        assertThat(mc.find("claude")).isEmpty(); // not Claude's key: it is pointed at Zhipu
+    }
+
+    @Test
+    void theKimiConfigIsRead() throws Exception {
+        Path home = Files.createDirectories(tmp.resolve("kimi"));
+        Files.writeString(home.resolve("config.toml"),
+                "default_model = \"superagent/x\"\n\n[providers.\"superagent\"]\n"
+                        + "base_url = \"https://api.moonshot.cn/v1\"\napi_key = \"sk-kimi\"\n");
+
+        MachineCredentials mc = with(Map.of("KIMI_CODE_HOME", home.toString()), null);
+
+        assertThat(mc.find("kimi")).extracting(MachineCredentials.Found::apiKey).contains("sk-kimi");
+    }
+
+    @Test
+    void anOpenAiCompatibleVendorsEnvKeyIsSentAsBearer() throws Exception {
+        MachineCredentials mc = with(Map.of("KIMI_API_KEY", "sk-kimi",
+                "KIMI_CODE_HOME", tmp.resolve("kimi").toString()), null);
+
+        assertThat(mc.find("kimi")).extracting(MachineCredentials.Found::bearer).contains(true);
+    }
 }

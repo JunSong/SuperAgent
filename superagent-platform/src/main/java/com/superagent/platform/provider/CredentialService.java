@@ -76,6 +76,13 @@ public class CredentialService {
     });
     /** Told when a provider's choice changes, so its model checks re-run against the new endpoint. */
     private final Map<String, Consumer<String>> onSwitch = new ConcurrentHashMap<>();
+    /** The company's shared key pool; null in tests, which then use the per-CLI pool alone. */
+    private com.superagent.platform.apikey.ApiKeyService apiKeys;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setApiKeys(com.superagent.platform.apikey.ApiKeyService apiKeys) {
+        this.apiKeys = apiKeys;
+    }
 
     /** Which entry a run uses: {@code credential} null = the server's environment / CLI login. */
     public record Choice(RunCredential credential) {
@@ -168,6 +175,14 @@ public class CredentialService {
 
     /** What runs on {@code providerKey} use now. */
     public Choice current(String providerKey) {
+        // A shared key (one secret, OpenAI and Anthropic endpoints) serves every CLI that speaks its protocol.
+        if (apiKeys != null) {
+            java.util.Optional<com.superagent.platform.apikey.ApiKeyService.PoolCredential> shared =
+                    apiKeys.poolCredential(providerKey);
+            if (shared.isPresent()) {
+                return new Choice(shared.get().credential());
+            }
+        }
         return choose(providerKey, null);
     }
 
@@ -177,6 +192,16 @@ public class CredentialService {
      * there's nothing left to try.
      */
     public Optional<Choice> failover(String providerKey, Choice used, String error) {
+        if (used.id().startsWith("pool:")) {
+            if (apiKeys == null || !EndpointFailures.isEndpointFailure(error)) {
+                return Optional.empty();
+            }
+            apiKeys.markFailed(used.id(), error);
+            Optional<Choice> next = apiKeys.nextPoolCredential(providerKey, used.id())
+                    .map(p -> new Choice(p.credential()));
+            next.ifPresent(c -> log.warn("{}: shared key {} failed, switching to {}", providerKey, used.id(), c.id()));
+            return next;
+        }
         if (!POOLED.contains(providerKey) || !EndpointFailures.isEndpointFailure(error)) {
             return Optional.empty();
         }
@@ -199,7 +224,8 @@ public class CredentialService {
 
     /** Whether this company has a key of its own for this CLI (an enabled pool entry); never throws. */
     public boolean hasOwnKey(String providerKey) {
-        return POOLED.contains(providerKey) && store.list(providerKey).stream().anyMatch(ProviderCredential::enabled);
+        return (apiKeys != null && apiKeys.hasPoolCredential(providerKey))
+                || (POOLED.contains(providerKey) && store.list(providerKey).stream().anyMatch(ProviderCredential::enabled));
     }
 
     boolean allowsCliLogin(String providerKey) {
@@ -246,7 +272,7 @@ public class CredentialService {
     /** The company has no key of its own for this CLI. */
     public static class NoCompanyKeyException extends ForbiddenException {
         NoCompanyKeyException(String providerKey) {
-            super("本公司还没有配置 " + providerKey + " 的 API Key：请管理员在「模型」里为它添加 Key");
+            super("本公司还没有可用的 " + providerKey + " Key：请管理员在 API Keys 里添加共享 Key");
         }
     }
 

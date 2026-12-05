@@ -30,57 +30,51 @@
 
       <div id="signInView">
       <div class="tabs" id="methodTabs">
-        <button type="button" class="tab is-active" data-method="password" data-i18n="login.methodPassword">Username</button>
-        <button type="button" class="tab" data-method="phone" data-i18n="login.methodPhone">Phone</button>
-        <button type="button" class="tab" data-method="sso" data-i18n="login.methodSso">SSO</button>
-        <button type="button" class="tab" data-method="wechat" data-i18n="login.methodWechat">WeChat</button>
+        <button type="button" class="tab is-active" id="tabPhone" data-method="phone" data-i18n="login.methodPhone">Phone sign-in</button>
+        <button type="button" class="tab" id="tabPassword" data-method="password" data-i18n="login.methodPassword">Password sign-in</button>
       </div>
 
-      <p class="auth-error" id="authError" hidden></p>
+      <p class="method-hint" id="allDisabledHint" data-i18n="login.allDisabled" hidden>All sign-in methods are currently disabled for this organization. Please contact your administrator.</p>
 
-      <form class="form" id="passwordForm" data-panel="password">
+      <form class="form" id="phoneForm" data-panel="phone" novalidate>
+        <label class="field">
+          <span class="field__label" data-i18n="login.phone">Phone</span>
+          <input class="field__input" type="tel" id="phNumber" autocomplete="tel" data-i18n-ph="login.phonePh" />
+          <span class="field__error" id="phNumberError" hidden></span>
+          <span class="field__hint" id="phSentHint" hidden></span>
+        </label>
+        <label class="field">
+          <span class="field__label" data-i18n="login.code">Code</span>
+          <div class="code-row">
+            <input class="field__input" type="text" id="phCode" inputmode="numeric" maxlength="6" data-i18n-ph="login.codePh" />
+            <button class="btn btn--ghost" type="button" id="phSend" data-i18n="login.sendCode">Get code</button>
+          </div>
+          <span class="field__error" id="phCodeError" hidden></span>
+        </label>
+        <button class="btn btn--primary" type="submit" id="phSubmit" data-i18n="login.signIn">Sign in</button>
+      </form>
+
+      <form class="form" id="passwordForm" data-panel="password" hidden novalidate>
         <label class="field">
           <span class="field__label" data-i18n="login.org">Organization</span>
           <input class="field__input" type="text" id="pwOrg" autocomplete="organization" autocapitalize="off"
                  spellcheck="false" data-i18n-ph="login.orgPh" required />
+          <span class="field__error" id="pwOrgError" hidden></span>
         </label>
         <label class="field">
           <span class="field__label" data-i18n="login.username">Username</span>
           <input class="field__input" type="text" id="pwUsername" autocomplete="username"
                  data-i18n-ph="login.usernamePh" required />
+          <span class="field__error" id="pwUsernameError" hidden></span>
         </label>
         <label class="field">
           <span class="field__label" data-i18n="login.password">Password</span>
           <input class="field__input" type="password" id="pwPassword" autocomplete="current-password"
                  placeholder="••••••••" required />
+          <span class="field__error" id="pwPasswordError" hidden></span>
         </label>
         <button class="btn btn--primary" type="submit" id="pwSubmit" data-i18n="login.signIn">Sign in</button>
       </form>
-
-      <form class="form" id="phoneForm" data-panel="phone" hidden>
-        <label class="field">
-          <span class="field__label" data-i18n="login.phone">Phone</span>
-          <input class="field__input" type="tel" id="phNumber" autocomplete="tel" data-i18n-ph="login.phonePh" />
-        </label>
-        <label class="field">
-          <span class="field__label" data-i18n="login.code">Code</span>
-          <div class="code-row">
-            <input class="field__input" type="text" id="phCode" inputmode="numeric" data-i18n-ph="login.codePh" />
-            <button class="btn btn--ghost" type="button" id="phSend" data-i18n="login.sendCode">Get code</button>
-          </div>
-        </label>
-        <button class="btn btn--primary" type="submit" id="phSubmit" data-i18n="login.signIn">Sign in</button>
-      </form>
-
-      <div class="form" data-panel="sso" hidden>
-        <p class="method-hint" data-i18n="login.ssoHint">Sign in with your enterprise identity.</p>
-        <a class="btn btn--primary" id="ssoBtn" href="/oauth2/authorization/sso" data-i18n="login.ssoBtn">Sign in with SSO</a>
-      </div>
-
-      <div class="form" data-panel="wechat" hidden>
-        <p class="method-hint" data-i18n="login.wechatHint">Sign in by scanning with WeChat.</p>
-        <a class="btn btn--primary" id="wechatBtn" href="/api/v1/auth/wechat/authorize" data-i18n="login.wechatBtn">Sign in with WeChat</a>
-      </div>
 
       <p class="card__foot">
         <span data-i18n="login.noOrg">New here?</span>

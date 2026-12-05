@@ -2,6 +2,7 @@ package com.superagent.cost;
 
 import com.superagent.api.provider.ModelPricesDto;
 import com.superagent.api.provider.ProviderModelDto;
+import com.superagent.core.provider.ModelCliSetting;
 import com.superagent.core.provider.ModelRouter;
 import com.superagent.core.provider.ProviderCatalog;
 import com.superagent.core.settings.SystemSettingStore;
@@ -60,6 +61,8 @@ public class ModelPriceService implements ModelRouter {
     private static final String TIER = "cost.tier.";
     private static final String OPEN = "cost.open.";
     private static final String OPEN_SET_UP = "cost.open.initialized";
+    /** An admin's pick for a tier's recommendation ({@code cost.recommend.<tier>}); absent: the cheapest usable one. */
+    private static final String RECOMMEND = "cost.recommend.";
     private static final Duration FULL_REFRESH = Duration.ofHours(24);
     private static final Duration RETRY_UNPRICED = Duration.ofHours(1);
 
@@ -114,6 +117,11 @@ public class ModelPriceService implements ModelRouter {
     private com.superagent.platform.settings.SettingsService settings; // null in tests: no default model
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
     // Keyed by company + "/" + model: one company's failing key or relay says nothing about another's.
+    /** Models the company's keys can reach, mapped to the CLI their vendor owns; set by the Models page's refresh. */
+    private volatile java.util.Map<String, String> discoveredCli = java.util.Map.of();
+    /** Which shared keys list each model; for the model detail page. */
+    private volatile java.util.Map<String, java.util.List<String>> discoveredKeys = java.util.Map.of();
+
     private final java.util.Map<String, Instant> failedUntil = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, String> failedWhy = new java.util.concurrent.ConcurrentHashMap<>();
     /** Per company: the default model conversations were last moved off; absent while they run on it. */
@@ -231,14 +239,21 @@ public class ModelPriceService implements ModelRouter {
                     clis.putIfAbsent(id, null);
                     available.putIfAbsent(id, false);
                 });
+        discoveredCli.forEach((id, cli) -> {
+            clis.putIfAbsent(id, cli);
+            // Listed by a key is not the same as working: only a model that passed its inference check may be added.
+            available.putIfAbsent(id, false);
+        });
         List<Candidate> all = clis.entrySet().stream().map(e -> {
             String id = e.getKey();
+            String manualCli = saved.get(ModelCliSetting.key(id));
+            String chosenCli = manualCli != null && !manualCli.isBlank() ? manualCli : e.getValue();
             Optional<ModelCatalog.Fact> manual = decode(saved.get(MANUAL + id));
             Optional<ModelCatalog.Fact> f = manual.or(() -> fact(id, saved));
             boolean forTasks = !"true".equals(saved.get(TASK_OFF + id));
-            return f.map(x -> new Candidate(id, e.getValue(), x.input(), x.output(), x.cacheRead(), x.cacheWrite(),
+            return f.map(x -> new Candidate(id, chosenCli, x.input(), x.output(), x.cacheRead(), x.cacheWrite(),
                             x.released(), x.source(), manual.isPresent(), forTasks))
-                    .orElse(new Candidate(id, e.getValue(), null, null, null, null, null, null, false, forTasks));
+                    .orElse(new Candidate(id, chosenCli, null, null, null, null, null, null, false, forTasks));
         }).sorted(Comparator.comparingDouble(Candidate::blended).thenComparing(Candidate::id)).toList();
         boolean setUp = saved.containsKey(OPEN_SET_UP);
         java.util.function.Predicate<String> added = id -> !setUp || onList(saved.get(OPEN + id));
@@ -470,19 +485,95 @@ public class ModelPriceService implements ModelRouter {
      * The company's model list (each with whether it can run now and whether it's switched on), and the models that can
      * run but aren't on it yet. The first time, the list starts as everything that can run (what was offered before).
      */
+    /** What the keys discovered this time; the Models page shows these alongside the CLIs' own catalogs. */
+    public void setDiscovered(java.util.Map<String, String> cliById, java.util.Map<String, java.util.List<String>> keysById) {
+        this.discoveredCli = java.util.Map.copyOf(cliById);
+        this.discoveredKeys = java.util.Map.copyOf(keysById);
+    }
+
     public ModelPricesDto overview() {
         setUpList();
         List<Listed> all = listed();
-        List<ModelPricesDto.Model> models = all.stream().filter(Listed::added).map(ModelPriceService::dto).toList();
-        List<ModelPricesDto.Model> addable = all.stream().filter(l -> l.available() && !l.added()).map(ModelPriceService::dto).toList();
+        java.util.Map<String, String> saved = store.all();
+        // The recommended model in each tier: the cheapest one that is on the list, switched on, runnable and open to tasks.
+        java.util.Map<String, String> recommended = new java.util.HashMap<>();
+        java.util.Map<String, Double> best = new java.util.HashMap<>();
+        all.stream().filter(l -> l.added() && l.enabled() && l.available() && l.candidate().forTasks()).forEach(l -> {
+            String tier = tierOf(l);
+            double price = l.candidate().blended();
+            if (!best.containsKey(tier) || price < best.get(tier)) {
+                best.put(tier, price);
+                recommended.put(tier, l.candidate().id());
+            }
+        });
+        // An admin's pick wins over the cheapest one, as long as that model is still on the list.
+        for (String tier : List.of(BASIC, STANDARD, ADVANCED)) {
+            String picked = saved.get(RECOMMEND + tier);
+            if (picked != null && !picked.isBlank()
+                    && all.stream().anyMatch(l -> l.added() && tier.equals(tierOf(l)) && l.candidate().id().equals(picked))) {
+                recommended.put(tier, picked);
+            }
+        }
+        List<ModelPricesDto.Model> models = all.stream().filter(Listed::added)
+                .map(l -> dto(l, recommended, saved)).toList();
+        List<ModelPricesDto.Model> addable = all.stream().filter(l -> l.available() && !l.added())
+                .map(l -> dto(l, recommended, saved)).toList();
         return new ModelPricesDto(models, addable, downloadedAt, catalogError);
     }
 
-    private static ModelPricesDto.Model dto(Listed l) {
+    private static String tierOf(Listed listed) {
+        return listed.candidate().tier() == null ? STANDARD : listed.candidate().tier();
+    }
+
+    private ModelPricesDto.Model dto(Listed l, java.util.Map<String, String> recommendedByTier,
+                                     java.util.Map<String, String> saved) {
         Candidate c = l.candidate();
+        String manualCli = saved.get(ModelCliSetting.key(c.id()));
+        String tier = c.tier() == null ? STANDARD : c.tier();
+        boolean recommended = c.id().equals(recommendedByTier.get(tier));
+        boolean recommendedManual = recommended && c.id().equals(saved.get(RECOMMEND + tier));
         return new ModelPricesDto.Model(c.id(), c.cli(), c.input(), c.output(), c.cacheRead(), c.cacheWrite(),
                 c.released(), c.source(), c.manual(), c.forTasks(), l.available(), c.tier(), l.autoTier(), l.tierManual(),
-                l.enabled());
+                l.enabled(), manualCli != null && !manualCli.isBlank(), providers.installed(c.cli()),
+                cliOptions(), recommended, recommendedManual,
+                discoveredKeys.getOrDefault(c.id(), List.of()));
+    }
+
+    /**
+     * Every installed CLI. Protocol cannot narrow this: a gateway may serve a vendor's model over the other
+     * protocol (deepseek-r1 over OpenAI chat, say), so only a real check tells whether a choice works.
+     */
+    private List<String> cliOptions() {
+        return ProviderCatalog.all().stream()
+                .filter(e -> e.supported() && providers.installed(e.key()))
+                .map(ProviderCatalog.Entry::key).sorted().toList();
+    }
+
+    /** Points a model at any installed CLI; null goes back to the vendor's own. */
+    public ModelPricesDto setCli(String model, String cli) {
+        String id = requireModel(model);
+        String chosen = cli == null || cli.isBlank() ? null : cli.strip();
+        if (chosen != null && !cliOptions().contains(chosen)) {
+            throw new IllegalArgumentException("CLI 没安装：" + chosen);
+        }
+        store.put(ModelCliSetting.key(id), chosen);
+        return overview();
+    }
+
+    /** Pins a model as its tier's recommendation; false puts that tier back to the cheapest usable model. */
+    public ModelPricesDto setRecommended(String model, boolean recommended) {
+        String id = requireModel(model);
+        Listed listedModel = listed().stream()
+                .filter(l -> l.added() && l.candidate().id().equals(id))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("模型不在列表里：" + id));
+        String tier = tierOf(listedModel);
+        if (recommended) {
+            store.put(RECOMMEND + tier, id);
+        } else if (id.equals(store.all().get(RECOMMEND + tier))) {
+            store.put(RECOMMEND + tier, null);
+        }
+        return overview();
     }
 
     /**
@@ -527,6 +618,56 @@ public class ModelPriceService implements ModelRouter {
         setUpList();
         store.put(OPEN_SET_UP, "true");
         store.put(OPEN + id, null);
+        return overview();
+    }
+
+    /**
+     * Adds every model the configured keys can run now, each with the tier its price gives it — one click instead of
+     * adding them one at a time. Already-listed models are left as they are.
+     */
+    public ModelPricesDto addAllRunnable() {
+        setUpList();
+        ModelPricesDto view = overview();
+        if (view.addable().isEmpty()) {
+            return view;
+        }
+        store.put(OPEN_SET_UP, "true");
+        view.addable().forEach(m -> store.put(OPEN + m.id(), "on"));
+        return overview();
+    }
+
+    /**
+     * One bulk change from the list's checkboxes: {@code enable}, {@code disable}, {@code tasks-on},
+     * {@code tasks-off} or {@code remove}. Unknown actions are refused rather than guessed.
+     */
+    public ModelPricesDto bulk(String action, java.util.List<String> models) {
+        if (models == null || models.isEmpty()) {
+            throw new IllegalArgumentException("Choose at least one model");
+        }
+        setUpList();
+        for (String raw : models) {
+            String id = requireModel(raw);
+            switch (action == null ? "" : action) {
+                case "enable" -> {
+                    if (onList(store.all().get(OPEN + id))) {
+                        store.put(OPEN + id, "on");
+                    }
+                }
+                case "disable" -> {
+                    if (onList(store.all().get(OPEN + id))) {
+                        store.put(OPEN + id, "off");
+                    }
+                }
+                case "tasks-on" -> store.put(TASK_OFF + id, null);
+                case "tasks-off" -> store.put(TASK_OFF + id, "true");
+                case "remove" -> {
+                    if (onList(store.all().get(OPEN + id))) {
+                        store.put(OPEN + id, null);
+                    }
+                }
+                default -> throw new IllegalArgumentException("Unknown bulk action: " + action);
+            }
+        }
         return overview();
     }
 

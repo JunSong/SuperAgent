@@ -32,6 +32,7 @@ public class MysqlUserStore extends AbstractJdbcUserStore {
               created_at    DATETIME(3)  NOT NULL,
               updated_at    DATETIME(3)  NOT NULL,
               must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+              last_login_method VARCHAR(32),
               PRIMARY KEY (company_id, id),
               UNIQUE KEY uq_user_username (company_id, username),
               UNIQUE KEY uq_user_phone (phone), -- global on purpose: one number is one person across all companies, so sign-in by phone is unambiguous
@@ -42,6 +43,9 @@ public class MysqlUserStore extends AbstractJdbcUserStore {
     public MysqlUserStore(JdbcTemplate jdbc) {
         super(jdbc, SCHEMA);
         addUniquePhone();
+        if (!TenantSchema.hasColumn(jdbc, "app_user", "last_login_method")) {
+            jdbc.execute("ALTER TABLE app_user ADD COLUMN last_login_method VARCHAR(32)");
+        }
     }
 
     /**

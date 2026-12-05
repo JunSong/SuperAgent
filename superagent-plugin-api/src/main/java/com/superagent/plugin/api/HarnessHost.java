@@ -142,6 +142,12 @@ public interface HarnessHost {
         return turn(task, prompt, conversation, first, label, cancellation);
     }
 
+    /** As above, ended by the platform after {@code maxTools} tool calls (0: no budget); see {@link Turn#hitBudget()}. */
+    default Turn turnOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
+                        int maxTools, Cancellation cancellation) {
+        return turnOn(task, model, prompt, conversation, first, label, cancellation);
+    }
+
     /** The cheaper model the task's work is checked on; empty: the task's own model. */
     default java.util.Optional<Model> checkerModel(Task task) {
         return java.util.Optional.empty();

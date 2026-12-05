@@ -249,15 +249,6 @@ public class ProxyConfirmService implements ProxyConfirmGate {
         return store.records(owner, 200).stream().map(ProxyConfirmService::dto).toList();
     }
 
-    /** Admin audit: everyone's in this company, filtered by user and type. */
-    public List<ProxyConfirmDtos.RecordDto> audit(String owner, String type, Instant from, Instant to) {
-        return store.records(owner == null || owner.isBlank() ? null : owner, 1000).stream()
-                .filter(r -> type == null || type.isBlank() || r.type().name().equals(type))
-                .filter(r -> from == null || !r.at().isBefore(from))
-                .filter(r -> to == null || r.at().isBefore(to))
-                .map(ProxyConfirmService::dto).toList();
-    }
-
     /** Takes a confirmation back while its task has not started; says so plainly when it can't be. */
     public ProxyConfirmDtos.RecordDto revoke(String owner, String id) {
         ProxyConfirmRecord r = store.findRecord(id).filter(x -> x.owner().equals(owner))

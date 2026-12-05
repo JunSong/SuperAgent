@@ -118,6 +118,7 @@ async function attachTimings(agentId) {
   if (!agentId) return;
   const list = await api.agentTimings(agentId).catch(() => null);
   if (!list || activeAgentId !== agentId) return;
+  const pinned = atMessageBottom(240); // each line adds height under its reply
   list.forEach(t => {
     const msg = el.messages.querySelector('.msg[data-mid="' + CSS.escape(t.messageId) + '"]');
     if (!msg || msg.querySelector(".tm-line")) return;
@@ -139,6 +140,7 @@ async function attachTimings(agentId) {
     line.appendChild(btn);
     msg.appendChild(line);
   });
+  if (pinned) scrollToBottomSoon();
 }
 
 // ---------- the task's "Time" tab ----------

@@ -91,6 +91,16 @@ public class JdbcStorageConfiguration {
         }
 
         @Bean
+        com.superagent.core.verification.LoginConfigLogStore mysqlLoginConfigLogStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlLoginConfigLogStore(mysqlJdbcTemplate);
+        }
+
+        @Bean
+        com.superagent.core.settings.SettingsChangeLogStore mysqlSettingsChangeLogStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlSettingsChangeLogStore(mysqlJdbcTemplate);
+        }
+
+        @Bean
         UserStore mysqlUserStore(JdbcTemplate mysqlJdbcTemplate) {
             return new MysqlUserStore(mysqlJdbcTemplate);
         }

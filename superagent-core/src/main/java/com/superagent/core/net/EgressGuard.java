@@ -27,17 +27,25 @@ public final class EgressGuard {
 
     /** Nothing internal allowed: for reading public links. */
     public static final EgressGuard PUBLIC_ONLY = new EgressGuard(List.of());
+    /** No restriction at all: only for an endpoint an administrator explicitly allowed (an internal model gateway). */
+    public static final EgressGuard ANY = new EgressGuard(List.of(), true);
 
     private static final Set<Integer> PORTS = Set.of(-1, 80, 443, 8080, 8443);
 
     private final List<String> allowed;
+    private final boolean any;
 
     /**
      * {@code allowed}: internal hosts ({@code wiki.corp.example}, or {@code .corp.example} for its subdomains) and IPv4
      * ranges ({@code 10.8.0.0/16}) an administrator lets through.
      */
     public EgressGuard(Collection<String> allowed) {
+        this(allowed, false);
+    }
+
+    private EgressGuard(Collection<String> allowed, boolean any) {
         this.allowed = allowed.stream().map(s -> s.strip().toLowerCase(Locale.ROOT)).filter(s -> !s.isEmpty()).toList();
+        this.any = any;
     }
 
     /** The address as a URI when it may be connected to; otherwise {@link EgressDeniedException} says why. */
@@ -52,6 +60,14 @@ public final class EgressGuard {
             throw new EgressDeniedException("链接里没有域名");
         }
         String h = host.toLowerCase(Locale.ROOT).replace("[", "").replace("]", "");
+        if (any) {
+            // An admin allowed internal endpoints: private and loopback hosts pass, but the schemes the request
+            // could be pointed at to steal credentials (link-local and cloud metadata) stay refused.
+            if (linkLocalOrMetadata(h)) {
+                throw internal();
+            }
+            return uri;
+        }
         if (allowedHost(h)) {
             return uri; // an administrator allowed this host: on whatever port it runs
         }
@@ -112,6 +128,27 @@ public final class EgressGuard {
         } catch (URISyntaxException e) {
             throw new EgressDeniedException("不是有效的网址");
         }
+    }
+
+    /** Link-local and cloud metadata addresses: never a legitimate model gateway, so refused even when internal is allowed. */
+    private static boolean linkLocalOrMetadata(String host) {
+        if ("100.100.100.200".equals(host) || "metadata.google.internal".equals(host)) {
+            return true;
+        }
+        try {
+            for (InetAddress a : InetAddress.getAllByName(host)) {
+                if (a.isLinkLocalAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) {
+                    return true;
+                }
+                String ip = a.getHostAddress();
+                if ("169.254.169.254".equals(ip) || "100.100.100.200".equals(ip)) {
+                    return true;
+                }
+            }
+        } catch (UnknownHostException e) {
+            return false; // unknown here: the request fails on its own
+        }
+        return false;
     }
 
     private boolean allowedHost(String host) {

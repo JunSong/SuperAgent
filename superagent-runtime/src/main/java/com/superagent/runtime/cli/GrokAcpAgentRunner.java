@@ -70,6 +70,24 @@ public class GrokAcpAgentRunner implements AgentRunner {
         this.cliPaths = cliPaths;
     }
 
+    private AcpKeptSessions kept; // null when kept sessions are off
+
+    @Autowired(required = false)
+    void setKeptSessions(@Value("${superagent.agent.grok.keep.enabled:true}") boolean enabled,
+                         @Value("${superagent.agent.grok.keep.idle-minutes:10}") long idleMinutes,
+                         @Value("${superagent.agent.grok.keep.max:20}") int max,
+                         org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
+        this.kept = enabled ? new AcpKeptSessions(new GrokProfile(this), grants.getIfAvailable(),
+                Duration.ofMinutes(idleMinutes), max) : null;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeKept() {
+        if (kept != null) {
+            kept.closeAll();
+        }
+    }
+
     @Override
     public AgentType type() {
         return AgentType.GROK;
@@ -82,6 +100,9 @@ public class GrokAcpAgentRunner implements AgentRunner {
             emit(sink, request, seq.getAndIncrement(), AgentEventType.ERROR,
                     "还没有配置 grok 的 API Key：请到 Models 页的 API Key 里添加");
             return;
+        }
+        if (kept != null && kept.run(request, sink, cancellation)) {
+            return; // answered on the CLI kept from earlier turns; nothing was started for this one
         }
         AcpClient client = null;
         try {
@@ -586,6 +607,80 @@ public class GrokAcpAgentRunner implements AgentRunner {
             log.warn("session {}: ignoring unreadable MCP config: {}", request.sessionId(), e.getMessage());
         }
         return out;
+    }
+
+    /** How the pool speaks to {@code grok agent stdio}: home, env, rules and approval mode. */
+    static final class GrokProfile implements AcpKeptSessions.Profile {
+        private final GrokAcpAgentRunner runner;
+
+        GrokProfile(GrokAcpAgentRunner runner) {
+            this.runner = runner;
+        }
+
+        @Override
+        public String label() {
+            return "grok";
+        }
+
+        @Override
+        public String homeName() {
+            return "grok-home";
+        }
+
+        @Override
+        public List<String> command(AgentRunRequest request) {
+            List<String> cmd = new ArrayList<>();
+            cmd.add(runner.command);
+            cmd.add("agent");
+            if (request.skipPermissions()) {
+                cmd.add("--always-approve");
+            }
+            if (request.model() != null && !request.model().isBlank()) {
+                cmd.add("--model");
+                cmd.add(request.model());
+            }
+            cmd.add("stdio");
+            return cmd;
+        }
+
+        @Override
+        public Path home(AgentRunRequest request) {
+            return grokHome(request);
+        }
+
+        @Override
+        public void applyCliPaths(ProcessBuilder pb) {
+            if (runner.cliPaths != null) {
+                runner.cliPaths.apply(pb);
+            }
+        }
+
+        @Override
+        public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) {
+            Map<String, String> env = pb.environment();
+            env.put("HOME", home.toString());
+            env.put("GROK_HOME", home.resolve(".grok").toString());
+            applyCredential(env, request.credential());
+        }
+
+        @Override
+        public long timeoutSeconds() {
+            return runner.timeoutSeconds;
+        }
+
+        @Override
+        public ObjectNode sessionMeta(AgentRunRequest request) {
+            ObjectNode meta = JSON.createObjectNode();
+            if (request.skipPermissions()) {
+                meta.put("yoloMode", true);
+                meta.put("autoMode", true);
+            }
+            String system = request.systemPromptWithMemory();
+            if (system != null && !system.isBlank()) {
+                meta.put("rules", system);
+            }
+            return meta;
+        }
     }
 
     /** Persistent per-conversation home so {@code session/load} finds the previous turn. */

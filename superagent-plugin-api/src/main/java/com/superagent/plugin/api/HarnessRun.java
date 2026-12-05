@@ -69,6 +69,12 @@ public final class HarnessRun {
         return host.turnOn(task, model, prompt, conversation, first, label, cancellation);
     }
 
+    /** As above, ended by the platform after {@code maxTools} tool calls (0: no budget); see {@link HarnessHost.Turn#hitBudget()}. */
+    public HarnessHost.Turn workOn(HarnessHost.Model model, String prompt, String conversation, boolean first,
+                                   String label, int maxTools) {
+        return host.turnOn(task, model, prompt, conversation, first, label, maxTools, cancellation);
+    }
+
     public void workIn(String dir) {
         task = host.workIn(task, dir);
     }

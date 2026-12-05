@@ -116,6 +116,18 @@ public class ProviderController {
         return ApiResponse.ok(service.setEnabled(id, request.enabled()));
     }
 
+    /** Every CLI that isn't installed yet, in one go; they install one after another. */
+    @PostMapping(ApiPaths.PROVIDERS + "/install-missing")
+    public ApiResponse<java.util.List<ProviderDto>> installMissing() {
+        return ApiResponse.ok(service.installMissing());
+    }
+
+    /** Every installed CLI with a newer release, in one go. */
+    @PostMapping(ApiPaths.PROVIDERS + "/upgrade-outdated")
+    public ApiResponse<java.util.List<ProviderDto>> upgradeOutdated() {
+        return ApiResponse.ok(service.upgradeOutdated());
+    }
+
     @PostMapping(ApiPaths.PROVIDERS + "/{id}/install")
     public ApiResponse<ProviderDto> install(@PathVariable String id) {
         return ApiResponse.ok(service.install(id));

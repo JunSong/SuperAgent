@@ -184,7 +184,9 @@ class ProxyConfirmServiceTest {
             when(tasks.status("t1", "ada")).thenReturn(pending);
             assertThat(s.revoke("ada", id).status()).isEqualTo(ProxyConfirmRecord.REVOKED);
             verify(tasks).holdForConfirmation("t1", "ada");
-            assertThat(s.audit(null, "SUBTASK_SPLIT", null, null)).hasSize(1);
+            // The record is kept, and says it was taken back.
+            assertThat(s.mine("ada")).filteredOn(r -> "SUBTASK_SPLIT".equals(r.type()))
+                    .singleElement().satisfies(r -> assertThat(r.status()).isEqualTo(ProxyConfirmRecord.REVOKED));
         });
     }
 

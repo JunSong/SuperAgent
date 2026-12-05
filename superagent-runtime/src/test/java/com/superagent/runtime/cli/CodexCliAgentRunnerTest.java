@@ -66,7 +66,11 @@ class CodexCliAgentRunnerTest {
         AgentRunRequest req = new AgentRunRequest("s1", null, "/w", "hi", null, List.of(), false, null, null)
                 .withCredential(new RunCredential("c1", "https://relay.example/v1", "sk-relay-key", false));
         List<String> cmd = runner.buildCommand(req, null);
-        assertThat(cmd).containsSubsequence("-c", "model_provider=\"openai\"", "-c", "openai_base_url=\"https://relay.example/v1\"");
+        // A provider of the run's own, with the WebSocket transport off: gateways that don't take it answer 405.
+        assertThat(cmd).containsSubsequence("-c", "model_provider=\"superagent\"",
+                "-c", "model_providers.superagent.base_url=\"https://relay.example/v1\"",
+                "-c", "model_providers.superagent.env_key=\"OPENAI_API_KEY\"",
+                "-c", "model_providers.superagent.supports_websockets=false");
         assertThat(String.join(" ", cmd)).doesNotContain("sk-relay-key");
     }
 

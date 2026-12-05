@@ -318,16 +318,21 @@ function userRow(u) {
   const tdLogin = document.createElement("td");
   tdLogin.className = "kb-list__meta";
   tdLogin.textContent = L(builtIn ? "users.loginConfig" : u.source === "PHONE" ? "users.loginPhone" : "users.loginLocal");
+  if (u.lastLoginMethod === "phone" || u.lastLoginMethod === "password") {
+    const last = document.createElement("small");
+    last.style.display = "block";
+    last.textContent = L("users.lastLogin." + u.lastLoginMethod);
+    tdLogin.appendChild(last);
+  }
 
   const tdRole = document.createElement("td");
   tdRole.textContent = L((u.roles || []).includes("ADMIN") ? ROLE_LABEL.ADMIN : ROLE_LABEL.USER);
 
   const tdStatus = document.createElement("td");
   const st = document.createElement("span");
-  const pending = u.source === "PHONE"; // phone sign-in isn't open yet: registered, can't log in
-  st.className = "status" + (u.enabled && !pending ? " is-connected" : "");
+  st.className = "status" + (u.enabled ? " is-connected" : "");
   const dot = document.createElement("span"); dot.className = "status__dot";
-  st.append(dot, document.createTextNode(L(!u.enabled ? "users.disabled" : pending ? "users.preRegistered" : "users.enabled")));
+  st.append(dot, document.createTextNode(L(!u.enabled ? "users.disabled" : "users.enabled")));
   tdStatus.appendChild(st);
 
   const tdActions = document.createElement("td");

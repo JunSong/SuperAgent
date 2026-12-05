@@ -32,7 +32,97 @@ public class KimiCliAgentRunner extends JsonLineCliRunner {
         super(command, timeoutSeconds);
     }
 
-    private static Path home(AgentRunRequest request) {
+    private AcpKeptSessions acp; // null when kept sessions are off
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAcpSessions(@Value("${superagent.agent.kimi.acp.enabled:true}") boolean enabled,
+                        @Value("${superagent.agent.kimi.acp.idle-minutes:10}") long idleMinutes,
+                        @Value("${superagent.agent.kimi.acp.max:20}") int max,
+                        org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
+        this.acp = enabled ? new AcpKeptSessions(new KimiProfile(this), grants.getIfAvailable(),
+                java.time.Duration.ofMinutes(idleMinutes), max) : null;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeKept() {
+        if (acp != null) {
+            acp.closeAll();
+        }
+    }
+
+    /** Accessors the kept-session pool needs. */
+    long timeout() {
+        return timeoutSeconds();
+    }
+
+    /** How the pool speaks to {@code kimi acp}: its own home and config, model read from the config file. */
+    static final class KimiProfile implements AcpKeptSessions.Profile {
+        private final KimiCliAgentRunner runner;
+
+        KimiProfile(KimiCliAgentRunner runner) {
+            this.runner = runner;
+        }
+
+        @Override
+        public String label() {
+            return "kimi";
+        }
+
+        @Override
+        public String homeName() {
+            return "kimi-home";
+        }
+
+        @Override
+        public List<String> command(AgentRunRequest request) {
+            return List.of(runner.command(), "acp");
+        }
+
+        @Override
+        public Path home(AgentRunRequest request) {
+            return KimiCliAgentRunner.home(request);
+        }
+
+        @Override
+        public void applyCliPaths(ProcessBuilder pb) {
+            runner.applyCliPaths(pb);
+        }
+
+        @Override
+        public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) throws IOException {
+            KimiCliAgentRunner.writeHome(request, home);
+            pb.environment().put("KIMI_CODE_HOME", home.toString());
+        }
+
+        @Override
+        public long timeoutSeconds() {
+            return runner.timeout();
+        }
+
+        @Override
+        public String savedSession(AgentRunRequest request) {
+            return request.isFirstTurn() ? null : runner.sessionOf(request);
+        }
+
+        @Override
+        public void rememberSession(AgentRunRequest request, String id) {
+            runner.rememberSession(request, id);
+        }
+
+        @Override
+        public java.util.Map<Path, Long> logsBefore(AgentRunRequest request, Path home) {
+            return KimiCliAgentRunner.wireSizes(home);
+        }
+
+        @Override
+        public List<com.superagent.core.usage.TokenUsage> loggedTokens(AgentRunRequest request, Path home,
+                                                                       String sessionId, java.util.Map<Path, Long> before) {
+            String model = request.model() == null || request.model().isBlank() ? "default" : request.model();
+            return List.of(KimiCliAgentRunner.appendedUsage(home, sessionId, before, model));
+        }
+    }
+
+    static Path home(AgentRunRequest request) {
         return CliHomes.session(request, "kimi-home"); // its config holds the key: not in the workspace
     }
 
@@ -40,6 +130,9 @@ public class KimiCliAgentRunner extends JsonLineCliRunner {
     public void run(AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
                                  com.superagent.core.chat.Cancellation cancellation) {
         synchronized (sessionLock(request)) {
+            if (acp != null && acp.run(request, sink, cancellation)) {
+                return; // answered on the CLI kept from earlier turns; nothing was started for this one
+            }
             super.run(request, sink, cancellation);
         }
     }
@@ -75,7 +168,7 @@ public class KimiCliAgentRunner extends JsonLineCliRunner {
         return null; // -p
     }
 
-    private void writeHome(AgentRunRequest request, Path home) throws IOException {
+    static void writeHome(AgentRunRequest request, Path home) throws IOException {
         Files.createDirectories(home);
         writePrivate(home.resolve("config.toml"), config(request.model(), request.credential().baseUrl(), request.credential().apiKey()));
         List<CodexCliAgentRunner.McpServer> servers = CodexCliAgentRunner.mcpServers(request);

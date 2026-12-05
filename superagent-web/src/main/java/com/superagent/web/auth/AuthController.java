@@ -10,6 +10,8 @@ import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.settings.SettingsService;
 import com.superagent.platform.user.AccountService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +27,8 @@ import java.util.List;
 @RestController
 public class AuthController {
 
+    public static final String SESSION_LOGIN_METHOD = "sa.loginMethod";
+
     private final UserStore users;
     private final OrgStore org;
     private final SettingsService settings;
@@ -38,7 +42,7 @@ public class AuthController {
     }
 
     @GetMapping(ApiPaths.AUTH + "/me")
-    public ApiResponse<MeDto> me(Authentication authentication) {
+    public ApiResponse<MeDto> me(Authentication authentication, HttpServletRequest request) {
         List<String> roles = authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .map(a -> a.startsWith("ROLE_") ? a.substring(5) : a)
@@ -49,8 +53,12 @@ public class AuthController {
         String displayName = me == null || me.displayName() == null || me.displayName().isBlank() ? username : me.displayName();
         boolean admin = roles.contains("ADMIN");
         SystemSettingsDto company = settings.get();
+        HttpSession session = request == null ? null : request.getSession(false);
+        Object inSession = session == null ? null : session.getAttribute(SESSION_LOGIN_METHOD);
+        String lastLoginMethod = inSession instanceof String s && !s.isBlank()
+                ? s : users.lastLoginMethod(id).orElse(null);
         return ApiResponse.ok(new MeDto(id, username, displayName, roles, admin, org.teams(id), company.companyName(),
                 company.companyShortName(), account.avatarVersion(id), account.canChangePassword(id),
-                TenantContext.require(), me != null && me.mustChangePassword()));
+                TenantContext.require(), me != null && me.mustChangePassword(), lastLoginMethod));
     }
 }

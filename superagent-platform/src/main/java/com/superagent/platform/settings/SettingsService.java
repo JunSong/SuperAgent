@@ -42,6 +42,13 @@ public class SettingsService {
         this.providerService = providerService;
     }
 
+    private SettingsChangeLogService changeLog; // null in tests: nothing is logged
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChangeLog(SettingsChangeLogService changeLog) {
+        this.changeLog = changeLog;
+    }
+
     private com.superagent.core.tenant.CompanyStore companies; // null in tests: no fallback name
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -126,7 +133,8 @@ public class SettingsService {
      * Only a model the background probe saw answer, under any managed CLI, may become the default:
      * being listed isn't enough. Chat picks the CLI from the model at run time.
      */
-    public SystemSettingsDto update(SystemSettingsDto request) {
+    public SystemSettingsDto update(String actor, SystemSettingsDto request) {
+        java.util.Map<String, String> before = store.all();
         // Like every other field: null (left out) keeps the saved value, blank clears it.
         String model = request.agentDefaultModel() == null ? agentDefaultModel() : trimToNull(request.agentDefaultModel());
         // Only a newly chosen model is checked: one that has since failed mustn't block saving the other settings.
@@ -194,7 +202,25 @@ public class SettingsService {
         if (request.codebuddyInternetEnvironment() != null) {
             store.put(CODEBUDDY_INTERNET_ENV, requireCodebuddyInternetEnvironment(request.codebuddyInternetEnvironment()));
         }
+        diff(actor, "company", before, AGENT_DEFAULT_MODEL, COMPANY_NAME, COMPANY_SHORT_NAME, BACKUP_MODELS,
+                TASK_FIXED_MODELS, TASK_FIXED_ON, PUBLIC_URL, USER_MONTHLY_QUOTA, CODE_ROOTS, CHAT_TURN_MAX_TOOL_CALLS,
+                DOC_STYLE_ON, DOC_STYLE_SKILL, DISPLAY_CURRENCY, CNY_RATE, CODEBUDDY_INTERNET_ENV);
         return get();
+    }
+
+    /** What changed, old against new; the log is skipped when there's none (tests) or nothing moved. */
+    private void diff(String actor, String area, java.util.Map<String, String> before, String... keys) {
+        if (changeLog == null) {
+            return;
+        }
+        java.util.Map<String, String> after = store.all();
+        for (String key : keys) {
+            String old = before.get(key) == null ? "" : before.get(key).strip();
+            String now = after.get(key) == null ? "" : after.get(key).strip();
+            if (!old.equals(now)) {
+                changeLog.record(actor, area, key, old, now);
+            }
+        }
     }
 
     /**
@@ -240,7 +266,8 @@ public class SettingsService {
      * Saves the inbox settings: null keeps a value, a blank digest time restores the default. The quiet window is
      * how long a conversation has to stay still before its messages are handled, so it must be a real minute count.
      */
-    public com.superagent.api.settings.InboxSettingsDto updateInbox(com.superagent.api.settings.InboxSettingsDto request) {
+    public com.superagent.api.settings.InboxSettingsDto updateInbox(String actor, com.superagent.api.settings.InboxSettingsDto request) {
+        java.util.Map<String, String> before = store.all();
         if (request.quietMinutes() != null) {
             int minutes = request.quietMinutes();
             if (minutes < 1 || minutes > 240) {
@@ -258,6 +285,9 @@ public class SettingsService {
         if (request.upgradeTodo() != null) {
             store.put(com.superagent.core.inbox.InboxSettings.UPGRADE_TODO, String.valueOf(request.upgradeTodo()));
         }
+        diff(actor, "inbox", before, com.superagent.core.inbox.InboxSettings.QUIET_MINUTES,
+                com.superagent.core.inbox.InboxSettings.DIGEST_TIME, com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY,
+                com.superagent.core.inbox.InboxSettings.UPGRADE_TODO);
         return inboxSettings();
     }
 

@@ -76,6 +76,45 @@ class GrokAcpAgentRunnerTest {
     }
 
     @Test
+    void theSecondTurnIsAnsweredOnTheSameKeptProcess(@TempDir Path dir) throws Exception {
+        Path log = dir.resolve("stdin.log");
+        Path fake = dir.resolve("grok");
+        Files.writeString(fake, fakeAgentScript(log, "happy"));
+        fake.toFile().setExecutable(true);
+        GrokAcpAgentRunner runner = new GrokAcpAgentRunner(fake.toString(), 20);
+        AcpKeptSessions pool = new AcpKeptSessions(new GrokAcpAgentRunner.GrokProfile(runner), null,
+                java.time.Duration.ofMinutes(1), 4);
+
+        List<AgentEvent> first = new ArrayList<>();
+        assertThat(pool.run(request(dir, "hi"), first::add, new Cancellation())).isTrue();
+        List<AgentEvent> second = new ArrayList<>();
+        assertThat(pool.run(request(dir, "again"), second::add, new Cancellation())).isTrue();
+
+        assertThat(first.stream().filter(e -> e.type() == AgentEventType.RESULT).map(AgentEvent::payload))
+                .containsExactly("hello done via tool");
+        assertThat(second.stream().filter(e -> e.type() == AgentEventType.RESULT).map(AgentEvent::payload))
+                .containsExactly("hello done via tool");
+        String stdin = Files.readString(log);
+        assertThat(count(stdin, "\"method\":\"initialize\"")).isEqualTo(1);
+        assertThat(count(stdin, "\"method\":\"session/prompt\"")).isEqualTo(2);
+        pool.closeAll();
+    }
+
+    private static AgentRunRequest request(Path dir, String prompt) {
+        return new AgentRunRequest("s1", null, dir.toString(), prompt, "mock-model", List.of("*"), true, null, null)
+                .withCredential(new RunCredential("c1", "https://api.x.ai/v1", "xai-test", false));
+    }
+
+    private static int count(String haystack, String needle) {
+        int n = 0, at = 0;
+        while ((at = haystack.indexOf(needle, at)) >= 0) {
+            n++;
+            at += needle.length();
+        }
+        return n;
+    }
+
+    @Test
     void runsATurnAnsweringNestedPermissionWithoutSkipPermissions(@TempDir Path dir) throws Exception {
         Path log = dir.resolve("stdin.log");
         Path fake = dir.resolve("grok");

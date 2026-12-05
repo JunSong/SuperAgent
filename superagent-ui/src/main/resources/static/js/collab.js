@@ -186,7 +186,7 @@ async function watchLiveTurn(agent, live) {
   el.input.disabled = true;
   el.input.placeholder = mine ? L("chat.resumingPh") : L("co.waitFor", { name: live.byName });
   setSendButtonStop(true);
-  scrollToBottom();
+  scrollToBottomSoon();
   try {
     const resp = await fetch("/api/v1/sessions/" + activeSessionId + "/live/stream", { signal: abort.signal });
     if (resp.ok) await consumeSse(resp, handles);
@@ -217,6 +217,7 @@ setInterval(pollLive, 2500);
 async function selectSession(id) {
   if (superMode) { activeSessionId = id; superFingerprint = null; await refreshSuper(true); return; }
   activeSessionId = id;
+  const pinned = atMessageBottom(240); // the reader was following the conversation, so do they still get the end
   el.messages.innerHTML = "";
   let messages;
   if (activeAgent) {
@@ -234,7 +235,7 @@ async function selectSession(id) {
   }
   messages.forEach(renderHistoryItem);
   markUnanswered(messages);
-  scrollToBottom();
+  if (pinned || !messages.length) scrollToBottomSoon();
   if (activeAgent) attachFileCards(activeAgent); // each reply's files, under it
   if (activeAgent) attachTimings(activeAgent.id); // and where its time went
   if (activeAgent) attachCompactions(activeAgent.id); // and where the CLI compacted the conversation

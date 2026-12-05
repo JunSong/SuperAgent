@@ -42,6 +42,9 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
     public void run(AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
                                  com.superagent.core.chat.Cancellation cancellation) {
         synchronized (sessionLock(request)) {
+            if (kept != null && kept.run(request, sink, cancellation)) {
+                return; // answered on the CLI kept from earlier turns; nothing was started for this one
+            }
             super.run(request, sink, cancellation);
         }
     }
@@ -120,7 +123,7 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
                 + "minimaxModelSource: minimax_api_key\n";
     }
 
-    private void writeHome(Path dataDir, AgentRunRequest request) throws IOException {
+    void writeHome(Path dataDir, AgentRunRequest request) throws IOException {
         writePrivate(dataDir.resolve("config.yaml"),
                 configYaml(request.credential().apiKey(), modelArg(request.model())));
         writePrivate(dataDir.resolve("mcp.json"), mcpJson(CodexCliAgentRunner.mcpServers(request)));
@@ -164,5 +167,23 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
     private static String yamlString(String value) {
         // Quote so keys/models with special chars stay literal.
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private AcpKeptSessions kept; // null when kept sessions are off
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKeptSessions(@org.springframework.beans.factory.annotation.Value("${superagent.agent.minimax.keep.enabled:true}") boolean enabled,
+                         @org.springframework.beans.factory.annotation.Value("${superagent.agent.minimax.keep.idle-minutes:10}") long idleMinutes,
+                         @org.springframework.beans.factory.annotation.Value("${superagent.agent.minimax.keep.max:20}") int max,
+                         org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
+        this.kept = enabled ? new AcpKeptSessions(new MiniMaxAcpProfile(this), grants.getIfAvailable(),
+                java.time.Duration.ofMinutes(idleMinutes), max) : null;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeKept() {
+        if (kept != null) {
+            kept.closeAll();
+        }
     }
 }

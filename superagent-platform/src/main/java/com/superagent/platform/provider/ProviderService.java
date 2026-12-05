@@ -7,6 +7,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.superagent.api.provider.CatalogEntryDto;
 import com.superagent.api.provider.ProviderDto;
 import com.superagent.api.provider.ProviderModelDto;
+import com.superagent.core.provider.ModelCliSetting;
 import com.superagent.core.provider.ModelProvider;
 import com.superagent.core.provider.ModelProviderStore;
 import com.superagent.core.provider.ProviderCatalog;
@@ -199,7 +200,39 @@ public class ProviderService {
     }
 
     public List<ProviderDto> list() {
+        seedSupported();
+        // CLI enablement is no longer a switch on this page: a supported CLI is simply available.
+        store.list().stream()
+                .filter(p -> !p.enabled())
+                .filter(p -> com.superagent.core.provider.ProviderCatalog.find(p.providerKey())
+                        .map(com.superagent.core.provider.ProviderCatalog.Entry::supported).orElse(false))
+                .forEach(p -> store.save(p.withEnabled(true)));
         return store.list().stream().map(this::toDto).toList();
+    }
+
+    /**
+     * Every CLI the platform supports is on the page from the start: there is nothing to "add" before a key can be
+     * configured. Rows only carry the catalogue's initial state; the checker fills in versions and models as it goes.
+     */
+    private void seedSupported() {
+        List<ModelProvider> created = new java.util.ArrayList<>();
+        for (ProviderCatalog.Entry entry : ProviderCatalog.all()) {
+            if (!entry.supported() || store.findByKey(entry.key()).isPresent()) {
+                continue;
+            }
+            Instant now = Instant.now();
+            ModelProvider p = new ModelProvider(UUID.randomUUID().toString(), entry.key(), true, false, false, null, null,
+                    entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, now, now);
+            store.save(p);
+            created.add(p);
+        }
+        if (!created.isEmpty()) {
+            // Like a CLI added by hand: version and latest show up now, not at the next hourly sweep.
+            lookup.execute(TenantContext.wrap(() -> created.forEach(p -> {
+                refreshLatest(p);
+                refreshLocal(p);
+            })));
+        }
     }
 
     public ProviderDto detail(String id) {
@@ -209,6 +242,11 @@ public class ProviderService {
     /** The stored model list for a catalogue key, or empty when that CLI isn't managed / not fetched yet. */
     public List<ProviderModelDto> storedModels(String key) {
         return store.findByKey(key).map(p -> parseModels(p.modelsJson())).orElse(List.of());
+    }
+
+    /** Whether this CLI's binary is installed on the machine. */
+    public boolean installed(String key) {
+        return store.findByKey(key).map(ModelProvider::installed).orElse(false);
     }
 
     /** Whether this CLI is enabled for new model selection and background checks. */
@@ -319,6 +357,30 @@ public class ProviderService {
 
     public ProviderDto upgrade(String id) {
         return runAction(id, true);
+    }
+
+    /** Every listed CLI that isn't installed yet: installs queue behind one another (npm's folder isn't shareable). */
+    public List<ProviderDto> installMissing() {
+        List<ProviderDto> started = new ArrayList<>();
+        for (ModelProvider p : store.list()) {
+            ProviderDto d = toDto(p);
+            if (d.installable() && !d.installed()) {
+                started.add(install(p.id()));
+            }
+        }
+        return started;
+    }
+
+    /** Every installed CLI with a newer release: upgrades queue behind one another. */
+    public List<ProviderDto> upgradeOutdated() {
+        List<ProviderDto> started = new ArrayList<>();
+        for (ModelProvider p : store.list()) {
+            ProviderDto d = toDto(p);
+            if (d.installable() && d.installed() && d.upgradeAvailable()) {
+                started.add(upgrade(p.id()));
+            }
+        }
+        return started;
     }
 
     private ProviderDto runAction(String id, boolean upgrade) {
@@ -573,7 +635,7 @@ public class ProviderService {
         List<ProviderModelDto> fetched;
         try {
             ProviderModelFetcher.Result result = modelFetcher.fetch(entry.key(), currentCredential(entry.key()));
-            fetched = result.models();
+            fetched = ownModels(entry.key(), result.models());
             error = null;
             modelsSource.put(p.id(), result.source());
         } catch (IOException e) {
@@ -596,7 +658,12 @@ public class ProviderService {
                 before.forEach(m -> known.add(m.id()));
                 added.set(newList.stream().anyMatch(m -> !known.contains(m.id())));
             }
-            return cur.withModels(newList == null ? null : toJson(keepInference(newList, before)), newError);
+            boolean empty = newList != null && newList.isEmpty() && !before.isEmpty();
+            return cur.withModels(
+                    newList == null ? null
+                            : empty ? toJson(before) // the endpoint listed nothing: keep what we had
+                            : toJson(keepInference(newList, before)),
+                    empty ? "端点没有返回模型列表，保留了上一次的列表" : newError);
         });
         if (added.get()) {
             // A model that appeared is offered to routing only once checked: now, not at the next hourly sweep.
@@ -604,6 +671,18 @@ public class ProviderService {
             lookup.execute(TenantContext.wrap(() -> store.findById(p.id()).ifPresent(this::refreshInference)));
         }
         return saved;
+    }
+
+    /**
+     * A shared gateway lists its whole catalog on every endpoint, whichever protocol was asked. Keep the models this
+     * CLI can run; ids no vendor owns stay (they may be aliases), and an id another CLI owns would fail here anyway
+     * (e.g. deepseek-r1 asked over the Anthropic Messages API answers "MESSAGES_API not supported").
+     */
+    private static List<ProviderModelDto> ownModels(String cli, List<ProviderModelDto> models) {
+        return models.stream().filter(m -> {
+            String native_ = com.superagent.platform.apikey.ApiKeyService.nativeCli(m.id());
+            return native_.equals(cli) || "opencode".equals(native_);
+        }).toList();
     }
 
     /** A model that answered a real run within this long isn't written again: a turn mustn't cost a write each. */
@@ -780,16 +859,31 @@ public class ProviderService {
         }
         log.info("provider {}: checking {} model(s)", entry.key(), dueModels.size());
         String company = TenantContext.require(); // the checks book their tokens to this company
+        Map<String, String> saved = settings == null ? Map.of() : settings.all();
         List<java.util.concurrent.Callable<Void>> jobs = dueModels.stream().<java.util.concurrent.Callable<Void>>map(m -> () -> TenantContext.callChecked(company, () -> {
+            // An override (learned or set by hand) changes which CLI this model is checked through, not where the
+            // result is kept: it stays on the row that lists the model.
+            String runningCli = configuredCli(saved, m.id());
+            if (runningCli == null) {
+                runningCli = entry.key();
+            }
             try {
-                inferenceProbe.check(entry.key(), m.id(), credential);
+                com.superagent.core.chat.RunCredential runCredential = runningCli.equals(entry.key())
+                        ? credential : currentCredential(runningCli);
+                inferenceProbe.check(runningCli, m.id(), runCredential);
                 results.put(m.id(), m.checked(true, null, Instant.now()));
             } catch (ProbeUnreachableException e) {
                 unreachableCount.incrementAndGet();
                 lastUnreachableRef.set(e.getMessage());
             } catch (IOException e) {
                 String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                results.put(m.id(), m.checked(false, reason, Instant.now()));
+                // A gateway may serve the model over the other protocol than its vendor's CLI speaks: try one
+                // installed CLI that speaks the endpoint's protocol, and remember it when it answers.
+                if (protocolMismatch(reason) && retryOnOtherProtocol(runningCli, m.id())) {
+                    results.put(m.id(), m.checked(true, null, Instant.now()));
+                } else {
+                    results.put(m.id(), m.checked(false, reason, Instant.now()));
+                }
             }
             return null;
         })).toList();
@@ -812,6 +906,79 @@ public class ProviderService {
                     mergeChecked(parseModels(cur.modelsJson()), results)))));
         }
         return unreachable == 0;
+    }
+
+    /** A model's saved CLI override, or null when it still runs on its vendor's own. */
+    private static String configuredCli(Map<String, String> saved, String modelId) {
+        String cli = saved.get(ModelCliSetting.key(modelId));
+        return cli == null || cli.isBlank() ? null : cli.strip();
+    }
+
+    /**
+     * A gateway may serve a vendor's model over the other protocol than that vendor's CLI speaks. When the native
+     * check says so explicitly, one installed CLI of the other protocol gets a try; if it answers, it is remembered
+     * as the model's CLI, so runs use it too.
+     */
+    private boolean retryOnOtherProtocol(String nativeCli, String modelId) {
+        String alt = alternateCli(nativeCli);
+        if (alt == null) {
+            return false;
+        }
+        try {
+            inferenceProbe.check(alt, modelId, currentCredential(alt));
+            rememberCli(modelId, alt);
+            log.info("model {}: {} cannot run it (protocol), {} can; saved as its CLI", modelId, nativeCli, alt);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The endpoint refused the API this CLI speaks (e.g. "does not support the required API: MESSAGES_API"). */
+    private static boolean protocolMismatch(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        String r = reason.toLowerCase(java.util.Locale.ROOT);
+        return r.contains("does not support the required api")
+                || r.contains("messages_api") || r.contains("chat_api") || r.contains("responses_api");
+    }
+
+    /** An installed CLI of the other protocol that can use the company's key. */
+    private String alternateCli(String nativeCli) {
+        return ProviderCatalog.find(nativeCli).map(entry -> {
+            boolean anthropic = ProviderCatalog.ANTHROPIC.equals(entry.access().protocol());
+            List<String> candidates = anthropic
+                    ? List.of("codex", "kimi", "qwen", "grok")
+                    : List.of("claude", "glm", "deepseek");
+            for (String key : candidates) {
+                if (key.equals(nativeCli)) {
+                    continue;
+                }
+                boolean installed = store.findByKey(key).map(p -> p.installed() && p.enabled()).orElse(false);
+                if (installed && (credentials == null || credentials.canChoose(key))) {
+                    return key;
+                }
+            }
+            return null;
+        }).orElse(null);
+    }
+
+    private void rememberCli(String modelId, String cli) {
+        if (settings == null) {
+            return;
+        }
+        try {
+            String key = ModelCliSetting.key(modelId);
+            if (!cli.equals(settings.all().get(key))) {
+                settings.put(key, cli);
+            }
+        } catch (RuntimeException e) {
+            log.warn("cannot save the CLI for {}: {}", modelId, e.getMessage());
+        }
     }
 
     /** The models' last results with this round's on top (a partial round keeps the others' results). */
@@ -928,7 +1095,8 @@ public class ProviderService {
                 status, e.installCommand(), e.upgradeCommand(),
                 parseModels(p.modelsJson()), modelsSource.get(p.id()), p.modelsError(), p.modelsCheckedAt(),
                 lastError.get(p.id()), job == null ? null : job.currentStep(), job != null,
-                p.lastCheckedAt(), p.createdAt(), checking.get(p.id()), checkTokens24h(e.key()));
+                p.lastCheckedAt(), p.createdAt(), checking.get(p.id()), checkTokens24h(e.key()),
+                TenantContext.current().map(id -> com.superagent.core.tenant.Company.DEFAULT_ID.equals(id)).orElse(false));
     }
 
 

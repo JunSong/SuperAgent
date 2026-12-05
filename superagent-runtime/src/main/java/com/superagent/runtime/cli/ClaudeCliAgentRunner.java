@@ -334,11 +334,16 @@ public class ClaudeCliAgentRunner implements AgentRunner {
             }
         } catch (IOException e) {
             process.destroyForcibly();
-            emitError(sink, request, seq.getAndIncrement(), "Agent run failed: " + e.getMessage());
+            // A turn the platform ended on purpose (its tool budget, a stop) closes the stream: not a failure.
+            if (!cancellation.isCancelled()) {
+                emitError(sink, request, seq.getAndIncrement(), "Agent run failed: " + e.getMessage());
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             process.destroyForcibly();
-            emitError(sink, request, seq.getAndIncrement(), "Agent run interrupted");
+            if (!cancellation.isCancelled()) {
+                emitError(sink, request, seq.getAndIncrement(), "Agent run interrupted");
+            }
         } finally {
             deleteQuietly(mcpConfigFile);
             deleteQuietly(settingsFile);

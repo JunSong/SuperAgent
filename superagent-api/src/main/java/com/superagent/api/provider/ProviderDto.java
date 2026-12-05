@@ -46,5 +46,7 @@ public record ProviderDto(
         /** A round of model checks is running since then (models checked before it show as being checked), else null. */
         Instant checkingSince,
         /** Tokens the background checks of this CLI used in the last 24 hours (model and key checks). */
-        long checkTokens24h) {
+        long checkTokens24h,
+        /** Whether this company may import the server machine's own keys (the built-in company only). */
+        boolean machineImport) {
 }

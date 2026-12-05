@@ -3,7 +3,10 @@ package com.superagent.web.auth;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
+import com.superagent.core.verification.LoginPolicy;
 import com.superagent.platform.tenant.CompanyService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -25,10 +28,17 @@ public class AppUserDetailsService implements UserDetailsService {
 
     private final UserStore users;
     private final CompanyService companies;
+    private final ObjectProvider<LoginPolicy> loginPolicy;
 
     public AppUserDetailsService(UserStore users, CompanyService companies) {
+        this(users, companies, null);
+    }
+
+    @Autowired
+    public AppUserDetailsService(UserStore users, CompanyService companies, ObjectProvider<LoginPolicy> loginPolicy) {
         this.users = users;
         this.companies = companies;
+        this.loginPolicy = loginPolicy;
     }
 
     @Override
@@ -41,6 +51,10 @@ public class AppUserDetailsService implements UserDetailsService {
         String username = key.substring(at + 1).strip();
         String company = companies.enabledCompany(org)
                 .orElseThrow(() -> new UsernameNotFoundException("No such organization: " + org));
+        LoginPolicy policy = loginPolicy == null ? LoginPolicy.DEFAULTS : loginPolicy.getIfAvailable(() -> LoginPolicy.DEFAULTS);
+        if (!Boolean.TRUE.equals(TenantContext.call(company, policy::passwordEnabled))) {
+            throw new UsernameNotFoundException("Password login disabled for organization: " + org);
+        }
         User u = TenantContext.call(company, () -> users.findByUsername(username))
                 .orElseThrow(() -> new UsernameNotFoundException("No such user: " + username));
         if (u.passwordHash() == null || u.passwordHash().isBlank()) {

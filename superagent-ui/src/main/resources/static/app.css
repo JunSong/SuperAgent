@@ -970,7 +970,6 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .ctable tbody tr.is-disabled:hover { background: color-mix(in srgb, var(--panel) 85%, transparent); }
 .ctable tbody tr.is-disabled code, .ctable tbody tr.is-disabled small { color: var(--muted); }
 .status-badge.is-model-disabled { color: #b91c1c; border-color: #fecaca; background: #fee2e2; }
-.model-disable-note { max-width: 760px; }
 .c-name { font-weight: 600; }
 /* Connectors: the service's mark beside its name. */
 .c-name__cell { display: flex; align-items: flex-start; gap: 12px; }
@@ -1014,15 +1013,32 @@ button.stat-card:hover { border-color: var(--line-strong); }
 }
 
 /* ---------- Toast ---------- */
+/* Toasts: one stack at the bottom centre; info is near-black, errors the same shape in red. */
+.toast-stack {
+  position: fixed; left: 50%; bottom: 28px; z-index: 100; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  pointer-events: none; max-width: min(92vw, 520px);
+}
 .toast {
-  position: fixed; left: 50%; bottom: 28px; z-index: 100;
-  transform: translateX(-50%) translateY(12px);
-  background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 10px;
-  font-size: 12.5px; box-shadow: 0 12px 34px rgba(0, 0, 0, .28); max-width: min(92vw, 460px);
+  transform: translateY(12px);
+  display: flex; align-items: center; gap: 9px;
+  background: var(--ink); color: var(--paper); padding: 12px 18px; border-radius: 12px;
+  font-size: 13px; line-height: 1.45; text-align: left; max-width: 100%;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .28);
   opacity: 0; transition: opacity .25s ease, transform .25s ease;
 }
-.toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.is-show { opacity: 1; transform: translateY(0); }
 .toast--error { background: #b91c1c; }
+.toast__icon { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255, 255, 255, .18); font-size: 11px; font-weight: 700; }
+.toast--error .toast__icon { background: rgba(255, 255, 255, .24); }
+
+/* A button doing a request: a small spinner beside its label. */
+.btn.is-loading { position: relative; padding-left: 30px; cursor: progress; }
+.btn.is-loading::before { content: ""; position: absolute; left: 12px; top: 50%; width: 12px; height: 12px;
+  margin-top: -6px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: btn-spin .7s linear infinite; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
 
 .cell-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 /* Connectors: whose identity each one acts with, and the viewer's own authorization. */
@@ -1087,6 +1103,9 @@ button.stat-card:hover { border-color: var(--line-strong); }
 }
 .field input:focus, .field select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .field-row { display: flex; gap: 12px; }
+/* Add API key: one field per line; side by side was cramped. */
+#credForm { display: grid; gap: 14px; }
+#credForm .field-row { flex-direction: column; gap: 12px; }
 .check-row { display: flex; gap: 20px; flex-wrap: wrap; align-items: center; }
 .check-field { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .field-row .field { flex: 1 1 0; }
@@ -1444,6 +1463,9 @@ button.stat-card:hover { border-color: var(--line-strong); }
   padding: 16px 20px 14px;
 }
 .auto-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.model-list__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cli-bulk { display: flex; gap: 8px; }
+.model-region-tabs { margin-bottom: 12px; }
 .auto-tab {
   border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer;
   padding: 6px 10px; border-radius: 8px;
@@ -1887,6 +1909,24 @@ button.stat-card:hover { border-color: var(--line-strong); }
 
 /* ---------- Models (vendor CLIs) ---------- */
 .model-add { display: flex; gap: 8px; align-items: center; }
+.modal__hint { margin: 0; font-size: 12px; color: var(--muted); }
+/* The add dialog: one pick per catalogue entry. */
+.model-pick { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.model-pick__item {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+}
+.model-pick__item:hover { border-color: var(--line-strong); }
+.model-pick__item.is-added { color: var(--muted); cursor: default; }
+.model-pick__item.is-added:hover { border-color: var(--line); }
+.model-pick__item.is-free { border-color: color-mix(in srgb, #16a34a 30%, var(--line)); }
+.model-pick__item.is-free:hover { border-color: color-mix(in srgb, #16a34a 55%, var(--line)); }
+.model-pick__item.is-free input { accent-color: #16a34a; }
+.model-pick__tag.is-free { color: #15803d; }
+.model-pick__item input { accent-color: var(--accent); }
+.model-pick__body { display: flex; align-items: baseline; gap: 8px; flex: 1 1 auto; }
+.model-pick__name { font-size: 13px; color: var(--ink); }
+.model-pick__tag { font-size: 11px; color: var(--muted); }
 .model-add select {
   font: inherit; font-size: 12.5px; color: var(--ink); background: var(--paper);
   border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 10px; min-width: 180px;
@@ -1897,6 +1937,10 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .model-count__chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-right: 4px; }
 .model-count__chip.is-ok { background: #dcfce7; color: #15803d; }
 .model-count__chip.is-bad { background: #fee2e2; color: #b91c1c; }
+.yes-no { font-weight: 600; }
+.yes-no.is-unknown { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.yes-no.is-yes { color: #15803d; }
+.yes-no.is-no { color: #b91c1c; }
 .model-count__chip.is-pending { background: var(--line); color: var(--muted); }
 .model-tabs { display: flex; gap: 4px; padding: 10px 22px 0; border-bottom: 1px solid var(--line); }
 /* Tasks | Scheduled tasks: page-level tabs under the shared header, aligned with the title. */
@@ -1948,9 +1992,6 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .status-badge.is-model-installed { background: #dcfce7; color: #15803d; }
 .node-card__state { text-transform: none; }
 /* API keys tab: a CLI's endpoint/key pool in priority order */
-.cred-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; padding: 14px 16px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-.cred-form__url { flex: 2 1 280px; }
 .cred-table { table-layout: fixed; }
 .cred-col-order { width: 96px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cred-col-order .link-btn { padding: 0 4px; }
@@ -1993,8 +2034,39 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .node-card__hint.is-error { color: #b91c1c; }
 
 /* ---------- Model list (detail tab) ---------- */
+/* A model's detail: cost first, then the keys, then the CLI it may run on — nothing to edit here. */
+.mp-detail .model-facts { margin: 0; gap: 10px 18px; font-size: 13px; }
+.mp-detail__section { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.mp-detail__title { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+.mp-detail__cli { display: flex; align-items: center; gap: 12px; }
+.mp-detail__label { font-size: 12px; color: var(--muted); }
+.mp-detail .model-keys { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }
+.mp-detail .model-keys li { font-size: 12.5px; background: var(--rail); border-radius: 6px; padding: 2px 10px; line-height: 1.6; }
+.ctable tr.is-clickable { cursor: pointer; }
+.ctable tr.is-clickable:hover td { background: var(--panel); }
 .model-panel { margin-top: 12px; }
 .model-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.model-panel__head--end { justify-content: flex-end; }
+#modelKeysPanel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+#modelKeysPanel .model-panel__head { margin-bottom: 12px; }
+.key-models { margin: 12px 0; }
+.key-models__meta { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+.mt-keys { margin-left: 6px; font-size: 10.5px; color: var(--brand-ink); background: var(--brand-soft);
+  border: 1px solid var(--brand-line); border-radius: 999px; padding: 1px 7px; cursor: pointer; }
+.model-keys { margin: 0; padding-left: 18px; font-size: 13px; }
+.model-keys li { line-height: 1.7; }
+.mp-detail-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 12px; }
+.mt-cli-select { font: inherit; font-size: 12px; padding: 3px 6px; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line); border-radius: 8px; max-width: 190px; }
+.mt-cli-missing { margin-left: 6px; font-size: 11px; color: #b91c1c; }
+.mt-cli-manual { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.mt-rec { margin-left: 6px; font-size: 10.5px; font-weight: 600; color: #15803d; background: #dcfce7;
+  border-radius: 999px; padding: 1px 7px; }
+.mp-cli-warning { margin: 0 0 10px; padding: 8px 12px; border: 1px solid #fecaca; background: #fef2f2;
+  color: #b91c1c; border-radius: 8px; font-size: 12.5px; }
+.model-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; margin: 10px 0 12px; }
+.model-status-summary { font-size: 12.5px; color: var(--muted); }
 .model-panel__meta { font-size: 11.5px; color: var(--muted); }
 .model-panel .model-list { max-width: none; }
 .model-item { display: flex; flex-direction: column; gap: 6px; }
@@ -2032,9 +2104,11 @@ button.stat-card:hover { border-color: var(--line-strong); }
 /* System settings: tabs by kind, each a column of cards; Save stays in reach at the bottom of the page. */
 .settings-tabs { flex: none; }
 .settings-body { padding: 20px 28px 0; }
+/* A save row under a settings form: the button sits on the right, its status beside it. */
+.settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.settings-status { font-size: 12px; color: var(--muted); }
 .settings-form { display: flex; flex-direction: column; gap: 16px; }
 .settings-panel { display: flex; flex-direction: column; gap: 16px; }
-.settings-panel[data-settings-panel="audit"] { max-width: none; }
 .settings-card {
   display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px;
   background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
@@ -2056,23 +2130,9 @@ button.stat-card:hover { border-color: var(--line-strong); }
 }
 .settings-form__actions[hidden] { display: none; }
 .settings-form__status { font-size: 12px; color: var(--muted); }
-/* The read-only audit: one tidy filter row over a table that scrolls on its own when narrow. */
-.audit-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.audit-filter input, .audit-filter select {
-  font: inherit; font-size: 12.5px; color: var(--ink); background: var(--paper);
-  border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 10px; min-height: 32px; box-sizing: border-box;
-}
-.audit-filter input[type="search"] { width: 180px; }
-.audit-filter select { max-width: 220px; }
-.audit-filter input:focus, .audit-filter select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
-.audit-filter__dash { color: var(--muted); }
-.table-scroll { overflow-x: auto; }
-.audit-table td { white-space: nowrap; }
-.audit-table td:nth-child(4) { white-space: normal; min-width: 240px; }
 @media (max-width: 640px) {
   .settings-body { padding: 16px 16px 0; }
   .settings-form__actions { margin: 0 -16px; padding: 12px 16px; }
-  .audit-filter input[type="search"], .audit-filter select { width: 100%; max-width: none; }
 }
 
 /* ---------- Agent avatars ---------- */
@@ -2106,6 +2166,13 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .multi-select__name { font-size: 12.5px; color: var(--ink); }
 .multi-select__desc { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .multi-select__group { margin: 4px 0 0; padding: 4px 8px; font-size: 11px; color: var(--muted-2); }
+.multi-select__option--single {
+  width: 100%; border: 0; background: none; font: inherit; color: var(--ink);
+  align-items: center; justify-content: space-between; text-align: left;
+}
+.multi-select__option--single.is-current { background: var(--panel); }
+.multi-select__check { flex: none; min-width: 14px; text-align: right; font-size: 11px; color: var(--muted); }
+.multi-select.is-unavailable .multi-select__trigger { color: #b91c1c; cursor: default; }
 .multi-select__empty { margin: 0; padding: 10px; font-size: 12px; color: var(--muted); }
 .name-row { display: flex; align-items: center; gap: 8px; }
 .name-row input { flex: 1 1 auto; min-width: 0; }
@@ -2416,6 +2483,11 @@ button.ws-item.is-active { background: #e9e9eb; }
 .mt-switch small { font-size: 11.5px; color: var(--muted); }
 .mt-panel { margin-top: 28px; }
 .mt-panel__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
+.mt-select { width: 34px; text-align: center; }
+.mt-select input { accent-color: var(--accent); cursor: pointer; }
+.mt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.mt-bulk__count { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
 .mt-panel__head .settings-form__section { margin-top: 0; }
 .mt-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
 .mt-table { width: 100%; }
@@ -3878,7 +3950,7 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
   opacity: 0; visibility: hidden; transition: opacity .12s; pointer-events: none;
 }
 .tip__bubble::before {
-  content: ""; position: absolute; left: 50%; top: -4px; width: 8px; height: 8px; background: #18181b;
+  content: ""; position: absolute; left: var(--tip-arrow, 50%); top: -4px; width: 8px; height: 8px; background: #18181b;
   transform: translateX(-50%) rotate(45deg);
 }
 .tip:hover .tip__bubble, .tip:focus .tip__bubble { opacity: 1; visibility: visible; }

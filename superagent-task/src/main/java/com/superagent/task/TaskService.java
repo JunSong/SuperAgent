@@ -2382,7 +2382,9 @@ public class TaskService implements TaskRecovery {
 
         // The turn was cut at its tool-call budget (not by the person): what it said so far is still kept.
         boolean hitBudget = turnScope != cancellation && turnScope.cancelledOnItsOwn();
-        String finalText = result.get() != null ? result.get() : text.toString();
+        // A RESULT with no text (the CLI sometimes streams the answer and leaves the result empty) must not
+        // throw away what was said: the streamed text is the answer then.
+        String finalText = result.get() != null && !result.get().isBlank() ? result.get() : text.toString();
         if (!cancellation.isCancelled() && !hitBudget && error.get() != null && finalText.isBlank()) {
             // The agent itself failed (couldn't start, couldn't resume, crashed) and produced nothing.
             // Fail the task with the real reason instead of letting a gate read the empty output as
@@ -2590,6 +2592,18 @@ public class TaskService implements TaskRecovery {
                     label == null ? null : label + " · " + model.model());
             addSpend(task.id(), r.cost());
             return new Turn(r.finalText(), r.cost(), r.cancelled());
+        }
+
+        @Override
+        public Turn turnOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
+                           int maxTools, Cancellation c) {
+            Task on = model == null || !runners.containsKey(AgentType.fromString(model.cli())) ? task
+                    : task.withModel(model.model(), AgentType.fromString(model.cli()), task.tier());
+            TurnResult r = executeTurn(on, prompt, conversation, first, false, null, c,
+                    label == null ? null : (model == null ? label : label + " · " + model.model()),
+                    false, false, maxTools);
+            addSpend(task.id(), r.cost());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget());
         }
 
         @Override

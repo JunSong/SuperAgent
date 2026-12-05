@@ -35,6 +35,13 @@ logging:
     root: INFO
     # DEBUG logs every line a CLI prints on stderr, which can carry what a run read: turn it on only to debug.
     com.superagent: ${SUPERAGENT_LOG_LEVEL:INFO}
+  # A copy on disk as well as the console, so a run can be looked at afterwards (cwd is superagent-server/).
+  file:
+    name: ${SUPERAGENT_LOG_FILE:./data/logs/superagent.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 7
 
 superagent:
   provider:

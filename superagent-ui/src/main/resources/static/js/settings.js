@@ -139,14 +139,97 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
   getInboxSettings: () => fetch("/api/v1/settings/inbox").then(r => r.json()),
+  changeLog: q => fetch("/api/v1/admin/settings/log?" + new URLSearchParams(q)).then(kbJson),
   updateInboxSettings: body => fetch("/api/v1/settings/inbox", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
 });
 
+// Default model: a single-choice dropdown in the same style as the ones below, grouped by tier. Keeps the value
+// itself ("" = no model picked), because it is no longer a native select.
+const agentModelPick = {
+  root: document.getElementById("sfAgentModel"),
+  trigger: document.getElementById("sfAgentModelTrigger"),
+  menu: document.getElementById("sfAgentModelMenu"),
+  rows: [], // {group} headings and {value,label} choices, in the order shown
+  value: "",
+  placeholder: "",
+  disabled: false,
+  render() {
+    const nodes = [];
+    let last = null;
+    this.rows.forEach(r => {
+      if (r.group !== undefined) {
+        if (r.group && r.group !== last) {
+          const h = document.createElement("p");
+          h.className = "multi-select__group";
+          h.textContent = r.group;
+          nodes.push(h);
+        }
+        last = r.group;
+        return;
+      }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "multi-select__option multi-select__option--single" + (r.value === this.value ? " is-current" : "");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(r.value === this.value));
+      const name = document.createElement("span");
+      name.className = "multi-select__name";
+      name.textContent = r.label;
+      const check = document.createElement("span");
+      check.className = "multi-select__check";
+      check.textContent = r.value === this.value ? "✓" : "";
+      b.append(name, check);
+      b.addEventListener("click", () => {
+        this.value = r.value;
+        this.render();
+        this.paint();
+        closeAgentModelMenu();
+      });
+      nodes.push(b);
+    });
+    this.menu.replaceChildren(...nodes);
+  },
+  paint() {
+    this.trigger.replaceChildren();
+    const picked = this.rows.find(r => r.value !== undefined && r.value === this.value);
+    const span = document.createElement("span");
+    if (this.value) {
+      span.className = "multi-select__name";
+      span.textContent = picked ? picked.label : this.value;
+    } else {
+      span.className = "multi-select__placeholder";
+      span.textContent = this.placeholder;
+    }
+    this.trigger.appendChild(span);
+    this.trigger.disabled = this.disabled;
+    this.root.classList.toggle("is-unavailable", this.disabled);
+  },
+};
+
+function closeAgentModelMenu() {
+  agentModelPick.menu.hidden = true;
+  agentModelPick.trigger.setAttribute("aria-expanded", "false");
+}
+
+agentModelPick.trigger.addEventListener("click", () => {
+  if (agentModelPick.disabled) return;
+  const open = agentModelPick.menu.hidden;
+  agentModelPick.menu.hidden = !open;
+  agentModelPick.trigger.setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", e => { if (!agentModelPick.root.contains(e.target)) closeAgentModelMenu(); });
+agentModelPick.root.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !agentModelPick.menu.hidden) {
+    e.stopPropagation();
+    closeAgentModelMenu();
+    agentModelPick.trigger.focus();
+  }
+});
+
 const sel = {
   form: document.getElementById("settingsForm"),
-  agentModel: document.getElementById("sfAgentModel"),
   companyName: document.getElementById("sfCompanyName"),
   logoPreview: document.getElementById("sfLogoPreview"),
   logoInput: document.getElementById("sfLogoInput"),
@@ -170,7 +253,7 @@ const sel = {
   status: document.getElementById("sfStatus"),
 };
 
-// ---------- tabs: one form split by kind; the audit tab is read-only and loads when opened ----------
+// ---------- tabs: one form split by kind; the requirement source tab loads when opened ----------
 const settingsTabs = document.getElementById("settingsTabs");
 let settingsTab = "company";
 
@@ -182,9 +265,8 @@ function showSettingsTab(tab) {
     b.setAttribute("aria-selected", String(on));
   });
   document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
-  document.getElementById("settingsActions").hidden = tab === "audit" || tab === "reqsource";
-  if (tab === "audit") renderProxyAudit(document.getElementById("proxyAuditBody"));
-  if (tab === "reqsource") renderRequirementSourcePanel();
+  document.getElementById("settingsActions").hidden = false;
+  if (tab === "changelog") renderChangeLog();
 }
 settingsTabs.addEventListener("click", e => {
   const b = e.target.closest("[data-settings-tab]");
@@ -231,25 +313,62 @@ async function loadSettingsForm() {
 /** The default-model dropdown, from the models that pass the check; {@code current} stays selected. */
 function renderModelChoices(groups, listed, failed, current) {
   const ok = groups.reduce((n, g) => n + g.models.length, 0);
-  sel.agentModel.innerHTML = "";
-  const def = document.createElement("option");
-  def.value = "";
+  const label = m => m.displayName && m.displayName !== m.id ? m.displayName + " (" + m.id + ")" : m.id;
   // Nothing picked = the most expensive model that can run; say so, or that nothing can.
-  def.textContent = L(failed || ok ? "settings.modelAuto" : "chat.noModel");
-  sel.agentModel.appendChild(def);
-  fillModelGroups(sel.agentModel, groups,
-    m => m.displayName && m.displayName !== m.id ? m.displayName + " (" + m.id + ")" : m.id);
-  // Keep a saved value selectable even if it no longer passes the check.
+  const auto = L(failed || ok ? "settings.modelAuto" : "chat.noModel");
+  const rows = [{ group: null }, { value: "", label: auto }];
+  tierGroups(groups).forEach(gr => {
+    rows.push({ group: gr.label });
+    gr.models.forEach(m => rows.push({ value: m.id, label: label(m) }));
+  });
+  // Keep a saved value pickable even if it no longer passes the check.
   if (current && !groups.some(g => g.models.some(m => m.id === current))) {
-    fillModelGroups(sel.agentModel, [{ label: L("settings.modelCurrent"), models: [{ id: current }] }], m => m.id);
+    rows.push({ group: L("settings.modelCurrent") }, { value: current, label: current });
   }
-  sel.agentModel.value = current;
+  agentModelPick.rows = rows;
+  agentModelPick.value = current || "";
+  agentModelPick.placeholder = auto;
   const none = !failed && !ok;
-  sel.agentModel.disabled = none && !current;
-  sel.agentModel.classList.toggle("is-unavailable", none && !current);
+  agentModelPick.disabled = none && !current;
+  agentModelPick.render();
+  agentModelPick.paint();
   sel.missing.hidden = !none;
   sel.filtered.hidden = !ok || ok === listed;
   sel.filtered.textContent = L("settings.modelsFiltered", { ok, total: listed });
+}
+
+// Every admin configuration change in one list: who, which area, what moved, and from what to what.
+let chgAreasBuilt = false;
+async function renderChangeLog() {
+  const areaSel = document.getElementById("chgArea");
+  const rows = document.getElementById("chgRows");
+  const empty = document.getElementById("chgEmpty");
+  if (!chgAreasBuilt) {
+    chgAreasBuilt = true;
+    [["", "chg.area.all"], ["company", "chg.area.company"], ["login", "chg.area.login"],
+      ["inbox", "chg.area.inbox"], ["tasks", "chg.area.tasks"]]
+      .forEach(([v, k]) => areaSel.append(new Option(L(k), v)));
+    areaSel.addEventListener("change", () => renderChangeLog());
+  }
+  let list = [];
+  try { list = (await api.changeLog(areaSel.value ? { area: areaSel.value, limit: 200 } : { limit: 200 })) || []; }
+  catch (e) { showToast(e.message, true); }
+  empty.hidden = list.length > 0;
+  rows.replaceChildren(...list.map(e => {
+    const tr = document.createElement("tr");
+    const cell = text => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      return td;
+    };
+    const area = L("chg.area." + e.area);
+    const field = L("chg.field." + e.field);
+    tr.append(cell(e.at ? new Date(e.at).toLocaleString() : "—"), cell(e.actor || "—"),
+      cell(area === "chg.area." + e.area ? e.area : area),
+      cell(field === "chg.field." + e.field ? e.field : field),
+      cell(e.oldValue ?? "—"), cell(e.newValue ?? "—"));
+    return tr;
+  }));
 }
 
 // Opened right after a start, the models may not have passed their check yet: look again for a while, and refresh
@@ -265,7 +384,7 @@ function waitForModels(tries = MODEL_WAIT_TRIES) {
       if (tries > 1) waitForModels(tries - 1);
       return;
     }
-    renderModelChoices(groups, listed, failed, sel.agentModel.value);
+    renderModelChoices(groups, listed, failed, agentModelPick.value);
     backupGroups = groups;
     renderBackupModels();
     refreshFixedOffered();
@@ -283,7 +402,7 @@ const backupSelect = {
 };
 function renderBackupModels() {
   backupSelect.menu.replaceChildren();
-  const offered = backupGroups.flatMap(g => g.models.map(m => ({ group: g.label, model: m })));
+  const offered = tierGroups(backupGroups).flatMap(g => g.models.map(m => ({ group: g.label, model: m })));
   // A saved backup that no longer passes the check stays listed, so it can be unticked.
   backupModels.filter(id => !offered.some(o => o.model.id === id))
     .forEach(id => offered.push({ group: L("settings.modelCurrent"), model: { id } }));
@@ -406,7 +525,20 @@ function renderFixedModels() {
     label.append(cb, name);
     fixedSelect.menu.appendChild(label);
   };
-  fixedOffered.forEach(m => option(m.id, [m.cli, m.input == null ? null : "$" + m.input + " / $" + m.output].filter(Boolean).join(" · ")));
+  // By the same tiers the chat and the default-model picker use; inside a tier, cheapest first (the order offered).
+  const byCli = new Map();
+  fixedOffered.forEach(m => {
+    const key = m.cli || "other";
+    if (!byCli.has(key)) byCli.set(key, []);
+    byCli.get(key).push(m);
+  });
+  tierGroups([...byCli.entries()].map(([key, models]) => ({ label: key, models }))).forEach(gr => {
+    const h = document.createElement("p");
+    h.className = "multi-select__group";
+    h.textContent = gr.label;
+    fixedSelect.menu.appendChild(h);
+    gr.models.forEach(m => option(m.id, [m.cli, m.input == null ? null : "$" + m.input + " / $" + m.output].filter(Boolean).join(" · ")));
+  });
   if (stale.length) {
     const h = document.createElement("p");
     h.className = "multi-select__group";
@@ -466,7 +598,7 @@ sel.form.addEventListener("submit", async e => {
   try {
     const res = await api.updateSettings({
       // "" clears; null would keep the saved value
-      agentDefaultModel: sel.agentModel.value,
+      agentDefaultModel: agentModelPick.value,
       companyName: sel.companyName.value.trim(),
       companyShortName: sel.companyShortName.value.trim(),
       userMonthlyQuotaUsd: sel.userQuota.value === "" ? null : Number(sel.userQuota.value),
@@ -584,6 +716,12 @@ Object.assign(api, {
   }).then(kbJson),
 });
 
+/** A plugin writes its settings in one language; the page's dictionary overrides it where it has an entry. */
+function pluginText(key, fallback) {
+  const t = L(key);
+  return t === key ? fallback : t;
+}
+
 async function loadPluginSettings() {
   const box = document.getElementById("sfPlugins");
   let list = [];
@@ -593,7 +731,7 @@ async function loadPluginSettings() {
     card.className = "settings-card";
     const title = document.createElement("h3");
     title.className = "settings-card__title";
-    title.textContent = p.label;
+    title.textContent = pluginText("plugin.label." + p.kind, p.label);
     const row = document.createElement("div");
     row.className = "field-row";
     p.settings.forEach(s => row.appendChild(pluginSettingField(p.kind, s)));
@@ -608,7 +746,7 @@ function pluginSettingField(kind, s) {
   const name = document.createElement("span");
   name.className = "field__label";
   const text = document.createElement("span");
-  text.textContent = s.label;
+  text.textContent = pluginText("plugin." + kind + "." + s.key, s.label);
   name.appendChild(text);
   if (s.help) {
     const tip = document.createElement("span");
@@ -620,7 +758,7 @@ function pluginSettingField(kind, s) {
     const bubble = document.createElement("span");
     bubble.className = "tip__bubble";
     bubble.setAttribute("role", "tooltip");
-    bubble.textContent = s.help;
+    bubble.textContent = pluginText("plugin." + kind + "." + s.key + ".help", s.help);
     tip.appendChild(bubble);
     name.appendChild(tip);
   }

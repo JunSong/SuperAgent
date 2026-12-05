@@ -653,11 +653,13 @@ async function attachReplyUsage(agentId) {
   if (!ids.length) return;
   const list = await api.replyUsage(agentId, ids).catch(() => null);
   if (!list || activeAgentId !== agentId) return;
+  const pinned = atMessageBottom(240); // the cost line adds height under the last reply
   list.forEach(t => {
     const msg = el.messages.querySelector('.msg[data-mid="' + CSS.escape(t.messageId) + '"]');
     if (!msg || msg.querySelector(".us-line")) return;
     msg.appendChild(usReplyLine(t));
   });
+  if (pinned) scrollToBottomSoon();
 }
 
 // Every record of the period as a spreadsheet, for checking against a provider's bill.

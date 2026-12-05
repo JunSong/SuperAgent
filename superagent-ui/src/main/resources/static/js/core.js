@@ -29,6 +29,7 @@ const api = {
     }).then(r => { if (!r.ok) throw new Error("edit failed"); return r.json(); }),
   listAgents: () => fetch("/api/v1/agents").then(r => r.json()),
   agentHistory: id => fetch("/api/v1/agents/" + id + "/history").then(r => r.json()),
+  chatModels: () => fetch("/api/v1/chat-models").then(r => r.json()),
   agentModel: id => fetch("/api/v1/agents/" + id + "/model").then(r => r.json()),
   superState: () => fetch("/api/v1/superagent").then(r => r.json()),
   superBackground: () => fetch("/api/v1/superagent/background?limit=300").then(kbJson),
@@ -83,6 +84,18 @@ let streaming = false;
 // ---------- helpers ----------
 function clearEmptyState() { if (el.emptyState) el.emptyState.hidden = true; }
 function scrollToBottom() { el.messages.scrollTop = el.messages.scrollHeight; }
+
+/** Whether the conversation is at its bottom (within a few lines): the reader follows it, or has scrolled up. */
+function atMessageBottom(slack = 120) {
+  const box = el.messages;
+  return box.scrollHeight - box.scrollTop - box.clientHeight <= slack;
+}
+
+/** To the bottom once the browser has laid the new content out (markdown, images and cost lines change height). */
+function scrollToBottomSoon() {
+  if (typeof requestAnimationFrame !== "function") { scrollToBottom(); return; }
+  requestAnimationFrame(() => requestAnimationFrame(scrollToBottom));
+}
 
 if (window.marked && window.marked.setOptions) window.marked.setOptions({ gfm: true, breaks: true });
 
@@ -334,4 +347,67 @@ async function loadPluginScripts() {
     s.onerror = resolve; // a broken plugin script leaves its tasks on the common view
     document.head.appendChild(s);
   })));
+}
+
+// A tip inside a scrolling panel is cut off at the panel's edge. While one shows, its bubble is placed against the
+// viewport instead, clamped to the window, with its arrow still pointing at the icon.
+function placeTip(tip) {
+  const bubble = tip.querySelector(".tip__bubble");
+  if (!bubble) return;
+  const r = tip.getBoundingClientRect();
+  bubble.style.position = "fixed";
+  bubble.style.transform = "none";
+  const w = bubble.offsetWidth || 280;
+  const h = bubble.offsetHeight || 0;
+  const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
+  const top = Math.max(8, Math.min(r.bottom + 8, window.innerHeight - h - 8));
+  bubble.style.left = left + "px";
+  bubble.style.top = top + "px";
+  bubble.style.setProperty("--tip-arrow", Math.round(r.left + r.width / 2 - left) + "px");
+}
+function clearTip(tip) {
+  const bubble = tip.querySelector(".tip__bubble");
+  if (!bubble) return;
+  bubble.style.position = "";
+  bubble.style.transform = "";
+  bubble.style.left = "";
+  bubble.style.top = "";
+  bubble.style.removeProperty("--tip-arrow");
+}
+const tipOf = e => e.target && e.target.closest ? e.target.closest(".tip") : null;
+document.addEventListener("mouseover", e => { const t = tipOf(e); if (t) placeTip(t); });
+document.addEventListener("mouseout", e => { const t = tipOf(e); if (t && !t.contains(e.relatedTarget)) clearTip(t); });
+document.addEventListener("focusin", e => { const t = tipOf(e); if (t) placeTip(t); });
+document.addEventListener("focusout", e => { const t = tipOf(e); if (t) clearTip(t); });
+
+// One toast for the whole app: bottom centre, one shape, an error tone that only changes the colour. Toasts stack
+// instead of covering each other, and the oldest goes first.
+function showToast(message, isError) {
+  let stack = document.getElementById("toastStack");
+  if (!stack) {
+    stack = document.createElement("div");
+    stack.id = "toastStack";
+    stack.className = "toast-stack";
+    document.body.appendChild(stack);
+  }
+  const t = document.createElement("div");
+  t.className = "toast" + (isError ? " toast--error" : "");
+  t.setAttribute("role", isError ? "alert" : "status");
+  const icon = document.createElement("span");
+  icon.className = "toast__icon";
+  icon.textContent = isError ? "!" : "✓";
+  const text = document.createElement("span");
+  text.className = "toast__text";
+  text.textContent = message;
+  t.append(icon, text);
+  while (stack.children.length >= 3) stack.firstElementChild.remove(); // three at most, or they fill the screen
+  stack.appendChild(t);
+  requestAnimationFrame(() => t.classList.add("is-show"));
+  setTimeout(() => {
+    t.classList.remove("is-show");
+    setTimeout(() => {
+      t.remove();
+      if (!stack.children.length) stack.remove();
+    }, 300);
+  }, 4000);
 }

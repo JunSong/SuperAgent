@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -103,9 +104,14 @@ public class CliPaths {
      * so the CLI's own launcher finds {@code node}. A command that isn't found is left as is (start() reports it).
      */
     public ProcessBuilder apply(ProcessBuilder pb) {
-        List<String> cmd = pb.command();
+        // A caller may have built the command from List.of(): edit a copy and hand that back, never the original.
+        List<String> cmd = new ArrayList<>(pb.command());
         if (!cmd.isEmpty()) {
-            find(cmd.get(0)).ifPresent(bin -> cmd.set(0, bin.toString()));
+            Optional<Path> bin = find(cmd.get(0));
+            if (bin.isPresent()) {
+                cmd.set(0, bin.get().toString());
+                pb.command(cmd);
+            }
         }
         pb.environment().put("PATH", String.join(File.pathSeparator, searchPath()));
         return pb;

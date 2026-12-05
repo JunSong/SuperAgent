@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Instant;
 import java.util.List;
 
 /** "Confirm for me": a user's own rules and records; the admin audit list is read-only. */
@@ -52,13 +51,5 @@ public class ProxyConfirmController {
     @PostMapping(ApiPaths.PROXY_CONFIRM + "/records/{id}/revoke")
     public ApiResponse<ProxyConfirmDtos.RecordDto> revoke(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(service.revoke(auth.getName(), id));
-    }
-
-    @GetMapping(ApiPaths.ADMIN_PROXY_CONFIRM)
-    public ApiResponse<List<ProxyConfirmDtos.RecordDto>> audit(@RequestParam(required = false) String user,
-                                                               @RequestParam(required = false) String type,
-                                                               @RequestParam(required = false) Instant from,
-                                                               @RequestParam(required = false) Instant to) {
-        return ApiResponse.ok(service.audit(user, type, from, to));
     }
 }

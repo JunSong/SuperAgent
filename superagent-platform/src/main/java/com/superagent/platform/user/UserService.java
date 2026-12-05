@@ -43,7 +43,8 @@ public class UserService {
 
     /** Everyone in the company who can sign in. */
     public List<UserDto> list() {
-        return users.listUsers().stream().map(UserService::toDto).toList();
+        var methods = users.lastLoginMethods();
+        return users.listUsers().stream().map(u -> toDto(u, methods.get(u.id()))).toList();
     }
 
     public UserDto create(SaveUserRequest request) {
@@ -165,7 +166,11 @@ public class UserService {
     }
 
     private static UserDto toDto(User u) {
+        return toDto(u, null);
+    }
+
+    private static UserDto toDto(User u, String lastLoginMethod) {
         return new UserDto(u.id(), u.username(), u.displayName(), List.copyOf(u.roles()), u.enabled(),
-                u.phone(), u.externalId(), u.source().name().toLowerCase(), u.createdAt());
+                u.phone(), u.externalId(), u.source().name().toLowerCase(), u.createdAt(), lastLoginMethod);
     }
 }

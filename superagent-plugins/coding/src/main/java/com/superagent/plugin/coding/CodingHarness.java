@@ -49,6 +49,8 @@ public class CodingHarness implements TaskHarness {
     static final String INTAKE = "intake", WORKSPACE = "workspace", SPEC = "spec", DEVELOP = "develop",
             VERIFY = "verify", REVIEW = "review", ACCEPT = "accept", RESOLVE = "resolve", DELIVER = "deliver";
     static final String RESOLVE_REVIEW = "resolve-review";
+    /** The turn at the delivery stop where the developer answers the user and names the action (merge where / hold). */
+    static final String DELIVERY_CHAT = "交付确认";
     static final int FIX_ROUNDS = 3, RESOLVE_ROUNDS = 2;
     /** Spec entries that may come back without a checkable spec before a person is asked instead of the model again. */
     static final int SPEC_ENTRIES = 2;
@@ -58,6 +60,8 @@ public class CodingHarness implements TaskHarness {
     // A conflict review reads the conflicted parts and both sides before it can judge: as much room as a full review.
     // 36: a 15-file change needed a second reviewer session when the first ran out at 24 (a whole extra model session).
     static final int REVIEW_TOOLS = 36, SMALL_REVIEW_TOOLS = 8, RESOLVE_REVIEW_TOOLS = 20, CONCLUDE_TOOLS = 3;
+    /** A working develop turn is bounded too: past this it stops exploring and writes what it has. */
+    static final int DEVELOP_TOOLS = 80, DEVELOP_CONCLUDE_TOOLS = 12;
     /** A change with no more lines than this is reviewed from the diff alone. */
     static final int SMALL_REVIEW_LINES = 80;
 
@@ -485,6 +489,12 @@ public class CodingHarness implements TaskHarness {
                             : CodingPrompts.develop(s, run.task().title(), run.task().brief(), requirement(run), lastFailure))
                             + extra,
                     DEVELOP);
+            if (turn.hitBudget()) {
+                // Stop the exploration and make it write: a second, short turn in the same conversation.
+                run.note("开发用到了工具调用上限（" + DEVELOP_TOOLS + " 次），先停下来让它直接改");
+                turn = run.workOn(null, CodingPrompts.developConclude(), s.conversation, false,
+                        DEVELOP + "·收尾", DEVELOP_CONCLUDE_TOOLS);
+            }
             if (turn.cancelled()) {
                 run.stopped(step);
                 return;
@@ -843,7 +853,11 @@ public class CodingHarness implements TaskHarness {
      */
     private Looked look(HarnessRun run, Workspace ws, String prompt, String label, int maxTools) {
         CodingState s = st(run);
-        HarnessHost.Model model = reviewer(run);
+        // A conflict review only judges the conflict hunks: the cheaper checker model is enough there, and the
+        // strongest reviewer is kept for the full change. Empty: the task's own model.
+        HarnessHost.Model model = RESOLVE_REVIEW.equals(label)
+                ? run.host().checkerModel(run.task()).orElseGet(() -> reviewer(run))
+                : reviewer(run);
         Workspace.Snapshot before = ws.snapshot(s);
         HarnessHost.Turn turn;
         try {
@@ -902,21 +916,51 @@ public class CodingHarness implements TaskHarness {
      */
     private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) throws IOException {
         CodingState s = st(run);
-        if (answer != null && !CodingPrompts.goesOn(answer)) {
-            notGoingOn(run, step, answer); // a reply that doesn't say go on merges nothing
-            return;
-        }
-        if (answer != null && !CodingPrompts.bareApproval(answer)) {
-            s.conflictHint = answer;
-        }
         if (answer != null) {
+            // A terse, unambiguous confirmation doesn't need a model turn; anything else goes to the developer,
+            // which answers in its own words and names the action. The platform still performs the merge.
+            String spoken;
+            String action;
+            String quick = CodingPrompts.quickDelivery(answer);
+            if (quick != null) {
+                spoken = "";
+                action = quick;
+                run.note("按你的明确指令交付：" + firstLine(answer));
+            } else {
+                HarnessHost.Turn said = run.workOn(null,
+                        CodingPrompts.deliveryChat(s.baseBranch, s.branch, ws.localBranches(s), step.note, answer),
+                        s.conversation, !s.conversationStarted, DELIVERY_CHAT);
+                s.conversationStarted = true;
+                spoken = CodingPrompts.withoutAction(said.text());
+                action = said.cancelled() ? null : CodingPrompts.actionOf(said.text());
+            }
+            if (action == null || action.equals("HOLD")) {
+                run.waitFor(step, spoken.isBlank() ? "没有合并：没有看出你要交付。" : spoken);
+                return;
+            }
+            String target = action.length() > "MERGE".length() ? action.substring("MERGE".length()).strip() : "";
+            if (target.isBlank()) {
+                target = s.baseBranch;
+            }
+            if (target.equals(s.branch) || !ws.hasBranch(s, target)) {
+                run.waitFor(step, "本地没有可合并进的 " + target + "。可用分支：" + ws.localBranches(s)
+                        + (spoken.isBlank() ? "" : "\n\n" + spoken));
+                return;
+            }
+            s.deliveryTarget = target;
+            if (!spoken.isBlank()) {
+                run.tell(spoken); // what the developer says to the user
+            }
+            if (!CodingPrompts.bareApproval(answer)) {
+                s.conflictHint = answer; // their word on the conflicts
+            }
             s.resolveTimes = 0; // the user said go on: the count starts over
         }
         if (answer == null && s.delivery.equals("merge") && s.mode.equals("local")) {
             boolean clear = !s.criteria.isEmpty() && s.criteria.stream().allMatch(HarnessState.Criterion::met)
                     && !s.reviews.isEmpty() && s.reviews.get(s.reviews.size() - 1).passed();
             var d = run.host().proxyDecide(run.task(), com.superagent.core.proxyconfirm.ConfirmType.MERGE_LOCAL,
-                    Map.of("clear", clear, "why", "验证和审查都已通过，合并回 " + s.baseBranch));
+                    Map.of("clear", clear, "why", "验证和审查都已通过，合并回 " + s.deliveryBranch()));
             if (!d.confirmed() && d.reason() != null) { // asked to confirm merges and unsure: the person decides
                 run.waitFor(step, "SuperAgent 没有代你确认合并：" + d.reason() + "\n\n👉 下一步：回复「继续」合并");
                 return;
@@ -931,8 +975,8 @@ public class CodingHarness implements TaskHarness {
             });
             if (!m.conflicts().isEmpty()) {
                 if (s.resolveTimes >= RESOLVE_TIMES) {
-                    run.waitFor(step, s.baseBranch + " 一直有新提交：冲突已经解决了 " + s.resolveTimes + " 次，每次合并前又和新的提交冲突（"
-                            + String.join("、", m.conflicts()) + "）。等 " + s.baseBranch + " 稳定一些再合并。"
+                    run.waitFor(step, s.deliveryBranch() + " 一直有新提交：冲突已经解决了 " + s.resolveTimes + " 次，每次合并前又和新的提交冲突（"
+                            + String.join("、", m.conflicts()) + "）。等 " + s.deliveryBranch() + " 稳定一些再合并。"
                             + "\n\n👉 下一步：回复「继续」再解决一次");
                     return;
                 }
@@ -946,7 +990,7 @@ public class CodingHarness implements TaskHarness {
             }
             long resolved = s.conflicts.stream().filter(CodingState.ConflictRound::passed).count();
             s.deliveryResult = m.commit();
-            s.deliveryNote = "已合并进 " + s.baseBranch + "（提交 " + CodingPrompts.shortSha(m.commit()) + "）"
+            s.deliveryNote = "已合并进 " + s.deliveryBranch() + "（提交 " + CodingPrompts.shortSha(m.commit()) + "）"
                     + (m.rebased() ? "，合并前变基到了最新提交并重新验证" : "")
                     + (resolved > 0 && s.conflictHint != null ? "，合并前按你的指示解决了冲突"
                     : resolved > 0 ? "，合并前自动解决了冲突并重新验证、审查" : "");
@@ -964,7 +1008,7 @@ public class CodingHarness implements TaskHarness {
             if (a.token() == null) {
                 s.deliveryNote = "分支 " + s.branch + " 已推送；这个平台还不能自动开 PR，请在网页上从这个分支创建";
             } else {
-                String url = pullRequests.open(a.connector(), s.repo, a.token(), s.branch, s.baseBranch, run.task().title(),
+                String url = pullRequests.open(a.connector(), s.repo, a.token(), s.branch, s.deliveryBranch(), run.task().title(),
                         prBody(run.task(), s));
                 s.deliveryResult = url;
                 s.deliveryNote = "已推送分支 " + s.branch + " 并开了 " + (a.connector().equals(PullRequests.GITHUB) ? "PR" : "MR");
@@ -1021,7 +1065,7 @@ public class CodingHarness implements TaskHarness {
 
     /** A reply that isn't a go-ahead touches nothing: what it would have done can't be taken back. */
     private static void notGoingOn(HarnessRun run, HarnessState.Step step, String answer) {
-        String base = st(run).baseBranch;
+        String base = st(run).deliveryBranch();
         run.waitFor(step, "没有合并，也没有改动 " + base + "：你的回复（「" + firstLine(answer) + "」）没有说要继续。"
                 + "\n\n👉 下一步：回复「继续」，或说明怎么处理（比如：继续，以 " + base + " 为准）");
     }
@@ -1043,7 +1087,7 @@ public class CodingHarness implements TaskHarness {
         deliver.status = Status.PENDING;
         deliver.startedAt = null;
         deliver.note = null;
-        run.tell("合并到 " + s.baseBranch + " 时和它上面的新提交有冲突（" + String.join("、", files) + "），正在自动解决，解决后重新验证和审查");
+        run.tell("合并到 " + s.deliveryBranch() + " 时和它上面的新提交有冲突（" + String.join("、", files) + "），正在自动解决，解决后重新验证和审查");
         run.save();
     }
 
@@ -1155,7 +1199,7 @@ public class CodingHarness implements TaskHarness {
                         c = ws.startRebase(s);
                         continue;
                     }
-                    checks.add(new HarnessState.PlatformCheck("继续变基", true, "变基完成，接到了 " + s.baseBranch
+                    checks.add(new HarnessState.PlatformCheck("继续变基", true, "变基完成，接到了 " + s.deliveryBranch()
                             + " @ " + CodingPrompts.shortSha(s.baseSha)));
                     c = null;
                 } else {
@@ -1278,16 +1322,16 @@ public class CodingHarness implements TaskHarness {
         CodingState s = st(run);
         ws.rollbackRebase(s);
         run.save();
-        run.waitFor(step, "解决和 " + s.baseBranch + " 的冲突试了 " + RESOLVE_ROUNDS + " 轮还没通过，没有合并。\n\n**冲突的文件**："
+        run.waitFor(step, "解决和 " + s.deliveryBranch() + " 的冲突试了 " + RESOLVE_ROUNDS + " 轮还没通过，没有合并。\n\n**冲突的文件**："
                 + String.join("、", files) + "\n\n**最后一轮没通过的原因**\n" + Git.tail(reason, 1500)
-                + "\n\n可以回复怎么解（比如「以 " + s.baseBranch + " 为准」「保留双方，……」），它会照这个再试；也可以停止任务。"
+                + "\n\n可以回复怎么解（比如「以 " + s.deliveryBranch() + " 为准」「保留双方，……」），它会照这个再试；也可以停止任务。"
                 + "\n\n👉 下一步：回复「继续」再试 " + RESOLVE_ROUNDS + " 轮");
     }
 
     private static String clashMessage(CodingState s, String text) {
         String said = text.lines().filter(l -> !CodingPrompts.intentClash(l)).collect(java.util.stream.Collectors.joining("\n")).strip();
-        return "合并到 " + s.baseBranch + " 时有冲突，而且两边的改动意图互相矛盾，开发模型没有硬合，等你决定：\n\n"
-                + Git.tail(said, 3000) + "\n\n👉 下一步：回复你的决定（比如「以 " + s.baseBranch + " 为准」「保留双方」），会照它重新解决";
+        return "合并到 " + s.deliveryBranch() + " 时有冲突，而且两边的改动意图互相矛盾，开发模型没有硬合，等你决定：\n\n"
+                + Git.tail(said, 3000) + "\n\n👉 下一步：回复你的决定（比如「以 " + s.deliveryBranch() + " 为准」「保留双方」），会照它重新解决";
     }
 
     // --- checks ---
@@ -1365,7 +1409,11 @@ public class CodingHarness implements TaskHarness {
     private HarnessHost.Turn turn(HarnessRun run, String prompt, String label) {
         CodingState s = st(run);
         boolean first = !s.conversationStarted;
-        HarnessHost.Turn t = run.turn(prompt, s.conversation, first, label);
+        // A develop turn (and its fix/plan retries) gets a tool budget: the platform stops it and asks for the
+        // code, instead of letting an exploration run for an hour.
+        HarnessHost.Turn t = DEVELOP.equals(label)
+                ? run.workOn(null, prompt, s.conversation, first, label, DEVELOP_TOOLS)
+                : run.turn(prompt, s.conversation, first, label);
         s.conversationStarted = true;
         run.save();
         return t;
@@ -1560,8 +1608,13 @@ public class CodingHarness implements TaskHarness {
 
     /** A failure in the platform's own work (git, files) rather than the model's: another model would hit it too. */
     private static boolean platformFailure(Throwable e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
         return e instanceof Git.GitException || e instanceof java.io.IOException
-                || e instanceof java.io.UncheckedIOException;
+                || e instanceof java.io.UncheckedIOException
+                // The CLI/transport ended the turn (killed at a budget, a dropped stream, a trashed context): a
+                // stronger model won't fix it, so the failure must not move the task up a tier.
+                || m.contains("Agent run failed") || m.contains("stop_reason") || m.contains("Stream closed")
+                || m.contains("Autocompact is thrashing") || m.contains("执行被中断");
     }
 
     private static String firstLine(String text) {

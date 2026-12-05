@@ -365,6 +365,19 @@ final class Workspace {
         return REPO_LOCKS.computeIfAbsent(repoRoot, k -> new Object());
     }
 
+    /** The local branches delivery may land in, for the developer to choose from (and the user to see). */
+    String localBranches(CodingState s) {
+        List<String> names = git.text(Path.of(s.repoRoot), "for-each-ref", "--format=%(refname:short)", "refs/heads")
+                .lines().map(String::strip).filter(n -> !n.isBlank()).sorted().toList();
+        return String.join("、", names);
+    }
+
+    /** Whether {@code branch} exists locally; false for anything that isn't a plain branch name. */
+    boolean hasBranch(CodingState s, String branch) {
+        return branch != null && branch.matches("[^\\s~^:?*\\[\\\\]+")
+                && git.git(Path.of(s.repoRoot), "rev-parse", "--verify", "--quiet", "refs/heads/" + branch).ok();
+    }
+
     private Merge merge(CodingState s, String message, java.util.function.BooleanSupplier recheck,
                         java.util.function.Consumer<String> committed) {
         Path root = Path.of(s.repoRoot);
@@ -375,38 +388,39 @@ final class Workspace {
                 git.git(root, "branch", "-D", s.branch);
                 return new Merge(s.deliveryResult, null, false);
             }
-            String tip = git.text(root, "rev-parse", s.baseBranch);
+            String target = s.deliveryBranch();
+            String tip = git.text(root, "rev-parse", target);
             boolean rebased = false;
             if (!tip.equals(s.baseSha)) {
                 commitAll(s, LEFTOVERS);
                 Git.Result rebase = git.git(dir, 600, Map.of(), "-c", "user.name=" + AGENT_NAME, "-c",
-                        "user.email=" + AGENT_EMAIL, "rebase", s.baseBranch);
+                        "user.email=" + AGENT_EMAIL, "rebase", target);
                 if (!rebase.ok()) {
                     List<String> conflicts = unmerged(dir);
                     git.git(dir, "rebase", "--abort");
                     if (!conflicts.isEmpty()) {
                         return new Merge(null, null, false, conflicts);
                     }
-                    return new Merge(null, "变基到 " + s.baseBranch + " 失败：" + Git.tail(rebase.output(), 500), false);
+                    return new Merge(null, "变基到 " + target + " 失败：" + Git.tail(rebase.output(), 500), false);
                 }
                 // The new base is only recorded once the rebased tree passes its checks: recorded before, a failed
                 // recheck left baseSha at the tip, so the owner's "继续" saw nothing to rebase and merged unverified.
                 if (!recheck.getAsBoolean()) {
-                    return new Merge(null, "变基到 " + s.baseBranch + " 最新提交后，验证没有通过，所以没有合并。"
+                    return new Merge(null, "变基到 " + target + " 最新提交后，验证没有通过，所以没有合并。"
                             + "改好之后回复「继续」，会重新变基、重新验证。", true);
                 }
                 s.baseSha = tip;
                 rebased = true;
             }
             String current = git.text(root, "rev-parse", "--abbrev-ref", "HEAD");
-            if (!current.equals(s.baseBranch)) {
-                return new Merge(null, "你的项目现在在分支 " + current + " 上，不是任务开始时的 " + s.baseBranch
-                        + "。切回 " + s.baseBranch + " 后回复「继续」，就会合并进去。", rebased);
+            if (!current.equals(target)) {
+                return new Merge(null, "你的项目现在在分支 " + current + " 上，不是这次要合并进的 " + target
+                        + "。切回 " + target + " 后回复「继续」，就会合并进去。", rebased);
             }
             Git.Result merge = git.git(root, "merge", "--squash", s.branch);
             if (!merge.ok()) {
                 git.git(root, "merge", "--abort"); // nothing was merged; the user's own changes stay as they were
-                return new Merge(null, "没能合并进 " + s.baseBranch + "：" + Git.tail(merge.output(), 500)
+                return new Merge(null, "没能合并进 " + target + "：" + Git.tail(merge.output(), 500)
                         + (s.dirtyAtStart.isEmpty() ? ""
                         : "。任务开始时你本地就有 " + String.join("、", s.dirtyAtStart.stream().limit(5).toList())
                         + (s.dirtyAtStart.size() > 5 ? "…" : "") + " 未提交")
@@ -463,7 +477,7 @@ final class Workspace {
         if (rebasing(s)) {
             return conflict(s);
         }
-        String tip = git.text(Path.of(s.repoRoot), "rev-parse", s.baseBranch);
+        String tip = git.text(Path.of(s.repoRoot), "rev-parse", s.deliveryBranch());
         if (tip.equals(s.baseSha)) {
             return null;
         }
@@ -510,7 +524,7 @@ final class Workspace {
                 budget -= h.length();
             }
         }
-        String onto = s.rebaseOnto == null ? s.baseBranch : s.rebaseOnto;
+        String onto = s.rebaseOnto == null ? s.deliveryBranch() : s.rebaseOnto;
         String commit = git.git(dir, "log", "-1", "--format=%h %s", "REBASE_HEAD").out().strip();
         String baseLog = git.git(dir, "log", "--format=%h %s%n%b", s.baseSha + ".." + onto, "-n", "30").out().strip();
         String taskLog = git.git(dir, "log", "--format=%h %s%n%b", onto + ".." + s.branch, "-n", "30").out().strip();
@@ -656,7 +670,7 @@ final class Workspace {
         Path dir = Path.of(s.dir);
         if (s.rebaseOnto == null || !git.git(dir, "merge-base", "--is-ancestor", s.rebaseOnto, "HEAD").ok()) {
             s.rebaseOnto = null;
-            return new Continued(false, null, "变基被中止了，分支没有接到 " + s.baseBranch + " 的最新提交上");
+            return new Continued(false, null, "变基被中止了，分支没有接到 " + s.deliveryBranch() + " 的最新提交上");
         }
         finishRebase(s);
         return new Continued(true, null, null);

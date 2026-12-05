@@ -9,7 +9,10 @@ const connectorsPane = document.querySelector('[data-pane="connectors"]');
 const tasksPane = document.querySelector('[data-pane="tasks"]');
 const usersPane = document.querySelector('[data-pane="users"]');
 const modelsPane = document.querySelector('[data-pane="models"]');
+const apiKeysPane = document.querySelector('[data-pane="api-keys"]');
+const reqSourcePane = document.querySelector('[data-pane="req-source"]');
 const settingsPane = document.querySelector('[data-pane="settings"]');
+const loginConfigPane = document.querySelector('[data-pane="login-config"]');
 const integrationsPane = document.querySelector('[data-pane="integrations"]');
 const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
 const placeholderPane = document.querySelector('[data-pane="placeholder"]');
@@ -28,12 +31,10 @@ let modelDetailId = null;
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
-  "users", "settings", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage",
-  "model-prices", "proxy-confirm"]);
+  "users", "settings", "login-config", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage", "model-prices", "req-source", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
-const ADMIN_VIEWS = new Set(["settings", "environment-software", "integrations", "file-storage", "analytics",
-  "company-usage", "models", "model-prices", "users"]);
+const ADMIN_VIEWS = new Set(["settings", "login-config", "environment-software", "integrations", "file-storage", "analytics", "company-usage", "models", "model-prices", "users", "api-keys", "req-source"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -81,8 +82,11 @@ function setView(view) {
   const isTasks = view === "tasks";
   const isUsers = view === "users";
   const isModels = view === "models";
+  const isApiKeys = view === "api-keys";
   const isModelPrices = view === "model-prices";
   const isSettings = view === "settings";
+  const isReqSource = view === "req-source";
+  const isLoginConfig = view === "login-config";
   const isEnvironmentSoftware = view === "environment-software";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
@@ -107,23 +111,28 @@ function setView(view) {
   connectorsPane.hidden = !isConnectors;
   tasksPane.hidden = !isTasks;
   usersPane.hidden = !isUsers;
-  modelsPane.hidden = !isModels;
+  if (modelsPane) modelsPane.hidden = !isModels;
+  if (apiKeysPane) apiKeysPane.hidden = !isApiKeys;
   document.querySelector('[data-pane="model-prices"]').hidden = !isModelPrices;
   settingsPane.hidden = !isSettings;
+  if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
+  if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
   document.querySelector('[data-pane="environment-software"]').hidden = !isEnvironmentSoftware;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
   skPane.hidden = !isSkills;
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
-  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
-    || isSettings || isIntegrations || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics
-    || isTodo || isFiles || isUsage || isEnvironmentSoftware;
+  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices || isSettings || isReqSource || isLoginConfig || isIntegrations
+    || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isEnvironmentSoftware || isApiKeys;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   if (isConnectors) loadConnectors(); // Integrations loads them itself, to join the apps in one list
   if (isUsers) loadUsers();
+  if (isApiKeys) loadApiKeys();
   if (isSettings) loadSettingsForm();
-  if (isEnvironmentSoftware) loadEnvironmentSoftware();
+  if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
+  if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
+  if (isEnvironmentSoftware) { loadEnvironmentSoftware(); loadModels(); }
   if (isIntegrations) loadIntegrations();
   if (isFileStorage) loadFileStorage();
   if (isSkills) loadSkills();

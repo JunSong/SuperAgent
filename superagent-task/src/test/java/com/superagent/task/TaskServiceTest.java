@@ -202,6 +202,29 @@ class TaskServiceTest {
     }
 
     @Test
+    void aStreamedAnswerWithAnEmptyResultIsNotLost() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                // The CLI sometimes streams the answer and ends with an empty RESULT (seen at a delivery stop).
+                sink.emit(new AgentEvent(req.sessionId(), null, 0, AgentEventType.TEXT,
+                        "好的。\n\nACTION: MERGE dev-9", Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, 1, AgentEventType.RESULT, "", Instant.now()));
+            }
+        };
+        TaskService service = service(runner, tasks);
+
+        String id = service.create(brief("Build widget")).id();
+        await().atMost(Duration.ofSeconds(5)).until(() ->
+                tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+
+        TaskDetailDto detail = service.detail(id, "tester");
+        assertThat(detail.messages()).anyMatch(m -> m.role().equals("assistant")
+                && m.content() != null && m.content().contains("ACTION: MERGE dev-9"));
+    }
+
+    @Test
     void pausesForConfirmationThenResumesToDone() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         AtomicInteger turn = new AtomicInteger();

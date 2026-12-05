@@ -23,7 +23,9 @@ public enum AgentType {
     /** MiniMax Code: {@code mcode exec --output-format stream-json}; MCP via isolated {@code MINIMAX_DATA_DIR}. */
     MINIMAX("minimax"),
     /** Alibaba Qoder CN: subscription CLI, Claude-shaped stream-json; CN site brand (env prefix {@code QODERCN_}). */
-    QODER("qoder");
+    QODER("qoder"),
+    /** OpenCode: open-source, provider-neutral; {@code opencode run} streams the answer. */
+    OPENCODE("opencode");
 
     private final String cliName;
 

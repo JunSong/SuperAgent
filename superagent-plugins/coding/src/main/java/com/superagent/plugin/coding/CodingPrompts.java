@@ -710,6 +710,90 @@ final class CodingPrompts {
         return r.matches("(确认|继续|同意|可以|没问题|开始|好的|好|ok|okay|approve|yes|lgtm|交付|合并|重试|再试|吧|了)+");
     }
 
+    /**
+     * The delivery stop, as a turn in the developer's own conversation: it answers the user in its own words, then
+     * names the action in one line. The platform performs the merge; this only decides what to do and where.
+     */
+    static String deliveryChat(String base, String branch, String branches, String pending, String reply) {
+        return """
+                你在一个编码任务的【交付】这一步：工作已经做完，停在这里等用户拍板。
+                你的工作分支是 %s，任务开始时在 %s。本地已有分支：%s。
+
+                上次停在这里时，任务问的是：
+                %s
+
+                用户刚回复：
+                %s
+
+                先用一两句自然的话回复用户，说明你理解他要什么。如果他让你先改代码，就先照做，改完再回复。
+                最后另起一行，只写下一步要做的事：
+                - 要合并/交付：ACTION: MERGE <分支>（只能从上面的本地分支里选；用户点名了哪个分支就用他的，
+                  不要用默认值覆盖；他没点名才用 %s）
+                - 先不合并、只是提问或要先改：ACTION: HOLD
+
+                不要 push，也不要自己合并：平台会照这一行执行。
+                """.formatted(branch, base, branches,
+                pending == null || pending.isBlank() ? "（没有）" : pending, reply, base);
+    }
+
+    /** Where the developer said to deliver ("MERGE <branch>"), or "HOLD"; null when it wrote no action line. */
+    static String actionOf(String text) {
+        if (text == null) {
+            return null;
+        }
+        Matcher m = ACTION.matcher(text);
+        String last = null;
+        while (m.find()) {
+            last = m.group(1).strip();
+        }
+        return last;
+    }
+
+    /** The developer's reply without the ACTION line: what the user reads. */
+    static String withoutAction(String text) {
+        return text == null ? "" : ACTION.matcher(text).replaceAll("").strip();
+    }
+
+    /** Last line only, so an example or a quote earlier in the reply can't be taken for the decision. */
+    private static final Pattern ACTION = Pattern.compile("(?m)^\\s*ACTION:\\s*(MERGE(?:\\s+[^\\s`]+)?|HOLD)\\s*$");
+
+    /**
+     * A terse, unambiguous confirmation ("继续", "确认", "直接合并到 dev-9"): the platform can act without spending a
+     * model turn. Anything with a question, a negation, or extra instruction returns null and goes to the session.
+     */
+    static String quickDelivery(String reply) {
+        if (reply == null) {
+            return null;
+        }
+        String r = reply.strip().replaceAll("[。！!]+$", "").strip();
+        if (r.isEmpty() || r.contains("?") || r.contains("？") || r.contains("吗") || r.contains("呢")
+                || r.matches(".*(不|别|勿|先等|等一下|暂时).*")) {
+            return null;
+        }
+        Matcher merge = Pattern.compile("^(?:直接)?(?:合并|合入)(?:到|进)?\\s*([^\\s，,。]+)?$").matcher(r);
+        if (merge.matches()) {
+            return "MERGE" + (merge.group(1) == null || merge.group(1).isBlank() ? "" : " " + merge.group(1).strip());
+        }
+        Matcher yesMerge = Pattern.compile(
+                "^(?:继续|确认|好的?|可以|行)[，, ]*(?:直接)?(?:合并|合入)(?:到|进)?\\s*([^\\s，,。]+)?$").matcher(r);
+        if (yesMerge.matches()) {
+            return "MERGE" + (yesMerge.group(1) == null || yesMerge.group(1).isBlank() ? "" : " " + yesMerge.group(1).strip());
+        }
+        if (r.matches("(继续|确认|好的?|可以|行|ok|okay|交付)([，, ]*(继续|确认|合并|交付))?")) {
+            return "MERGE";
+        }
+        return null;
+    }
+
+    /** The short turn after the develop tool budget ran out: write now, stop exploring. */
+    static String developConclude() {
+        return """
+                工具调用预算到了，先停一下：不要再读文件、不要再搜索。
+                直接按已经确认的规格把改动写出来，能写多少写多少；写完用几句话说明改了哪些文件、哪些还没做。
+                如果确实因为缺信息写不了，直接说清楚缺什么，不要继续读代码。
+                """;
+    }
+
     static String section(String text, String heading) {
         Matcher m = Pattern.compile("(?ms)^#{1,3}\\s*" + heading + "\\s*$(.*?)(?=^#{1,3}\\s|\\z)").matcher(text);
         return m.find() ? m.group(1) : "";

@@ -1,4 +1,4 @@
-// SuperAgent UI — System settings → Requirement source (admin): discover, try, confirm.
+// SuperAgent UI — Admin → Requirement source: discover, try, confirm.
 "use strict";
 
 Object.assign(api, {

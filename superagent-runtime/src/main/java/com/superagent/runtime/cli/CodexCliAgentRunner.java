@@ -207,8 +207,11 @@ public class CodexCliAgentRunner implements AgentRunner {
         env.remove("CODEX_API_KEY");
         env.remove("OPENAI_API_KEY");
         if (credential != null && credential.apiKey() != null && !credential.apiKey().isBlank()) {
-            // Codex's documented per-run key for exec mode; it never appears in argv.
+            // Codex's documented per-run key for exec mode; it never appears in argv. OPENAI_API_KEY is the variable
+            // this run's provider reads (see buildCommand): set after the inherited one is cleared, so a host key can't
+            // stand in for the gateway's.
             env.put("CODEX_API_KEY", credential.apiKey());
+            env.put("OPENAI_API_KEY", credential.apiKey());
         }
     }
 
@@ -232,15 +235,24 @@ public class CodexCliAgentRunner implements AgentRunner {
             }
         }
         if (request.credential() != null) {
-            // The machine's config.toml may select a provider of its own (a relay): that would ignore the base URL
-            // below and this run's key. Back to the built-in one, whose endpoint is the entry's.
+            // A provider of this run's own, not the built-in "openai" pointed elsewhere: the machine's config.toml may
+            // name a provider of its own (a relay) that would ignore the endpoint and the key, and Codex tries a
+            // WebSocket to the provider first — a gateway that doesn't take it answers 405, retries, and warns in red
+            // on every turn. supports_websockets is honoured only on a provider defined here.
+            String base = request.credential().baseUrl() == null || request.credential().baseUrl().isBlank()
+                    ? "https://api.openai.com/v1" : request.credential().baseUrl();
             cmd.add("-c");
-            cmd.add("model_provider=\"openai\"");
-        }
-        if (request.credential() != null && request.credential().baseUrl() != null) {
-            // Points the built-in OpenAI provider at the entry's endpoint, per run (not written to config.toml).
+            cmd.add("model_provider=\"superagent\"");
             cmd.add("-c");
-            cmd.add("openai_base_url=" + jsonString(request.credential().baseUrl()));
+            cmd.add("model_providers.superagent.name=\"SuperAgent\"");
+            cmd.add("-c");
+            cmd.add("model_providers.superagent.base_url=" + jsonString(base));
+            cmd.add("-c");
+            cmd.add("model_providers.superagent.env_key=\"OPENAI_API_KEY\"");
+            cmd.add("-c");
+            cmd.add("model_providers.superagent.wire_api=\"responses\"");
+            cmd.add("-c");
+            cmd.add("model_providers.superagent.supports_websockets=false");
         }
         for (McpServer server : mcpServers(request)) {
             // Values are TOML; a JSON-quoted string is a valid TOML basic string.

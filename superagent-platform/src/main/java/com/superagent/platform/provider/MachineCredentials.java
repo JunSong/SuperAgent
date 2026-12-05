@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -119,38 +120,116 @@ public class MachineCredentials {
         return model.replaceAll("\\[[^\\[\\]]*]$", "").strip();
     }
 
-    /** The others: the catalogue's variables in the server's environment. */
+    /** The others: the catalogue's variables in the server's environment, Claude Code pointed at the vendor, its own config. */
     private List<Found> vendor(String providerKey) {
+        List<Found> out = new ArrayList<>();
         var access = com.superagent.core.provider.ProviderCatalog.find(providerKey).map(e -> e.access()).orElse(null);
         String key = access == null || access.keyEnv() == null ? null : blankToNull(env.apply(access.keyEnv()));
-        if (key == null) {
-            return List.of();
+        if (key != null) {
+            String base = access.baseUrlEnv() == null ? null : blankToNull(env.apply(access.baseUrlEnv()));
+            boolean bearer = "glm".equals(providerKey) || "openai".equals(access.protocol());
+            out.add(new Found(providerKey, base, key, bearer, "服务器环境变量 " + access.keyEnv()));
         }
-        String base = access.baseUrlEnv() == null ? null : blankToNull(env.apply(access.baseUrlEnv()));
-        return List.of(new Found(providerKey, base, key, "glm".equals(providerKey), "服务器环境变量 " + access.keyEnv()));
+        // A vendor reached through Claude Code (Zhipu, DeepSeek, Kimi…): the same settings hold its key and endpoint.
+        addVendorFromClaude(out, providerKey, env, "服务器环境变量（Claude Code 配置）");
+        Map<String, String> settings = settingsEnv();
+        addVendorFromClaude(out, providerKey, settings::get, "~/.claude/settings.json");
+        if ("kimi".equals(providerKey)) {
+            addKimiConfig(out);
+        }
+        Map<String, Found> unique = new LinkedHashMap<>();
+        out.forEach(f -> unique.putIfAbsent(f.apiKey(), f));
+        return new ArrayList<>(unique.values());
     }
 
     private List<Found> claude() {
         List<Found> out = new ArrayList<>();
         addClaude(out, env, "服务器环境变量");
-        Map<String, String> settingsEnv = new LinkedHashMap<>();
-        JsonNode settings = readJson(claudeDir.resolve("settings.json"));
-        if (settings != null) {
-            settings.path("env").fields().forEachRemaining(e -> settingsEnv.put(e.getKey(), e.getValue().asText("")));
-        }
-        addClaude(out, settingsEnv::get, "~/.claude/settings.json");
+        Map<String, String> settings = settingsEnv();
+        addClaude(out, settings::get, "~/.claude/settings.json");
         return out;
     }
 
-    /** Claude Code prefers an API key over an auth token when both are set; follow the same order. */
+    /** A key with an endpoint belonging to another vendor is that vendor's, not Claude's. */
     private static void addClaude(List<Found> out, Function<String, String> vars, String where) {
         String base = blankToNull(vars.apply("ANTHROPIC_BASE_URL"));
+        if (vendorForBase(base) != null) {
+            return;
+        }
         String apiKey = blankToNull(vars.apply("ANTHROPIC_API_KEY"));
         String token = blankToNull(vars.apply("ANTHROPIC_AUTH_TOKEN"));
         if (apiKey != null) {
             out.add(new Found("claude", base, apiKey, false, where));
         } else if (token != null) {
             out.add(new Found("claude", base, token, true, where));
+        }
+    }
+
+    private static void addVendorFromClaude(List<Found> out, String providerKey, Function<String, String> vars, String where) {
+        String base = blankToNull(vars.apply("ANTHROPIC_BASE_URL"));
+        if (!providerKey.equals(vendorForBase(base))) {
+            return;
+        }
+        String apiKey = blankToNull(vars.apply("ANTHROPIC_API_KEY"));
+        String token = blankToNull(vars.apply("ANTHROPIC_AUTH_TOKEN"));
+        String key = apiKey != null ? apiKey : token;
+        if (key != null) {
+            boolean bearer = apiKey == null || "glm".equals(providerKey)
+                    || com.superagent.core.provider.ProviderCatalog.find(providerKey)
+                        .map(e -> "openai".equals(e.access().protocol())).orElse(false);
+            out.add(new Found(providerKey, base, key, bearer, where));
+        }
+    }
+
+    /** Which vendor an Anthropic-compatible endpoint belongs to, or null for Anthropic itself and unknown relays. */
+    static String vendorForBase(String baseUrl) {
+        if (baseUrl == null) {
+            return null;
+        }
+        String b = baseUrl.toLowerCase(Locale.ROOT);
+        if (b.contains("bigmodel.cn") || b.contains("zhipu")) return "glm";
+        if (b.contains("deepseek.com")) return "deepseek";
+        if (b.contains("moonshot.cn")) return "kimi";
+        if (b.contains("dashscope.aliyuncs.com")) return "qwen";
+        if (b.contains("minimax")) return "minimax";
+        if (b.contains("codebuddy") || b.contains("tencent")) return "codebuddy";
+        if (b.contains("qoder")) return "qoder";
+        if (b.contains("googleapis.com") || b.contains("generativelanguage")) return "gemini";
+        return null;
+    }
+
+    private Map<String, String> settingsEnv() {
+        Map<String, String> out = new LinkedHashMap<>();
+        JsonNode settings = readJson(claudeDir.resolve("settings.json"));
+        if (settings != null) {
+            settings.path("env").fields().forEachRemaining(e -> out.put(e.getKey(), e.getValue().asText("")));
+        }
+        return out;
+    }
+
+    /** Kimi Code keeps its provider key in config.toml; the same file the runner writes. */
+    private void addKimiConfig(List<Found> out) {
+        String configured = blankToNull(env.apply("KIMI_CODE_HOME"));
+        Path home = configured != null ? Path.of(configured) : Path.of(System.getProperty("user.home"), ".kimi-code");
+        Path config = home.resolve("config.toml");
+        if (!Files.isRegularFile(config)) {
+            return;
+        }
+        try {
+            String key = null, base = null;
+            for (String line : Files.readAllLines(config, StandardCharsets.UTF_8)) {
+                String t = line.strip();
+                if (t.startsWith("api_key")) {
+                    key = tomlString(t);
+                } else if (t.startsWith("base_url")) {
+                    base = tomlString(t);
+                }
+            }
+            if (key != null) {
+                out.add(new Found("kimi", base, key, false, "~/.kimi-code/config.toml"));
+            }
+        } catch (IOException ignored) {
+            // unreadable: nothing to import from it
         }
     }
 

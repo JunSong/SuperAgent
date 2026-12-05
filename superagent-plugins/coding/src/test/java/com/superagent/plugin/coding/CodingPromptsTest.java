@@ -178,15 +178,18 @@ class CodingPromptsTest {
     }
 
     @Test
-    void aSecondGoAtTheSameConflictCarriesOnlyWhatIsNew() {
-        Workspace.Conflict c = new Workspace.Conflict("1379fdb7 本任务的改动", List.of("a/UsageDtos.java"),
-                Map.of("a/UsageDtos.java", "<<<<<<< ours\nx\n"), "main 的新提交", "本任务的提交");
+    void aTerseConfirmationIsActedOnWithoutAModelTurn() {
+        assertThat(CodingPrompts.quickDelivery("继续")).isEqualTo("MERGE");
+        assertThat(CodingPrompts.quickDelivery("确认")).isEqualTo("MERGE");
+        assertThat(CodingPrompts.quickDelivery("好的，继续")).isEqualTo("MERGE");
+        assertThat(CodingPrompts.quickDelivery("直接合并到 dev-9")).isEqualTo("MERGE dev-9");
+        assertThat(CodingPrompts.quickDelivery("合并到dev-9")).isEqualTo("MERGE dev-9");
+        assertThat(CodingPrompts.quickDelivery("继续，合并到 dev-9")).isEqualTo("MERGE dev-9");
 
-        String first = CodingPrompts.resolve("货币展示", state(), c, null, 1);
-        String again = CodingPrompts.resolveAgain(state(), c, "还有冲突标记：a/UsageDtos.java", 2);
-
-        assertThat(again).contains("a/UsageDtos.java", "还有冲突标记");
-        assertThat(again.length()).isLessThan(first.length() / 2);
-        assertThat(again).doesNotContain("规格：", "冲突片段（", "## 目标");
+        // A question, a negation or an extra instruction is not a terse yes: the developer answers it.
+        assertThat(CodingPrompts.quickDelivery("可以合并到 dev-9 吗？")).isNull();
+        assertThat(CodingPrompts.quickDelivery("先不要合并")).isNull();
+        assertThat(CodingPrompts.quickDelivery("继续，以 main 为准")).isNull();
+        assertThat(CodingPrompts.quickDelivery("直接合并到dev-9？")).isNull();
     }
 }

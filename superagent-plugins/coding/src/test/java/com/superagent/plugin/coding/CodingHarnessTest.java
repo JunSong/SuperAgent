@@ -61,6 +61,8 @@ class CodingHarnessTest {
         final java.util.ArrayDeque<String> reviews = new java.util.ArrayDeque<>();
         final java.util.ArrayDeque<String> fixReplies = new java.util.ArrayDeque<>();
         final java.util.ArrayDeque<String> resolveReviews = new java.util.ArrayDeque<>();
+        /** What the developer says at the delivery stop, ending with its ACTION line (then: merge into main). */
+        final java.util.ArrayDeque<String> deliveryReplies = new java.util.ArrayDeque<>();
         /** How the developer resolves conflicts, one per go (then: both sides kept). */
         final java.util.ArrayDeque<java.util.function.Function<Path, String>> resolves = new java.util.ArrayDeque<>();
         final List<Boolean> repeats = new ArrayList<>();
@@ -216,6 +218,10 @@ class CodingHarnessTest {
                     }
                     case CodingHarness.RESOLVE_REVIEW -> {
                         return new Turn(resolveReviews.isEmpty() ? REVIEW_PASS : resolveReviews.poll(), BigDecimal.ZERO, false);
+                    }
+                    case CodingHarness.DELIVERY_CHAT -> {
+                        String said = deliveryReplies.isEmpty() ? "好，按你说的来。\nACTION: MERGE main" : deliveryReplies.poll();
+                        return new Turn(said, BigDecimal.ZERO, false);
                     }
                     default -> {
                         throw new IllegalStateException("unexpected turn " + label);
@@ -958,18 +964,48 @@ class CodingHarnessTest {
         git(repo, "checkout", "-q", "--", "shared.txt"); // nothing in the way any more: going on would merge
         String tip = git(repo, "rev-parse", "main");
 
-        for (String reply : List.of("先不要合并", "不要继续", "为什么要合并？", "改动里有什么", "等我看一下")) {
-            harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, reply, new Cancellation()));
-            assertThat(host.status).as(reply).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        List<String> replies = List.of("先不要合并", "不要继续", "为什么要合并？", "改动里有什么", "等我看一下");
+        List<String> said = List.of("好，先不合并。", "明白，停在这里。", "可以合并，但现在先不动。", "改动是 shared.txt。", "好，等你。");
+        for (int i = 0; i < replies.size(); i++) {
+            host.deliveryReplies.add(said.get(i) + "\nACTION: HOLD");
+            harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, replies.get(i), new Cancellation()));
+            assertThat(host.status).as(replies.get(i)).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
             assertThat(s.waitingOn).isEqualTo(CodingHarness.DELIVER);
-            assertThat(host.asks.get(host.asks.size() - 1)).contains("没有合并", reply, "回复「继续」");
+            assertThat(host.asks.get(host.asks.size() - 1)).as(replies.get(i)).contains(said.get(i));
             assertThat(git(repo, "rev-parse", "main")).isEqualTo(tip);
             assertThat(s.conflictHint).isNull(); // not taken for an instruction either
         }
 
+        // "继续" is a terse, unambiguous confirmation: acted on without a model turn.
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.calls(CodingHarness.DELIVERY_CHAT)).hasSize(replies.size());
         assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
+    }
+
+    @Test
+    void theUserCanNameAnotherBranchToMergeInto() throws Exception {
+        Path repo = sharedRepo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0303-aaaa", repo, "改 shared.txt");
+        Host host = new Host("shared.txt");
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        Files.writeString(repo.resolve("shared.txt"), "my local edit\n"); // stops the merge, so delivery waits for a word
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.DELIVER);
+        String mainTip = git(repo, "rev-parse", "main");
+        git(repo, "checkout", "-q", "-b", "dev-9"); // the user moved to another branch meanwhile
+        git(repo, "checkout", "-q", "--", "shared.txt"); // and cleared what was in the way
+
+        host.deliveryReplies.add("好，合并到 dev-9。\nACTION: MERGE dev-9");
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "合并到 dev-9", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(s.deliveryTarget).isEqualTo("dev-9");
+        assertThat(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).isEqualTo("dev-9");
+        assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
+        assertThat(git(repo, "rev-parse", "main")).isEqualTo(mainTip); // main is untouched
     }
 
     @Test

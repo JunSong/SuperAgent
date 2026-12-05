@@ -7,6 +7,14 @@ public interface LoginPolicy {
 
     LoginPolicy DEFAULTS = new LoginPolicy() { };
 
+    default boolean passwordEnabled() {
+        return true;
+    }
+
+    default boolean phoneEnabled() {
+        return false;
+    }
+
     default Duration codeTtl() {
         return Duration.ofMinutes(5);
     }

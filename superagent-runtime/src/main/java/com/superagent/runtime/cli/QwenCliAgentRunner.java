@@ -125,4 +125,31 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
             }
         };
     }
+
+    private AcpKeptSessions kept; // null when kept sessions are off
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKeptSessions(@org.springframework.beans.factory.annotation.Value("${superagent.agent.qwen.keep.enabled:true}") boolean enabled,
+                         @org.springframework.beans.factory.annotation.Value("${superagent.agent.qwen.keep.idle-minutes:10}") long idleMinutes,
+                         @org.springframework.beans.factory.annotation.Value("${superagent.agent.qwen.keep.max:20}") int max,
+                         org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
+        this.kept = enabled ? new AcpKeptSessions(new QwenAcpProfile(this), grants.getIfAvailable(),
+                java.time.Duration.ofMinutes(idleMinutes), max) : null;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeKept() {
+        if (kept != null) {
+            kept.closeAll();
+        }
+    }
+
+    @Override
+    public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
+                    com.superagent.core.chat.Cancellation cancellation) {
+        if (kept != null && kept.run(request, sink, cancellation)) {
+            return; // answered on the CLI kept from earlier turns; nothing was started for this one
+        }
+        super.run(request, sink, cancellation);
+    }
 }

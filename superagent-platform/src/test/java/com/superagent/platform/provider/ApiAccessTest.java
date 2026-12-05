@@ -28,4 +28,16 @@ class ApiAccessTest {
         assertThat(access.base()).isEqualTo("https://api.deepseek.com/anthropic");
         assertThat(access.modelsUrl("deepseek")).isEqualTo("https://api.deepseek.com/models");
     }
+
+    @Test
+    void aPlanEndpointListsModelsFromTheSiteRoot() {
+        var entry = ProviderCatalog.find("codex").orElseThrow();
+        ApiAccess access = ApiAccess.of(entry,
+                new RunCredential("id", "https://tokenhub.tencentmaas.com/plan/v3", "sk-x", true)).orElseThrow();
+        assertThat(access.modelsUrl("codex")).isEqualTo("https://tokenhub.tencentmaas.com/v1/models");
+        assertThat(ApiAccess.planRoot("https://tokenhub.tencentmaas.com/plan/v3"))
+                .isEqualTo("https://tokenhub.tencentmaas.com");
+        assertThat(ApiAccess.planRoot("https://api.openai.com/v1")).isNull();
+        assertThat(ApiAccess.planRoot("not a url")).isNull();
+    }
 }
