@@ -170,12 +170,13 @@ class VendorCliRunnersTest {
                 .containsEntry("HOME", "/tmp/g")
                 .doesNotContainKey("GEMINI_CONFIG_DIR");
 
-        List<String> cmd = new GeminiCliAgentRunner("gemini", 60).buildCommand(req, null, new ArrayList<>());
+        List<com.superagent.core.process.StagedFile> staged = new ArrayList<>();
+        List<String> cmd = new GeminiCliAgentRunner("gemini", 60).buildCommand(req, null, staged);
         assertThat(cmd).contains("-p", "--output-format", "stream-json", "--skip-trust",
                 "--approval-mode", "plan", "--model", "gemini-2.5-pro");
-        assertThat(java.nio.file.Files.readString(
-                java.nio.file.Path.of("/tmp/.superagent/gemini-home/s1/.gemini/settings.json")))
-                .contains("httpUrl");
+        // Written by whoever launches it (the Worker), not here.
+        assertThat(staged).filteredOn(f -> f.path().equals("${cli-session:gemini-home/s1}/.gemini/settings.json")).singleElement()
+                .satisfies(f -> assertThat(new String(f.content(), java.nio.charset.StandardCharsets.UTF_8)).contains("httpUrl"));
     }
 
     @Test
@@ -206,14 +207,15 @@ class VendorCliRunnersTest {
         assertThat(MinimaxCliAgentRunner.configYaml("sk-test", "minimax/MiniMax-M2.1"))
                 .contains("apiKey: \"sk-test\"").contains("defaultModel: \"minimax/MiniMax-M2.1\"");
 
-        List<String> cmd = new MinimaxCliAgentRunner("mcode", 60).buildCommand(req, null, new ArrayList<>());
+        List<com.superagent.core.process.StagedFile> staged = new ArrayList<>();
+        List<String> cmd = new MinimaxCliAgentRunner("mcode", 60).buildCommand(req, null, staged);
         assertThat(cmd).containsSequence("exec", "--output-format", "stream-json")
                 .containsSequence("--permission", "off")
                 .containsSequence("--model", "minimax/MiniMax-M2.1")
                 .contains("hi");
-        assertThat(java.nio.file.Files.readString(
-                java.nio.file.Path.of("/tmp/.superagent/mcode-home/s1/mcp.json")))
-                .contains("http://127.0.0.1:18080/mcp");
+        assertThat(staged).filteredOn(f -> f.path().equals("${cli-session:mcode-home/s1}/mcp.json")).singleElement()
+                .satisfies(f -> assertThat(new String(f.content(), java.nio.charset.StandardCharsets.UTF_8))
+                        .contains("http://127.0.0.1:18080/mcp"));
     }
 
     @Test
