@@ -20,26 +20,26 @@ class Ffmpeg {
 
     /** Pieces of {@code seconds} each, in order: 16 kHz mono mp3 at 48 kbit/s (about 7 MB for 20 minutes). */
     List<Path> split(Path input, Path dir, int seconds) throws IOException {
-        Process p = new ProcessBuilder(exe.toString(), "-nostdin", "-loglevel", "error", "-y", "-i", input.toString(),
-                "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k",
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(List.of(exe.toString(), "-nostdin", "-loglevel", "error", "-y", "-i",
+                input.toString(), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k",
                 "-f", "segment", "-segment_time", String.valueOf(seconds), "-reset_timestamps", "1",
-                dir.resolve("part%03d.mp3").toString())
+                dir.resolve("part%03d.mp3").toString()), dir).inheritEnv(true).tracked(false)
                 // To a file, not a pipe: reading a pipe would block past the timeout.
-                .redirectErrorStream(true).redirectOutput(dir.resolve("ffmpeg.log").toFile()).start();
-        p.getOutputStream().close();
+                .stderr(com.superagent.core.process.LaunchSpec.Output.MERGE).stdoutFile("ffmpeg.log"));
+        p.stdin().close();
         try {
-            if (!p.waitFor(30, TimeUnit.MINUTES)) {
-                p.destroyForcibly();
+            if (!p.waitFor(java.time.Duration.ofMinutes(30))) {
+                p.kill();
                 throw new IllegalStateException("ffmpeg 处理这个文件超过了 30 分钟");
             }
         } catch (InterruptedException e) {
-            p.destroyForcibly();
+            p.kill();
             Thread.currentThread().interrupt();
             throw new IOException("interrupted");
         }
         try (Stream<Path> files = Files.list(dir)) {
             List<Path> pieces = files.filter(f -> f.getFileName().toString().startsWith("part")).sorted().toList();
-            if (p.exitValue() != 0 || pieces.isEmpty()) {
+            if (p.exitCode() != 0 || pieces.isEmpty()) {
                 String why = Files.readString(dir.resolve("ffmpeg.log")).strip();
                 throw new NeedsUserException("ffmpeg 读不了这个文件，它可能不是音频或视频，或者已经损坏"
                         + (why.isEmpty() ? "" : "（" + (why.length() > 200 ? why.substring(why.length() - 200) : why) + "）")

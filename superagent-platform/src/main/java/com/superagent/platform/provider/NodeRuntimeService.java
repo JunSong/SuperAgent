@@ -316,9 +316,9 @@ public class NodeRuntimeService {
     }
 
     private static void run(List<String> argv) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (!p.waitFor(5, TimeUnit.MINUTES) || p.exitValue() != 0) {
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, null).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE));
+        String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
+        if (!p.waitFor(java.time.Duration.ofMinutes(5)) || p.exitCode() != 0) {
             throw new IOException(argv.get(0) + " failed: " + out.strip());
         }
     }

@@ -61,31 +61,34 @@ class McpClientTest {
 
     @Test
     void failedWriteReportsDelayedExitAndOriginalCause() throws Exception {
-        Process process = new ProcessBuilder("sh", "-c", "sleep 0.3; exit 3").start();
+        com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher()
+                .launch(com.superagent.core.process.LaunchSpec.of(List.of("sh", "-c", "sleep 0.3; exit 3"), null).tracked(false));
         IOException failure = new IOException("Broken pipe");
         try {
             assertThatThrownBy(() -> sendWithFailure(process, failure))
                     .hasMessageContaining("退出码 3").hasCause(failure);
         } finally {
-            process.destroyForcibly();
+            process.kill();
         }
     }
 
     @Test
     void failedWriteRethrowsOriginalWhenProcessRemainsAlive() throws Exception {
-        Process process = new ProcessBuilder("sh", "-c", "exec sleep 10").start();
+        com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher()
+                .launch(com.superagent.core.process.LaunchSpec.of(List.of("sh", "-c", "exec sleep 10"), null).tracked(false));
         IOException failure = new IOException("Broken pipe");
         try {
             assertThatThrownBy(() -> sendWithFailure(process, failure)).isSameAs(failure);
-            assertThat(process.isAlive()).isTrue();
+            assertThat(process.alive()).isTrue();
         } finally {
-            process.destroyForcibly();
+            process.kill();
         }
     }
 
     @Test
     void interruptedWaitRestoresInterruptAndRethrowsWriteFailure() throws Exception {
-        Process process = new ProcessBuilder("sh", "-c", "exec sleep 10").start();
+        com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher()
+                .launch(com.superagent.core.process.LaunchSpec.of(List.of("sh", "-c", "exec sleep 10"), null).tracked(false));
         IOException failure = new IOException("Broken pipe");
         try {
             Thread.currentThread().interrupt();
@@ -93,18 +96,18 @@ class McpClientTest {
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
             Thread.interrupted();
-            process.destroyForcibly();
+            process.kill();
         }
     }
 
-    private void sendWithFailure(Process process, IOException failure) throws Throwable {
+    private void sendWithFailure(com.superagent.core.process.LaunchedProcess process, IOException failure) throws Throwable {
         OutputStream out = new OutputStream() {
             @Override
             public void write(int b) throws IOException {
                 throw failure;
             }
         };
-        var method = McpClient.class.getDeclaredMethod("sendOrExplainExit", OutputStream.class, JsonNode.class, Process.class);
+        var method = McpClient.class.getDeclaredMethod("sendOrExplainExit", OutputStream.class, JsonNode.class, com.superagent.core.process.LaunchedProcess.class);
         method.setAccessible(true);
         try {
             method.invoke(client, out, new ObjectMapper().createObjectNode(), process);

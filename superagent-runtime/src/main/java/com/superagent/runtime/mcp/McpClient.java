@@ -164,26 +164,19 @@ public class McpClient {
         List<String> cmd = new ArrayList<>();
         cmd.add(spec.command());
         cmd.addAll(spec.args() == null ? List.of() : spec.args());
-        ProcessBuilder pb = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD);
-        com.superagent.core.security.ChildEnvironment.limit(pb); // a connector's server gets its own env below, not ours
-        if (cliPaths != null) {
-            cliPaths.apply(pb);
-        }
-        if (spec.env() != null) {
-            pb.environment().putAll(spec.env());
-        }
         // A connector's server is third-party code: it runs sandboxed like an agent, in a scratch dir of the company's.
-        if (com.superagent.core.tenant.TenantContext.current().isPresent()) {
-            java.nio.file.Path scratch = com.superagent.runtime.cli.CliHomes.companyDir("mcp");
-            pb.directory(scratch.toFile());
-            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, scratch);
-        }
-        Process p = com.superagent.runtime.cli.CliProcesses.track(pb.start());
+        boolean inCompany = com.superagent.core.tenant.TenantContext.current().isPresent();
+        com.superagent.core.process.LaunchSpec launch = com.superagent.core.process.LaunchSpec
+                .of(cmd, inCompany ? com.superagent.runtime.cli.CliHomes.companyDir("mcp") : null)
+                .findCli(cliPaths != null).env(spec.env() == null ? java.util.Map.of() : spec.env())
+                .stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD);
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher()
+                .launch(inCompany ? launch.confined(List.of()) : launch);
         BlockingQueue<JsonNode> incoming = new ArrayBlockingQueue<>(256);
-        Thread reader = new Thread(() -> readLines(p.getInputStream(), incoming), "mcp-list-tools");
+        Thread reader = new Thread(() -> readLines(p.stdout(), incoming), "mcp-list-tools");
         reader.setDaemon(true);
         reader.start();
-        OutputStream out = p.getOutputStream();
+        OutputStream out = p.stdin();
         try {
             return converse(new Wire() {
                 @Override
@@ -198,11 +191,11 @@ public class McpClient {
                 }
             }, operation);
         } finally {
-            p.destroyForcibly();
+            p.kill();
         }
     }
 
-    private void sendOrExplainExit(OutputStream out, JsonNode m, Process p) throws IOException {
+    private void sendOrExplainExit(OutputStream out, JsonNode m, com.superagent.core.process.LaunchedProcess p) throws IOException {
         try {
             out.write((json.writeValueAsString(m) + "\n").getBytes(StandardCharsets.UTF_8));
             out.flush();
@@ -210,8 +203,8 @@ public class McpClient {
             // A server that exits before reading its first request closes the pipe; reporting
             // "Stream closed" hides the exit code that explains what actually happened.
             try {
-                if (p.waitFor(1, TimeUnit.SECONDS)) {
-                    throw new IOException("MCP 服务启动后就退出了（退出码 " + p.exitValue() + "）", e);
+                if (p.waitFor(java.time.Duration.ofSeconds(1))) {
+                    throw new IOException("MCP 服务启动后就退出了（退出码 " + p.exitCode() + "）", e);
                 }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
@@ -237,7 +230,7 @@ public class McpClient {
         }
     }
 
-    private static JsonNode awaitId(BlockingQueue<JsonNode> incoming, int id, long deadline, Process p) throws IOException {
+    private static JsonNode awaitId(BlockingQueue<JsonNode> incoming, int id, long deadline, com.superagent.core.process.LaunchedProcess p) throws IOException {
         while (true) {
             JsonNode m;
             try {
@@ -249,8 +242,8 @@ public class McpClient {
             if (m != null && m.path("id").asInt(-1) == id) {
                 return m;
             }
-            if (m == null && p != null && !p.isAlive() && incoming.isEmpty()) {
-                throw new IOException("MCP 服务启动后就退出了（退出码 " + p.exitValue() + "）");
+            if (m == null && p != null && !p.alive() && incoming.isEmpty()) {
+                throw new IOException("MCP 服务启动后就退出了（退出码 " + p.exitCode() + "）");
             }
         }
     }

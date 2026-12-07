@@ -114,7 +114,7 @@ class ClaudeCliAgentRunnerTest {
         ProcessBuilder pb = new ProcessBuilder("claude");
         pb.environment().put("ANTHROPIC_API_KEY", "server-key");
         pb.environment().put("ANTHROPIC_BASE_URL", "https://server.example");
-        ClaudeCliAgentRunner.applyCredential(pb, new RunCredential("c1", "https://relay.example", "relay-token", true));
+        ClaudeCliAgentRunner.applyCredential(pb.environment(), new RunCredential("c1", "https://relay.example", "relay-token", true));
         assertThat(pb.environment()).containsEntry("ANTHROPIC_BASE_URL", "https://relay.example")
                 .containsEntry("ANTHROPIC_AUTH_TOKEN", "relay-token")
                 .doesNotContainKey("ANTHROPIC_API_KEY"); // a leftover key would win over the token
@@ -127,7 +127,7 @@ class ClaudeCliAgentRunnerTest {
         AgentRunRequest req = new AgentRunRequest("s1", null, "/tmp/ws", "do the thing", "claude-sonnet-4",
                 List.of(), false, null, null)
                 .withCredential(new RunCredential("c1", "https://gw.example/anthropic", "run-token", true));
-        ClaudeCliAgentRunner.applyCredential(pb, req.credential());
+        ClaudeCliAgentRunner.applyCredential(pb.environment(), req.credential());
         ClaudeCliAgentRunner.pinHelperModelsToRun(pb.environment(), req);
         assertThat(pb.environment())
                 .containsEntry("ANTHROPIC_SMALL_FAST_MODEL", "claude-sonnet-4")
@@ -163,7 +163,7 @@ class ClaudeCliAgentRunnerTest {
         ClaudeCliAgentRunner runner = new ClaudeCliAgentRunner("claude", 600);
         assertThat(runner.buildCommand(request(null), null)).contains("--strict-mcp-config");
         ProcessBuilder pb = new ProcessBuilder("claude");
-        runner.applyEnvironment(pb, request(null));
+        runner.applyEnvironment(pb.environment(), request(null));
         assertThat(pb.environment()).containsEntry("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
     }
 

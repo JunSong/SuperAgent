@@ -192,30 +192,26 @@ final class Git {
     private Result run(List<String> cmd, Path dir, int timeoutSeconds, Map<String, String> extraEnv, boolean killedOnShutdown,
                        boolean confined) {
         long start = System.currentTimeMillis();
-        ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
+        Map<String, String> runEnv = new java.util.LinkedHashMap<>(env);
+        runEnv.putAll(extraEnv);
+        runEnv.put("GIT_TERMINAL_PROMPT", "0"); // never hang on a password prompt
+        runEnv.put("GIT_CONFIG_NOSYSTEM", "1"); // the machine's system config isn't the task's
         // Checks run the repository's own build, i.e. code an agent wrote: none of the server's secrets for it.
-        com.superagent.core.security.ChildEnvironment.limit(pb, BUILD_ENV);
-        pb.environment().putAll(env);
-        pb.environment().putAll(extraEnv);
-        pb.environment().put("GIT_TERMINAL_PROMPT", "0"); // never hang on a password prompt
-        pb.environment().put("GIT_CONFIG_NOSYSTEM", "1"); // the machine's system config isn't the task's
-        pb.environment().remove("GIT_EXEC_PATH");
-        pb.environment().remove("GIT_EXTERNAL_DIFF");
+        com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec.of(cmd, dir)
+                .keepEnv(List.of(BUILD_ENV)).env(runEnv).unsetEnv(List.of("GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF"))
+                .tracked(killedOnShutdown);
         if (confined) { // code the agent wrote, or git reading config the agent wrote: only inside the sandbox
-            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, dir);
+            spec = spec.confined(List.of());
         }
         try {
-            Process p = pb.start();
-            if (killedOnShutdown) {
-                com.superagent.runtime.cli.CliProcesses.track(p);
-            }
-            p.getOutputStream().close();
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(spec);
+            p.stdin().close();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
-            Thread a = pump(p.getInputStream(), out);
-            Thread b = pump(p.getErrorStream(), err);
-            if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            Thread a = pump(p.stdout(), out);
+            Thread b = pump(p.stderr(), err);
+            if (!p.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+                p.kill();
                 a.join(2000);
                 b.join(2000);
                 return new Result(124, out.toString(StandardCharsets.UTF_8),
@@ -224,7 +220,7 @@ final class Git {
             }
             a.join(5000);
             b.join(5000);
-            return new Result(p.exitValue(), out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8),
+            return new Result(p.exitCode(), out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8),
                     System.currentTimeMillis() - start);
         } catch (IOException e) {
             return new Result(127, "", e.getMessage(), System.currentTimeMillis() - start);

@@ -1,0 +1,87 @@
+package com.superagent.runtime.process;
+
+import com.superagent.core.process.LaunchSpec;
+import com.superagent.core.process.LaunchedProcess;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** What a spec asks for is what the started process gets: its environment, its outputs, and its end. */
+@DisabledOnOs(OS.WINDOWS)
+class LocalProcessLauncherTest {
+
+    private final LocalProcessLauncher launcher = new LocalProcessLauncher(null);
+
+    private static String run(LaunchSpec spec, LocalProcessLauncher launcher) throws Exception {
+        LaunchedProcess p = launcher.launch(spec.tracked(false));
+        String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor(Duration.ofSeconds(10))).isTrue();
+        return out;
+    }
+
+    @Test
+    void theEnvironmentStartsFromTheAllowlist(@TempDir Path dir) throws Exception {
+        ProcessBuilder plain = launcher.build(LaunchSpec.of(List.of("env"), dir));
+        assertThat(plain.environment()).containsKey("PATH").doesNotContainKey("JAVA_TOOL_OPTIONS_NOT_SET");
+        assertThat(plain.environment().keySet()).allMatch(k -> !k.contains("PASSWORD") && !k.startsWith("SUPERAGENT_"));
+
+        String out = run(LaunchSpec.of(List.of("sh", "-c", "echo \"$RUN_KEY|$HOME\""), dir)
+                .env(Map.of("RUN_KEY", "k1")), launcher);
+        assertThat(out.strip()).startsWith("k1|");
+    }
+
+    @Test
+    void namesCanBeKeptRemovedOrTheWholeEnvironmentInherited(@TempDir Path dir) {
+        String inherited = System.getenv().keySet().stream().filter(k -> !k.equals("PATH") && !k.equals("HOME"))
+                .findFirst().orElse(null);
+        LaunchSpec spec = LaunchSpec.of(List.of("true"), dir);
+        if (inherited != null) {
+            assertThat(launcher.build(spec.keepEnv(List.of(inherited))).environment()).containsKey(inherited);
+            assertThat(launcher.build(spec.inheritEnv(true)).environment()).containsKey(inherited);
+        }
+        assertThat(launcher.build(spec.inheritEnv(true).unsetEnv(List.of("PATH"))).environment()).doesNotContainKey("PATH");
+        assertThat(launcher.build(spec.env(Map.of("X", "1")).unsetEnv(List.of("X"))).environment()).doesNotContainKey("X");
+    }
+
+    @Test
+    void outputCanBeMergedDiscardedOrWrittenToAFile(@TempDir Path dir) throws Exception {
+        List<String> both = List.of("sh", "-c", "echo out; echo err >&2");
+        assertThat(run(LaunchSpec.of(both, dir).stderr(LaunchSpec.Output.MERGE), launcher)).contains("out", "err");
+        assertThat(run(LaunchSpec.of(both, dir).stdout(LaunchSpec.Output.DISCARD), launcher)).isEmpty();
+
+        LaunchedProcess p = launcher.launch(LaunchSpec.of(both, dir).stdoutFile("log.txt").tracked(false));
+        assertThat(p.waitFor(Duration.ofSeconds(10))).isTrue();
+        assertThat(Files.readString(dir.resolve("log.txt"))).contains("out");
+        assertThat(p.exitCode()).isZero();
+    }
+
+    @Test
+    void killEndsWhatItStartedToo(@TempDir Path dir) throws IOException, InterruptedException {
+        Path pidFile = dir.resolve("child.pid");
+        LaunchedProcess p = launcher.launch(LaunchSpec.of(List.of("sh", "-c", "sleep 30 & echo $! > child.pid; wait"), dir)
+                .tracked(false));
+        for (int i = 0; i < 50 && !Files.exists(pidFile); i++) {
+            Thread.sleep(100);
+        }
+        long child = Long.parseLong(Files.readString(pidFile).strip());
+        assertThat(ProcessHandle.of(child)).isPresent();
+        p.kill();
+        assertThat(p.waitFor(Duration.ofSeconds(10))).isTrue();
+        for (int i = 0; i < 50 && ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false); i++) {
+            Thread.sleep(100);
+        }
+        assertThat(ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+        assertThat(p.alive()).isFalse();
+    }
+}

@@ -128,23 +128,23 @@ public class ProviderModelFetcher {
         try {
             java.nio.file.Files.createDirectories(home.resolve(".gemini"));
             java.nio.file.Files.writeString(home.resolve(".gemini").resolve("settings.json"), "{\"mcpServers\":{}}");
-            ProcessBuilder pb = new ProcessBuilder(bin.toString(), "--list-models", "-o", "json")
-                    .redirectError(ProcessBuilder.Redirect.DISCARD);
-            pb.environment().put("PATH", String.join(File.pathSeparator, probe.searchPath()));
-            pb.environment().put("HOME", home.toString());
-            pb.environment().put("GEMINI_CLI_HOME", home.toString());
-            pb.environment().put("GEMINI_API_KEY", credential.apiKey());
+            java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+            env.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
+            env.put("HOME", home.toString());
+            env.put("GEMINI_CLI_HOME", home.toString());
+            env.put("GEMINI_API_KEY", credential.apiKey());
             if (credential.baseUrl() != null && !credential.baseUrl().isBlank()) {
-                pb.environment().put("GOOGLE_GEMINI_BASE_URL", credential.baseUrl().strip());
+                env.put("GOOGLE_GEMINI_BASE_URL", credential.baseUrl().strip());
             }
-            Process p = pb.start();
-            CompletableFuture<byte[]> stdout = CompletableFuture.supplyAsync(() -> readAll(p.getInputStream()));
-            if (!p.waitFor(60, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(List.of(bin.toString(), "--list-models", "-o", "json"), null)
+                    .inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD).env(env));
+            CompletableFuture<byte[]> stdout = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
+            if (!p.waitFor(java.time.Duration.ofSeconds(60))) {
+                p.kill();
                 throw new IOException("gemini --list-models timed out after 60s");
             }
-            if (p.exitValue() != 0) {
-                throw new IOException("gemini --list-models exited with " + p.exitValue());
+            if (p.exitCode() != 0) {
+                throw new IOException("gemini --list-models exited with " + p.exitCode());
             }
             String out = new String(stdout.join(), StandardCharsets.UTF_8).strip();
             JsonNode root = mapper.readTree(out.isEmpty() ? "[]" : out);
@@ -581,23 +581,20 @@ public class ProviderModelFetcher {
 
     private String run(List<String> argv, int timeoutSeconds, java.util.Map<String, String> env, boolean codexLogin)
             throws IOException, InterruptedException {
-        ProcessBuilder pb = new ProcessBuilder(argv).redirectError(ProcessBuilder.Redirect.PIPE);
-        pb.environment().put("PATH", String.join(File.pathSeparator, probe.searchPath()));
-        pb.environment().putAll(env);
-        if (codexLogin) {
-            pb.environment().remove("CODEX_API_KEY");
-            pb.environment().remove("OPENAI_API_KEY");
-        }
-        Process p = pb.start();
-        CompletableFuture<byte[]> stdout = CompletableFuture.supplyAsync(() -> readAll(p.getInputStream()));
-        CompletableFuture<byte[]> stderr = CompletableFuture.supplyAsync(() -> readAll(p.getErrorStream()));
-        if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            p.destroyForcibly();
+        java.util.Map<String, String> runEnv = new java.util.LinkedHashMap<>();
+        runEnv.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
+        runEnv.putAll(env);
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, null).inheritEnv(true).tracked(false).env(runEnv)
+                .unsetEnv(codexLogin ? List.of("CODEX_API_KEY", "OPENAI_API_KEY") : List.of()));
+        CompletableFuture<byte[]> stdout = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
+        CompletableFuture<byte[]> stderr = CompletableFuture.supplyAsync(() -> readAll(p.stderr()));
+        if (!p.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+            p.kill();
             throw new IOException(argv.get(0) + " timed out after " + timeoutSeconds + "s");
         }
-        if (p.exitValue() != 0) {
+        if (p.exitCode() != 0) {
             String why = new String(stderr.join(), StandardCharsets.UTF_8).strip();
-            throw new IOException(String.join(" ", argv.subList(1, argv.size())) + " exited with " + p.exitValue()
+            throw new IOException(String.join(" ", argv.subList(1, argv.size())) + " exited with " + p.exitCode()
                     + (why.isEmpty() ? "" : ": " + (why.length() > 300 ? why.substring(0, 300) : why)));
         }
         return new String(stdout.join(), StandardCharsets.UTF_8);
