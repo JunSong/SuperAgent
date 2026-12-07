@@ -84,14 +84,14 @@ public class KimiCliAgentRunner extends JsonLineCliRunner {
         }
 
         @Override
-        public void applyCliPaths(ProcessBuilder pb) {
-            runner.applyCliPaths(pb);
+        public boolean findsCli() {
+            return runner.findsCli();
         }
 
         @Override
-        public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) throws IOException {
+        public Map<String, String> prepare(AgentRunRequest request, Path home) throws IOException {
             KimiCliAgentRunner.writeHome(request, home);
-            pb.environment().put("KIMI_CODE_HOME", home.toString());
+            return Map.of("KIMI_CODE_HOME", home.toString());
         }
 
         @Override

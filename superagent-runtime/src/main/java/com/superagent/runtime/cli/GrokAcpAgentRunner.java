@@ -643,18 +643,17 @@ public class GrokAcpAgentRunner implements AgentRunner {
         }
 
         @Override
-        public void applyCliPaths(ProcessBuilder pb) {
-            if (runner.cliPaths != null) {
-                runner.cliPaths.apply(pb);
-            }
+        public boolean findsCli() {
+            return runner.cliPaths != null;
         }
 
         @Override
-        public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) {
-            Map<String, String> env = pb.environment();
+        public Map<String, String> prepare(AgentRunRequest request, Path home) {
+            Map<String, String> env = new java.util.LinkedHashMap<>();
             env.put("HOME", home.toString());
             env.put("GROK_HOME", home.resolve(".grok").toString());
             applyCredential(env, request.credential());
+            return env;
         }
 
         @Override

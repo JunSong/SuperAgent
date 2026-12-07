@@ -8,6 +8,8 @@ import com.superagent.core.chat.AgentEventSink;
 import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.Cancellation;
+import com.superagent.core.process.LaunchSpec;
+import com.superagent.core.process.LaunchedProcess;
 import com.superagent.core.usage.TokenUsage;
 import com.superagent.runtime.acp.AcpClient;
 import com.superagent.runtime.acp.AcpEventMapper;
@@ -15,7 +17,6 @@ import com.superagent.runtime.mcp.McpGrants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -64,10 +65,11 @@ final class AcpKeptSessions {
 
         Path home(AgentRunRequest request);
 
-        void applyCliPaths(ProcessBuilder pb);
+        /** Whether the CLI is looked up on the runner's configured search path. */
+        boolean findsCli();
 
-        /** Env and files the CLI needs before it starts (its own config, its key, its endpoint). */
-        void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) throws IOException;
+        /** Writes the files the CLI needs before it starts (its own config, its key); the environment to start it with. */
+        Map<String, String> prepare(AgentRunRequest request, Path home) throws IOException;
 
         long timeoutSeconds();
 
@@ -219,13 +221,10 @@ final class AcpKeptSessions {
         Path home = profile.home(request);
         Files.createDirectories(home);
         List<String> cmd = profile.command(request);
-        ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
-        com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
-        profile.applyCliPaths(pb);
-        profile.prepare(pb, request, home);
-        com.superagent.runtime.sandbox.RunSandbox.current().confine(pb,
-                java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
-        Process process = CliProcesses.track(pb.start());
+        Map<String, String> env = profile.prepare(request, home);
+        LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(
+                LaunchSpec.of(cmd, Path.of(request.workspaceDir())).findCli(profile.findsCli()).env(env)
+                        .confined(request.addDirs()));
         log.info("session {}: started kept {} {} ({}, home={})", request.sessionId(), profile.label(), process.pid(),
                 String.join(" ", cmd), home);
         AcpClient client = new AcpClient(process, Duration.ofSeconds(profile.timeoutSeconds()));
@@ -267,7 +266,7 @@ final class AcpKeptSessions {
 
     /** One kept CLI: its process, the ACP conversation in it, and what it was started with. */
     private final class Kept {
-        private final Process process;
+        private final LaunchedProcess process;
         private final AcpClient client;
         private final String fingerprint;
         private final String token;
@@ -278,7 +277,7 @@ final class AcpKeptSessions {
         private boolean fresh = true; // no prior conversation in this process: the first prompt carries the memory
         private volatile Instant lastUsed = Instant.now();
 
-        Kept(Process process, AcpClient client, String fingerprint, String sessionName, Path home, String token) {
+        Kept(LaunchedProcess process, AcpClient client, String fingerprint, String sessionName, Path home, String token) {
             this.process = process;
             this.client = client;
             this.fingerprint = fingerprint;
@@ -302,14 +301,14 @@ final class AcpKeptSessions {
         }
 
         boolean alive() {
-            return process.isAlive();
+            return process.alive();
         }
 
         void close() {
             try {
                 client.close();
             } finally {
-                CliProcesses.kill(process);
+                process.kill();
             }
         }
 
@@ -583,7 +582,7 @@ final class AcpKeptSessions {
 
         private void drain() {
             try (var reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+                    new java.io.InputStreamReader(process.stderr(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     synchronized (stderrTail) {

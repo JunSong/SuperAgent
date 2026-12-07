@@ -74,11 +74,9 @@ abstract class JsonLineCliRunner implements AgentRunner {
         return timeoutSeconds;
     }
 
-    /** Puts the CLI search path on a process, for a runner that starts the CLI itself (the ACP pool). */
-    protected final void applyCliPaths(ProcessBuilder pb) {
-        if (cliPaths != null) {
-            cliPaths.apply(pb);
-        }
+    /** Whether the CLI is looked up on the configured search path, for a runner that starts it itself (the ACP pool). */
+    protected final boolean findsCli() {
+        return cliPaths != null;
     }
 
     /** Records the CLI's own session id, for a runner that speaks a protocol instead of printing it (ACP). */
