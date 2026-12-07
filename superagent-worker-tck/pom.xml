@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.superagent</groupId>
+    <artifactId>superagent</artifactId>
+    <version>0.1.0-RELEASE</version>
+  </parent>
+
+  <artifactId>superagent-worker-tck</artifactId>
+  <packaging>jar</packaging>
+
+  <name>superagent-worker-tck</name>
+  <description>The contract every way of running processes and reaching workspaces must meet (this machine or a Worker): tests written against the interfaces, run against each implementation</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-core</artifactId>
+    </dependency>
+    <!-- The contracts are tests: an implementation's module runs them from its own tests. -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-runtime</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

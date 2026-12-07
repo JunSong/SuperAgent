@@ -32,6 +32,7 @@
     <module>superagent-api</module>
     <module>superagent-storage</module>
     <module>superagent-runtime</module>
+    <module>superagent-worker-tck</module>
     <module>superagent-plugin-api</module>
     <module>superagent-platform</module>
     <module>superagent-skills</module>
@@ -89,6 +90,11 @@
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-runtime</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-worker-tck</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
