@@ -81,7 +81,8 @@ class LocalProcessLauncherTest {
         Path pidFile = dir.resolve("child.pid");
         LaunchedProcess p = launcher.launch(LaunchSpec.of(List.of("sh", "-c", "sleep 30 & echo $! > child.pid; wait"), dir)
                 .tracked(false));
-        for (int i = 0; i < 50 && !Files.exists(pidFile); i++) {
+        // The shell makes the file before it writes the pid into it: wait for the pid, not the file.
+        for (int i = 0; i < 50 && (!Files.exists(pidFile) || Files.readString(pidFile).isBlank()); i++) {
             Thread.sleep(100);
         }
         long child = Long.parseLong(Files.readString(pidFile).strip());

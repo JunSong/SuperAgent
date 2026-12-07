@@ -47,6 +47,26 @@ class TurnTimingStoreTest {
         assertThat(store.forSessions(List.of("s1"))).singleElement().extracting(TurnTiming::label).isEqualTo("ours");
     }
 
+    /** A table from before dispatch was told apart gets the column; its rows read 0, new ones keep it. */
+    @Test
+    void anOlderTableGetsTheDispatchStage() {
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:timing-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        jdbc.execute("CREATE TABLE turn_timing (company_id VARCHAR(64) NOT NULL, message_id VARCHAR(64) NOT NULL, "
+                + "session_id VARCHAR(64) NOT NULL, label VARCHAR(32) NOT NULL DEFAULT '', started_at DATETIME(3) NOT NULL, "
+                + "finished_at DATETIME(3) NOT NULL, prep_ms BIGINT NOT NULL, startup_ms BIGINT NOT NULL, model_ms BIGINT NOT NULL, "
+                + "tools_ms BIGINT NOT NULL, output_ms BIGINT NOT NULL, retry_ms BIGINT NOT NULL, save_ms BIGINT NOT NULL, "
+                + "attempts INT NOT NULL, tools TEXT, PRIMARY KEY (company_id, message_id))");
+        jdbc.update("INSERT INTO turn_timing VALUES (?, 'old', 's1', '', '2026-11-07 10:00:00', '2026-11-07 10:00:01', "
+                + "0, 900, 0, 0, 100, 0, 0, 1, '')", TenantContext.require());
+        MysqlTurnTimingStore store = new MysqlTurnTimingStore(jdbc);
+        Instant t = Instant.parse("2026-11-07T11:00:00Z");
+        store.save(new TurnTiming("s1", "new", null, t, t.plusMillis(1_000), 0, 820, 0, 0, 100, 0, 0, 1, List.of(), 80));
+
+        assertThat(store.forSessions(List.of("s1"))).extracting(TurnTiming::messageId, TurnTiming::dispatchMs)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("old", 0L), org.assertj.core.groups.Tuple.tuple("new", 80L));
+    }
+
     private static MysqlTurnTimingStore store() {
         return new MysqlTurnTimingStore(new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:timing-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));

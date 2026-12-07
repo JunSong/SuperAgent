@@ -13,8 +13,20 @@
     <fileSet>
       <directory>src/main/dist/bin</directory>
       <outputDirectory>bin</outputDirectory>
+      <includes>
+        <include>*.sh</include>
+      </includes>
       <fileMode>0755</fileMode>
       <lineEnding>unix</lineEnding>
+    </fileSet>
+    <!-- The user guide, at the top of the package. -->
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory/>
+      <includes>
+        <include>*.md</include>
+      </includes>
+      <fileMode>0644</fileMode>
     </fileSet>
     <fileSet>
       <directory>src/main/dist/config</directory>
@@ -55,4 +67,17 @@
       <destName>superagent.jar</destName>
     </file>
   </files>
+  <dependencySets>
+    <!-- The embedded Worker's program (bin scripts point superagent.worker.binary at it). -->
+    <dependencySet>
+      <outputDirectory>libs</outputDirectory>
+      <useProjectArtifact>false</useProjectArtifact>
+      <useTransitiveDependencies>false</useTransitiveDependencies>
+      <scope>test</scope>
+      <includes>
+        <include>com.superagent:superagent-worker:jar:exec</include>
+      </includes>
+      <outputFileNameMapping>superagent-worker.jar</outputFileNameMapping>
+    </dependencySet>
+  </dependencySets>
 </assembly>

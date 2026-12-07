@@ -116,6 +116,13 @@ class UsageStoreTest {
         });
         assertThat(store.between("ada", t, t.plusSeconds(1))).singleElement()
                 .extracting(UsageRecord::runId).isEqualTo("managed-run-9");
+
+        // Run on an employee's own computer, on its CLI's own sign-in: kept as such.
+        store.save(new UsageRecord("r2", t, "bob", "task", null, "t1", null, "claude", "m",
+                3, 0, 0, 0, 0, 0, 3, 0.1, null, null, null, null, 0, 0, 0, "ok", null, UsageRecord.LOCAL));
+        assertThat(store.between("bob", t, t.plusSeconds(1))).singleElement()
+                .satisfies(r -> assertThat(r.localAccount()).isTrue());
+        assertThat(store.between("ada", t, t.plusSeconds(1)).get(0).localAccount()).isFalse();
     }
 
     @Test
@@ -206,7 +213,7 @@ class UsageStoreTest {
                 .thenReturn(java.util.List.of());
         // Every column the store ensures is already in the ClickHouse catalog.
         for (String column : java.util.List.of("context_tokens", "message_id", "project_id", "step", "requests",
-                "tool_calls", "duration_ms", "outcome", "run_id")) {
+                "tool_calls", "duration_ms", "outcome", "run_id", "account")) {
             org.mockito.Mockito.when(jdbc.queryForObject(
                     org.mockito.ArgumentMatchers.contains("system.columns"),
                     org.mockito.ArgumentMatchers.eq(Integer.class),

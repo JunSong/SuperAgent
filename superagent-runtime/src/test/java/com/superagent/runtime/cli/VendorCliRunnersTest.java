@@ -21,8 +21,11 @@ class VendorCliRunnersTest {
         AgentRunRequest second = new AgentRunRequest("two", null, dir.toString(), "hi", "kimi-k2", List.of(), false,
                 MCP, null, List.of(), null, new RunCredential("c2", null, "other-key", false));
         assertThat(runner.environment(first)).isNotEqualTo(runner.environment(second));
+        assertThat(runner.environment(first).get("KIMI_CODE_HOME"))
+                .isEqualTo(com.superagent.core.process.Placeholders.cliSession("kimi-home", "one"));
         runner.run(first, event -> {}, new com.superagent.core.chat.Cancellation());
-        java.nio.file.Path home = java.nio.file.Path.of(runner.environment(first).get("KIMI_CODE_HOME"));
+        // Outside a company (this test) a conversation's state sits under its workspace.
+        java.nio.file.Path home = dir.resolve(".superagent/kimi-home/one");
         assertThat(home).isDirectory();
         assertThat(home.resolve("config.toml")).doesNotExist();
         assertThat(home.resolve("mcp.json")).doesNotExist();
@@ -90,8 +93,8 @@ class VendorCliRunnersTest {
         AgentRunRequest req = request("auto");
         assertThat(CodeBuddyCliAgentRunner.mcpConfig(req)).isEqualTo(MCP);
 
-        List<java.nio.file.Path> cleanup = new java.util.ArrayList<>();
-        List<String> cmd = new CodeBuddyCliAgentRunner("codebuddy", 60).buildCommand(req, null, cleanup);
+        List<com.superagent.core.process.StagedFile> staged = new java.util.ArrayList<>();
+        List<String> cmd = new CodeBuddyCliAgentRunner("codebuddy", 60).buildCommand(req, null, staged);
         assertThat(cmd).contains("-p", "--output-format", "stream-json", "--include-partial-messages",
                 "--model", "auto", "--strict-mcp-config", "--mcp-config");
         assertThat(cmd).containsSequence("--tools", "")
@@ -99,11 +102,11 @@ class VendorCliRunnersTest {
                 .containsSequence("--setting-sources", "");
         assertThat(cmd).doesNotContain("-y", "--dangerously-skip-permissions", "--resume");
         String mcpFile = cmd.get(cmd.indexOf("--mcp-config") + 1);
-        assertThat(java.nio.file.Files.readString(java.nio.file.Path.of(mcpFile)))
-                .contains("\"type\":\"http\"").contains("Bearer turn-token");
-        for (java.nio.file.Path f : cleanup) {
-            java.nio.file.Files.deleteIfExists(f);
-        }
+        assertThat(staged).singleElement().satisfies(f -> {
+            assertThat(f.path()).isEqualTo(mcpFile);
+            assertThat(new String(f.content(), java.nio.charset.StandardCharsets.UTF_8))
+                    .contains("\"type\":\"http\"").contains("Bearer turn-token");
+        });
 
         assertThat(CodeBuddyCliAgentRunner.environment(req.credential(), "internal"))
                 .containsEntry("CODEBUDDY_API_KEY", "sk-test")
@@ -161,13 +164,13 @@ class VendorCliRunnersTest {
         assertThat(GeminiCliAgentRunner.approvalMode(new AgentRunRequest("s1", null, "/tmp", "hi", "m",
                 List.of("Edit"), false, null, null, List.of(), null,
                 new RunCredential("c1", null, "sk", false)))).isEqualTo("auto_edit");
-        assertThat(GeminiCliAgentRunner.environment(req.credential(), java.nio.file.Path.of("/tmp/g")))
+        assertThat(GeminiCliAgentRunner.environment(req.credential(), "/tmp/g"))
                 .containsEntry("GEMINI_API_KEY", "sk-test")
                 .containsEntry("GEMINI_CLI_HOME", "/tmp/g")
                 .containsEntry("HOME", "/tmp/g")
                 .doesNotContainKey("GEMINI_CONFIG_DIR");
 
-        List<String> cmd = new GeminiCliAgentRunner("gemini", 60).buildCommand(req, null, List.of());
+        List<String> cmd = new GeminiCliAgentRunner("gemini", 60).buildCommand(req, null, new ArrayList<>());
         assertThat(cmd).contains("-p", "--output-format", "stream-json", "--skip-trust",
                 "--approval-mode", "plan", "--model", "gemini-2.5-pro");
         assertThat(java.nio.file.Files.readString(
@@ -216,23 +219,38 @@ class VendorCliRunnersTest {
     @Test
     void qoderUsesClaudeShapedFlagsAndKeepsTheTokenInTheEnvironment() throws Exception {
         AgentRunRequest req = request("qwen3-coder");
-        List<java.nio.file.Path> cleanup = new java.util.ArrayList<>();
-        List<String> cmd = new QoderCliAgentRunner("qodercn", 60).buildCommand(req, null, cleanup);
+        List<com.superagent.core.process.StagedFile> staged = new java.util.ArrayList<>();
+        List<String> cmd = new QoderCliAgentRunner("qodercn", 60).buildCommand(req, null, staged);
         assertThat(cmd).contains("-p", "--output-format", "stream-json", "--include-partial-messages",
                 "--model", "qwen3-coder", "--strict-mcp-config", "--mcp-config");
-        assertThat(cmd).contains("hi");   // the prompt travels in argv
+        // The prompt goes on stdin: in argv the CLI takes one starting with "-" for an option ("--- 清单定好了…").
+        assertThat(cmd).doesNotContain("hi");
+        assertThat(new QoderCliAgentRunner("qodercn", 60).stdin(req, null)).isEqualTo("hi");
+        assertThat(QoderCliAgentRunner.notAnOption("---\nname: memory")).isEqualTo("\n---\nname: memory");
+        assertThat(QoderCliAgentRunner.notAnOption("# Skills")).isEqualTo("# Skills");
         String mcpFile = cmd.get(cmd.indexOf("--mcp-config") + 1);
-        assertThat(java.nio.file.Files.readString(java.nio.file.Path.of(mcpFile)))
-                .contains("\"type\":\"http\"").contains("Bearer turn-token");
-        for (java.nio.file.Path f : cleanup) {
-            java.nio.file.Files.deleteIfExists(f);
-        }
+        assertThat(staged).singleElement().satisfies(f -> {
+            assertThat(f.path()).isEqualTo(mcpFile);
+            assertThat(new String(f.content(), java.nio.charset.StandardCharsets.UTF_8))
+                    .contains("\"type\":\"http\"").contains("Bearer turn-token");
+        });
 
         // The CN site and the personal access token travel in the environment, never in argv.
         java.util.Map<String, String> env = new QoderCliAgentRunner("qodercn", 60).environment(req);
         assertThat(env).containsEntry(QoderCliAgentRunner.PAT_ENV, "sk-test")
                 .containsEntry("NO_BROWSER", "1");
         assertThat(String.join(" ", cmd)).doesNotContain("sk-test");
+        assertThat(env).containsKey(QoderCliAgentRunner.CONFIG_DIR_ENV); // the operator's own config stays untouched
+
+        // On an employee's own computer: no token, and the CLI's own config there, where they signed in.
+        AgentRunRequest theirs = req.onLocalAccount();
+        assertThat(new QoderCliAgentRunner("qodercn", 60).runsOnOwnSignIn()).isTrue();
+        assertThat(new KimiCliAgentRunner("kimi", 60).runsOnOwnSignIn()).as("its tools only in its own config").isFalse();
+        assertThat(new GlmCliAgentRunner("claude", 60).runsOnOwnSignIn()).as("needs the GLM key").isFalse();
+        assertThat(new QoderCliAgentRunner("qodercn", 60).precondition(theirs)).isNull();
+        assertThat(new QoderCliAgentRunner("qodercn", 60).precondition(req.withCredential(null))).contains("API Key");
+        assertThat(new QoderCliAgentRunner("qodercn", 60).environment(theirs))
+                .doesNotContainKeys(QoderCliAgentRunner.PAT_ENV, QoderCliAgentRunner.CONFIG_DIR_ENV);
 
         // A Dedicated instance is the key's address; without one the CLI keeps its public endpoints.
         assertThat(QoderCliAgentRunner.credentialEnv(new RunCredential("c1", "https://acme.vpc.qoder.com.cn", "pt", false)))

@@ -17,10 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
-import com.superagent.core.workspace.WorkspaceRef;
-import com.superagent.runtime.workspace.Workspaces;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,7 +46,7 @@ public class WorkTypeHarness implements TaskHarness {
     /** How many times the review sends the work back before the user decides. */
     static final int REVIEW_RETURNS = 2;
     private static final int STANDARD_CHARS = 16_000, NOTES_CHARS = 60_000;
-    static final String EVIDENCE_FILE = "证据.md", EVIDENCE_TEXT = "wt.evidence";
+    static final String EVIDENCE_NOTE = "证据", EVIDENCE_TEXT = "wt.evidence";
 
     /** The checks and review perspectives the plugins bring (the writing plugin's, for written documents). */
     private List<com.superagent.plugin.api.CheckProvider> checkProviders = List.of();
@@ -116,10 +113,10 @@ public class WorkTypeHarness implements TaskHarness {
                 "没有叫「" + genre.strip() + "」的工作类型，或者它被停用了（用 worktype_list 看有哪些）"));
         String repo = task.repo() == null ? "" : task.repo().strip();
         if (w.repo() == WorkType.Repo.REQUIRED && repo.isEmpty()) {
-            throw new IllegalArgumentException("「" + w.name() + "」要读代码：请给代码位置（repo，这台服务器上的本地仓库路径）");
+            throw new IllegalArgumentException("「" + w.name() + "」要读代码：请给代码位置（repo，本机仓库路径；本机仓库要等「我的电脑」上线）");
         }
         if (w.repo() != WorkType.Repo.NONE && repo.contains("://")) {
-            throw new IllegalArgumentException("「" + w.name() + "」只读这台服务器上的本地仓库：代码位置请写本地路径，不要写 git 地址");
+            throw new IllegalArgumentException("「" + w.name() + "」只读本机仓库：代码位置请写本地路径，不要写 git 地址");
         }
         return state(w);
     }
@@ -161,14 +158,22 @@ public class WorkTypeHarness implements TaskHarness {
             run.save();
         }
         if (w.repo() != WorkType.Repo.NONE && s.repoRoot == null && run.task().repo() != null && !run.task().repo().isBlank()) {
-            Path root = repoRoot(run);
+            Path root;
+            String why;
+            try {
+                root = repoRoot(run);
+                why = "找不到代码位置 " + run.task().repo() + "：要是一个目录，并在允许的代码目录里";
+            } catch (IllegalArgumentException e) { // no machine holds it: the shared Workers hold none (v0.4 §8)
+                root = null;
+                why = e.getMessage();
+            }
             if (root != null) {
                 s.repoRoot = root.toString();
                 run.save();
             } else if (w.repo() == WorkType.Repo.REQUIRED) {
                 HarnessState.Step first = s.current() == null ? s.steps.get(0) : s.current();
                 // No stronger model reads a path that isn't there: the user fixes the path.
-                run.fail(first, "找不到代码位置 " + run.task().repo() + "：要是这台服务器上的目录，并在管理员允许的代码目录里", false);
+                run.fail(first, why, false);
                 return;
             }
         }
@@ -221,7 +226,7 @@ public class WorkTypeHarness implements TaskHarness {
         run.begin(step);
         String prompt = answer != null
                 ? "用户的答复：\n" + answer + "\n\n按用户的意思改好，再请用户确认，格式和上次一样。"
-                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, s.repoRoot) + WorkTypePrompts.CONFIRM;
+                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, shown(s.repoRoot)) + WorkTypePrompts.CONFIRM;
         s.hint = null;
         HarnessHost.Turn turn = turn(run, prompt, step.key);
         if (turn.cancelled()) {
@@ -242,7 +247,7 @@ public class WorkTypeHarness implements TaskHarness {
         HarnessState s = run.state();
         run.begin(step);
         String prompt = answer != null ? "用户的答复：\n" + answer + "\n\n接着把这一步做完。" + WorkTypePrompts.WORK_END
-                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, s.repoRoot)
+                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, shown(s.repoRoot))
                         + (def.evidence() ? WorkTypePrompts.EVIDENCE : "") + WorkTypePrompts.WORK_END;
         s.hint = null;
         HarnessHost.Turn turn = turn(run, prompt, step.key);
@@ -266,7 +271,7 @@ public class WorkTypeHarness implements TaskHarness {
                 log = evidence(run, again.text());
             }
             if (log.isEmpty()) {
-                run.fail(step, "这一步要记证据日志（notes/证据.md，### E1 | 类型 | 要点 这样的条目），两次都没有记下来");
+                run.fail(step, "这一步要交证据日志（用 notes_submit 交「证据」笔记，### E1 | 类型 | 要点 这样的条目），两次都没有交上来");
                 return;
             }
             run.done(step, log.size() + " 条证据 · " + GeneralPrompts.firstLine(turn.text()));
@@ -284,7 +289,7 @@ public class WorkTypeHarness implements TaskHarness {
         run.begin(step, step.name + (s.round > 1 ? " · 第 " + s.round + " 轮" : ""));
         String revise = s.data.remove(REVISE);
         String prompt = answer != null ? "用户的答复：\n" + answer + "\n\n接着写完并交付。"
-                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, s.repoRoot) + WorkTypePrompts.write(w, revise);
+                : WorkTypePrompts.step(w, def, standards(run, def), s.hint, shown(s.repoRoot)) + WorkTypePrompts.write(w, revise);
         s.hint = null;
         HarnessHost.Turn turn = turn(run, prompt, step.key);
         if (turn.cancelled()) {
@@ -355,7 +360,7 @@ public class WorkTypeHarness implements TaskHarness {
                     + (checker == null ? "" : " · " + checker));
             // A new conversation for every perspective: none sees how the work came about, or what another reviewer said.
             HarnessHost.Turn turn = run.reviewTurn(model, GeneralPrompts.check(task.title(), s, produced, s.reply)
-                    + WorkTypePrompts.role(reviewer(role), s.repoRoot, notes(run)) + WorkTypePrompts.review(w, def),
+                    + WorkTypePrompts.role(reviewer(role), shown(s.repoRoot), notes(run)) + WorkTypePrompts.review(w, def),
                     UUID.randomUUID().toString(), step.key);
             if (turn.cancelled()) {
                 run.stopped(step);
@@ -440,7 +445,7 @@ public class WorkTypeHarness implements TaskHarness {
         }
         java.util.Set<String> delivered = new java.util.HashSet<>(produced.stream().map(HarnessHost.Produced::name).toList());
         com.superagent.plugin.api.CheckInput in = new com.superagent.plugin.api.CheckInput(w.name(), document, notes(run),
-                p -> delivered.contains(Path.of(p).getFileName().toString()) || exists(run, p),
+                p -> delivered.contains(Path.of(p).getFileName().toString()), // what the reader gets is what was delivered
                 evidence(run, null), s.repoRoot == null ? null : Path.of(s.repoRoot), def.sections(), def.standards(), hasEvidence(w),
                 w.repo() == WorkType.Repo.REQUIRED, run.host().styleLexicon());
         // Each plugin runs the ones of the step's checks it brings; a name no plugin brings any more is said so.
@@ -461,58 +466,24 @@ public class WorkTypeHarness implements TaskHarness {
         return w.steps().stream().anyMatch(WorkType.Step::evidence);
     }
 
-    /** The task's workspace (where its notes are), or null. */
-    /** Whether {@code path} is a file in the run's workspace; one outside it (or behind a link) isn't. */
-    private static boolean exists(HarnessRun run, String path) {
-        WorkspaceRef ws = workspace(run);
-        try {
-            return ws != null && Workspaces.files().stat(ws, path).map(e -> !e.directory()).orElse(false);
-        } catch (IllegalArgumentException | java.io.IOException e) {
-            return false;
-        }
-    }
-
-    private static WorkspaceRef workspace(HarnessRun run) {
-        String dir = run.task().workspaceDir();
-        return WorkspaceRef.local(dir);
-    }
-
-    /** What the agent noted along the way (its notes/*.md and each step's answer): what numbers and facts are checked against. */
+    /** What the agent noted along the way (the notes it handed in, and each step's answer): what numbers and facts are checked against. */
     static String notes(HarnessRun run) {
         StringBuilder sb = new StringBuilder();
-        WorkspaceRef ws = workspace(run);
-        if (ws != null) {
-            try {
-                for (String f : Workspaces.files().list(ws, "notes").stream().filter(n -> n.endsWith(".md")).toList()) {
-                    sb.append("\n## ").append(f).append("\n")
-                            .append(new String(Workspaces.files().read(ws, "notes/" + f), java.nio.charset.StandardCharsets.UTF_8));
-                }
-            } catch (IllegalArgumentException e) {
-                // notes/ is a link the agent made: not followed out of the workspace
-            } catch (java.io.IOException e) {
-                throw new java.io.UncheckedIOException(e);
-            }
-        }
+        run.host().notes(run.task()).forEach((name, content) -> sb.append("\n## ").append(name).append("\n").append(content));
         run.state().data.entrySet().stream().filter(e -> e.getKey().startsWith(WorkTypePrompts.OUT))
                 .forEach(e -> sb.append("\n").append(e.getValue()));
         String all = sb.toString();
         return all.length() > NOTES_CHARS ? all.substring(0, NOTES_CHARS) : all;
     }
 
-    /** The evidence log: notes/证据.md in the workspace, else what the agent answered ({@code answer}). */
+    /** The evidence log: the 证据 note handed in, else what the agent answered ({@code answer}). */
     private static List<com.superagent.plugin.api.Evidence> evidence(HarnessRun run, String answer) {
-        WorkspaceRef ws = workspace(run);
-        String file = "notes/" + EVIDENCE_FILE;
-        try {
-            if (ws != null && exists(run, file)) {
-                List<com.superagent.plugin.api.Evidence> log = com.superagent.plugin.api.EvidenceLog.parse(
-                        new String(Workspaces.files().read(ws, file), java.nio.charset.StandardCharsets.UTF_8));
-                if (!log.isEmpty()) {
-                    return log;
-                }
+        String handed = run.host().notes(run.task()).get(EVIDENCE_NOTE);
+        if (handed != null) {
+            List<com.superagent.plugin.api.Evidence> log = com.superagent.plugin.api.EvidenceLog.parse(handed);
+            if (!log.isEmpty()) {
+                return log;
             }
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
         }
         String kept = run.state().data.get(EVIDENCE_TEXT);
         String text = answer != null ? answer : kept;
@@ -523,22 +494,49 @@ public class WorkTypeHarness implements TaskHarness {
         return log;
     }
 
-    /** A local repository the task may read: a directory, under the directories the admin allowed (when there are any). */
-    private static Path repoRoot(HarnessRun run) {
-        String repo = run.task().repo();
-        if (repo == null || repo.isBlank() || repo.contains("://")) {
+    /**
+     * A local repository the task may read: a directory under the code directories of the machine the host gives for
+     * it. None given (no machine holds a local repository) is an {@link IllegalArgumentException} saying so.
+     */
+    static Path repoRoot(HarnessRun run) {
+        String repo = run.task().repo().strip();
+        if (repo.contains("://")) {
             return null;
         }
+        HarnessHost.CodeMachine on = run.host().codeMachine(run.task(), repo);
+        // Looked at on the machine that holds it (a Worker, an employee's computer), never this server's disk.
+        com.superagent.core.workspace.WorkspaceRef machine = com.superagent.core.workspace.WorkspaceRef.machine(
+                on.worker() == null ? com.superagent.core.workspace.WorkspaceRef.LOCAL : on.worker());
+        com.superagent.core.workspace.WorkspaceFiles files = com.superagent.runtime.workspace.Workspaces.files();
         try {
-            Path real = Path.of(repo.strip()).toRealPath();
-            if (!Files.isDirectory(real)) {
+            String real = files.realPath(machine, repo).orElse(null);
+            if (real == null || !files.stat(machine, real).map(com.superagent.core.workspace.WorkspaceFiles.Entry::directory)
+                    .orElse(false)) {
                 return null;
             }
-            List<Path> roots = run.host().localRoots();
-            return roots.isEmpty() || roots.stream().anyMatch(real::startsWith) ? real : null;
+            if (!on.codeRoots().isEmpty() && on.codeRoots().stream().noneMatch(r -> under(files, machine, real, r))) {
+                return null;
+            }
+            // Named with its machine, so the checks that read it (code references) reach it there.
+            return Path.of(on.worker() == null ? real : new com.superagent.core.workspace.WorkspaceRef(on.worker(), real).text());
         } catch (java.io.IOException e) {
             return null;
         }
+    }
+
+    /** {@code real} lies in {@code root} (a code directory on that machine), the root taken as it really is. */
+    private static boolean under(com.superagent.core.workspace.WorkspaceFiles files,
+                                 com.superagent.core.workspace.WorkspaceRef machine, String real, Path root) {
+        try {
+            return files.realPath(machine, root.toString()).map(r -> Path.of(real).startsWith(Path.of(r))).orElse(false);
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            return false; // a root no longer there allows nothing
+        }
+    }
+
+    /** The repository as the agent on its machine sees it: the path alone, without the machine it's on. */
+    private static String shown(String repoRoot) {
+        return repoRoot == null ? null : com.superagent.core.workspace.WorkspaceRef.of(repoRoot).root();
     }
 
     /** The standards the step names, as their text; one that isn't there (switched off, renamed) is left out and noted. */

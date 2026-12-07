@@ -2,17 +2,13 @@ package com.superagent.runtime.cli;
 
 import com.superagent.core.chat.AgentRunRequest;
 
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /** Gemini's ACP mode ({@code --experimental-acp}): the kept pool's view of it. */
-final class GeminiAcpProfile implements AcpKeptSessions.Profile {
-    private final GeminiCliAgentRunner runner;
+final class GeminiAcpProfile extends CliAcpProfile {
 
     GeminiAcpProfile(GeminiCliAgentRunner runner) {
-        this.runner = runner;
+        super(runner);
     }
 
     @Override
@@ -21,36 +17,7 @@ final class GeminiAcpProfile implements AcpKeptSessions.Profile {
     }
 
     @Override
-    public String homeName() {
-        return "gemini-home";
-    }
-
-    @Override
-    public List<String> command(AgentRunRequest request) {
-        List<String> cmd = new ArrayList<>(List.of(runner.command(), "--experimental-acp"));
-        if (request.model() != null && !request.model().isBlank()) {
-            cmd.addAll(List.of("--model", request.model()));
-        }
-        return cmd;
-    }
-
-    @Override
-    public Path home(AgentRunRequest request) {
-        return GeminiCliAgentRunner.configDir(request);
-    }
-
-    @Override
-    public boolean findsCli() {
-        return runner.findsCli();
-    }
-
-    @Override
-    public Map<String, String> prepare(AgentRunRequest request, Path home) {
-        return runner.environment(request);
-    }
-
-    @Override
-    public long timeoutSeconds() {
-        return runner.timeoutSeconds();
+    List<String> command(AgentRunRequest request) {
+        return withModel(List.of(runner.command(), "--experimental-acp"), "--model", request);
     }
 }

@@ -23,6 +23,17 @@
       <groupId>com.superagent</groupId>
       <artifactId>superagent-plugin-api</artifactId>
     </dependency>
+    <!-- A coding task on a Worker, end to end: the hub routing to a Java Worker in the same JVM. -->
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker-hub</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

@@ -27,8 +27,6 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -43,7 +41,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Stream;
 
 /**
  * Agents' long-term memory: one Markdown document per agent, kept with the agent; its owner can read and edit it
@@ -182,7 +179,7 @@ public class AgentMemoryService {
             return null;
         }
         StringBuilder sb = new StringBuilder("## 你的文件（「文件」里这个 Agent 的目录，最近的在前）\n"
-                + "之前任务和对话的成果大多在这些文件里。要用哪个，用 mcp__superagent__file_get 按 id 取到工作区再读。\n");
+                + "之前任务和对话的成果大多在这些文件里。要用哪个，用 file_pull 按 id 取到工作区再读（文本也可以用 file_read 直接读）。\n");
         java.time.format.DateTimeFormatter stamp = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm");
         for (com.superagent.core.file.WorkFile f : made) {
             sb.append("- ").append(f.name()).append(" · id ").append(f.id()).append(" · ")
@@ -485,6 +482,14 @@ public class AgentMemoryService {
     }
 
 
+    private com.superagent.core.worker.CliMachines machines; // null: runs with no workspace use this server's temp directory
+
+    /** Which machine a run with no workspace of its own goes to (absent: this server, as always). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMachines(com.superagent.core.worker.CliMachines machines) {
+        this.machines = machines;
+    }
+
     /** One run of the cheapest model that can run (else the default), no tools, in a scratch directory; returns its final text. */
     String summarize(Agent agent, String prompt) {
         return runCheap(agent, prompt, com.superagent.core.usage.UsageContext.SOURCE_MEMORY, new Cancellation());
@@ -501,15 +506,23 @@ public class AgentMemoryService {
                 .orElseGet(settings::agentDefaultModel);
         AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
                 .orElse(AgentType.CLAUDE);
-        AgentRunner runner = runners.get(type);
-        if (runner == null) {
-            throw new IllegalStateException("No runner for " + type);
-        }
-        Path scratch;
+        com.superagent.runtime.workspace.Scratch scratch;
         try {
-            scratch = Files.createTempDirectory("sa-memory-");
+            // Where the payer's runs of this agent go: on their own computer, their CLI's own sign-in and default model.
+            scratch = com.superagent.runtime.workspace.Scratch.openFor(machines, payerUserId, agent.id(), type.cliName(),
+                    "memory-", cli -> AgentRunner.onOwnSignIn(runners, cli));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
+        boolean own = scratch.ownComputer();
+        if (own) {
+            type = AgentType.fromString(scratch.cli());
+            model = null;
+        }
+        AgentRunner runner = runners.get(type);
+        if (runner == null) {
+            scratch.close();
+            throw new IllegalStateException("No runner for " + type);
         }
         StringBuilder text = new StringBuilder();
         AtomicReference<String> result = new AtomicReference<>();
@@ -526,22 +539,24 @@ public class AgentMemoryService {
         try {
             String cli = type.cliName();
             String tid = turnId == null || turnId.isBlank() ? "memory-" + UUID.randomUUID() : turnId;
-            if (managedRuns != null) {
+            if (managedRuns != null && !own) {
                 managed = managedRuns.open(cli, tid, payerUserId, model);
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
-            runner.run(new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.toString(), prompt, model,
-                    List.of(), false, null, null, List.of(), null,
-                    managed != null ? managed.credential()
-                            : (credentials == null ? null : credentials.current(cli).credential())),
-                    com.superagent.core.usage.UsageRecorder.tap(usage, new com.superagent.core.usage.UsageContext(payerUserId,
-                            source, agent.id(), null, null, type.cliName(), managedRunId), sink),
+            AgentRunRequest request = new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.workspace(), prompt,
+                    model, List.of(), false, null, null, List.of(), null,
+                    own ? null : managed != null ? managed.credential()
+                            : (credentials == null ? null : credentials.current(cli).credential()));
+            com.superagent.core.usage.UsageContext context = new com.superagent.core.usage.UsageContext(payerUserId,
+                    source, agent.id(), null, null, type.cliName(), managedRunId);
+            runner.run(own ? request.onLocalAccount() : request,
+                    com.superagent.core.usage.UsageRecorder.tap(usage, own ? context.onLocalAccount() : context, sink),
                     cancellation);
         } finally {
             if (managed != null) {
                 managed.close(modelRunLeases);
             }
-            deleteQuietly(scratch);
+            scratch.close();
         }
         String out = result.get() != null ? result.get() : text.toString();
         if (out.isBlank() && error.get() != null) {
@@ -582,11 +597,4 @@ public class AgentMemoryService {
         soon.shutdownNow();
     }
 
-    private static void deleteQuietly(Path dir) {
-        try (Stream<Path> paths = Files.walk(dir)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-        } catch (IOException ignored) {
-            // a leftover temp dir is the OS temp cleaner's job
-        }
-    }
 }

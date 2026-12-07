@@ -32,6 +32,8 @@ public record ChatSession(
     public static final String MODEL_DOWN = "model_down";  // its model couldn't run, so the turn moved to another
     public static final String FAILURES = "failures";      // the session kept failing
     public static final String TOO_LONG = "too_long";      // the session grew too long (context size or turns)
+    public static final String MACHINE = "machine";        // its workspace's machine can't take runs (gone, or the server)
+    public static final String PLACE = "place";            // the turn runs elsewhere (the cloud, or the speaker's own computer)
 
     /** A session outside an agent's history (ad-hoc chats, detached runs): no model or reason kept. */
     public ChatSession(String id, String title, AgentType agentType, String agentSessionId, String workspaceDir,

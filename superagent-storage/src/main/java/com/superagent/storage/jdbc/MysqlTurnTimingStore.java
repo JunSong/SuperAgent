@@ -24,10 +24,14 @@ public class MysqlTurnTimingStore extends AbstractJdbcTurnTimingStore {
                   save_ms     BIGINT       NOT NULL,
                   attempts    INT          NOT NULL,
                   tools       TEXT,
+                  dispatch_ms BIGINT       NOT NULL DEFAULT 0,
                   PRIMARY KEY (company_id, message_id),
                   KEY idx_turn_timing_session (company_id, session_id, started_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """);
+        if (!TenantSchema.hasColumn(jdbc, "turn_timing", "dispatch_ms")) { // tables from before dispatch was told apart
+            jdbc.execute("ALTER TABLE turn_timing ADD COLUMN dispatch_ms BIGINT NOT NULL DEFAULT 0");
+        }
     }
 
     @Override

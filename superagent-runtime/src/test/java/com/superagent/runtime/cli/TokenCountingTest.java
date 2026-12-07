@@ -6,7 +6,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,37 +25,18 @@ class TokenCountingTest {
         assertThat(parser.tokens("gpt-5.5").get(0).total()).isEqualTo(20588 + 69);
     }
 
-    /** {@code exec resume} reports the thread's running total; the rollout's last total before the run is taken off. */
+    /** {@code exec resume} reports the thread's running total; the total last reported before the run is taken off. */
     @Test
-    void aResumedCodexTurnIsBilledOnlyWhatItAdded(@TempDir Path home) throws Exception {
-        Path day = Files.createDirectories(home.resolve("sessions/2026/11/19"));
-        String thread = "01a1f45e-5b40-7250-a4f1-0376d248f39c";
-        Files.writeString(day.resolve("rollout-2026-11-19T23-13-08-" + thread + ".jsonl"), String.join("\n",
-                "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + thread + "\"}}",
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":20886,"
-                        + "\"cached_input_tokens\":0,\"output_tokens\":5,\"reasoning_output_tokens\":0}}}}", ""));
-        var before = CodexRollouts.lastTotal(home, thread).orElseThrow();
+    void aResumedCodexTurnIsBilledOnlyWhatItAdded() throws Exception {
+        CodexStreamParser first = new CodexStreamParser();
+        first.parse("{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":20886,\"cached_input_tokens\":0,"
+                + "\"output_tokens\":5,\"reasoning_output_tokens\":0}}");
+        var before = new com.fasterxml.jackson.databind.ObjectMapper().readTree(first.total().toString()); // as kept
 
         CodexStreamParser parser = new CodexStreamParser(); // the real second turn's report
         parser.parse("{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":41825,\"cached_input_tokens\":20224,"
                 + "\"cache_write_input_tokens\":0,\"output_tokens\":10,\"reasoning_output_tokens\":0}}");
         assertThat(parser.tokens("gpt-5.5", before)).containsExactly(new TokenUsage("gpt-5.5", 715, 20224, 0, 0, 5, 0, null));
-        assertThat(CodexRollouts.lastTotal(home, "00000000-0000-0000-0000-000000000000")).isEmpty();
-    }
-
-    /** The rollout's {@code last_token_usage} is one request's input (cached part included), not a turn's sum. */
-    @Test
-    void aCodexTurnsContextIsTheRolloutsLastSingleRequest(@TempDir Path home) throws Exception {
-        Path day = Files.createDirectories(home.resolve("sessions/2026/11/19"));
-        String thread = "01a1f45e-5b40-7250-a4f1-0376d248f39c";
-        Files.writeString(day.resolve("rollout-2026-11-19T23-13-08-" + thread + ".jsonl"), String.join("\n",
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":20886,"
-                        + "\"cached_input_tokens\":0},\"last_token_usage\":{\"input_tokens\":20886,\"cached_input_tokens\":0}}}}",
-                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":41825,"
-                        + "\"cached_input_tokens\":20224},\"last_token_usage\":{\"input_tokens\":20939,\"cached_input_tokens\":20224}}}}",
-                ""));
-        assertThat(CodexRollouts.lastRequestInput(home, thread)).contains(20_939L);
-        assertThat(CodexRollouts.lastRequestInput(home, "00000000-0000-0000-0000-000000000000")).isEmpty();
     }
 
     @Test
@@ -81,11 +61,11 @@ class TokenCountingTest {
         String msg = "{\"type\":\"context.append_message\",\"agentId\":\"main\",\"message\":{\"role\":\"%s\",\"content\":\"x\","
                 + "\"usage\":{\"inputOther\":%d,\"inputCacheRead\":1000,\"inputCacheCreation\":0,\"output\":20}}}\n";
         Files.writeString(mine.resolve("wire.jsonl"), msg.formatted("assistant", 1)); // an earlier turn
-        Map<Path, Long> before = KimiCliAgentRunner.wireSizes(home);
+        Map<String, Long> before = KimiCliAgentRunner.wireSizes(new com.superagent.runtime.workspace.LocalWorkspaceFiles(), com.superagent.core.workspace.WorkspaceRef.local(home.toString()));
         Files.writeString(mine.resolve("wire.jsonl"), msg.formatted("assistant", 50) + msg.formatted("assistant", 70)
                 + msg.formatted("user", 999), java.nio.file.StandardOpenOption.APPEND);
         Files.writeString(other.resolve("wire.jsonl"), msg.formatted("assistant", 5000));
-        assertThat(KimiCliAgentRunner.appendedUsage(home, "sess-A", before, "kimi-k2"))
+        assertThat(KimiCliAgentRunner.appendedUsage(new com.superagent.runtime.workspace.LocalWorkspaceFiles(), com.superagent.core.workspace.WorkspaceRef.local(home.toString()), "sess-A", before, "kimi-k2"))
                 .isEqualTo(new TokenUsage("kimi-k2", 120, 2000, 0, 0, 40, 0, null));
     }
 }

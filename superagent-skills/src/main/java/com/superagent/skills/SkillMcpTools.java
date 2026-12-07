@@ -12,8 +12,6 @@ import com.superagent.runtime.mcp.McpToolProvider;
 import com.superagent.runtime.mcp.McpToolResult;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -25,19 +23,21 @@ import static com.superagent.runtime.mcp.McpTools.str;
 import static com.superagent.runtime.mcp.McpTools.strOrNull;
 import static com.superagent.runtime.mcp.McpTools.tool;
 
-/** Maintaining the user's skills by conversation: list, read, create, update, add an image from the workspace. */
+/** Maintaining the user's skills by conversation: list, read, create, update, add an image from Files. */
 @Component
 public class SkillMcpTools implements McpToolProvider {
 
     private final SkillService skills;
-    private final McpGrants grants;
+    private final com.superagent.core.file.FileContents files;
     private final SkillDeletionService deletions;
 
-    public SkillMcpTools(SkillService skills, McpGrants grants, SkillDeletionService deletions) {
+    public SkillMcpTools(SkillService skills, com.superagent.core.file.FileContents files, SkillDeletionService deletions) {
         this.skills = skills;
-        this.grants = grants;
+        this.files = files;
         this.deletions = deletions;
     }
+
+    private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
 
     @Override
     public Set<McpGrants.Kind> kinds() {
@@ -63,10 +63,11 @@ public class SkillMcpTools implements McpToolProvider {
                                 opt("content", "string", "新的完整正文（Markdown），会整体替换原正文"),
                                 opt("enabled", "boolean", "是否启用")),
                         "id"),
-                tool("skill_add_image", "把工作区里的一张图片（PNG/JPEG/GIF/WebP）加到 skill 中，返回可在正文里引用的路径。",
-                        props(req("id", "string", "skill id"), req("file", "string", "工作区内的图片路径"),
+                tool("skill_add_image", "把「文件」里的一张图片（PNG/JPEG/GIF/WebP）加到 skill 中，返回可在正文里引用的路径。"
+                                + "工作区里新做的图先用 file_push 交进「文件」，再用它返回的 id。",
+                        props(req("id", "string", "skill id"), req("file_id", "string", "图片的文件 id"),
                                 opt("name", "string", "图片名，默认沿用文件名")),
-                        "id", "file"),
+                        "id", "file_id"),
                 tool("skill_delete", "删除一个 skill。用到它的 Agent 都会失去它，只在用户明确要求时使用。"
                                 + "这只会在对话里生成一张确认卡片，用户点确认后才删除——请如实告诉用户需要他点确认，不要说已经删了。",
                         props(req("id", "string", "skill id")), "id"));
@@ -108,10 +109,9 @@ public class SkillMcpTools implements McpToolProvider {
                     yield "已更新 skill「" + s.name() + "」。";
                 }
                 case "skill_add_image" -> {
-                    String file = grants.workspaceFile(grant, require(args, "file"));
+                    com.superagent.core.file.FileContents.Read image = files.read(require(args, "file_id"), user, MAX_IMAGE_BYTES);
                     String fileName = strOrNull(args, "name");
-                    String stored = skills.addImage(require(args, "id"), fileName != null ? fileName : Path.of(file).getFileName().toString(),
-                            com.superagent.runtime.workspace.Workspaces.files().read(grant.workspace(), file), user);
+                    String stored = skills.addImage(require(args, "id"), fileName != null ? fileName : image.name(), image.bytes(), user);
                     yield "已添加图片，在正文中用 ![说明](images/" + stored + ") 引用。";
                 }
                 case "skill_delete" -> {
@@ -126,8 +126,6 @@ public class SkillMcpTools implements McpToolProvider {
             return McpToolResult.ok(text);
         } catch (IllegalArgumentException | NotFoundException | ForbiddenException e) {
             throw new McpToolException(e.getMessage());
-        } catch (IOException e) {
-            throw new McpToolException("Cannot read the image: " + e.getMessage());
         }
     }
 }

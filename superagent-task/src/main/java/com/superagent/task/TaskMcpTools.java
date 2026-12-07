@@ -61,6 +61,7 @@ public class TaskMcpTools implements McpToolProvider {
                                 opt("after", "string", TaskWaits.DESCRIPTION),
                                 opt("requirement", "string", "任务关联的需求编号，如 #12；同时关联多条时用逗号分开，如 #12,#13；无关联时省略"),
                                 opt("requirement_scope", "string", "关联公司需求池填 pool；省略时沿用任务所属项目，无项目时用需求池"),
+                                opt("run_on", "string", "在哪跑：cloud（云端）或 my_computer（用户自己的电脑，要公司已开启、用户已接入电脑）；用户没提就省略，按用户对这个 Agent 的设置"),
                                 opt("materials", "string", "要读的外部资料链接（参数表「资料」那一行里的链接），多个用换行分开；"
                                         + "建任务前会逐个读，读不到就不建任务并说明原因。只是要操作的网址（比如要发布到的后台）不要放这里。不填则检查说明里的所有链接")),
                         "title", "brief", "kind"),
@@ -103,7 +104,7 @@ public class TaskMcpTools implements McpToolProvider {
                             strOrNull(args, "repo"), strOrNull(args, "branch"), null, null, null,
                             kinds.require(args), null, strOrNull(args, "continues_from"), strOrNull(args, "delivery"),
                             TaskWaits.parse(args), TaskKinds.genre(args), strOrNull(args, "requirement"),
-                            strOrNull(args, "size"), strOrNull(args, "requirement_scope")),
+                            strOrNull(args, "size"), strOrNull(args, "requirement_scope"), strOrNull(args, "run_on")),
                             grant.owner(), grant.agentId(), grant.sessionId(), grant.messageId(),
                             materials == null ? null : List.of(materials));
                     tasks.proxyConfirmCreated(grant.owner(), strOrNull(args, "proxy_confirm_id"), t.id());

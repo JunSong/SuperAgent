@@ -44,6 +44,13 @@ class CliPathsTest {
         assertEquals(expected, new CliPaths(root.toString()).find("codex").orElseThrow());
     }
 
+    /** Qoder CN's Windows installer puts nothing on PATH: its own directory is searched as well. */
+    @Test
+    void qoderCnsOwnDirectoryIsSearched() {
+        String qoder = Path.of(System.getProperty("user.home"), ".qoder-cn", "bin", "qoderclicn").toString();
+        org.junit.jupiter.api.Assertions.assertTrue(new CliPaths(root.toString()).searchPath().contains(qoder));
+    }
+
     private Path privateBin() throws IOException {
         Path bin = root.resolve("current").resolve("bin");
         Files.createDirectories(bin);

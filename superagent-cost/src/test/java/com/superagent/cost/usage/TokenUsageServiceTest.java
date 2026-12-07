@@ -92,6 +92,23 @@ class TokenUsageServiceTest {
         assertThat(bob.agentTotal().total()).isEqualTo(bob.total().total());
     }
 
+    /** On an employee's own account their plan prices it: its tokens are kept and shown, no money is put on them. */
+    @Test
+    void aRunOnTheirOwnAccountKeepsItsTokensButNoCost() {
+        when(prices.price("Qwen4-Max")).thenReturn(Optional.of(new ModelPriceService.Price(1, 5, null, null, "qwen")));
+        Double usd = service.record(new UsageContext("cy", UsageContext.SOURCE_TASK, null, "t9", null, "qoder").onLocalAccount(),
+                "[{\"model\":\"Qwen4-Max\",\"input\":1000,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,"
+                        + "\"output\":200,\"reasoning\":0,\"cliCostUsd\":0.5}]");
+        assertThat(usd).isNull();
+        UsageDtos.Summary cy = service.summary("cy", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
+        assertThat(cy.localAccountTotal().total()).isEqualTo(1200);
+        assertThat(cy.localAccountTotal().costUsd()).isNull();
+        assertThat(service.forTask("t9").rows()).singleElement().satisfies(r -> {
+            assertThat(r.costUsd()).isNull();
+            assertThat(r.cliCostUsd()).isNull();
+        });
+    }
+
     @Test
     void aComplexTasksCostIncludesItsSubtasks() {
         List<com.superagent.core.task.TaskLink> links = List.of(

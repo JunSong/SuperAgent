@@ -19,7 +19,7 @@ class ModelRunGrantsTest {
     @Test
     void twoEmployeesGetDistinctTokensSameCompany() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), "http://127.0.0.1:18080", clock);
+        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
 
         ModelRunLease a = TenantContext.call("co1",
                 () -> grants.issue("turn-a", "run-a", "alice", "deepseek", "deepseek-chat", Duration.ofMinutes(10)));
@@ -27,7 +27,7 @@ class ModelRunGrantsTest {
                 () -> grants.issue("turn-b", "run-b", "bob", "deepseek", "deepseek-chat", Duration.ofMinutes(10)));
 
         assertThat(a.token()).isNotEqualTo(b.token());
-        assertThat(a.gatewayBaseUrl()).isEqualTo("http://127.0.0.1:18080/api/v1/gateway/model/anthropic");
+        assertThat(a.gatewayBaseUrl()).isEqualTo("${model-gateway}/model/anthropic");
         assertThat(grants.require("Bearer " + a.token()).payerUserId()).isEqualTo("alice");
         assertThat(grants.require("Bearer " + b.token()).payerUserId()).isEqualTo("bob");
         assertThat(grants.require("Bearer " + a.token()).companyId()).isEqualTo("co1");
@@ -36,7 +36,7 @@ class ModelRunGrantsTest {
     @Test
     void revokeMakesTokenUnusable() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), "http://gw", clock);
+        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
         ModelRunLease lease = TenantContext.call("co1",
                 () -> grants.issue("t1", "r1", "alice", "deepseek", "m", Duration.ofMinutes(5)));
         grants.revoke(lease.token());
@@ -47,7 +47,7 @@ class ModelRunGrantsTest {
     @Test
     void expiredTokenRejected() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), "http://gw", clock);
+        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
         ModelRunLease lease = TenantContext.call("co1",
                 () -> grants.issue("t1", "r1", "alice", "deepseek", "m", Duration.ofMinutes(1)));
         clock.set(Instant.parse("2026-11-24T00:02:00Z"));
@@ -58,7 +58,7 @@ class ModelRunGrantsTest {
     @Test
     void sweepRemovesExpiredAndRevokedTokens() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), "http://gw", clock);
+        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
         ModelRunLease live = TenantContext.call("co1",
                 () -> grants.issue("t-live", "r-live", "alice", "deepseek", "m", Duration.ofMinutes(10)));
         ModelRunLease expired = TenantContext.call("co1",
@@ -76,24 +76,21 @@ class ModelRunGrantsTest {
 
     @Test
     void managedOnlyListedClis() {
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), "http://gw", Clock.systemUTC());
+        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), Clock.systemUTC());
         assertThat(grants.managed("deepseek")).isTrue();
         assertThat(grants.managed("DEEPSEEK")).isTrue();
         assertThat(grants.managed("claude")).isFalse();
     }
 
     @Test
-    void configuredSelfUrlIsUsedAsGatewayBase() {
-        ModelRunGrants grants = new ModelRunGrants(Set.of("claude", "codex"),
-                "https://host.docker.internal:18080", Clock.systemUTC());
+    void eachRunIsToldItsOwnWorkersGatewayByProtocol() {
+        ModelRunGrants grants = new ModelRunGrants(Set.of("claude", "codex"), Clock.systemUTC());
         ModelRunLease anthropic = TenantContext.call("co1",
                 () -> grants.issue("t", "r1", "alice", "claude", "opus", Duration.ofMinutes(5)));
         ModelRunLease openai = TenantContext.call("co1",
                 () -> grants.issue("t", "r2", "alice", "codex", "gpt", Duration.ofMinutes(5)));
-        assertThat(anthropic.gatewayBaseUrl())
-                .isEqualTo("https://host.docker.internal:18080/api/v1/gateway/model/anthropic");
-        assertThat(openai.gatewayBaseUrl())
-                .isEqualTo("https://host.docker.internal:18080/api/v1/gateway/model/openai");
+        assertThat(anthropic.gatewayBaseUrl()).isEqualTo("${model-gateway}/model/anthropic");
+        assertThat(openai.gatewayBaseUrl()).isEqualTo("${model-gateway}/model/openai");
     }
 
     /** Mutable UTC clock for expiry tests. */

@@ -88,6 +88,7 @@ public class QuotaService {
             // Gateway shadow rows are for reconciliation only — counting them would double-bill the company.
             long total = usage.between(null, from, now).stream()
                     .filter(r -> !com.superagent.core.usage.UsageContext.SOURCE_GATEWAY.equals(r.source()))
+                    .filter(r -> !r.localAccount()) // on an employee's own sign-in: not the company's
                     .mapToLong(UsageRecord::total).sum();
             u = new Used(month, total, now);
             used.put(company, u);

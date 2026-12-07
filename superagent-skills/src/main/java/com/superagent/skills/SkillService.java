@@ -44,10 +44,9 @@ import java.util.stream.Stream;
  * company's (everyone sees it, only administrators change it). Skill text lives in the DB; images on disk
  * under {@code superagent.skill.dir/<companyId>/<skillId>/images/}.
  *
- * <p>At run time skills are offered by <em>progressive disclosure</em>: {@link #install} copies the
- * run's skills into its workspace ({@code .superagent/skills/<id>/SKILL.md} + images) and returns a
- * short index — one line per skill, name + when to use it — for the system prompt. The agent reads
- * a skill's full text only when its work matches, so unused skills cost one line, not a document.
+ * <p>At run time skills are offered by <em>progressive disclosure</em>: {@link #index} gives a short index — one line
+ * per skill, name + when to use it + id — for the system prompt. The agent reads a skill's full text (skill_get) only
+ * when its work matches, so unused skills cost one line, not a document.
  */
 @Service
 public class SkillService {
@@ -265,58 +264,33 @@ public class SkillService {
                 .filter(s -> s.enabled() && !s.deleted() && readable.test(s)).toList();
     }
 
-    // --- run-time install ---
+    // --- run-time index ---
 
     /**
-     * Writes {@code skills} into the run's workspace (replacing whatever an earlier run left) and
-     * returns the system-prompt index, or null when there are none. Never fails the run: a skill
-     * that can't be installed is just left out.
+     * The system-prompt index of a run's skills (v0.4 §3: only text goes in with the instruction), or null when there
+     * are none: one line each, name, when to use it and id; the agent reads a skill's full text with skill_get when its
+     * work matches. A run without the platform's tools can't, so it's given the full texts instead.
      */
-    /** Where a run's skills are written in its workspace. */
-    static final String SKILLS_DIR = ".superagent/skills";
-
-    public String install(String workspaceDir, List<Skill> skills, boolean canManage) {
-        if (workspaceDir == null) {
-            return null;
-        }
-        com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.local(workspaceDir);
-        com.superagent.core.workspace.WorkspaceFiles files = com.superagent.runtime.workspace.Workspaces.files();
-        try {
-            files.delete(ws, SKILLS_DIR); // what an earlier run left
-        } catch (IllegalArgumentException | IOException e) {
-            // The agent owns its workspace; a link it planted there is not written through.
-            log.warn("workspace {}: skills not installed: {}", workspaceDir, e.getMessage());
-            return null;
-        }
+    public String index(List<Skill> skills, boolean withTools) {
         if (skills.isEmpty()) {
-            return canManage ? manageHint() : null;
+            return withTools ? manageHint() : null;
         }
-        StringBuilder index = new StringBuilder("# Skills\n\nYou have these skills — working standards to follow. "
-                + "Before starting work that matches a skill's description, read its SKILL.md with your file-reading "
-                + "tool and follow it; images it references sit next to it under images/.\n\n");
-        for (Skill s : skills) {
-            String dir = SKILLS_DIR + "/" + s.id();
-            try {
-                files.mkdirs(ws, dir + "/images");
-                files.write(ws, dir + "/SKILL.md", ("# " + s.name() + "\n\n"
-                        + (s.description() == null ? "" : "> " + s.description() + "\n\n") + s.content())
-                        .getBytes(StandardCharsets.UTF_8));
-                for (String image : images(s.id())) {
-                    try (java.io.InputStream in = Files.newInputStream(imageDir(s.id()).resolve(image))) {
-                        files.write(ws, dir + "/images/" + image, in);
-                    }
-                }
-                index.append("- ").append(s.name())
-                        .append(s.description() == null ? "" : " — " + s.description())
-                        .append(" (").append(ws.path(dir + "/SKILL.md")).append(")\n");
-            } catch (IllegalArgumentException | IOException e) {
-                log.warn("skill {} not installed into {}: {}", s.id(), workspaceDir, e.getMessage());
+        StringBuilder index = new StringBuilder("# Skills\n\nYou have these skills — working standards to follow. ");
+        if (!withTools) {
+            index.append("Follow the ones that match your work.\n");
+            for (Skill s : skills) {
+                index.append("\n## ").append(s.name()).append("\n\n")
+                        .append(s.description() == null ? "" : "> " + s.description() + "\n\n").append(s.content()).append('\n');
             }
+            return index.toString();
         }
-        if (canManage) {
-            index.append("\n").append(manageHint());
+        index.append("Before starting work that matches a skill's description, read it with skill_get (by its id) "
+                + "and follow it.\n\n");
+        for (Skill s : skills) {
+            index.append("- ").append(s.name()).append(s.description() == null ? "" : " — " + s.description())
+                    .append(" (id: ").append(s.id()).append(")\n");
         }
-        return index.toString();
+        return index.append("\n").append(manageHint()).toString();
     }
 
     private static String manageHint() {

@@ -32,6 +32,10 @@
     <module>superagent-api</module>
     <module>superagent-storage</module>
     <module>superagent-runtime</module>
+    <module>superagent-worker-protocol</module>
+    <module>superagent-worker</module>
+    <module>superagent-worker-remote</module>
+    <module>superagent-worker-hub</module>
     <module>superagent-worker-tck</module>
     <module>superagent-plugin-api</module>
     <module>superagent-platform</module>
@@ -95,6 +99,26 @@
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-worker-tck</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-worker-protocol</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-worker</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-worker-remote</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-worker-hub</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

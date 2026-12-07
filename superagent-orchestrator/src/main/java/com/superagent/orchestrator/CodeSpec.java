@@ -9,18 +9,22 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Where a task the SuperAgent hands out works: its repository, the branch it starts from and how it is delivered, each
- * null when not said.
+ * Where a task the SuperAgent hands out works: its repository, the branch it starts from, how it is delivered, and the
+ * machine it runs on ({@code cloud} or {@code my_computer}), each null when not said.
  */
-record CodeSpec(String repo, String branch, String delivery) {
+record CodeSpec(String repo, String branch, String delivery, String runOn) {
 
-    static final CodeSpec NONE = new CodeSpec(null, null, null);
+    static final CodeSpec NONE = new CodeSpec(null, null, null, null);
+
+    CodeSpec(String repo, String branch, String delivery) {
+        this(repo, branch, delivery, null);
+    }
 
     /** Told with a coding task that couldn't be made: a general one would change code with no checks at all. */
     static final String NOT_AS_GENERAL = "\n任务没有创建。把原因和办法照实告诉用户，改好参数表再请他确认；不要改成普通任务来绕过。";
 
     static CodeSpec of(JsonNode args) {
-        return new CodeSpec(text(args, "repo"), text(args, "branch"), text(args, "delivery"));
+        return new CodeSpec(text(args, "repo"), text(args, "branch"), text(args, "delivery"), text(args, "run_on"));
     }
 
     /**
@@ -32,8 +36,8 @@ record CodeSpec(String repo, String branch, String delivery) {
                               java.util.function.Predicate<String> codes, CodeSpec asked) {
         boolean coding = codes.test(kind);
         CodeSpec code = coding ? asked
-                : TaskKind.fromStorage(kind) == TaskKind.WORKTYPE ? new CodeSpec(asked.repo, null, null) // only read there
-                : NONE;
+                : TaskKind.fromStorage(kind) == TaskKind.WORKTYPE ? new CodeSpec(asked.repo, null, null, asked.runOn) // only read there
+                : new CodeSpec(null, null, null, asked.runOn);
         String project = projects == null || memberId == null ? null : projects.projectOfAgent(memberId).orElse(null);
         if (project == null) {
             return code;
@@ -53,8 +57,8 @@ record CodeSpec(String repo, String branch, String delivery) {
         String branch = code.branch != null ? code.branch
                 : repo.remote() ? repo.defaultBranch() : null;
         return coding ? new CodeSpec(repo.location(), branch,
-                code.delivery != null ? code.delivery : repo.delivery())
-                : new CodeSpec(repo.location(), null, null);
+                code.delivery != null ? code.delivery : repo.delivery(), code.runOn)
+                : new CodeSpec(repo.location(), null, null, code.runOn);
     }
 
     private static ProjectRepo pick(List<ProjectRepo> repos, String asked) {

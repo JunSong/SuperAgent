@@ -45,6 +45,8 @@ final class CodingPrompts {
 
                 ## 实现思路
                 要改的文件，每个一行：`文件 — 改什么`（一句话）。
+
+                写好后调用 spec_submit 把整份规格交给平台（平台只认交上来的，不读工作区文件），回复里一句话说明已交即可；                没有这个工具时，就把整份规格直接写在回复里。
                 """.formatted(s.branch, s.baseBranch, shortSha(s.baseSha), title, brief == null ? "" : brief);
         return revision == null ? base
                 : base + "\n\n用户看了上一版规格后的意见（按它修改，整份重新输出）：\n" + revision;
@@ -139,7 +141,7 @@ final class CodingPrompts {
                 - 自查时只跑和这次改动相关的测试（单个测试类、单个模块），失败就修；全套验证命令交完后平台会自己跑，不用你反复跑全量：
                 %s
                 - 完成后写简短的交付说明（10 行以内）：改了哪些文件（每个一行：文件 — 改了什么）；\
-                有没做到的验收标准就写哪条、为什么；自测跑了什么、结果一句话。不用逐条举证，平台会自己跑验证，审查人会直接看代码。
+                有没做到的验收标准就写哪条、为什么；自测跑了什么、结果一句话。不用逐条举证，平台会自己跑验证，审查人会直接看代码。                写好后用 delivery_submit 交给平台；没有这个工具时直接写在回复里。
 
                 %s
                 """.formatted(criteria(s), s.baseBranch, commands(s), TOOL_USE) + failure;

@@ -72,6 +72,79 @@ class LongSessionTest {
         assertThat(sessions).hasSize(1);
     }
 
+    /** Its workspace on this server (from before the Workers) or on a Worker that's gone: a new one, on a Worker. */
+    @Test
+    void aConversationWhoseMachineCantTakeRunsMovesToANewWorkspace(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) {
+        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        String there = tmp.resolve("on-a-worker").toString();
+        when(placement.usable(anyString())).thenAnswer(i -> !"/tmp/ws".equals(i.getArgument(0)));
+        when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
+        when(placement.place(org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(), any(), anyString()))
+                .thenReturn(there);
+        chat.setPlacement(placement);
+
+        ChatSession moved = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus"));
+        assertThat(moved.id()).isNotEqualTo("old");
+        assertThat(moved.workspaceDir()).isEqualTo(there);
+        assertThat(moved.reason()).isEqualTo(ChatSession.MACHINE);
+        assertThat(TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus")).id()).as("and stays there")
+                .isEqualTo(moved.id());
+    }
+
+    /**
+     * v0.4 §7: a shared agent runs each member's turn where that member runs it: Bob's on his own computer, Alice's
+     * back in the cloud workspace it had, never Alice's on Bob's computer.
+     */
+    @Test
+    void eachSpeakersTurnRunsWhereTheyRunTheAgent() {
+        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        com.superagent.worker.hub.RunLocations locations = mock(com.superagent.worker.hub.RunLocations.class);
+        when(locations.forAgent("alice", "a1")).thenReturn("cloud");
+        when(locations.forAgent("bob", "a1")).thenReturn("my_computer");
+        when(placement.usable(anyString())).thenReturn(true);
+        when(placement.fits(anyString(), anyString(), any())).thenAnswer(i -> i.getArgument(0).equals("bob-pc")
+                ? "my_computer".equals(i.getArgument(1)) && "bob".equals(i.getArgument(2)) : "cloud".equals(i.getArgument(1)));
+        when(placement.place(org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq("bob"), org.mockito.ArgumentMatchers.eq("my_computer"))).thenReturn("bob-pc");
+        chat.setPlacement(placement);
+        chat.setRunLocations(locations);
+
+        ChatSession bobs = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob"));
+        assertThat(bobs.workspaceDir()).isEqualTo("bob-pc");
+        assertThat(bobs.reason()).isEqualTo(ChatSession.PLACE);
+        assertThat(TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob")).id()).isEqualTo(bobs.id());
+
+        ChatSession alices = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "alice"));
+        assertThat(alices.workspaceDir()).as("back to the cloud workspace it had").isEqualTo("/tmp/ws");
+        assertThat(alices.id()).isNotIn("old", bobs.id());
+    }
+
+    /** v0.4 §7: the CLIs on their own computer that run here are theirs to pick there, key or none. */
+    @Test
+    void theClisOnTheirOwnComputerAreOfferedAsTheirOwnModels() {
+        com.superagent.core.chat.AgentRunner qoder = mock(com.superagent.core.chat.AgentRunner.class);
+        when(qoder.type()).thenReturn(AgentType.QODER);
+        when(qoder.runsOnOwnSignIn()).thenReturn(true);
+        ChatService withQoder = new ChatService(store, null, mock(SettingsService.class), null, null, null, null, memory,
+                runLog, List.of(qoder), mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session",
+                "", "Read", false, 1000, false, "");
+        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.runnersOnTheirComputer("bob")).thenReturn(List.of("claude", "qoder"));
+        when(placement.modelsOnTheirComputer("bob", "qoder")).thenReturn(List.of("GLM-5.4"));
+        withQoder.setPlacement(placement);
+
+        // claude has no runner here; qoder: its account's default, then each model the account there lists.
+        assertThat(withQoder.ownComputerModels("bob")).extracting(m -> m.id()).containsExactly("local:qoder", "local:qoder/GLM-5.4");
+        assertThat(withQoder.ownComputerModels("bob")).allSatisfy(m ->
+                assertThat(m.tier()).isEqualTo(com.superagent.api.provider.ChatModelsDto.OWN_COMPUTER));
+        assertThat(withQoder.ownComputerModels("alice")).isEmpty();
+
+        assertThat(com.superagent.api.provider.ChatModelsDto.localCli("local:qoder/GLM-5.4")).isEqualTo("qoder");
+        assertThat(com.superagent.api.provider.ChatModelsDto.localModel("local:qoder/GLM-5.4")).isEqualTo("GLM-5.4");
+        assertThat(com.superagent.api.provider.ChatModelsDto.localModel("local:qoder")).isNull(); // the account's default
+        assertThat(com.superagent.api.provider.ChatModelsDto.localCli("opus")).isNull();
+    }
+
     @Test
     void aCompactionIsReportedOrInferredFromTheContextShrinking() {
         assertThat(Compaction.payload("auto", 182_000, 31_000)).isEqualTo("{\"trigger\":\"auto\",\"pre\":182000,\"post\":31000}");

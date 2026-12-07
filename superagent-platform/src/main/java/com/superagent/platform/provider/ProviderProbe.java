@@ -18,9 +18,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Inspects a vendor CLI on this machine: whether its binary is on PATH, its version,
- * whether it looks authenticated, and (over the network) the latest published version.
- * Commands run via {@link ProcessBuilder} argv — never through a shell.
+ * Inspects a vendor CLI: whether it is installed, its version, whether it looks authenticated, and (over the network)
+ * the latest published version. The checks of a CLI ({@link #find}) run on the machine the company's runs of it use:
+ * this server or a Worker; {@link #findBinary} and {@link #version(Path, List)} are this server's own.
+ * Commands run as argv through the ProcessLauncher — never through a shell.
  */
 @Component
 public class ProviderProbe {
@@ -29,9 +30,134 @@ public class ProviderProbe {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final CliPaths paths;
+    private com.superagent.core.worker.CliMachines machines; // null: every check runs here (tests, no Workers)
 
     public ProviderProbe(CliPaths paths) {
         this.paths = paths;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMachines(com.superagent.core.worker.CliMachines machines) {
+        this.machines = machines;
+    }
+
+    /** A CLI as the checks run it: here by its path, or on a Worker by its name (that machine finds it). */
+    public record Cli(String machine, String command) {
+        public boolean local() {
+            return com.superagent.core.workspace.WorkspaceRef.LOCAL.equals(machine);
+        }
+    }
+
+    /**
+     * {@code cli} on the machine the company's runs of it use: what a check finds there holds for those runs. Empty:
+     * not installed here; a Worker's is only known by running it. No machine that can take it now is
+     * {@link ProbeUnreachableException}: the last result stands.
+     */
+    public Optional<Cli> find(String cli) throws ProbeUnreachableException {
+        String machine = machine(cli);
+        if (com.superagent.core.workspace.WorkspaceRef.LOCAL.equals(machine)) {
+            return findBinary(cli).map(b -> new Cli(machine, b.toString()));
+        }
+        return Optional.of(new Cli(machine, cli));
+    }
+
+    /** As {@link #find} for a check that can't go on without it. */
+    public Cli require(String cli) throws ProbeUnreachableException, IOException {
+        return find(cli).orElseThrow(() -> new IOException(cli + " is not installed"));
+    }
+
+    private String machine(String cli) throws ProbeUnreachableException {
+        if (machines == null) {
+            return com.superagent.core.workspace.WorkspaceRef.LOCAL;
+        }
+        return machines.forCli(cli).orElseThrow(() -> new ProbeUnreachableException(
+                "没有在线的 Worker 能跑 " + cli + "，等它上线后再检测"));
+    }
+
+    /**
+     * {@code args} run by {@code cli} on its machine, in a scratch directory of its own there ({@link
+     * com.superagent.core.process.Placeholders#RUN}, as are the files a check stages). The platform's own check: the
+     * machine's whole environment.
+     */
+    public com.superagent.core.process.LaunchSpec spec(Cli cli, List<String> args) {
+        List<String> argv = new ArrayList<>();
+        argv.add(cli.command());
+        argv.addAll(args);
+        com.superagent.core.process.LaunchSpec s = com.superagent.core.process.LaunchSpec
+                .of(argv, Path.of(com.superagent.core.process.Placeholders.RUN)).inheritEnv(true).tracked(false);
+        return cli.local() ? s.env(java.util.Map.of("PATH", String.join(File.pathSeparator, searchPath())))
+                : s.findCli(true).on(cli.machine());
+    }
+
+    /** What the status check sees of a CLI on the machine its runs use. */
+    public record Installed(boolean installed, String version) {
+    }
+
+    /**
+     * How long what a Worker said about a CLI (installed, version, signed in) is taken as still true. The status check
+     * runs every few seconds; here that reads files, there it would start the CLI over the network each time.
+     */
+    static final java.time.Duration REMOTE_ANSWER_TTL = java.time.Duration.ofSeconds(60);
+    private record Answer(java.time.Instant at, Object value) {
+    }
+    private final java.util.Map<String, Answer> remoteAnswers = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** {@code ask}'s answer about a CLI on a Worker, reused while fresh; a Worker's id is its company's alone. */
+    @SuppressWarnings("unchecked")
+    private <T> T remembered(Cli cli, String what, java.util.function.Supplier<T> ask) {
+        String key = cli.machine() + "/" + cli.command() + "/" + what;
+        Answer known = remoteAnswers.get(key);
+        if (known != null && known.at().plus(REMOTE_ANSWER_TTL).isAfter(java.time.Instant.now())) {
+            return (T) known.value();
+        }
+        T value = ask.get();
+        if (value != null) {
+            remoteAnswers.put(key, new Answer(java.time.Instant.now(), value));
+        }
+        return value;
+    }
+
+    /** Whether {@code entry}'s CLI is installed where its runs go, and its version; empty: that machine isn't there now. */
+    public Optional<Installed> inspect(ProviderCatalog.Entry entry) {
+        Optional<Cli> cli;
+        try {
+            cli = find(entry.cli());
+        } catch (ProbeUnreachableException e) {
+            return Optional.empty();
+        }
+        if (cli.isEmpty()) {
+            return Optional.of(new Installed(false, null));
+        }
+        if (cli.get().local()) {
+            return Optional.of(new Installed(true, version(Path.of(cli.get().command()), entry).orElse(null)));
+        }
+        Installed seen = remembered(cli.get(), "installed", () -> inspectThere(cli.get(), entry));
+        return Optional.ofNullable(seen);
+    }
+
+    /** Runs the CLI's version command on its Worker; null: the Worker went away meanwhile, nothing is known. */
+    private Installed inspectThere(Cli cli, ProviderCatalog.Entry entry) {
+        try {
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher()
+                    .launch(spec(cli, entry.versionArgs()).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE));
+            if (!p.waitFor(java.time.Duration.ofSeconds(15))) {
+                p.kill();
+                return new Installed(true, null);
+            }
+            return new Installed(true, semver(new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8)).orElse(null));
+        } catch (IOException e) {
+            // Refused there (no such program), unless the Worker went away meanwhile: then nothing is known.
+            boolean stillThere;
+            try {
+                stillThere = cli.machine().equals(machine(entry.cli()));
+            } catch (ProbeUnreachableException gone) {
+                stillThere = false;
+            }
+            return stillThere ? new Installed(false, null) : null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
     }
 
     public Optional<Path> findBinary(String cli) {
@@ -107,27 +233,33 @@ public class ProviderProbe {
     }
 
     /** Ask Codex itself, so its configured home and OS credential store are handled by the CLI. */
-    public boolean codexLoggedIn() {
+    public boolean codexLoggedIn() throws ProbeUnreachableException {
         return loginStatus("codex", List.of("login", "status"), List.of("CODEX_API_KEY", "OPENAI_API_KEY"));
     }
 
     /** Claude Code's own subscription login ({@code claude login}): {@code claude auth status} exits 0 when signed in. */
-    public boolean claudeLoggedIn() {
+    public boolean claudeLoggedIn() throws ProbeUnreachableException {
         return loginStatus("claude", List.of("auth", "status"), List.of("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"));
     }
 
-    /** Runs the CLI's login check without its key variables, so only the CLI's own login counts. */
-    private boolean loginStatus(String cli, List<String> args, List<String> keyVars) {
-        Optional<Path> binary = findBinary(cli);
-        if (binary.isEmpty()) {
+    /**
+     * Runs the CLI's login check without its key variables, so only the CLI's own login counts. No machine to run it
+     * on (the Workers still connecting after a start) is not "not signed in": {@link ProbeUnreachableException}.
+     */
+    private boolean loginStatus(String cli, List<String> args, List<String> keyVars) throws ProbeUnreachableException {
+        Optional<Cli> found = find(cli);
+        if (found.isEmpty()) {
             return false;
         }
+        return found.get().local() ? signedIn(found.get(), args, keyVars)
+                : remembered(found.get(), "login " + String.join(" ", args), () -> signedIn(found.get(), args, keyVars));
+    }
+
+    private boolean signedIn(Cli cli, List<String> args, List<String> keyVars) {
         try {
-            List<String> cmd = new ArrayList<>(List.of(binary.get().toString()));
-            cmd.addAll(args);
-            com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(cmd, null).inheritEnv(true).tracked(false)
+            com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(spec(cli, args)
                     .stdout(com.superagent.core.process.LaunchSpec.Output.DISCARD).stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD)
-                    .env(java.util.Map.of("PATH", String.join(File.pathSeparator, searchPath()))).unsetEnv(List.copyOf(keyVars)));
+                    .unsetEnv(List.copyOf(keyVars)));
             if (!process.waitFor(java.time.Duration.ofSeconds(8))) {
                 process.kill();
                 return false;
@@ -141,57 +273,7 @@ public class ProviderProbe {
         }
     }
 
-    /**
-     * Latest published version via {@code npm view}, empty on any failure. Asks npm rather than
-     * calling the registry over HTTP: it uses the same registry/proxy/CA config as the install
-     * command, whereas the JDK truststore may reject a corporate TLS chain that npm accepts.
-     */
-    public Optional<String> latestNpmVersion(String npmPackage) {
-        if (npmPackage == null || npmPackage.isBlank()) {
-            return Optional.empty();
-        }
-        Optional<Path> npm = findBinary("npm");
-        if (npm.isEmpty()) {
-            return Optional.empty();
-        }
-        try {
-            // npm's launcher needs node on PATH; a service process often lacks the global bin dirs.
-            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(List.of(npm.get().toString(), "view", npmPackage, "version"), null)
-                    .inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE)
-                    .env(java.util.Map.of("PATH", String.join(File.pathSeparator, searchPath()))));
-            if (!p.waitFor(java.time.Duration.ofSeconds(30))) {
-                p.kill();
-                return Optional.empty();
-            }
-            String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
-            return p.exitCode() == 0 ? semver(out) : Optional.empty();
-        } catch (IOException e) {
-            return Optional.empty();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Optional.empty();
-        }
-    }
-
-    /** True when {@code latest} is a strictly newer semver than {@code current}. */
-    public static boolean isNewer(String latest, String current) {
-        if (latest == null || current == null) {
-            return false;
-        }
-        int[] a = parts(latest);
-        int[] b = parts(current);
-        if (a == null || b == null) {
-            return false;
-        }
-        for (int i = 0; i < 3; i++) {
-            if (a[i] != b[i]) {
-                return a[i] > b[i];
-            }
-        }
-        return false;
-    }
-
-    /** The search path for CLIs (private Node first, then PATH, then common global-install dirs). */
+    /** The search path for CLIs (PATH, then common global-install dirs). */
     List<String> searchPath() {
         return paths.searchPath();
     }
@@ -202,14 +284,6 @@ public class ProviderProbe {
         }
         Matcher m = SEMVER.matcher(text);
         return m.find() ? Optional.of(m.group(0)) : Optional.empty();
-    }
-
-    private static int[] parts(String v) {
-        Matcher m = SEMVER.matcher(v);
-        if (!m.find()) {
-            return null;
-        }
-        return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
     }
 
     private static String expandHome(String p) {

@@ -65,6 +65,22 @@ class TranscriberTest {
         assertThat(billed).singleElement().satisfies(usd -> assertThat(usd).isCloseTo(90.5 / 60 * 0.006, within(1e-9)));
     }
 
+    /** A file of Files the API takes as it is goes from here: no Worker, no workspace. */
+    @Test
+    void aStoredFileTheApiTakesAsItIsIsSentFromHere() throws Exception {
+        when(credentials.current("codex")).thenReturn(first);
+        List<String> sent = new ArrayList<>();
+        Transcriber t = new Transcriber(credentials, (c, file, r) -> {
+            sent.add(file.getFileName().toString());
+            return OpenAiTranscriptions.parse("{\"duration\": 2, \"segments\": [{\"start\": 0, \"end\": 2, \"text\": \"好\"}]}");
+        }, null);
+
+        Transcriber.Result r = t.transcribeStored("会议.mp3", new java.io.ByteArrayInputStream(new byte[]{1, 2, 3}), null, null);
+
+        assertThat(sent).containsExactly("会议.mp3");
+        assertThat(r.text()).isEqualTo("好\n");
+    }
+
     @Test
     void withoutFfmpegAFileTheApiCantTakeIsForTheUserToFixAndWithItItIsCutIntoPieces() throws Exception {
         Path big = tmp.resolve("long.mp3");
@@ -74,17 +90,23 @@ class TranscriberTest {
         Transcriber without = new Transcriber(credentials, (c, f, r) -> { throw new AssertionError("not called"); }, null);
         assertThat(without.converts()).isFalse();
         assertThatThrownBy(() -> without.transcribe(big, null, null)).isInstanceOf(NeedsUserException.class)
-                .hasMessageContaining("超过转写单次上限 24 MB").hasMessageContaining("安装 ffmpeg").hasMessageContaining("单声道 mp3");
+                .hasMessageContaining("超过转写单次上限 24 MB").hasMessageContaining("装好 ffmpeg").hasMessageContaining("单声道 mp3");
         Path mov = Files.write(tmp.resolve("clip.mov"), new byte[]{1});
         assertThatThrownBy(() -> without.transcribe(mov, null, null)).isInstanceOf(NeedsUserException.class)
                 .hasMessageContaining("不直接支持 .mov");
 
         when(credentials.current("codex")).thenReturn(first);
         List<Path> sent = new ArrayList<>();
-        Ffmpeg fake = new Ffmpeg(Path.of("/nowhere/ffmpeg")) {
-            @Override List<Path> split(Path input, Path dir, int seconds) throws java.io.IOException {
+        Ffmpeg fake = new Ffmpeg("/nowhere/ffmpeg") {
+            @Override List<String> split(com.superagent.core.workspace.WorkspaceRef ws, String input, String dir, int seconds)
+                    throws java.io.IOException {
                 assertThat(seconds).isEqualTo(Transcriber.PIECE_SECONDS);
-                return List.of(Files.write(dir.resolve("part000.mp3"), new byte[]{1}), Files.write(dir.resolve("part001.mp3"), new byte[]{2}));
+                assertThat(input).as("relative to the file's workspace").isEqualTo("long.mp3");
+                assertThat(dir).as("cut beside it, in its workspace").startsWith(".transcribe-");
+                Path there = Files.createDirectories(Path.of(ws.root()).resolve(dir));
+                Files.write(there.resolve("part000.mp3"), new byte[]{1});
+                Files.write(there.resolve("part001.mp3"), new byte[]{2});
+                return List.of(dir + "/part000.mp3", dir + "/part001.mp3");
             }
         };
         Transcriber with = new Transcriber(credentials, (c, f, r) -> {
@@ -98,6 +120,9 @@ class TranscriberTest {
         assertThat(sent).extracting(Path::toString).containsExactly("part000.mp3", "part001.mp3");
         assertThat(r.segments()).extracting(Transcriber.Segment::start).containsExactly(1.0, 1201.0);
         assertThat(r.seconds()).isEqualTo(2400.0);
+        try (var left = Files.list(tmp)) {
+            assertThat(left.map(f -> f.getFileName().toString())).as("the pieces are gone").noneMatch(f -> f.startsWith(".transcribe-"));
+        }
     }
 
     @Test

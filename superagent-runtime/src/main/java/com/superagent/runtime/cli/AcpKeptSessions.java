@@ -8,24 +8,25 @@ import com.superagent.core.chat.AgentEventSink;
 import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.Cancellation;
-import com.superagent.core.process.LaunchSpec;
 import com.superagent.core.process.LaunchedProcess;
 import com.superagent.core.usage.TokenUsage;
+import com.superagent.core.workspace.WorkspaceRef;
 import com.superagent.runtime.acp.AcpClient;
 import com.superagent.runtime.acp.AcpEventMapper;
 import com.superagent.runtime.mcp.McpGrants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,35 +42,30 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Keeps a conversation's ACP-speaking CLI running between its turns. Starting such a CLI costs seconds on every
  * turn (Node, config, the MCP handshake); a kept one is spoken to over the Agent Client Protocol and answers the
- * next message at once. One per session, closed after it sits idle or when the pool is full, and restarted whenever
- * what it was started with changes (model, key, tools, MCP servers).
+ * next message at once. One per session, closed after it sits idle, when the pool is full or when its Worker is
+ * (v0.4 §5), and restarted whenever what it was started with changes (model, key, tools, MCP servers).
+ *
+ * <p>It is started through the process launcher like any turn, so it runs where the conversation's workspace is (this
+ * server or a Worker), sandboxed and with its config staged there; this server keeps only the pipe to it. It works
+ * on the workspace with its own tools, where it runs: this server answers no file reads or writes for it (v0.4 §3).
  *
  * <p>The MCP token is fixed when the process starts but grants are per turn: during a turn the standing token stands
  * in for that turn's grant ({@link McpGrants#standIn}), and between turns it stands for nothing. A CLI whose ACP
  * reports no usage gets its turn's tokens from {@link Profile#loggedTokens}, which reads what the CLI logged itself.
  *
- * <p>Whatever can't be kept (it fails to start, the CLI doesn't speak ACP, the user stops the turn) falls back to,
- * or leaves the next turn to, the ordinary one-shot run; nothing here changes what a turn does, only how fast it starts.
+ * <p>Whatever can't be kept (it fails to start, the CLI doesn't speak ACP, its Worker went away, the user stops the
+ * turn) falls back to, or leaves the next turn to, the ordinary one-shot run; nothing here changes what a turn does,
+ * only how fast it starts.
  */
 final class AcpKeptSessions {
 
-    /** What differs from one ACP CLI to another: how it starts, where its home is, and what it reports. */
+    /** What differs from one ACP CLI to another: how it starts and what it reports. */
     interface Profile {
-        /** "kimi", "grok" — used in logs and messages. */
+        /** "kimi", "grok": used in logs and messages. */
         String label();
 
-        /** The home directory's name under {@code .superagent}, which a turn must not read. */
-        String homeName();
-
-        List<String> command(AgentRunRequest request);
-
-        Path home(AgentRunRequest request);
-
-        /** Whether the CLI is looked up on the runner's configured search path. */
-        boolean findsCli();
-
-        /** Writes the files the CLI needs before it starts (its own config, its key); the environment to start it with. */
-        Map<String, String> prepare(AgentRunRequest request, Path home) throws IOException;
+        /** Starts the CLI in its ACP mode for this conversation: its command, env and config, where its turns run. */
+        LaunchedProcess start(AgentRunRequest request) throws IOException;
 
         long timeoutSeconds();
 
@@ -88,12 +84,12 @@ final class AcpKeptSessions {
         }
 
         /** A note of where the CLI's own logs stand before the turn. */
-        default Map<Path, Long> logsBefore(AgentRunRequest request, Path home) {
-            return Map.of();
+        default Object logsBefore(AgentRunRequest request) {
+            return null;
         }
 
         /** The tokens the CLI logged during the turn, when its ACP says nothing. */
-        default List<TokenUsage> loggedTokens(AgentRunRequest request, Path home, String sessionId, Map<Path, Long> before) {
+        default List<TokenUsage> loggedTokens(AgentRunRequest request, Object before) {
             return List.of();
         }
 
@@ -105,7 +101,7 @@ final class AcpKeptSessions {
 
     private static final Logger log = LoggerFactory.getLogger(AcpKeptSessions.class);
     private static final ObjectMapper JSON = new ObjectMapper();
-    /** After this many failed starts the CLI evidently doesn't speak ACP here: stop paying for it every turn. */
+    /** After this many failed starts on one machine the CLI evidently doesn't speak ACP there: stop paying for it. */
     private static final int START_FAILURES = 3;
 
     private final Profile profile;
@@ -114,12 +110,13 @@ final class AcpKeptSessions {
     private final int max;
     /** Idle kept CLIs by session, least recently used first; a CLI is taken out while it runs a turn. */
     private final Map<String, Kept> idleBySession = new LinkedHashMap<>(16, 0.75f, true);
+    /** Failed starts in a row, by machine: a CLI missing on one Worker says nothing about another. */
+    private final Map<String, Integer> startFailures = new HashMap<>();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "acp-kept");
         t.setDaemon(true);
         return t;
     });
-    private int startFailures;
 
     AcpKeptSessions(Profile profile, McpGrants grants, Duration idle, int max) {
         this.profile = profile;
@@ -135,8 +132,9 @@ final class AcpKeptSessions {
      * so the caller runs it the ordinary way.
      */
     boolean run(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
-        if (startFailures >= START_FAILURES || request.credential() == null) {
-            return false; // it isn't speaking ACP, or this company has no key: the ordinary run says so
+        String machine = machineOf(request);
+        if (failures(machine) >= START_FAILURES || (request.credential() == null && !request.localAccount())) {
+            return false; // it isn't speaking ACP there, or this company has no key: the ordinary run says so
         }
         String fingerprint = fingerprint(request);
         Kept kept;
@@ -151,15 +149,15 @@ final class AcpKeptSessions {
         }
         if (kept == null) {
             try {
-                kept = start(request, fingerprint);
+                kept = start(request, fingerprint, machine);
             } catch (IOException | RuntimeException e) {
-                startFailures++;
+                failed(machine, true);
                 log.warn("session {}: could not keep {} running ({}); running the turn the ordinary way",
                         request.sessionId(), profile.label(),
-                        e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()), e);
+                        e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
                 return false;
             }
-            startFailures = 0;
+            failed(machine, false);
         } else {
             log.info("session {}: reusing kept {} {}", request.sessionId(), profile.label(), kept.pid());
         }
@@ -185,6 +183,41 @@ final class AcpKeptSessions {
     int idleCount() {
         synchronized (idleBySession) {
             return idleBySession.size();
+        }
+    }
+
+    /** Closes the idle ones on {@code worker} (it's full: v0.4 §5); how many. */
+    int closeIdleOn(String worker) {
+        List<Kept> closing = new ArrayList<>();
+        synchronized (idleBySession) {
+            idleBySession.values().removeIf(k -> {
+                boolean on = worker.equals(k.machine);
+                if (on) {
+                    closing.add(k);
+                }
+                return on;
+            });
+        }
+        closing.forEach(Kept::close);
+        if (!closing.isEmpty()) {
+            log.info("Worker {} is full: closed {} idle kept {}", worker, closing.size(), profile.label());
+        }
+        return closing.size();
+    }
+
+    private int failures(String machine) {
+        synchronized (startFailures) {
+            return startFailures.getOrDefault(machine, 0);
+        }
+    }
+
+    private void failed(String machine, boolean failed) {
+        synchronized (startFailures) {
+            if (failed) {
+                startFailures.merge(machine, 1, Integer::sum);
+            } else {
+                startFailures.remove(machine);
+            }
         }
     }
 
@@ -217,19 +250,11 @@ final class AcpKeptSessions {
         expired.forEach(Kept::close);
     }
 
-    private Kept start(AgentRunRequest request, String fingerprint) throws IOException {
-        Path home = profile.home(request);
-        Files.createDirectories(home);
-        List<String> cmd = profile.command(request);
-        Map<String, String> env = profile.prepare(request, home);
-        LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(
-                LaunchSpec.of(cmd, Path.of(request.workspaceDir())).findCli(profile.findsCli()).env(env)
-                        .confined(request.addDirs()));
-        log.info("session {}: started kept {} {} ({}, home={})", request.sessionId(), profile.label(), process.pid(),
-                String.join(" ", cmd), home);
-        AcpClient client = new AcpClient(process, Duration.ofSeconds(profile.timeoutSeconds()));
-        Kept kept = new Kept(process, client, fingerprint, request.sessionId(), home,
-                McpGrants.tokenIn(request.mcpConfig()));
+    private Kept start(AgentRunRequest request, String fingerprint, String machine) throws IOException {
+        // Its config stays as long as the kept process does: the launcher removes it when the process ends.
+        LaunchedProcess process = profile.start(request);
+        log.info("session {}: started kept {} {} on {}", request.sessionId(), profile.label(), process.pid(), machine);
+        Kept kept = new Kept(process, fingerprint, request.sessionId(), machine, McpGrants.tokenIn(request.mcpConfig()));
         try {
             kept.initialize();
         } catch (RuntimeException e) {
@@ -241,14 +266,21 @@ final class AcpKeptSessions {
         return kept;
     }
 
+    /** The machine a conversation's turns run on: this server ({@code local}) or a Worker's id. */
+    static String machineOf(AgentRunRequest request) {
+        WorkspaceRef ws = WorkspaceRef.of(request.workspaceDir());
+        return ws == null ? WorkspaceRef.LOCAL : ws.worker();
+    }
+
     /**
      * What the CLI was started with, except what differs from turn to turn by design: the message, the memory a
      * conversation starts from, whether it's resuming, and SuperAgent's own MCP token (it stands in for each turn's).
      */
-    String fingerprint(AgentRunRequest request) {
+    static String fingerprint(AgentRunRequest request) {
         StringBuilder sb = new StringBuilder();
         sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n').append(request.effort()).append('\n')
-                .append(request.allowedTools()).append('\n').append(request.skipPermissions()).append('\n');
+                .append(request.allowedTools()).append('\n').append(request.skipPermissions()).append('\n')
+                .append(request.localAccount()).append('\n');
         String token = McpGrants.tokenIn(request.mcpConfig());
         String mcp = request.mcpConfig() == null ? "" : request.mcpConfig();
         sb.append(token == null ? mcp : mcp.replace(token, "")).append('\n');
@@ -270,19 +302,17 @@ final class AcpKeptSessions {
         private final AcpClient client;
         private final String fingerprint;
         private final String token;
-        private final Path home;
-        private final String sessionName;
+        private final String machine;
         private final StringBuilder stderrTail = new StringBuilder();
         private String acpSession;
         private boolean fresh = true; // no prior conversation in this process: the first prompt carries the memory
         private volatile Instant lastUsed = Instant.now();
 
-        Kept(LaunchedProcess process, AcpClient client, String fingerprint, String sessionName, Path home, String token) {
+        Kept(LaunchedProcess process, String fingerprint, String sessionName, String machine, String token) {
             this.process = process;
-            this.client = client;
+            this.client = new AcpClient(process, Duration.ofSeconds(profile.timeoutSeconds()));
             this.fingerprint = fingerprint;
-            this.sessionName = sessionName;
-            this.home = home;
+            this.machine = machine;
             this.token = token;
             Thread stderr = new Thread(this::drain, "acp-kept-stderr-" + sessionName);
             stderr.setDaemon(true);
@@ -304,11 +334,18 @@ final class AcpKeptSessions {
             return process.alive();
         }
 
+        /**
+         * Ends it, with its children, and waits until it has: what it staged (its config) is removed then, and the
+         * next one for this conversation stages the same paths.
+         */
         void close() {
+            client.close();
             try {
-                client.close();
-            } finally {
-                process.kill();
+                if (!process.waitFor(Duration.ofSeconds(10))) {
+                    log.warn("kept {} {} did not end within 10s of being closed", profile.label(), process.pid());
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
 
@@ -316,7 +353,7 @@ final class AcpKeptSessions {
             ObjectNode params = JSON.createObjectNode();
             params.put("protocolVersion", AcpClient.PROTOCOL_VERSION);
             ObjectNode capabilities = params.putObject("clientCapabilities");
-            capabilities.putObject("fs").put("readTextFile", true).put("writeTextFile", true);
+            capabilities.putObject("fs").put("readTextFile", false).put("writeTextFile", false);
             capabilities.put("terminal", false);
             params.putObject("clientInfo").put("name", "superagent").put("version", "1.0");
             JsonNode message = client.request("initialize", params).orTimeout(30, TimeUnit.SECONDS).join().json();
@@ -339,6 +376,7 @@ final class AcpKeptSessions {
                 fresh = true;
             } else {
                 fresh = false;
+                discardReplay();
             }
             if (id == null) {
                 emit(sink, request, seq.getAndIncrement(), AgentEventType.ERROR,
@@ -351,10 +389,28 @@ final class AcpKeptSessions {
             return true;
         }
 
+        /**
+         * {@code session/load} replays the conversation as updates: what was said in earlier turns, not this one's.
+         * Nothing else can be asked of it before this turn's prompt, so all of it goes.
+         */
+        private void discardReplay() {
+            try {
+                AcpClient.Message message;
+                while ((message = client.take(Duration.ofMillis(200))) != null) {
+                    if (message.json().has("id") && message.method() != null) {
+                        client.respondError(message.id(), -32601, "not now: " + message.method());
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
         /** One {@code session/new} or {@code session/load}; the session id back, or null. */
         private String session(AgentRunRequest request, String method, String sessionId) {
-            ObjectNode params = AcpClient.mcpServers(mcpServers(request));
-            params.put("cwd", request.workspaceDir());
+            ObjectNode params = AcpClient.mcpServers(GrokAcpAgentRunner.mcpServers(request));
+            WorkspaceRef ws = WorkspaceRef.of(request.workspaceDir());
+            params.put("cwd", ws == null ? request.workspaceDir() : ws.root()); // the path where it runs
             if (sessionId != null) {
                 params.put("sessionId", sessionId);
             }
@@ -372,6 +428,9 @@ final class AcpKeptSessions {
                     return null;
                 }
                 String id = message.path("result").path("sessionId").asText("");
+                if (id.isBlank() && sessionId != null) {
+                    id = sessionId; // session/load answers with an empty result: the session is the one asked for
+                }
                 return id.isBlank() ? null : id;
             } catch (RuntimeException e) {
                 log.info("session {}: {} {} failed: {}", request.sessionId(), profile.label(), method, e.getMessage());
@@ -379,7 +438,7 @@ final class AcpKeptSessions {
             }
         }
 
-        /** The turn: the prompt, the updates it streams, and the permissions and file requests it makes. */
+        /** The turn: the prompt, the updates it streams, and the permissions it asks for. */
         boolean turn(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
             AtomicLong seq = new AtomicLong();
             boolean opened = acpSession == null;
@@ -391,20 +450,18 @@ final class AcpKeptSessions {
                 // as start-up (the timer closes start-up on the first event).
                 emit(sink, request, seq.getAndIncrement(), AgentEventType.SYSTEM, acpSession);
             }
-            String standing = token;
             String current = McpGrants.tokenIn(request.mcpConfig());
-            if (grants != null && standing != null && current != null) {
-                grants.standIn(standing, current);
+            if (grants != null && token != null && current != null) {
+                grants.standIn(token, current);
             }
             cancellation.onCancel(this::close);
             ScheduledFuture<?> deadline = timer.schedule(this::close, profile.timeoutSeconds(), TimeUnit.SECONDS);
             StringBuilder text = new StringBuilder();
             AtomicBoolean usageReported = new AtomicBoolean();
-            Map<Path, Long> logsBefore = profile.logsBefore(request, home);
+            Object logsBefore = profile.logsBefore(request);
             try {
-                String prompt = promptText(request);
                 CompletableFuture<AcpClient.Message> answer = client.request("session/prompt",
-                        AcpEventMapper.prompt(acpSession, prompt));
+                        AcpEventMapper.prompt(acpSession, promptText(request)));
                 fresh = false;
                 long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(profile.timeoutSeconds());
                 while (System.nanoTime() < until && !answer.isDone()) {
@@ -421,15 +478,7 @@ final class AcpKeptSessions {
                         handle(request, sink, seq, message, text, usageReported);
                     }
                 }
-                // Drain anything that raced the prompt response.
-                try {
-                    AcpClient.Message late;
-                    while ((late = client.take(Duration.ofMillis(50))) != null) {
-                        handle(request, sink, seq, late, text, usageReported);
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+                drainLate(request, sink, seq, text, usageReported);
                 JsonNode message = answer.orTimeout(Math.max(1, (until - System.nanoTime()) / 1_000_000),
                         TimeUnit.MILLISECONDS).join().json();
                 if (message.has("error")) {
@@ -438,11 +487,6 @@ final class AcpKeptSessions {
                     return false;
                 }
                 String stopReason = message.path("result").path("stopReason").asText("");
-                if ("cancelled".equals(stopReason)) {
-                    emit(sink, request, seq.getAndIncrement(), AgentEventType.ERROR,
-                            profile.label() + " stopped the turn: cancelled");
-                    return false;
-                }
                 if (!"end_turn".equals(stopReason) && !stopReason.isBlank()) {
                     emit(sink, request, seq.getAndIncrement(), AgentEventType.ERROR,
                             profile.label() + " stopped the turn: " + stopReason);
@@ -455,7 +499,7 @@ final class AcpKeptSessions {
                     reportUsage(request, sink, seq, usageParams, usageReported);
                 }
                 if (!usageReported.get()) {
-                    List<TokenUsage> tokens = profile.loggedTokens(request, home, acpSession, logsBefore);
+                    List<TokenUsage> tokens = profile.loggedTokens(request, logsBefore);
                     if (!tokens.isEmpty() && !tokens.get(0).nothingUsed()) {
                         Tokens.emit(sink, request.sessionId(), seq.getAndIncrement(), tokens);
                     }
@@ -471,9 +515,22 @@ final class AcpKeptSessions {
             } finally {
                 deadline.cancel(false);
                 cancellation.onCancel(null);
-                if (grants != null && standing != null) {
-                    grants.release(standing);
+                if (grants != null && token != null) {
+                    grants.release(token);
                 }
+            }
+        }
+
+        /** Updates that raced the prompt's response. */
+        private void drainLate(AgentRunRequest request, AgentEventSink sink, AtomicLong seq, StringBuilder text,
+                               AtomicBoolean usageReported) {
+            try {
+                AcpClient.Message late;
+                while ((late = client.take(Duration.ofMillis(50))) != null) {
+                    handle(request, sink, seq, late, text, usageReported);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
 
@@ -483,7 +540,7 @@ final class AcpKeptSessions {
             return system == null || system.isBlank() ? request.prompt() : system + "\n\n---\n\n" + request.prompt();
         }
 
-        /** Handles one message from the agent: an update, a permission request, or a file request. */
+        /** Handles one message from the agent: an update, or a permission request. */
         private void handle(AgentRunRequest request, AgentEventSink sink, AtomicLong seq, AcpClient.Message message,
                             StringBuilder text, AtomicBoolean usageReported) {
             String method = message.method();
@@ -498,65 +555,11 @@ final class AcpKeptSessions {
                 if (AcpEventMapper.isUsageUpdate(params)) {
                     reportUsage(request, sink, seq, params, usageReported);
                 }
-                return;
-            }
-            if ("session/request_permission".equals(method)) {
+            } else if ("session/request_permission".equals(method)) {
                 answerPermission(request, sink, seq, message);
-                return;
-            }
-            if ("fs/read_text_file".equals(method)) {
-                answerRead(request, message);
-                return;
-            }
-            if ("fs/write_text_file".equals(method)) {
-                answerWrite(request, message);
-            }
-        }
-
-        private void answerRead(AgentRunRequest request, AcpClient.Message message) {
-            if (!fsAllowed(request, false)) {
-                client.respondError(message.id(), -32602, "read not permitted by this run's tool allowlist");
-                return;
-            }
-            Path file = resolveInWorkspace(request, message.params().path("path").asText(""), true);
-            if (file == null) {
-                client.respondError(message.id(), -32602,
-                        "path outside workspace: " + message.params().path("path").asText(""));
-                return;
-            }
-            try {
-                String content = Files.readString(file);
-                Integer line = message.params().path("line").isNumber() ? message.params().path("line").asInt() : null;
-                Integer limit = message.params().path("limit").isNumber() ? message.params().path("limit").asInt() : null;
-                if (line != null || limit != null) {
-                    content = sliceLines(content, line == null ? 1 : line, limit);
-                }
-                client.respond(message.id(), JSON.createObjectNode().put("content", content));
-            } catch (IOException e) {
-                client.respondError(message.id(), -32000, "could not read: " + e.getMessage());
-            }
-        }
-
-        private void answerWrite(AgentRunRequest request, AcpClient.Message message) {
-            if (!fsAllowed(request, true)) {
-                client.respondError(message.id(), -32602, "write not permitted by this run's tool allowlist");
-                return;
-            }
-            Path file = resolveInWorkspace(request, message.params().path("path").asText(""), false);
-            if (file == null) {
-                client.respondError(message.id(), -32602,
-                        "path outside workspace: " + message.params().path("path").asText(""));
-                return;
-            }
-            try {
-                Path parent = file.getParent();
-                if (parent != null) {
-                    Files.createDirectories(parent);
-                }
-                Files.writeString(file, message.params().path("content").asText(""));
-                client.respond(message.id(), null);
-            } catch (IOException e) {
-                client.respondError(message.id(), -32000, "could not write: " + e.getMessage());
+            } else if (message.json().has("id") && method != null) {
+                // fs/* and terminal/* were declared unsupported: say so rather than leave it waiting.
+                client.respondError(message.id(), -32601, "not supported by this client: " + method);
             }
         }
 
@@ -581,8 +584,7 @@ final class AcpKeptSessions {
         }
 
         private void drain() {
-            try (var reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(process.stderr(), StandardCharsets.UTF_8))) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.stderr(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     synchronized (stderrTail) {
@@ -598,86 +600,6 @@ final class AcpKeptSessions {
         }
     }
 
-    private boolean fsAllowed(AgentRunRequest request, boolean write) {
-        if (request.skipPermissions()) {
-            return true;
-        }
-        if (write) {
-            return permitted(request, "Edit") || permitted(request, "Write");
-        }
-        return permitted(request, "Read") || permitted(request, "Edit") || permitted(request, "Write");
-    }
-
-    private static boolean permitted(AgentRunRequest request, String tool) {
-        return AcpEventMapper.allowlistMatches(request.allowedTools(),
-                new AcpEventMapper.PermissionRequest("", tool, tool, "", null, List.of()));
-    }
-
-    /** Absolute path under the workspace, or null when the agent tried to leave it or touch the CLI's own home. */
-    Path resolveInWorkspace(AgentRunRequest request, String path, boolean mustExist) {
-        if (path == null || path.isBlank()) {
-            return null;
-        }
-        try {
-            Path workspace = Path.of(request.workspaceDir()).toAbsolutePath().normalize();
-            if (Files.exists(workspace)) {
-                workspace = workspace.toRealPath();
-            }
-            Path homeRoot = workspace.resolve(".superagent").resolve(profile.homeName()).normalize();
-            Path candidate = Path.of(path).isAbsolute()
-                    ? Path.of(path).normalize()
-                    : workspace.resolve(path).normalize();
-            if (mustExist) {
-                if (!Files.isRegularFile(candidate)) {
-                    return null;
-                }
-                Path real = candidate.toRealPath();
-                if (!real.startsWith(workspace) || real.startsWith(homeRoot)) {
-                    return null;
-                }
-                return real;
-            }
-            if (candidate.startsWith(homeRoot)) {
-                return null;
-            }
-            if (Files.exists(candidate)) {
-                Path real = candidate.toRealPath();
-                if (!real.startsWith(workspace) || real.startsWith(homeRoot)) {
-                    return null;
-                }
-                return real;
-            }
-            // New file: every existing ancestor must stay inside the workspace.
-            Path probe = candidate.getParent();
-            while (probe != null && !Files.exists(probe)) {
-                probe = probe.getParent();
-            }
-            if (probe == null) {
-                return null;
-            }
-            Path realParent = probe.toRealPath();
-            if (!realParent.startsWith(workspace) || realParent.startsWith(homeRoot)) {
-                return null;
-            }
-            if (!candidate.startsWith(workspace)) {
-                return null;
-            }
-            return candidate;
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    private static String sliceLines(String content, int startLine, Integer limit) {
-        String[] lines = content.split("\n", -1);
-        int from = Math.max(0, startLine - 1);
-        if (from >= lines.length) {
-            return "";
-        }
-        int to = limit == null ? lines.length : Math.min(lines.length, from + Math.max(0, limit));
-        return String.join("\n", java.util.Arrays.copyOfRange(lines, from, to));
-    }
-
     private static void reportUsage(AgentRunRequest request, AgentEventSink sink, AtomicLong seq, JsonNode params,
                                     AtomicBoolean once) {
         List<TokenUsage> tokens = AcpEventMapper.mapUsage(params, modelOf(request));
@@ -689,40 +611,6 @@ final class AcpKeptSessions {
         if (cost != null) {
             emit(sink, request, seq.getAndIncrement(), AgentEventType.USAGE, String.valueOf(cost));
         }
-    }
-
-    /** The MCP servers of this turn, in the shape ACP expects. */
-    private static List<AcpClient.McpServer> mcpServers(AgentRunRequest request) {
-        List<AcpClient.McpServer> out = new ArrayList<>();
-        if (request.mcpConfig() == null || request.mcpConfig().isBlank()) {
-            return out;
-        }
-        try {
-            JsonNode servers = JSON.readTree(request.mcpConfig()).path("mcpServers");
-            servers.fields().forEachRemaining(entry -> {
-                JsonNode server = entry.getValue();
-                String type = server.path("type").asText("");
-                String name = entry.getKey();
-                if ("http".equals(type) || "sse".equals(type)) {
-                    String url = server.path("url").asText("");
-                    if (url.isBlank()) {
-                        return;
-                    }
-                    Map<String, String> headers = new LinkedHashMap<>();
-                    server.path("headers").fields().forEachRemaining(h -> headers.put(h.getKey(), h.getValue().asText("")));
-                    out.add(AcpClient.McpServer.http(name, url, headers));
-                } else if ("stdio".equals(type)) {
-                    List<String> args = new ArrayList<>();
-                    server.path("args").forEach(a -> args.add(a.asText()));
-                    Map<String, String> env = new LinkedHashMap<>();
-                    server.path("env").fields().forEachRemaining(e -> env.put(e.getKey(), e.getValue().asText("")));
-                    out.add(AcpClient.McpServer.stdio(name, server.path("command").asText(""), args, env));
-                }
-            });
-        } catch (IOException e) {
-            log.warn("session {}: ignoring unreadable MCP config: {}", request.sessionId(), e.getMessage());
-        }
-        return out;
     }
 
     private static String modelOf(AgentRunRequest request) {

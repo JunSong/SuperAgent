@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -14,10 +13,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import com.superagent.core.chat.RunCredential;
@@ -175,7 +171,7 @@ public class ProviderInferenceProbe {
         if (credential == null) {
             throw new IOException("还没有配置 API Key");
         }
-        Path bin = probe.findBinary("codebuddy").orElseThrow(() -> new IOException("codebuddy is not installed"));
+        ProviderProbe.Cli bin = probe.require("codebuddy");
         if (modelId == null || modelId.isBlank()) {
             throw new IOException("还没有可用来测试的模型（等模型列表刷新后再检查）");
         }
@@ -192,7 +188,7 @@ public class ProviderInferenceProbe {
         if (!"public".equalsIgnoreCase(region.strip())) {
             env.put("CODEBUDDY_INTERNET_ENVIRONMENT", region.strip().toLowerCase(java.util.Locale.ROOT));
         }
-        String out = run(List.of(bin.toString(), "-p", "-y", "--output-format", "json", "--max-turns", "1",
+        String out = run(bin, List.of("-p", "-y", "--output-format", "json", "--max-turns", "1",
                 "--model", modelId, "--", PROMPT), null, env);
         JsonNode root = parseCliJsonObject(out, "codebuddy");
         if (root.path("is_error").asBoolean(false)) {
@@ -265,25 +261,27 @@ public class ProviderInferenceProbe {
         if (credential == null) {
             throw new IOException("还没有配置 API Key");
         }
-        Path bin = probe.findBinary("mcode").orElseThrow(() -> new IOException("mcode is not installed"));
+        ProviderProbe.Cli bin = probe.require("mcode");
         if (modelId == null || modelId.isBlank()) {
             throw new IOException("还没有可用来测试的模型（等模型列表刷新后再检查）");
         }
-        Path data = Files.createTempDirectory("sa-mcode-probe-");
-        try {
+        {
+            // Its own data dir in the run's directory on the machine that runs it, gone when the check ends.
+            String data = com.superagent.core.process.Placeholders.run("mcode");
             String model = modelId.contains("/") ? modelId : "minimax/" + modelId;
-            Files.writeString(data.resolve("config.yaml"),
-                    "logLevel: info\ndefaultModel: \"" + model + "\"\nminimax_api:\n  apiKey: \""
-                            + credential.apiKey().replace("\"", "\\\"") + "\"\nminimaxModelSource: minimax_api_key\n");
-            Files.writeString(data.resolve("mcp.json"), "{\"mcpServers\":{}}");
+            List<com.superagent.core.process.StagedFile> files = List.of(
+                    new com.superagent.core.process.StagedFile(data + "/config.yaml", ("logLevel: info\ndefaultModel: \"" + model
+                            + "\"\nminimax_api:\n  apiKey: \"" + credential.apiKey().replace("\"", "\\\"")
+                            + "\"\nminimaxModelSource: minimax_api_key\n").getBytes(StandardCharsets.UTF_8)),
+                    new com.superagent.core.process.StagedFile(data + "/mcp.json", "{\"mcpServers\":{}}".getBytes(StandardCharsets.UTF_8)));
             java.util.Map<String, String> env = new java.util.HashMap<>();
-            env.put("MINIMAX_DATA_DIR", data.toString());
+            env.put("MINIMAX_DATA_DIR", data);
             env.put("MCODE_PROVIDER_API_KEY", credential.apiKey());
             if (credential.baseUrl() != null && !credential.baseUrl().isBlank()) {
                 env.put("MCODE_API_BASE_URL", credential.baseUrl().strip());
             }
-            String out = run(List.of(bin.toString(), "exec", "--output-format", "stream-json",
-                    "--permission", "off", "--max-steps", "1", "--model", model, PROMPT), null, env);
+            String out = run(bin, List.of("exec", "--output-format", "stream-json",
+                    "--permission", "off", "--max-steps", "1", "--model", model, PROMPT), null, env, false, files);
             long in = 0, cached = 0, outTokens = 0;
             boolean completed = false;
             for (String line : out.split("\\R")) {
@@ -315,8 +313,6 @@ public class ProviderInferenceProbe {
             }
             return new com.superagent.core.usage.TokenUsage(modelId, Math.max(0, in - cached), cached, 0, 0, outTokens,
                     0, null);
-        } finally {
-            deleteTree(data);
         }
     }
 
@@ -411,10 +407,10 @@ public class ProviderInferenceProbe {
         if (credential == null) {
             throw new IOException("还没有配置 API Key");
         }
-        Path bin = probe.findBinary("qoderclicn").orElseThrow(() -> new IOException("qoderclicn is not installed"));
+        ProviderProbe.Cli bin = probe.require("qoderclicn");
         String out;
         try {
-            out = run(List.of(bin.toString(), "--list-models"), null, ProviderModelFetcher.qoderEnv(credential));
+            out = run(bin, List.of("--list-models"), null, ProviderModelFetcher.qoderEnv(credential));
         } catch (IOException e) {
             throw ProviderModelFetcher.qoderFailure(e);
         }
@@ -543,8 +539,8 @@ public class ProviderInferenceProbe {
 
     private com.superagent.core.usage.TokenUsage checkClaudeCli(String modelId) throws IOException, InterruptedException {
         refuseCliProbeIfManaged("claude");
-        Path claude = probe.findBinary("claude").orElseThrow(() -> new IOException("claude is not installed"));
-        String out = run(List.of(claude.toString(), "-p", "--output-format", "json", "--max-turns", "1",
+        ProviderProbe.Cli claude = probe.require("claude");
+        String out = run(claude, List.of("-p", "--output-format", "json", "--max-turns", "1",
                 "--model", modelId, "--", PROMPT), null);
         JsonNode root = mapper.readTree(out);
         if (root.path("is_error").asBoolean(false)) {
@@ -584,11 +580,10 @@ public class ProviderInferenceProbe {
                     0, 0, u.path("output_tokens").asLong(0), u.path("output_tokens_details").path("reasoning_tokens").asLong(0), null);
         }
         refuseCliProbeIfManaged("codex");
-        Path codex = probe.findBinary("codex").orElseThrow(() -> new IOException("codex is not installed"));
+        ProviderProbe.Cli codex = probe.require("codex");
         // Read-only sandbox, prompt on stdin: the probe can't touch anything even if the model tried.
-        List<String> argv = new java.util.ArrayList<>(List.of(codex.toString(), "exec", "--json", "--skip-git-repo-check",
-                "-s", "read-only", "-m", modelId, "-"));
-        String out = run(argv, PROMPT, java.util.Map.of(), true);
+        String out = run(codex, List.of("exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-m", modelId, "-"),
+                PROMPT, java.util.Map.of(), true, List.of());
         long in = 0, cached = 0, outTokens = 0, reasoning = 0;
         for (String line : out.split("\\R")) {
             if (line.contains("turn.completed")) {
@@ -604,44 +599,44 @@ public class ProviderInferenceProbe {
 
     // --- helpers ---
 
-    private String run(List<String> argv, String stdin) throws IOException, InterruptedException {
-        return run(argv, stdin, java.util.Map.of());
+    private String run(ProviderProbe.Cli cli, List<String> args, String stdin) throws IOException, InterruptedException {
+        return run(cli, args, stdin, java.util.Map.of());
     }
 
-    /** Runs argv (no shell) in a scratch dir; non-zero exit or timeout is a failed check. */
-    private String run(List<String> argv, String stdin, java.util.Map<String, String> extraEnv)
+    private String run(ProviderProbe.Cli cli, List<String> args, String stdin, java.util.Map<String, String> extraEnv)
             throws IOException, InterruptedException {
-        return run(argv, stdin, extraEnv, false);
+        return run(cli, args, stdin, extraEnv, false, List.of());
     }
 
-    private String run(List<String> argv, String stdin, java.util.Map<String, String> extraEnv, boolean codexLogin)
+    /**
+     * Runs {@code cli} (no shell) on its machine, in a scratch dir of its own there, with {@code files} staged;
+     * non-zero exit or timeout is a failed check.
+     */
+    private String run(ProviderProbe.Cli cli, List<String> args, String stdin, java.util.Map<String, String> extraEnv,
+                       boolean codexLogin, List<com.superagent.core.process.StagedFile> files)
             throws IOException, InterruptedException {
-        Path dir = Files.createTempDirectory("sa-infer-");
-        try {
-            java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
-            env.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
-            env.putAll(extraEnv);
-            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, dir).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE).env(env)
-                    .unsetEnv(codexLogin ? List.of("CODEX_API_KEY", "OPENAI_API_KEY") : List.of()));
-            try (OutputStream in = p.stdin()) {
-                if (stdin != null) {
-                    in.write(stdin.getBytes(StandardCharsets.UTF_8));
-                }
-            }
-            CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
-            if (!p.waitFor(java.time.Duration.ofSeconds(CLI_TIMEOUT_SECONDS))) {
-                p.kill();
-                throw new IOException("timed out after " + CLI_TIMEOUT_SECONDS + "s");
-            }
-            String out = output.join();
-            if (p.exitCode() != 0) {
-                String detail = cliFailure(p.exitCode(), out);
-                throw unreachable(out) ? new ProbeUnreachableException(detail) : new IOException(detail);
-            }
-            return out;
-        } finally {
-            deleteTree(dir);
+        com.superagent.core.process.LaunchSpec spec = probe.spec(cli, args).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE)
+                .env(extraEnv).unsetEnv(codexLogin ? List.of("CODEX_API_KEY", "OPENAI_API_KEY") : List.of());
+        for (com.superagent.core.process.StagedFile f : files) {
+            spec = spec.stage(f);
         }
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(spec);
+        try (OutputStream in = p.stdin()) {
+            if (stdin != null) {
+                in.write(stdin.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
+        if (!p.waitFor(java.time.Duration.ofSeconds(CLI_TIMEOUT_SECONDS))) {
+            p.kill();
+            throw new IOException("timed out after " + CLI_TIMEOUT_SECONDS + "s");
+        }
+        String out = output.join();
+        if (p.exitCode() != 0) {
+            String detail = cliFailure(p.exitCode(), out);
+            throw unreachable(out) ? new ProbeUnreachableException(detail) : new IOException(detail);
+        }
+        return out;
     }
 
     /**
@@ -696,15 +691,6 @@ public class ProviderInferenceProbe {
 
     static boolean unreachable(String out) {
         return out != null && UNREACHABLE.stream().anyMatch(out::contains);
-    }
-
-    /** Best-effort cleanup of the scratch dir; a leftover temp dir isn't worth failing the check over. */
-    private static void deleteTree(Path dir) {
-        try (var paths = Files.walk(dir)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-        } catch (IOException ignored) {
-            // the OS temp cleaner gets it
-        }
     }
 
     /** What an HTTP failure most likely means, in words an administrator can act on. */

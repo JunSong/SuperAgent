@@ -95,14 +95,14 @@ final class MergeRecovery {
     }
 
     private Path gitPath(Path dir, String name) {
-        return dir.resolve(git.text(dir, "rev-parse", "--git-path", name));
+        return Machines.there(dir, git.text(dir, "rev-parse", "--git-path", name));
     }
 
     // git's own state, where git keeps it (a worktree's is in its repository): the platform's look, not the agent's.
 
     private static java.util.Optional<WorkspaceFiles.Entry> stat(Path p) {
         try {
-            return Workspaces.files().stat(WorkspaceRef.machine(), p.toAbsolutePath().toString());
+            return Workspaces.files().stat(Machines.machineOf(p), Machines.abs(p));
         } catch (IOException | IllegalArgumentException e) {
             return java.util.Optional.empty();
         }
@@ -118,7 +118,7 @@ final class MergeRecovery {
 
     private static String read(Path file) {
         try {
-            return new String(Workspaces.files().read(WorkspaceRef.machine(), file.toAbsolutePath().toString()),
+            return new String(Workspaces.files().read(Machines.machineOf(file), Machines.abs(file)),
                     java.nio.charset.StandardCharsets.UTF_8).strip();
         } catch (IOException | IllegalArgumentException e) {
             return "";

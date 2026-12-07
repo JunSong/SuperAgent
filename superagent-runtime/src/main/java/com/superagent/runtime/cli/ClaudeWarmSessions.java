@@ -7,6 +7,7 @@ import com.superagent.core.chat.AgentEventSink;
 import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.Cancellation;
+import com.superagent.core.process.StagedFile;
 import com.superagent.runtime.mcp.McpGrants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,7 +17,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -141,6 +141,25 @@ final class ClaudeWarmSessions {
         evicted.forEach(Kept::close);
     }
 
+    /** Closes the idle ones on {@code worker} (it's full: v0.4 §5); how many. */
+    int closeIdleOn(String worker) {
+        List<Kept> closing = new ArrayList<>();
+        synchronized (idleBySession) {
+            idleBySession.values().removeIf(k -> {
+                boolean on = worker.equals(k.worker);
+                if (on) {
+                    closing.add(k);
+                }
+                return on;
+            });
+        }
+        closing.forEach(Kept::close);
+        if (!closing.isEmpty()) {
+            log.info("Worker {} is full: closed {} idle kept claude", worker, closing.size());
+        }
+        return closing.size();
+    }
+
     private void closeIdle() {
         Instant cutoff = Instant.now().minus(idle);
         List<Kept> expired = new ArrayList<>();
@@ -157,19 +176,17 @@ final class ClaudeWarmSessions {
     }
 
     private Kept start(AgentRunRequest request, String fingerprint) throws IOException {
-        Path settings = ClaudeCliAgentRunner.writeRunSettings(request);
-        Path mcp = runner.writeMcpConfig(request);
-        List<String> cmd = runner.buildCommand(request, mcp, settings, true);
-        com.superagent.core.process.LaunchedProcess process;
-        try {
-            process = runner.launch(cmd, request);
-        } catch (IOException e) {
-            runner.deleteQuietly(settings);
-            runner.deleteQuietly(mcp);
-            throw e;
-        }
+        // Its settings and MCP config stay as long as the kept process does: the launcher removes them when it ends.
+        StagedFile settings = ClaudeCliAgentRunner.runSettings(request);
+        StagedFile mcp = ClaudeCliAgentRunner.mcpConfig(request);
+        List<String> cmd = runner.buildCommand(request, mcp == null ? null : mcp.path(),
+                settings == null ? null : settings.path(), true);
+        com.superagent.core.process.LaunchedProcess process = runner.launch(cmd, request, settings, mcp);
         log.info("session {}: started kept claude {} ({})", request.sessionId(), process.pid(), String.join(" ", cmd));
-        return new Kept(process, fingerprint, McpGrants.tokenIn(request.mcpConfig()), settings, mcp, request.sessionId());
+        Kept kept = new Kept(process, fingerprint, McpGrants.tokenIn(request.mcpConfig()), request.sessionId());
+        com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir());
+        kept.worker = ws == null || ws.isLocal() ? null : ws.worker();
+        return kept;
     }
 
     /**
@@ -203,20 +220,18 @@ final class ClaudeWarmSessions {
         private final com.superagent.core.process.LaunchedProcess process;
         private final String fingerprint;
         private final String token;
-        private final Path settings;
-        private final Path mcp;
         private final BufferedReader out;
         private final OutputStream in;
         private final StringBuilder stderrTail = new StringBuilder();
         private String conversation;
         private volatile Instant lastUsed = Instant.now();
+        /** The Worker it runs on; null when not on one. */
+        private volatile String worker;
 
-        Kept(com.superagent.core.process.LaunchedProcess process, String fingerprint, String token, Path settings, Path mcp, String sessionId) {
+        Kept(com.superagent.core.process.LaunchedProcess process, String fingerprint, String token, String sessionId) {
             this.process = process;
             this.fingerprint = fingerprint;
             this.token = token;
-            this.settings = settings;
-            this.mcp = mcp;
             this.out = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8));
             this.in = process.stdin();
             Thread stderr = new Thread(() -> runner.drainStderr(process.stderr(), sessionId, stderrTail),
@@ -338,8 +353,6 @@ final class ClaudeWarmSessions {
                 Thread.currentThread().interrupt();
                 process.kill();
             }
-            runner.deleteQuietly(settings);
-            runner.deleteQuietly(mcp);
         }
     }
 

@@ -21,10 +21,17 @@ RUN_DIR="${RUN_DIR:-$ROOT/run}"
 KEEP="${KEEP:-3}"
 
 cd "$ROOT"
+# The development database from scripts/dev-mysql.sh, when there is one (variables already set win)
+if [ -f docker/.env.dev ]; then
+  while IFS='=' read -r key value; do
+    [[ "$key" =~ ^SUPERAGENT_STORAGE_MYSQL_ ]] && [ -z "${!key:-}" ] && export "$key=$value"
+  done < docker/.env.dev
+fi
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   # clean: a class or jar left in target from an earlier build is how an old module ends up inside a new server jar.
   # package (not install): the executable jar already holds every module, and ~/.m2 is left alone.
-  mvn -q clean package -DskipTests -pl superagent-server -am
+  # superagent-worker too: the server starts its jar as the embedded Worker.
+  mvn -q clean package -DskipTests -pl superagent-server,superagent-worker -am
 fi
 
 jar="$(ls -1t "$ROOT"/superagent-server/target/superagent-server-*.jar 2>/dev/null | grep -v -e '-sources' -e '\.original$' | head -n 1 || true)"
@@ -47,6 +54,10 @@ if [ -f "$RUN_DIR/superagent.env" ]; then
   set +a
 fi
 
+worker="$(ls -1t "$ROOT"/superagent-worker/target/superagent-worker-*-exec.jar 2>/dev/null | head -n 1 || true)"
+if [ -z "$worker" ]; then
+  echo "WARNING: no Worker jar in superagent-worker/target: the server runs without its embedded Worker." >&2
+fi
 # Run from a copy: a rebuild while it runs replaces the jar in target, and a JVM loads classes from a jar lazily, so
 # a class not yet loaded after the replacement fails (ClassNotFoundException, e.g. logback's ThrowableProxy). Old
 # copies are pruned; one still open by another instance keeps reading its own file.
@@ -60,4 +71,5 @@ echo "Running $copy (built from $jar, commit $sha)"
 # shellcheck disable=SC2086
 exec java ${JAVA_OPTS:-} -jar "$copy" \
   "--spring.web.resources.static-locations=file:$ROOT/superagent-ui/src/main/resources/static/,classpath:/static/" \
+  "--superagent.worker.binary=${SUPERAGENT_WORKER_BINARY:-$worker}" \
   "$@"

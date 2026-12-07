@@ -101,7 +101,9 @@ public final class UsageDtos {
                            * {@code GATEWAY_PRIMARY} = gateway settlement projections (#34).
                            */
                           String reportMode,
-                          String displayCurrency, Double displayRate) {
+                          String displayCurrency, Double displayRate,
+                          /** Of {@code total}, what ran on employees' own computers on their own sign-ins: not counted against quotas. */
+                          Total localAccountTotal) {
 
         /** Callers that don't say which source was used: the CLI tokens ({@code LEGACY}). */
         public Summary(Instant from, Instant to, Total total, Total taskTotal, Total agentTotal, List<Total> byDay,
@@ -109,7 +111,7 @@ public final class UsageDtos {
                        List<Total> byProject, Total systemTotal, List<Total> system, Analysis analysis,
                        String displayCurrency, Double displayRate) {
             this(from, to, total, taskTotal, agentTotal, byDay, tasks, agents, byModel, byUser, byProject, systemTotal,
-                    system, analysis, "LEGACY", displayCurrency, displayRate);
+                    system, analysis, "LEGACY", displayCurrency, displayRate, null);
         }
     }
 

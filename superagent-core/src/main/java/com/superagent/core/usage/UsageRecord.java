@@ -15,13 +15,31 @@ import java.time.Instant;
  * (null on records from before these were kept).
  *
  * <p>{@code runId} is the managed-gateway run identity for settlement shadowing; {@code sessionId} stays the
- * chat/task session key (never the run id).
+ * chat/task session key (never the run id). {@code account}: {@link #LOCAL} for a run on an employee's own computer
+ * on its CLI's own sign-in (not counted against quotas), else null (the company's).
  */
 public record UsageRecord(String id, Instant at, String user, String source, String agentId, String taskId,
                           String sessionId, String cli, String model, long input, long cacheRead, long cacheWrite,
                           long cacheWrite1h, long output, long reasoning, long contextTokens, Double costUsd,
                           Double cliCostUsd, String messageId, String projectId, String step, int requests,
-                          int toolCalls, long durationMs, String outcome, String runId) {
+                          int toolCalls, long durationMs, String outcome, String runId, String account) {
+
+    public static final String LOCAL = "local";
+
+    public UsageRecord(String id, Instant at, String user, String source, String agentId, String taskId,
+                       String sessionId, String cli, String model, long input, long cacheRead, long cacheWrite,
+                       long cacheWrite1h, long output, long reasoning, long contextTokens, Double costUsd,
+                       Double cliCostUsd, String messageId, String projectId, String step, int requests,
+                       int toolCalls, long durationMs, String outcome, String runId) {
+        this(id, at, user, source, agentId, taskId, sessionId, cli, model, input, cacheRead, cacheWrite, cacheWrite1h,
+                output, reasoning, contextTokens, costUsd, cliCostUsd, messageId, projectId, step, requests, toolCalls,
+                durationMs, outcome, runId, null);
+    }
+
+    /** On the employee's own account on their computer: theirs, not the company's to count against a quota. */
+    public boolean localAccount() {
+        return LOCAL.equals(account);
+    }
 
     /** Rows / callers without the where-from / how-it-went details or a managed run id. */
     public UsageRecord(String id, Instant at, String user, String source, String agentId, String taskId,

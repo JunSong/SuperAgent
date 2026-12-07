@@ -99,14 +99,14 @@ public class JdbcUsageStore implements UsageStore {
 
     private static final String COLUMNS = "id, at, user_name, source, agent_id, task_id, session_id, cli, model, input_tokens, "
             + "cache_read, cache_write, cache_write_1h, output_tokens, reasoning, context_tokens, cost_usd, cli_cost_usd, "
-            + "message_id, project_id, step, requests, tool_calls, duration_ms, outcome, run_id";
+            + "message_id, project_id, step, requests, tool_calls, duration_ms, outcome, run_id, account";
 
     private static final RowMapper<UsageRecord> MAPPER = (rs, i) -> new UsageRecord(rs.getString(1),
             rs.getObject(2, LocalDateTime.class).toInstant(ZoneOffset.UTC), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
             rs.getString(7), rs.getString(8), rs.getString(9), rs.getLong(10), rs.getLong(11), rs.getLong(12),
             rs.getLong(13), rs.getLong(14), rs.getLong(15), rs.getLong(16), (Double) rs.getObject(17, Double.class),
             (Double) rs.getObject(18, Double.class), rs.getString(19), rs.getString(20), rs.getString(21), rs.getInt(22),
-            rs.getInt(23), rs.getLong(24), rs.getString(25), rs.getString(26));
+            rs.getInt(23), rs.getLong(24), rs.getString(25), rs.getString(26), rs.getString(27));
 
     private final JdbcTemplate jdbc;
     private final boolean clickHouse;
@@ -127,6 +127,7 @@ public class JdbcUsageStore implements UsageStore {
         ensureColumn("duration_ms", "BIGINT", "Nullable(Int64)");
         ensureColumn("outcome", "VARCHAR(16)", "Nullable(String)");
         ensureColumn("run_id", "VARCHAR(64)", "Nullable(String)");
+        ensureColumn("account", "VARCHAR(16)", "Nullable(String)");
         ensureIndex("idx_usage_project_at", "(company_id, project_id, at)");
         ensureIndex("idx_usage_message", "(company_id, message_id)");
     }
@@ -241,11 +242,11 @@ public class JdbcUsageStore implements UsageStore {
     @Override
     public void save(UsageRecord r) {
         jdbc.update("INSERT INTO token_usage (company_id, " + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                        + "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 TenantSchema.company(), r.id(), utc(r.at()), r.user(), r.source(), r.agentId(), r.taskId(), r.sessionId(), r.cli(),
                 r.model(), r.input(), r.cacheRead(), r.cacheWrite(), r.cacheWrite1h(), r.output(), r.reasoning(),
                 r.contextTokens(), r.costUsd(), r.cliCostUsd(), r.messageId(), r.projectId(), r.step(), r.requests(),
-                r.toolCalls(), r.durationMs(), r.outcome(), r.runId());
+                r.toolCalls(), r.durationMs(), r.outcome(), r.runId(), r.account());
     }
 
     /**

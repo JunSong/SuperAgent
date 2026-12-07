@@ -8,9 +8,6 @@ import com.superagent.core.chat.Cancellation;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +16,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Stream;
 
 /**
  * Asks a model one question and returns its answer: no tools, no conversation. For the system's own small
@@ -37,6 +33,14 @@ public class ModelCall {
         t.setDaemon(true);
         return t;
     });
+
+    private com.superagent.core.worker.CliMachines machines; // null: runs with no workspace use this server's temp directory
+
+    /** Which machine a run with no workspace of its own goes to (absent: this server, as always). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMachines(com.superagent.core.worker.CliMachines machines) {
+        this.machines = machines;
+    }
 
     public ModelCall(List<AgentRunner> runners, ProviderService providers, CredentialService credentials) {
         runners.forEach(r -> this.runners.put(r.type(), r));
@@ -101,11 +105,18 @@ public class ModelCall {
                 throw new IllegalStateException(model + " was interrupted", e);
             }
         }
-        Path scratch;
+        com.superagent.runtime.workspace.Scratch scratch;
         try {
-            scratch = Files.createTempDirectory("sa-ask-");
+            // Where the payer's runs go: on their own computer, their CLI's own sign-in and default model.
+            scratch = com.superagent.runtime.workspace.Scratch.openFor(machines, paying == null ? null : paying.user(),
+                    paying == null ? null : paying.agentId(), type.cliName(), "ask-",
+                    cli -> AgentRunner.onOwnSignIn(runners, cli));
         } catch (IOException e) {
             throw new IllegalStateException(e);
+        }
+        boolean own = scratch.ownComputer();
+        if (own) {
+            type = AgentType.fromString(scratch.cli());
         }
         StringBuilder text = new StringBuilder();
         AtomicReference<String> result = new AtomicReference<>();
@@ -123,8 +134,8 @@ public class ModelCall {
         com.superagent.core.gateway.ManagedRun managed = null;
         try {
             String cli = type.cliName();
-            com.superagent.core.chat.RunCredential runCredential = credentials.current(cli).credential();
-            if (managedRuns != null) {
+            com.superagent.core.chat.RunCredential runCredential = own ? null : credentials.current(cli).credential();
+            if (managedRuns != null && !own) {
                 String payer = paying == null || paying.user() == null || paying.user().isBlank()
                         ? ProviderInferenceProbe.SYSTEM_USER : paying.user();
                 String turnId = paying != null && paying.taskId() != null && !paying.taskId().isBlank()
@@ -138,20 +149,18 @@ public class ModelCall {
                     : new com.superagent.core.usage.UsageContext(
                             paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(),
                             type.cliName(), paying.messageId(), paying.step(), managedRunId);
-            runners.get(type).run(new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.toString(), prompt,
-                    model, List.of(), false, null, null, List.of(), null, runCredential),
-                    com.superagent.core.usage.UsageRecorder.tap(usage, recorded, sink),
+            AgentRunRequest request = new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.workspace(), prompt,
+                    own ? null : model, List.of(), false, null, null, List.of(), null, runCredential);
+            runners.get(type).run(own ? request.onLocalAccount() : request,
+                    com.superagent.core.usage.UsageRecorder.tap(usage,
+                            own && recorded != null ? recorded.onLocalAccount() : recorded, sink),
                     cancellation);
         } finally {
             if (managed != null) {
                 managed.close(modelRunLeases);
             }
             timeout.cancel(false);
-            try (Stream<Path> walk = Files.walk(scratch)) {
-                walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-            } catch (IOException ignored) {
-                // a leftover scratch dir is harmless
-            }
+            scratch.close();
         }
         if (cancellation.isCancelled()) {
             throw new IllegalStateException(model + " didn't answer within " + timeoutSeconds + "s");

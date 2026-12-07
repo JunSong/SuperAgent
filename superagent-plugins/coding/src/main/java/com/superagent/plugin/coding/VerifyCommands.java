@@ -88,7 +88,7 @@ final class VerifyCommands {
     private static Map<String, Set<String>> chains(Path root)
             throws IOException, javax.xml.parsers.ParserConfigurationException, org.xml.sax.SAXException {
         Map<String, Set<String>> direct = new HashMap<>();
-        WorkspaceRef ws = WorkspaceRef.local(root.toString());
+        WorkspaceRef ws = WorkspaceRef.of(root.toString());
         WorkspaceFiles files = Workspaces.files();
         for (String d : files.list(ws, "")) {
             String pom = d + "/pom.xml";

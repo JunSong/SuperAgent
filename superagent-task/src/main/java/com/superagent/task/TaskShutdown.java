@@ -49,6 +49,8 @@ class TaskShutdown implements SmartLifecycle {
             scheduler.stop();
         }
         tasks.beginShutdown();
+        // A turn running on a Worker goes on there and is taken back after the restart: nothing to wait for or end.
+        tasks.leaveOnWorkers();
         long deadline = System.nanoTime() + timeout.toNanos();
         try {
             boolean idle = tasks.awaitIdle(timeout);

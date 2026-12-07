@@ -3,14 +3,14 @@ package com.superagent.runtime.cli;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentType;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
 import com.superagent.core.settings.SystemSettingStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -50,7 +50,7 @@ public class CodeBuddyCliAgentRunner extends JsonLineCliRunner {
     }
 
     @Override
-    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<Path> cleanup) throws IOException {
+    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(command(), "-p", "--output-format", "stream-json",
                 "--include-partial-messages"));
         if (request.model() != null && !request.model().isBlank()) {
@@ -86,10 +86,8 @@ public class CodeBuddyCliAgentRunner extends JsonLineCliRunner {
         }
         String mcp = mcpConfig(request);
         if (mcp != null) {
-            Path file = CliHomes.tempFile("superagent-codebuddy-mcp-", ".json");
-            cleanup.add(file);
-            Files.writeString(file, mcp);
-            cmd.addAll(List.of("--strict-mcp-config", "--mcp-config", file.toString()));
+            staged.add(StagedFile.text(Placeholders.run("mcp.json"), mcp));
+            cmd.addAll(List.of("--strict-mcp-config", "--mcp-config", Placeholders.run("mcp.json")));
         }
         return cmd;
     }
@@ -212,30 +210,11 @@ public class CodeBuddyCliAgentRunner extends JsonLineCliRunner {
         };
     }
 
-    private AcpKeptSessions kept; // null when kept sessions are off
-
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setKeptSessions(@org.springframework.beans.factory.annotation.Value("${superagent.agent.codebuddy.keep.enabled:true}") boolean enabled,
                          @org.springframework.beans.factory.annotation.Value("${superagent.agent.codebuddy.keep.idle-minutes:10}") long idleMinutes,
                          @org.springframework.beans.factory.annotation.Value("${superagent.agent.codebuddy.keep.max:20}") int max,
                          org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
-        this.kept = enabled ? new AcpKeptSessions(new CodeBuddyAcpProfile(this), grants.getIfAvailable(),
-                java.time.Duration.ofMinutes(idleMinutes), max) : null;
-    }
-
-    @jakarta.annotation.PreDestroy
-    void closeKept() {
-        if (kept != null) {
-            kept.closeAll();
-        }
-    }
-
-    @Override
-    public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
-                    com.superagent.core.chat.Cancellation cancellation) {
-        if (kept != null && kept.run(request, sink, cancellation)) {
-            return; // answered on the CLI kept from earlier turns; nothing was started for this one
-        }
-        super.run(request, sink, cancellation);
+        keepOverAcp(enabled, new CodeBuddyAcpProfile(this), grants.getIfAvailable(), idleMinutes, max);
     }
 }

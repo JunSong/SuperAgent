@@ -41,4 +41,33 @@ class CliHomesTest {
         assertThat(acme).isDirectory().isNotEqualTo(beta);
         assertThat(acme.startsWith(root.toAbsolutePath().normalize().resolve("acme"))).isTrue();
     }
+
+    /** v0.4 §3, §6: an employee's conversations keep their CLI state under them, and it goes when they leave. */
+    @Test
+    void anEmployeesSessionCacheIsKeptUnderThemAndDroppedWithThem(@TempDir Path tmp) throws Exception {
+        Path root = tmp.resolve("cli-home");
+        CliHomes.setRoot(root);
+        Path theirs = tmp.resolve("workspaces/acme/u-1/chats/s7");
+        Path companyLevel = Files.createDirectories(root.resolve("acme/kimi-home/s7")); // kept there before
+        Files.writeString(companyLevel.resolve("wire.jsonl"), "{}");
+
+        Path home = TenantContext.call("acme", () -> CliHomes.session(theirs, "s7", "kimi-home"));
+        assertThat(home).isEqualTo(root.resolve("acme/people/u-1/kimi-home/s7").toAbsolutePath().normalize());
+        assertThat(home.resolve("wire.jsonl")).as("moved: the conversation resumes").exists();
+        assertThat(TenantContext.call("acme", () -> CliHomes.sessionDir("kimi-home", "s7"))).isEqualTo(home);
+        assertThat(CliHomes.employeeOf(tmp.resolve("workspaces/acme/chats/s0"), "acme")).as("no one's").isNull();
+        Path other = TenantContext.call("acme", () -> CliHomes.session(tmp.resolve("workspaces/acme/u-2/tasks/t1"), "t1", "grok-home"));
+
+        CliHomes.dropEmployee("acme", "u-1");
+        assertThat(home).doesNotExist();
+        assertThat(other).as("another employee's").exists();
+    }
+
+    @Test
+    void onlyTheBuiltInCompanyRunsAsTheOperatorUnlessTheServerIsOnePersonsAlone() {
+        assertThat(CliHomes.runsAsOperator(Company.DEFAULT_ID, false)).isTrue();
+        assertThat(CliHomes.runsAsOperator("acme", false)).isFalse();
+        assertThat(CliHomes.runsAsOperator("acme", true)).isTrue();
+        assertThat(CliHomes.runsAsOperator(null, true)).isFalse(); // no company, no logins
+    }
 }

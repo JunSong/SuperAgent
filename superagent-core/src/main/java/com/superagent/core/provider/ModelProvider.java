@@ -35,11 +35,6 @@ public record ModelProvider(
                 status, Instant.now(), modelsJson, modelsError, modelsCheckedAt, createdAt, Instant.now());
     }
 
-    public ModelProvider withLatestVersion(String newLatest) {
-        return new ModelProvider(id, providerKey, enabled, installed, canInfer, currentVersion, newLatest,
-                status, lastCheckedAt, modelsJson, modelsError, modelsCheckedAt, createdAt, Instant.now());
-    }
-
     /** Records a model-list fetch: a new list (error cleared), or an error that keeps the last good list. */
     public ModelProvider withModels(String newModelsJson, String newModelsError) {
         return new ModelProvider(id, providerKey, enabled, installed, canInfer, currentVersion, latestVersion, status,

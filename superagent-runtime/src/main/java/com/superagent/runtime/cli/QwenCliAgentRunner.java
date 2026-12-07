@@ -2,15 +2,14 @@ package com.superagent.runtime.cli;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentType;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,7 +42,7 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
     }
 
     @Override
-    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<Path> cleanup) throws IOException {
+    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(command(), "-o", "stream-json", "--include-partial-messages",
                 "--approval-mode", canWrite(request) ? "yolo" : "plan", "-m", request.model()));
         if (resumeId != null) {
@@ -53,10 +52,8 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
         }
         List<CodexCliAgentRunner.McpServer> servers = CodexCliAgentRunner.mcpServers(request);
         if (!servers.isEmpty()) {
-            Path file = CliHomes.tempFile("superagent-qwen-mcp-", ".json");
-            cleanup.add(file);
-            Files.writeString(file, mcpConfig(servers));
-            cmd.addAll(List.of("--mcp-config", file.toString()));
+            staged.add(StagedFile.text(Placeholders.run("mcp.json"), mcpConfig(servers)));
+            cmd.addAll(List.of("--mcp-config", Placeholders.run("mcp.json")));
         }
         return cmd;
     }
@@ -126,30 +123,11 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
         };
     }
 
-    private AcpKeptSessions kept; // null when kept sessions are off
-
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setKeptSessions(@org.springframework.beans.factory.annotation.Value("${superagent.agent.qwen.keep.enabled:true}") boolean enabled,
                          @org.springframework.beans.factory.annotation.Value("${superagent.agent.qwen.keep.idle-minutes:10}") long idleMinutes,
                          @org.springframework.beans.factory.annotation.Value("${superagent.agent.qwen.keep.max:20}") int max,
                          org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
-        this.kept = enabled ? new AcpKeptSessions(new QwenAcpProfile(this), grants.getIfAvailable(),
-                java.time.Duration.ofMinutes(idleMinutes), max) : null;
-    }
-
-    @jakarta.annotation.PreDestroy
-    void closeKept() {
-        if (kept != null) {
-            kept.closeAll();
-        }
-    }
-
-    @Override
-    public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
-                    com.superagent.core.chat.Cancellation cancellation) {
-        if (kept != null && kept.run(request, sink, cancellation)) {
-            return; // answered on the CLI kept from earlier turns; nothing was started for this one
-        }
-        super.run(request, sink, cancellation);
+        keepOverAcp(enabled, new QwenAcpProfile(this), grants.getIfAvailable(), idleMinutes, max);
     }
 }

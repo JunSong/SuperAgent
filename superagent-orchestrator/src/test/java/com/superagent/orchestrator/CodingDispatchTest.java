@@ -52,6 +52,9 @@ class CodingDispatchTest {
         // Named or located, a trailing slash or .git aside; what was asked for wins over the project's defaults.
         assertThat(resolve("coding", new CodeSpec("mono", "main", null))).isEqualTo(new CodeSpec(MONO, "main", "pr"));
         assertThat(resolve("coding", new CodeSpec("https://git.example/acme/mono/", null, null)).repo()).isEqualTo(MONO);
+        // Where it runs, if said, goes with it whatever the kind.
+        assertThat(resolve("coding", new CodeSpec(null, null, null, "my_computer")).runOn()).isEqualTo("my_computer");
+        assertThat(resolve("general", new CodeSpec(null, null, null, "my_computer")).runOn()).isEqualTo("my_computer");
     }
 
     @Test

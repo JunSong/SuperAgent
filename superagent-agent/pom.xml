@@ -21,6 +21,10 @@
       <groupId>com.superagent</groupId>
       <artifactId>superagent-skills</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker-hub</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>com.superagent</groupId>

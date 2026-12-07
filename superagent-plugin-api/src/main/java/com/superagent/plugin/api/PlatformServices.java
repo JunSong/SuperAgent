@@ -16,9 +16,6 @@ public interface PlatformServices {
     /** The company's value of one of the plugin's settings, or the setting's default. */
     String setting(String kind, String key);
 
-    /** Directories (real paths) a local repository must sit under, as the company's admin set them; empty = none. */
-    List<java.nio.file.Path> localRoots();
-
     /** The owner's token for a connector they authorized (GitHub, GitLab), if any. */
     Optional<String> connectorToken(String connectorId, String owner);
 

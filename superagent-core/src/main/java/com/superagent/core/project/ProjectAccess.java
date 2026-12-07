@@ -66,6 +66,14 @@ public interface ProjectAccess {
     List<ProjectRepo> reposOfTask(String taskId);
 
     /**
+     * Where {@code user} keeps the project's repository at {@code repoLocation} on their own computer, when they said
+     * (a coding task set to run there works in it).
+     */
+    default Optional<String> localRepoPath(String projectId, String repoLocation, String user) {
+        return Optional.empty();
+    }
+
+    /**
      * The project's shared context (brief, index of its files and repositories, memory) for a run of this agent, or
      * of this task (its own project first): capped in length, the rest by title only. Empty outside any project.
      */

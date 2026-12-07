@@ -39,7 +39,8 @@ public class PluginSettings {
         if (spec == null) {
             return null;
         }
-        String v = store.all().get(storeKey(kind, key));
+        Map<String, String> all = store.all();
+        String v = all.getOrDefault(storeKey(kind, key), all.get(legacyKey(kind, key)));
         return v == null ? spec.defaultValue() : v;
     }
 
@@ -68,6 +69,11 @@ public class PluginSettings {
     private SettingSpec spec(String kind, String key) {
         TaskKindPlugin h = plugins.get(kind);
         return h == null ? null : h.settings().stream().filter(s -> s.key().equals(key)).findFirst().orElse(null);
+    }
+
+    /** Where the value was kept before task kinds became plugins: read until the setting is saved again. */
+    private static String legacyKey(String kind, String key) {
+        return "task." + kind + "." + key;
     }
 
     private static String storeKey(String kind, String key) {

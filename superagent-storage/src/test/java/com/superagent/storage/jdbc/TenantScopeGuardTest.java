@@ -19,8 +19,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TenantScopeGuardTest {
 
-    /** {@code verification_code} is issued before a company is known (sign-in), so it is not company-scoped on purpose. */
-    private static final Set<String> GLOBAL = Set.of("company", "verification_code");
+    /**
+     * The platform's own: the companies, and the shared Workers with the token they register with (no company's).
+     * {@code verification_code} is issued before a company is known (sign-in), so it is not company-scoped on purpose.
+     */
+    private static final Set<String> GLOBAL = Set.of("company", "worker", "worker_registration_token", "verification_code");
 
     private static final Pattern DDL = Pattern.compile("CREATE TABLE IF NOT EXISTS (?:\\w+\\.)?(\\w+)\\s*\\((.*?)\\)\\s*(ENGINE|$)",
             Pattern.DOTALL);

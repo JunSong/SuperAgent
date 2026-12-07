@@ -31,10 +31,12 @@ let modelDetailId = null;
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
-  "users", "settings", "login-config", "environment-software", "integrations", "file-storage", "analytics", "usage", "company-usage", "model-prices", "req-source", "proxy-confirm"]);
+  "users", "settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics", "usage",
+  "company-usage", "computers", "model-prices", "api-keys", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
-const ADMIN_VIEWS = new Set(["settings", "login-config", "environment-software", "integrations", "file-storage", "analytics", "company-usage", "models", "model-prices", "users", "api-keys", "req-source"]);
+const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics",
+  "company-usage", "models", "model-prices", "users", "api-keys"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -65,6 +67,7 @@ function setView(view) {
   }
   navItems.forEach(a => a.classList.toggle("is-active", a.dataset.view === view));
   document.getElementById("myUsageLink").classList.toggle("is-active", view === "usage");
+  document.getElementById("myComputersLink").classList.toggle("is-active", view === "computers");
   // Top menu: the dropdown and "Admin" light up for any of their pages; the dropdown also says which one.
   const inWorkspace = WORKSPACE_VIEWS.has(view);
   const inAdmin = ADMIN_VIEWS.has(view);
@@ -87,9 +90,10 @@ function setView(view) {
   const isSettings = view === "settings";
   const isReqSource = view === "req-source";
   const isLoginConfig = view === "login-config";
-  const isEnvironmentSoftware = view === "environment-software";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
+  const isWorkers = view === "workers";
+  const isComputers = view === "computers";
   const isAutomation = view === "automation";
   const isRequirements = view === "requirements";
   const isSkills = view === "skills";
@@ -117,14 +121,16 @@ function setView(view) {
   settingsPane.hidden = !isSettings;
   if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
   if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
-  document.querySelector('[data-pane="environment-software"]').hidden = !isEnvironmentSoftware;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
+  document.querySelector('[data-pane="workers"]').hidden = !isWorkers;
+  document.querySelector('[data-pane="computers"]').hidden = !isComputers;
   skPane.hidden = !isSkills;
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
-  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices || isSettings || isReqSource || isLoginConfig || isIntegrations
-    || isFileStorage || isRequirements || isAutomation || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isEnvironmentSoftware || isApiKeys;
+  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
+    || isSettings || isReqSource || isLoginConfig || isIntegrations || isFileStorage || isRequirements || isAutomation
+    || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isWorkers || isComputers || isApiKeys;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   if (isConnectors) loadConnectors(); // Integrations loads them itself, to join the apps in one list
   if (isUsers) loadUsers();
@@ -132,9 +138,10 @@ function setView(view) {
   if (isSettings) loadSettingsForm();
   if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
-  if (isEnvironmentSoftware) { loadEnvironmentSoftware(); loadModels(); }
   if (isIntegrations) loadIntegrations();
   if (isFileStorage) loadFileStorage();
+  if (isWorkers) loadWorkers();
+  if (isComputers) loadMyComputers();
   if (isSkills) loadSkills();
   if (isProjects) loadProjects();
   if (isAnalytics) loadAnalytics();

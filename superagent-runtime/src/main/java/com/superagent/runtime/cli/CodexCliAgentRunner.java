@@ -11,7 +11,10 @@ import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ImageAttachment;
 import com.superagent.core.chat.RunCredential;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.core.workspace.WorkspaceRef;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,7 +27,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -63,7 +65,6 @@ public class CodexCliAgentRunner implements AgentRunner {
     private final String command;
     private final long timeoutSeconds;
     private CliPaths cliPaths; // null in tests: the command runs from the process PATH as given
-    private Path codexHome = CodexRollouts.home();
 
     /** Run the CLI from the shared search path, so one the Models page installed (e.g. on a private Node) is found. */
     @Autowired(required = false)
@@ -78,8 +79,10 @@ public class CodexCliAgentRunner implements AgentRunner {
         this.timeoutSeconds = timeoutSeconds;
     }
 
-    void setCodexHome(Path codexHome) {
-        this.codexHome = codexHome;
+    /** Takes the platform's tools as a flag on each run, so the CLI's own login on the machine is enough. */
+    @Override
+    public boolean runsOnOwnSignIn() {
+        return true;
     }
 
     @Override
@@ -94,35 +97,34 @@ public class CodexCliAgentRunner implements AgentRunner {
         // approved commands and its skill instructions) is re-read on every turn, which made a one-line chat cost
         // tens of thousands of tokens. With a key to inject, it runs on a home of its own; without one, the
         // operator's login is the only way to run at all.
-        Path companyHome = CliHomes.companyConfig("codex");
-        Path codexHome = companyHome != null ? companyHome
-                : request.credential() != null && TenantContext.current().isPresent() ? CliHomes.companyDir("codex")
-                : this.codexHome;
+        Home codexHome = home(request);
         String threadId = request.isFirstTurn() ? null : readThreadId(request);
         if (!request.isFirstTurn() && threadId == null) {
             // Only possible if the first turn died before Codex reported a thread: there's no
             // conversation to resume, so start one under the same SuperAgent session id.
             log.warn("session {} has no recorded codex thread; starting a new one", request.sessionId());
         }
-        // A thread recorded before this home was in use (or by another state directory) can't be resumed here:
-        // start a new one under the same session instead of failing the turn.
-        com.fasterxml.jackson.databind.JsonNode before = threadId == null ? null
-                : CodexRollouts.lastTotal(codexHome, threadId).orElse(null);
+        // On resume Codex reports the thread's running total: this run's share is measured from the last one reported.
+        com.fasterxml.jackson.databind.JsonNode before = threadId == null ? null : readTotal(request);
         if (threadId != null && before == null) {
-            log.info("session {}: codex thread {} isn't in this state directory; starting a new conversation",
-                    request.sessionId(), threadId);
+            log.info("session {}: codex thread {} has no total kept; starting a new conversation", request.sessionId(), threadId);
             threadId = null;
-            before = null;
         }
-        int compactedBefore = threadId == null ? 0 : CodexRollouts.compactions(codexHome, threadId);
-        List<String> cmd = buildCommand(request, threadId);
+        List<StagedFile> images = new ArrayList<>();
+        List<String> cmd;
+        try {
+            cmd = buildCommand(request, threadId, stagedImages(request, images));
+        } catch (IOException | IllegalArgumentException e) {
+            emit(sink, request, 0, AgentEventType.ERROR, "Cannot attach the image: " + e.getMessage());
+            return;
+        }
         log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
 
         com.superagent.core.process.LaunchedProcess process;
         try {
             java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
-            if (codexHome != null) {
-                env.put("CODEX_HOME", codexHome.toString());
+            if (codexHome.env() != null) {
+                env.put("CODEX_HOME", codexHome.env());
             }
             applyCredential(env, request.credential());
             // MCP bearer tokens go through the environment, never argv (visible in ps / logs).
@@ -131,9 +133,17 @@ public class CodexCliAgentRunner implements AgentRunner {
                     env.put(server.tokenEnvVar(), server.token());
                 }
             }
-            process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
-                    .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null).env(env)
-                    .confined(request.addDirs()));
+            com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
+                    .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null).env(env)
+                    .keepEnv(codexHome.env() == null ? List.of("CODEX_HOME") : List.of()).confined(request.addDirs())
+                    .key(request.runKey()).companyKey(request.credential() != null);
+            for (StagedFile image : images) {
+                spec = spec.stage(image);
+            }
+            for (com.superagent.core.process.Collect c : CodexRollouts.COLLECT) {
+                spec = spec.collect(c);
+            }
+            process = com.superagent.runtime.process.Processes.launcher().launch(spec);
             try (OutputStream stdin = process.stdin()) {
                 stdin.write(prompt(request, threadId == null).getBytes(StandardCharsets.UTF_8));
             }
@@ -148,6 +158,7 @@ public class CodexCliAgentRunner implements AgentRunner {
         drain.start();
 
         CodexStreamParser parser = new CodexStreamParser();
+        Instant started = Instant.now();
         long seq = 0;
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8))) {
             String line;
@@ -180,16 +191,18 @@ public class CodexCliAgentRunner implements AgentRunner {
             process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, "Codex run interrupted");
         } finally {
-            if (threadId == null || before != null) {
-                // The per-request figure the thread's rollout now ends with is this run's last, largest context.
-                String thread = parser.threadId() != null ? parser.threadId() : threadId;
-                long context = CodexRollouts.lastRequestInput(codexHome, thread).orElse(0L);
-                if (thread != null && CodexRollouts.compactions(codexHome, thread) > compactedBefore) {
-                    emit(sink, request, seq++, AgentEventType.COMPACTED, Compaction.payload("auto", 0, context));
-                }
-                Tokens.emit(sink, request.sessionId(), seq + 1,
-                        Tokens.withContext(parser.tokens(request.model(), before), context));
+            if (parser.reported()) {
+                CliSessions.save(request.sessionId(), TOTAL, parser.total().toString());
             }
+            // The rollout's lines its machine brought back: the last request's context, and any compaction.
+            String thread = parser.threadId() != null ? parser.threadId() : threadId;
+            List<com.superagent.core.process.Collect.Collected> found = process.collected();
+            long context = CodexRollouts.lastRequestInput(found, thread).orElse(0L);
+            if (CodexRollouts.compactionsSince(found, thread, started) > 0) {
+                emit(sink, request, seq++, AgentEventType.COMPACTED, Compaction.payload("auto", 0, context));
+            }
+            Tokens.emit(sink, request.sessionId(), seq + 1,
+                    Tokens.withContext(parser.tokens(request.model(), before), context));
         }
     }
 
@@ -210,6 +223,11 @@ public class CodexCliAgentRunner implements AgentRunner {
     }
 
     List<String> buildCommand(AgentRunRequest request, String threadId) {
+        return buildCommand(request, threadId, request.images().stream().map(ImageAttachment::path).toList());
+    }
+
+    /** {@code images}: where the attached images are for the CLI (in its workspace). */
+    List<String> buildCommand(AgentRunRequest request, String threadId, List<String> images) {
         List<String> cmd = new ArrayList<>();
         cmd.add(command);
         cmd.add("exec");
@@ -278,9 +296,9 @@ public class CodexCliAgentRunner implements AgentRunner {
             cmd.add("-c");
             cmd.add("model_reasoning_effort=\"" + request.effort() + "\"");
         }
-        for (ImageAttachment image : request.images()) {
+        for (String image : images) {
             // "=" form: -i/--image takes several values, so a bare "-i path" would also swallow the "-" stdin marker.
-            cmd.add("--image=" + image.path());
+            cmd.add("--image=" + image);
         }
         if (threadId != null) {
             cmd.add(threadId);
@@ -346,26 +364,68 @@ public class CodexCliAgentRunner implements AgentRunner {
         return request.prompt();
     }
 
-    private static Path threadFile(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", "codex-sessions", request.sessionId());
+    /**
+     * Where Codex keeps its state for this run, as the machine that runs it names it ({@code env}: CODEX_HOME, or null
+     * to keep whatever that machine has).
+     * <ul>
+     *   <li>Another company: its own config ({@code ${cli-config:codex}}), not the operator's logins.</li>
+     *   <li>The operator's company with a key to inject: a home of its own ({@code ${cli-home:codex}}). The operator's
+     *       ~/.codex accumulates state (approved commands, skill instructions) re-read on every turn, which made a
+     *       one-line chat cost tens of thousands of tokens.</li>
+     *   <li>Without one: the operator's login is the only way to run, so the machine's own home.</li>
+     * </ul>
+     */
+    record Home(String env) {
     }
 
+    static Home home(AgentRunRequest request) {
+        String company = TenantContext.current().orElse(null);
+        if (company == null) {
+            return new Home(null);
+        }
+        if (!CliHomes.runsAsOperator()) {
+            return new Home(Placeholders.cliConfig("codex"));
+        }
+        return new Home(request.credential() != null ? Placeholders.cliHome("codex") : null);
+    }
+
+    /**
+     * The attached images, staged for this run only (v0.4 §6: they come with run.start, nothing is put in the
+     * workspace); their paths where it runs, for {@code -i}.
+     */
+    private static List<String> stagedImages(AgentRunRequest request, List<StagedFile> staged) throws IOException {
+        List<String> paths = new ArrayList<>();
+        for (int i = 0; i < request.images().size(); i++) {
+            ImageAttachment image = request.images().get(i);
+            String name = Path.of(image.path()).getFileName().toString();
+            StagedFile f = new StagedFile(com.superagent.core.process.Placeholders.RUN + "/images/" + i + "-" + name,
+                    com.superagent.runtime.attachment.ImageAttachmentStore.bytes(image));
+            staged.add(f);
+            paths.add(f.path());
+        }
+        return paths;
+    }
+
+    /** Where the thread's last reported running total is kept, beside its id. */
+    private static final String TOTAL = "codex-total";
+
     private String readThreadId(AgentRunRequest request) {
-        try {
-            Path f = threadFile(request);
-            if (!Files.isRegularFile(f)) {
-                return null;
-            }
-            String id = Files.readString(f, StandardCharsets.UTF_8).strip();
-            if (!THREAD_ID.matcher(id).matches()) {
-                log.warn("session {} has a malformed codex thread id file; ignoring it", request.sessionId());
-                return null;
-            }
-            return id;
-        } catch (IOException e) {
-            log.warn("session {} could not read codex thread id: {}", request.sessionId(), e.getMessage());
+        String id = CliSessions.find(request.sessionId(), type().cliName()).orElse(null);
+        if (id != null && !THREAD_ID.matcher(id).matches()) {
+            log.warn("session {} has a malformed codex thread id; ignoring it", request.sessionId());
             return null;
         }
+        return id;
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode readTotal(AgentRunRequest request) {
+        return CliSessions.find(request.sessionId(), TOTAL).map(t -> {
+            try {
+                return new com.fasterxml.jackson.databind.ObjectMapper().readTree(t);
+            } catch (IOException e) {
+                return null;
+            }
+        }).orElse(null);
     }
 
     private void recordThreadId(AgentRunRequest request, String threadId) {
@@ -373,13 +433,7 @@ public class CodexCliAgentRunner implements AgentRunner {
             log.warn("session {} got an unexpected codex thread id; not recording it", request.sessionId());
             return;
         }
-        try {
-            Path f = threadFile(request);
-            Files.createDirectories(f.getParent());
-            Files.writeString(f, threadId, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            log.warn("session {} could not record codex thread {}: {}", request.sessionId(), threadId, e.getMessage());
-        }
+        CliSessions.save(request.sessionId(), type().cliName(), threadId);
     }
 
     private static void emit(AgentEventSink sink, AgentRunRequest request, long seq, AgentEventType type, String payload) {

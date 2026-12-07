@@ -69,9 +69,9 @@ public final class TechChecks {
     }
 
     private static Optional<String> resolve(Path repo, Ref r, Map<Path, List<String>> cache) {
-        Path root = repo.toAbsolutePath().normalize();
+        Path root = whole(repo);
         Path file = root.resolve(r.path()).normalize();
-        WorkspaceRef ws = WorkspaceRef.local(root.toString());
+        WorkspaceRef ws = WorkspaceRef.of(root.toString());
         try {
             if (Workspaces.files().stat(ws, r.path()).map(WorkspaceFiles.Entry::directory).orElse(true)) {
                 return Optional.of(r.text() + "：文件不存在（路径要从仓库根算起）");
@@ -87,6 +87,11 @@ public final class TechChecks {
             return Optional.of(r.text() + "：第 " + r.start() + (r.end() > r.start() ? "-" + r.end() : "") + " 行里没有 " + r.symbol());
         }
         return Optional.empty();
+    }
+
+    /** The repository's path as a whole: this machine's made absolute; a Worker's is (and stays its text). */
+    private static Path whole(Path repo) {
+        return WorkspaceRef.of(repo.toString()).isLocal() ? repo.toAbsolutePath().normalize() : repo.normalize();
     }
 
     /** A file's lines, as UTF-8 or, failing that, byte for byte; none when it can't be read. */
@@ -109,7 +114,7 @@ public final class TechChecks {
         if (repo == null || resolve(repo, r).isPresent()) {
             return null;
         }
-        List<String> lines = text(WorkspaceRef.local(repo.toAbsolutePath().normalize().toString()), r.path());
+        List<String> lines = text(WorkspaceRef.of(whole(repo).toString()), r.path());
         return String.join("\n", lines.subList(r.start() - 1, Math.min(r.end(), r.start() + 39)));
     }
 

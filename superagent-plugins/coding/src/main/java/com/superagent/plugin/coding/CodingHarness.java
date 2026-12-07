@@ -46,6 +46,7 @@ public class CodingHarness implements TaskHarness {
 
     private static final Logger log = LoggerFactory.getLogger(CodingHarness.class);
 
+
     static final String INTAKE = "intake", WORKSPACE = "workspace", SPEC = "spec", DEVELOP = "develop",
             VERIFY = "verify", REVIEW = "review", ACCEPT = "accept", RESOLVE = "resolve", DELIVER = "deliver";
     static final String RESOLVE_REVIEW = "resolve-review";
@@ -110,7 +111,7 @@ public class CodingHarness implements TaskHarness {
     @Override
     public String description() {
         return "coding = 在一个代码仓库里写或改代码（要给 repo），平台在单独的工作区里按「需求 → 环境 → 规格（用户确认）→ 开发 → "
-                + "验证（平台自己跑命令，失败自动修）→ 独立审查 → 交付」执行，做完合并回本地分支或开 PR；"
+                + "验证（平台自己跑命令，失败自动修）→ 独立审查 → 交付」执行，做完推送分支并开 PR（代码在 git 仓库地址上，本机仓库要等「我的电脑」上线）；"
                 + "1–2 个文件的小改可以传 size=small，跳过规格一步，开发时先给出改动点和验证命令";
     }
 
@@ -121,12 +122,12 @@ public class CodingHarness implements TaskHarness {
                 | 任务标题 | … | … |
                 | 任务类型 | ✅ 已确定 | 编码 |
                 %s| 要做什么 | … | 一两句话的目标和范围 |
-                | 代码位置 | … | 本地仓库路径，或 git 仓库地址（https://…） |
-                | 分支 | … | 从哪个分支开始；不填＝本地仓库当前分支 / 远程默认分支 |
-                | 交付方式 | … | 合并回本地分支（本地仓库只能这样）/ 推送新分支并开 PR（远程仓库推荐） |
+                | 代码位置 | … | git 仓库地址（https://…）；本机仓库要等「我的电脑」上线 |
+                | 分支 | … | 从哪个分支开始；不填＝远程默认分支 |
+                | 交付方式 | … | 推送新分支并开 PR |
                 | 资料 | … | 需求文档等链接；没有就写「无」 |
                 | 依赖 | … | 要等哪个任务完成才开始（任务名和 id）、为什么等；不用等就写「无」 |
-                编码任务的「下一步」可以给多个可选回复，例如：👉 下一步：回复「确认」或「确认，交付方式改为开 PR」或「确认，代码位置用 /path/other」（每个都会变成按钮，最多 3 个）。
+                编码任务的「下一步」可以给多个可选回复，例如：👉 下一步：回复「确认」或「确认，分支用 develop」（每个都会变成按钮，最多 3 个）。
                 改动大小你自己判断就行，不列进表格、也不要问用户：1–2 个文件、不碰公共接口/数据结构/迁移/并发就是小改，建任务传 size=small（流程会跳过规格一步，开发时先给出改动点和验证命令）；拿不准或范围更大就走常规。
                 建任务时平台会先检查代码位置、分支和授权；检查不过不会创建，把原因告诉用户并更新表格。
                 """;
@@ -244,7 +245,7 @@ public class CodingHarness implements TaskHarness {
     public void afterRestart(Task task, HarnessState saved, HarnessHost host) {
         CodingState state = (CodingState) saved;
         HarnessState.Step step = state.current();
-        if (step == null || !step.key.equals(DELIVER)) {
+        if (step == null || !step.key.equals(DELIVER) || unreachable(host, task, state) != null) {
             return; // only a delivery touches the user's repository
         }
         new MergeRecovery(new Git(env())).repair(state).forEach(problem -> host.tell(task, problem));
@@ -267,7 +268,15 @@ public class CodingHarness implements TaskHarness {
             }
             String answer = reply != null && step.key.equals(s.waitingOn) ? reply : null;
             reply = null; // a reply answers the step that asked, once
+            String unreachable = step.key.equals(INTAKE) ? null : unreachable(run.host(), run.task(), s);
+            if (unreachable != null) {
+                run.fail(step, unreachable, false);
+                continue;
+            }
             try {
+                if (!step.key.equals(INTAKE) && !step.key.equals(WORKSPACE)) {
+                    carryOnElsewhereIfGone(run, ws, s);
+                }
                 switch (step.key) {
                     case INTAKE -> intake(run, step, ws, answer);
                     case WORKSPACE -> workspace(run, step, ws);
@@ -303,11 +312,45 @@ public class CodingHarness implements TaskHarness {
         }
     }
 
+    /**
+     * Whether the task's repository can still be reached: a local one only where the host gives a machine holding it
+     * (the shared Workers don't: v0.4 §8; employees' own computers will). A remote one always.
+     */
+    /** Why no machine can reach the task's local repository now (said as it is: a directory not allowed, …); null: one can. */
+    private static String unreachable(HarnessHost host, com.superagent.core.task.Task task, CodingState s) {
+        if (!"local".equals(s.mode)) {
+            return null;
+        }
+        try {
+            host.codeMachine(task, s.repo);
+            return null;
+        } catch (com.superagent.core.error.BusyException e) {
+            return null; // its computer is offline or in use: the task waits for it (the scheduler queues it)
+        } catch (IllegalArgumentException e) {
+            return "这个任务的本机仓库现在用不了：" + e.getMessage();
+        }
+    }
+
+    /**
+     * The machine the task's code is on, chosen once (the company's setting; a repository path must be on it); the
+     * code directories allowed there.
+     */
+    private static List<Path> place(HarnessHost host, com.superagent.core.task.Task task, CodingState s) {
+        if (s.workRoot == null) { // where it started is where it stays: its worktree and branch are there
+            HarnessHost.CodeMachine m = host.codeMachine(task, s.mode.equals("local") ? s.repo : null);
+            s.machine = m.worker();
+            s.machineName = m.name();
+            s.workRoot = m.workRoot();
+            s.codeRoots = new ArrayList<>(m.codeRoots().stream().map(Path::toString).toList());
+        }
+        return s.codeRoots.stream().map(Path::of).toList();
+    }
+
     @Override
     public void precheck(TaskParams params, String owner, HarnessHost host) {
         String repo = params.repo(), branch = params.branch(), delivery = params.delivery();
         if (repo == null || repo.isBlank()) {
-            throw new IllegalArgumentException("编码任务要给代码位置：这台服务器上的本地仓库路径，或 git 仓库地址（https://…）");
+            throw new IllegalArgumentException("编码任务要给代码位置：git 仓库地址（https://…）");
         }
         CodingState s = new CodingState();
         s.repo = repo.strip();
@@ -318,7 +361,15 @@ public class CodingHarness implements TaskHarness {
         }
         Workspace ws = new Workspace(new Git(env()));
         if (s.mode.equals("local")) {
-            ws.resolve(s, blank(branch), host.localRoots());
+            HarnessHost.CodeMachine m;
+            try {
+                m = host.codeMachineFor(owner, s.repo); // only the owner's own computer has it (no shared one does)
+            } catch (com.superagent.core.error.BusyException e) {
+                return; // their computer is offline: the task waits for it, and its repository is checked there then
+            }
+            s.machine = m.worker();
+            s.workRoot = m.workRoot();
+            ws.resolve(s, blank(branch), m.codeRoots());
             return;
         }
         Map<String, String> auth = remoteAuth(host, owner, s);
@@ -357,16 +408,16 @@ public class CodingHarness implements TaskHarness {
         }
         run.begin(step);
         if (s.repo == null || s.repo.isBlank()) {
-            throw new IllegalArgumentException("编码任务需要代码位置：一个本地仓库路径，或 git 仓库地址。回复里告诉我在哪");
+            throw new IllegalArgumentException("编码任务需要代码位置：git 仓库地址（https://…）。回复里告诉我在哪");
         }
         if (s.mode.equals("local") && s.delivery.equals("pr")) {
             throw new IllegalArgumentException("本地仓库只能「合并回本地分支」交付；要推送并开 PR，请给 git 仓库地址。"
                     + "\n\n👉 下一步：回复「继续」按合并回本地分支做");
         }
-        ws.resolve(s, blank(run.task().branch()), run.host().localRoots());
+        ws.resolve(s, blank(run.task().branch()), place(run.host(), run.task(), s));
         List<String> dirty = ws.localChanges(s);
         String note = s.mode.equals("local")
-                ? "本地仓库 " + s.repoRoot + " · 分支 " + s.baseBranch + " @ " + CodingPrompts.shortSha(s.baseSha)
+                ? (s.machine == null ? "本地仓库 " : "Worker 上的仓库 ") + Machines.abs(Path.of(s.repoRoot)) + " · 分支 " + s.baseBranch + " @ " + CodingPrompts.shortSha(s.baseSha)
                 : "远程仓库 " + s.repo;
         s.dirtyAtStart = dirty;
         if (!dirty.isEmpty()) {
@@ -380,13 +431,16 @@ public class CodingHarness implements TaskHarness {
         CodingState s = st(run);
         run.begin(step);
         Map<String, String> auth = s.mode.equals("remote") ? remoteAuth(run.host(), run.task().createdBy(), s) : Map.of();
-        Path dir = ws.provision(s, run.host().workRoot(), run.task().id(), auth);
+        if (s.workRoot == null) { // a task from before code could go on a Worker
+            place(run.host(), run.task(), s);
+        }
+        Path dir = ws.provision(s, Path.of(s.workRoot), run.task().id(), auth);
         run.workIn(dir.toString());
         if (s.conversation == null) {
             s.conversation = UUID.randomUUID().toString();
             s.conversationStarted = false;
         }
-        run.done(step, "分支 " + s.branch + " · 工作区 " + dir);
+        run.done(step, "分支 " + s.branch + " · 工作区 " + Machines.abs(dir) + (s.machine == null ? "" : "（在 Worker 上）"));
     }
 
     private void spec(HarnessRun run, HarnessState.Step step, String answer) {
@@ -416,20 +470,27 @@ public class CodingHarness implements TaskHarness {
             run.note("规格用便宜模型写：" + plan.model() + "（开发仍用 " + run.task().model() + "）");
         }
         // A bare "go ahead" is no revision: passing it on only pollutes the next try.
+        String before = handedIn(run, CodingSubmitMcpTools.SPEC_NOTE);
         HarnessHost.Turn turn = specTurn(run, plan,
                 CodingPrompts.spec(run.task().title(), run.task().brief(), s, content ? answer : null));
         if (turn.cancelled()) {
             run.stopped(step);
             return;
         }
-        CodingPrompts.Spec spec = CodingPrompts.parseSpec(turn.text());
+        CodingPrompts.Spec spec = CodingPrompts.parseSpec(handedIn(run, CodingSubmitMcpTools.SPEC_NOTE, before, turn.text()));
         if (!spec.usable()) {
+            before = handedIn(run, CodingSubmitMcpTools.SPEC_NOTE);
             turn = specTurn(run, plan, CodingPrompts.specRetry(spec));
             if (turn.cancelled()) {
                 run.stopped(step);
                 return;
             }
-            spec = CodingPrompts.parseSpec(turn.text());
+            String retry = handedIn(run, CodingSubmitMcpTools.SPEC_NOTE, before, turn.text());
+            // The retry gives only what was missing, or the whole spec again: whichever reads as a whole spec.
+            CodingPrompts.Spec first = spec;
+            spec = java.util.stream.Stream.of(retry, first.text() + "\n\n" + retry)
+                    .map(CodingPrompts::parseSpec).filter(CodingPrompts.Spec::usable).findFirst()
+                    .orElseGet(() -> CodingPrompts.parseSpec(retry));
         }
         if (!spec.usable()) {
             s.specEntries++; // this entry came back without a checkable spec; past the cap the person is asked instead
@@ -483,6 +544,7 @@ public class CodingHarness implements TaskHarness {
             text = s.handoff == null ? "" : s.handoff;
         } else {
             String extra = answer == null || CodingPrompts.approves(answer) ? "" : "\n用户的补充（照这个做）：\n" + answer + "\n";
+            String before = handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE);
             HarnessHost.Turn turn = turn(run,
                     (s.small
                             ? CodingPrompts.developSmall(s, run.task().title(), run.task().brief(), requirement(run), lastFailure)
@@ -506,12 +568,13 @@ public class CodingHarness implements TaskHarness {
                     return; // stopped while asking for the plan
                 }
             }
-            s.handoff = text;
+            s.handoff = handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE, before, text);
             s.platformPending = "提交改动";
             run.save();
         }
         ws.commitAll(s, "开发：" + run.task().title());
         ws.recordChanges(s);
+        checkpoint(run, ws, s);
         if (s.files.isEmpty()) {
             s.platformPending = null;
             // The agent's own words say why (a refused write, a missing path); without them the person only sees "nothing changed".
@@ -761,6 +824,7 @@ public class CodingHarness implements TaskHarness {
     /** The developer fixes {@code issues} in its own conversation; then everything from verify on runs again. */
     private void fix(HarnessRun run, Workspace ws, List<HarnessState.Finding> issues, String from, String feedback) {
         CodingState s = st(run);
+        String before = handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE);
         HarnessHost.Turn fix = turn(run, CodingPrompts.fixReview(issues, from, feedback), DEVELOP);
         if (fix.cancelled()) {
             run.stopped(s.current());
@@ -768,7 +832,9 @@ public class CodingHarness implements TaskHarness {
         }
         ws.commitAll(s, "按" + from + "意见修改（第 " + s.loopRound + " 轮）");
         ws.recordChanges(s);
-        s.handoff = (s.handoff == null ? "" : s.handoff + "\n\n") + "（第 " + s.loopRound + " 轮修改后）\n" + fix.text();
+        checkpoint(run, ws, s);
+        s.handoff = (s.handoff == null ? "" : s.handoff + "\n\n") + "（第 " + s.loopRound + " 轮修改后）\n"
+                + handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE, before, fix.text());
         s.pendingRebuttals = CodingPrompts.parseRebuttals(fix.text());
         s.fixBudget = FIX_ROUNDS;
         resetFrom(s, VERIFY); // the fix is verified and reviewed again
@@ -1345,6 +1411,7 @@ public class CodingHarness implements TaskHarness {
             return s.verifiedRound;
         }
         Git git = new Git(env());
+        java.util.Set<String> untrackedBefore = ws.untracked(s);
         List<CodingState.Check> checks = new ArrayList<>();
         // Last round's failures first: they are what a fix round changed, and the rest only has to be proven again once.
         List<String> order = failingFirst(s);
@@ -1369,6 +1436,7 @@ public class CodingHarness implements TaskHarness {
                 break;
             }
         }
+        ws.noteGenerated(s, untrackedBefore); // their build output and caches: never part of a commit
         boolean passed = !stopped && !checks.isEmpty() && checks.size() == order.size()
                 && checks.stream().allMatch(c -> c.exitCode() == 0);
         CodingState.Round round = new CodingState.Round(s.rounds.size() + 1, Instant.now(), passed, checks, null);
@@ -1394,6 +1462,63 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** A spec turn: on the planner model in a conversation of its own, else on the task's own (as before). */
+    /**
+     * A remote repository's branch goes to the remote after each piece of work (no PR): the code then outlives the
+     * machine it was written on (v0.4 §8). A push that fails is said and the work goes on; delivering pushes again.
+     */
+    private void checkpoint(HarnessRun run, Workspace ws, CodingState s) {
+        if (!"remote".equals(s.mode)) {
+            return;
+        }
+        String problem = ws.push(s, remoteAuth(run.host(), run.task().createdBy(), s));
+        if (problem != null) {
+            run.note("这一块的改动没推到远程（交付时会再推）：" + problem);
+        }
+    }
+
+    /**
+     * The machine its clone was on can't take runs any more (gone, revoked, draining): a remote repository's task
+     * carries on on another, from its branch as last pushed, in a new conversation (that machine had the old one).
+     * A local repository's stays: its code is only there.
+     */
+    private void carryOnElsewhereIfGone(HarnessRun run, Workspace ws, CodingState s) throws IOException {
+        if (!"remote".equals(s.mode) || s.dir == null || run.host().machineUp(s.dir)) {
+            return;
+        }
+        String was = s.machineName != null ? s.machineName : s.machine;
+        s.workRoot = null;
+        place(run.host(), run.task(), s);
+        Path dir = ws.provision(s, Path.of(s.workRoot), run.task().id(), remoteAuth(run.host(), run.task().createdBy(), s));
+        run.workIn(dir.toString());
+        s.conversation = UUID.randomUUID().toString();
+        s.conversationStarted = false;
+        s.fixConversation = null;
+        run.note("原来的执行机器" + (was == null ? "" : "（" + was + "）") + "不在了：换到 "
+                + (s.machineName != null ? s.machineName : s.machine) + "，"
+                + (s.pushed ? "从远程分支 " + s.branch + " 接着做（最后一次推送之后的改动没有了）"
+                        : "分支还没推到远程，从头重新开发"));
+        run.save();
+    }
+
+    /** What the agent has handed in under {@code note} so far (null: nothing). */
+    private static String handedIn(HarnessRun run, String note) {
+        return run.host().notes(run.task()).get(note);
+    }
+
+    /**
+     * What the agent handed in under {@code note} during the turn that just ended (it differs from {@code before}),
+     * else {@code reply}: a model that didn't call the tool wrote it in its reply, as before the tools existed.
+     */
+    private static String handedIn(HarnessRun run, String note, String before, String reply) {
+        String now = handedIn(run, note);
+        return now != null && !now.isBlank() && !now.equals(before) ? now : reply;
+    }
+
+    @Override
+    public List<String> taskTools() {
+        return CodingSubmitMcpTools.TOOLS;
+    }
+
     private HarnessHost.Turn specTurn(HarnessRun run, HarnessHost.Model plan, String prompt) {
         return plan == null ? turn(run, prompt, SPEC) : run.turnOn(plan, prompt, UUID.randomUUID().toString(), SPEC);
     }

@@ -38,9 +38,14 @@ public class CodingState extends HarnessState {
     public boolean small;
     public String mode;          // local | remote
     public String repo;          // the path or URL as given
+    public String machine;       // the Worker it's done on (its repository, worktree, git); null: this server
+    public String machineName;   // that Worker's name, for the page; null: this server, or recorded before names were
+    public String workRoot;      // where its worktree goes on that machine (text naming it); null: not placed yet
+    public List<String> codeRoots = new ArrayList<>(); // the code directories allowed on that machine
     public String baseBranch;
     public String baseSha;
     public String branch;        // agent/<task>
+    public boolean pushed;       // a remote one's branch is on the remote: another machine can carry on from it
     public String delivery;      // merge | pr
     /** The branch this delivery merges into; null: baseBranch. The user may name another one at the delivery stop. */
     public String deliveryTarget;
@@ -53,6 +58,11 @@ public class CodingState extends HarnessState {
     public boolean specApproved;
     public List<String> verifyCommands = new ArrayList<>();
     public List<ChangedFile> files = new ArrayList<>();
+    /**
+     * What the verify commands left in the worktree that git doesn't ignore (build output, caches such as
+     * {@code __pycache__/}): not the task's work, so never committed. A directory ends with {@code /}.
+     */
+    public List<String> generated = new ArrayList<>();
     /** Uncommitted files in the user's checkout when the task started: what a merge may collide with. */
     public List<String> dirtyAtStart = new ArrayList<>();
     public Map<String, String> patches = new LinkedHashMap<>();

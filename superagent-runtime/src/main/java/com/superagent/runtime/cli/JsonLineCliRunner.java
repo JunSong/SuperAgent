@@ -6,9 +6,13 @@ import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentRunner;
 import com.superagent.core.chat.Cancellation;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
+import com.superagent.core.workspace.WorkspaceRef;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -17,7 +21,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,7 +32,7 @@ import java.util.Map;
  * is kept in the workspace, keyed by SuperAgent's session id, so the next turn can resume it. The key travels in the
  * environment, never argv.
  */
-abstract class JsonLineCliRunner implements AgentRunner {
+abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.process.IdleProcesses {
 
     private static final Logger log = LoggerFactory.getLogger(JsonLineCliRunner.class);
 
@@ -74,9 +77,52 @@ abstract class JsonLineCliRunner implements AgentRunner {
         return timeoutSeconds;
     }
 
-    /** Whether the CLI is looked up on the configured search path, for a runner that starts it itself (the ACP pool). */
-    protected final boolean findsCli() {
-        return cliPaths != null;
+    /** Conversations' CLIs kept running between turns over ACP; null = every turn starts its own. */
+    private AcpKeptSessions kept;
+
+    /**
+     * Keeps each conversation's CLI running between turns, spoken to over ACP, when {@code on}: {@code idleMinutes}
+     * without a turn closes one, and at most {@code max} are kept.
+     */
+    protected final void keepOverAcp(boolean on, CliAcpProfile profile, com.superagent.runtime.mcp.McpGrants grants,
+                                     long idleMinutes, int max) {
+        kept = on ? new AcpKeptSessions(profile, grants, java.time.Duration.ofMinutes(idleMinutes), max) : null;
+    }
+
+    @Override
+    public int closeIdle(String worker) {
+        AcpKeptSessions k = kept;
+        return k == null ? 0 : k.closeIdleOn(worker);
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeKept() {
+        if (kept != null) {
+            kept.closeAll();
+        }
+    }
+
+    /**
+     * Starts {@code cmd} the way this CLI's turns start: where the conversation's workspace is, sandboxed, with this
+     * runner's environment plus {@code moreEnv}, and {@code staged} written first (removed when it ends).
+     */
+    final com.superagent.core.process.LaunchedProcess launch(AgentRunRequest request, List<String> cmd,
+                                                           List<StagedFile> staged, Map<String, String> moreEnv)
+            throws IOException {
+        Map<String, String> env = new java.util.LinkedHashMap<>(environment(request));
+        env.putAll(moreEnv);
+        com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
+                .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null)
+                .env(env).confined(request.addDirs()).key(request.runKey())
+                .companyKey(request.credential() != null);
+        for (StagedFile f : staged) {
+            spec = spec.stage(f);
+        }
+        return com.superagent.runtime.process.Processes.launcher().launch(spec);
+    }
+
+    /** The CLI's own config a process kept running needs besides its command line (a home holding its key); none here. */
+    protected void stageHome(AgentRunRequest request, List<StagedFile> staged) throws IOException {
     }
 
     /** Records the CLI's own session id, for a runner that speaks a protocol instead of printing it (ACP). */
@@ -89,8 +135,11 @@ abstract class JsonLineCliRunner implements AgentRunner {
         return sessionLocks[Math.floorMod(java.util.Objects.hash(request.workspaceDir(), request.sessionId()), sessionLocks.length)];
     }
 
-    /** The argv; temp files it creates go in {@code cleanup}, removed when the run ends. */
-    protected abstract List<String> buildCommand(AgentRunRequest request, String resumeId, List<Path> cleanup) throws IOException;
+    /**
+     * The argv. Files the CLI needs for this run only (its MCP config, its settings) go in {@code staged}: the machine
+     * that runs it writes them there and removes them when it ends; the argv and env name them by placeholder.
+     */
+    protected abstract List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException;
 
     /** Variables for this run: the key and endpoint. */
     protected abstract Map<String, String> environment(AgentRunRequest request) throws IOException;
@@ -110,9 +159,9 @@ abstract class JsonLineCliRunner implements AgentRunner {
         return List.of();
     }
 
-    /** Why the run can't start (e.g. no key configured), or null. */
+    /** Why the run can't start (e.g. no key configured), or null. On an employee's own account their login is the key. */
     protected String precondition(AgentRunRequest request) {
-        return request.credential() == null ? "还没有配置 " + type().cliName() + " 的 API Key：请到 Models 页的 API Key 里添加" : null;
+        return request.credential() == null && !request.localAccount() ? "还没有配置 " + type().cliName() + " 的 API Key：请到 Models 页的 API Key 里添加" : null;
     }
 
     /** What goes on stdin; null when the prompt is in argv. */
@@ -140,24 +189,24 @@ abstract class JsonLineCliRunner implements AgentRunner {
             emit(sink, request, seq, AgentEventType.ERROR, problem);
             return;
         }
+        if (kept != null && kept.run(request, sink, cancellation)) {
+            return; // answered on the CLI kept from earlier turns; nothing was started for this one
+        }
         String resumeId = request.isFirstTurn() ? null : readSession(request);
         Object logsBefore = beforeRun(request);
-        List<Path> cleanup = new ArrayList<>();
+        List<StagedFile> staged = new ArrayList<>();
         com.superagent.core.process.LaunchedProcess process;
         try {
-            List<String> cmd = buildCommand(request, resumeId, cleanup);
+            List<String> cmd = buildCommand(request, resumeId, staged);
             log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
-            process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
-                    .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null)
-                    .env(environment(request)).confined(request.addDirs()));
+            process = launch(request, cmd, staged, Map.of());
             try (OutputStream in = process.stdin()) {
                 String stdin = stdin(request, resumeId);
                 if (stdin != null) {
                     in.write(stdin.getBytes(StandardCharsets.UTF_8));
                 }
             }
-        } catch (IOException e) {
-            delete(cleanup);
+        } catch (IOException | IllegalArgumentException e) {
             emit(sink, request, seq, AgentEventType.ERROR, "Failed to start " + command + ": " + e.getMessage());
             return;
         }
@@ -211,7 +260,6 @@ abstract class JsonLineCliRunner implements AgentRunner {
             process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, command + " run interrupted");
         } finally {
-            delete(cleanup);
             List<com.superagent.core.usage.TokenUsage> used = new ArrayList<>(parser.tokens(modelOf(request)));
             used.addAll(loggedTokens(request, logsBefore));
             Tokens.emit(sink, request.sessionId(), seq + 1, used);
@@ -223,42 +271,29 @@ abstract class JsonLineCliRunner implements AgentRunner {
         return request.model() == null || request.model().isBlank() ? "default" : request.model();
     }
 
-    private Path sessionFile(AgentRunRequest request) {
-        return Path.of(request.workspaceDir(), ".superagent", type().cliName() + "-session-" + request.sessionId());
-    }
-
     /** The CLI's own session id for this conversation, once it has said it; null before. */
     protected String sessionOf(AgentRunRequest request) {
         return readSession(request);
     }
 
     private String readSession(AgentRunRequest request) {
-        try {
-            Path file = sessionFile(request);
-            return Files.isRegularFile(file) ? Files.readString(file).strip() : null;
-        } catch (IOException e) {
-            return null;
-        }
+        return CliSessions.find(request.sessionId(), type().cliName()).orElse(null);
     }
 
     private void recordSession(AgentRunRequest request, String id) {
-        try {
-            Path file = sessionFile(request);
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, id == null ? "" : id);
-        } catch (IOException e) {
-            log.warn("session {}: could not record the CLI session id: {}", request.sessionId(), e.getMessage());
-        }
+        CliSessions.save(request.sessionId(), type().cliName(), id);
     }
 
-    private static void delete(List<Path> files) {
-        for (Path f : files) {
-            try {
-                Files.deleteIfExists(f);
-            } catch (IOException e) {
-                log.debug("could not delete {}: {}", f, e.getMessage());
-            }
-        }
+    /** This conversation's state directory for a CLI, on the machine that runs it: for the argv, env and staged files. */
+    protected static String sessionState(AgentRunRequest request, String name) {
+        return Placeholders.cliSession(name, request.sessionId());
+    }
+
+    /** The same directory, to read what the CLI left there (its logs); null outside a company (a unit test). */
+    protected static WorkspaceRef sessionStateRef(AgentRunRequest request, String name) {
+        return com.superagent.core.tenant.TenantContext.current()
+                .map(c -> WorkspaceRef.cliSession(WorkspaceRef.of(request.workspaceDir()).worker(), c, name, request.sessionId()))
+                .orElse(null);
     }
 
     /** Filters Node's own warnings, which every CLI prints here and aren't an explanation of anything. */

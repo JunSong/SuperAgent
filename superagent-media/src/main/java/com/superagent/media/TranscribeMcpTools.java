@@ -10,10 +10,6 @@ import com.superagent.runtime.mcp.McpToolResult;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import com.superagent.runtime.workspace.Workspaces;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -26,18 +22,18 @@ import static com.superagent.runtime.mcp.McpTools.requireOwner;
 import static com.superagent.runtime.mcp.McpTools.strOrNull;
 import static com.superagent.runtime.mcp.McpTools.tool;
 
-/** Lets an agent turn an audio or video file in its workspace into subtitles or a transcript. */
+/** Lets an agent turn an audio or video file of Files into subtitles or a transcript, kept in Files too. */
 @Component
 public class TranscribeMcpTools implements McpToolProvider {
 
     private static final int PREVIEW_LINES = 24;
 
     private final Transcriber transcriber;
-    private final McpGrants grants;
+    private final com.superagent.files.FileService files;
 
-    public TranscribeMcpTools(Transcriber transcriber, McpGrants grants) {
+    public TranscribeMcpTools(Transcriber transcriber, com.superagent.files.FileService files) {
         this.transcriber = transcriber;
-        this.grants = grants;
+        this.files = files;
     }
 
     @Override
@@ -48,13 +44,13 @@ public class TranscribeMcpTools implements McpToolProvider {
     @Override
     public List<ObjectNode> tools() {
         return List.of(tool("audio_transcribe",
-                "把工作区里的音频或视频转成文字：带时间码的 SRT 字幕，或纯文本逐字稿。要做字幕、会议纪要、听录音内容时用它，"
-                        + "不要自己找或安装语音识别工具。Files 里的文件先用 file_get 取到工作区。长音频要几分钟，按时长计费（约每分钟 $0.006）。"
-                        + "结果写在原文件旁边，返回路径和开头几段；转写是机器识别，专有名词可能有错，要结合资料校对后再交付。",
-                props(req("file", "string", "工作区里的音频或视频路径（相对工作区，如 uploads/第02课.mp3）"),
+                "把「文件」里的一个音频或视频转成文字：带时间码的 SRT 字幕，或纯文本逐字稿。要做字幕、会议纪要、听录音内容时用它，"
+                        + "不要自己找或安装语音识别工具。工作区里的录音先用 file_push 交进「文件」，再用它的 id。长音频要几分钟，按时长计费（约每分钟 $0.006）。"
+                        + "结果存进「文件」，返回它的 id 和开头几段；转写是机器识别，专有名词可能有错，要结合资料校对后再交付。",
+                props(req("file_id", "string", "音频或视频的文件 id（消息或任务说明里给的，或用 file_find 查到的）"),
                         opt("format", "string", "srt = 带时间码的字幕（默认）；text = 纯文本逐字稿"),
                         opt("language", "string", "音频的语言，ISO 639-1 代码，如 zh、en；不填自动识别（知道的话填上更准）")),
-                "file"));
+                "file_id"));
     }
 
     @Override
@@ -65,43 +61,27 @@ public class TranscribeMcpTools implements McpToolProvider {
         String owner = requireOwner(grant, "转写");
         boolean srt = !"text".equalsIgnoreCase(String.valueOf(strOrNull(args, "format")).strip());
         try {
-            String file = grants.workspaceFile(grant, require(args, "file"));
-            Transcriber.Result r = transcribe(grant, file, language(strOrNull(args, "language")),
+            com.superagent.files.FileService.Content media = files.content(require(args, "file_id"), owner);
+            Transcriber.Result r = transcriber.transcribeStored(media.name(), media.resource().getInputStream(),
+                    language(strOrNull(args, "language")),
                     new UsageContext(owner, UsageContext.SOURCE_TRANSCRIBE, grant.agentId(), grant.taskId(),
                             grant.sessionId(), Transcriber.PROVIDER));
             String content = srt ? r.srt() : r.text();
             if (content.isBlank()) {
                 return McpToolResult.ok("转写完成，但没有识别出任何语音（时长 " + minutes(r.seconds()) + "）。可能是静音、纯音乐或语言没认出来。");
             }
-            int dot = file.lastIndexOf('.');
-            String out = (dot < 0 || dot < file.lastIndexOf('/') ? file : file.substring(0, dot)) + (srt ? ".srt" : ".txt");
-            Workspaces.files().write(grant.workspace(), out, content.getBytes(StandardCharsets.UTF_8));
+            String source = media.name();
+            int dot = source.lastIndexOf('.');
+            String out = (dot <= 0 ? source : source.substring(0, dot)) + (srt ? ".srt" : ".txt");
+            var saved = files.writeText(files.forRun(grant, owner), out, content, null, null);
             List<String> lines = content.lines().limit(PREVIEW_LINES).toList();
-            return McpToolResult.ok("已转写 " + minutes(r.seconds()) + "（" + r.segments().size() + " 段），写到了工作区 "
-                    + out + String.format(Locale.ROOT, "，费用约 $%.3f。", r.usd())
-                    + "完整内容请读这个文件；要交付给用户用 file_save。开头几段：\n" + String.join("\n", lines));
+            return McpToolResult.ok("已转写 " + minutes(r.seconds()) + "（" + r.segments().size() + " 段），存进了「文件」："
+                    + saved.name() + "（id: " + saved.id() + "）" + String.format(Locale.ROOT, "，费用约 $%.3f。", r.usd())
+                    + "完整内容用 file_read 读，或 file_pull 取到工作区。开头几段：\n" + String.join("\n", lines));
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw new McpToolException(e.getMessage());
         } catch (IOException e) {
             throw new McpToolException("转写时读写文件出错：" + e.getMessage());
-        }
-    }
-
-    /** Transcribes a file of the run's workspace: a copy on this machine is what the audio tools work on. */
-    private Transcriber.Result transcribe(McpGrants.Grant grant, String file, String language, UsageContext usage)
-            throws IOException {
-        String name = Path.of(file).getFileName().toString();
-        Path dir = Files.createTempDirectory("sa-transcribe-");
-        try {
-            Path copy = dir.resolve(name);
-            try (java.io.InputStream in = Workspaces.files().open(grant.workspace(), file)) {
-                Files.copy(in, copy);
-            }
-            return transcriber.transcribe(copy, language, usage);
-        } finally {
-            try (java.util.stream.Stream<Path> walk = Files.walk(dir)) {
-                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-            }
         }
     }
 

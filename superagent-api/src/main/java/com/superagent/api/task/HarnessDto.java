@@ -36,9 +36,12 @@ public record HarnessDto(
     public record Step(String key, String name, String status, Instant startedAt, Instant finishedAt, String note) {
     }
 
-    /** {@code mode}: local (a worktree off a local repository) or remote (a fresh clone). */
+    /**
+     * {@code mode}: local (a worktree off a local repository) or remote (a fresh clone). {@code machine}: the Worker
+     * {@code dir} (and the repository, for a local one) is on, by name; null: this server.
+     */
     public record Workspace(String mode, String repo, String baseBranch, String baseSha, String branch, String dir,
-                            String delivery) {
+                            String delivery, String machine) {
     }
 
     /**

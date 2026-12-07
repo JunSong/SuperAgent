@@ -29,6 +29,11 @@ public class ProjectStorageConfiguration {
     }
 
     @Bean
+    com.superagent.core.project.ProjectRepoPathStore mysqlProjectRepoPathStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new JdbcProjectRepoPathStore(jdbc);
+    }
+
+    @Bean
     ProjectFolderStore mysqlProjectFolderStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
         return new MysqlProjectFolderStore(jdbc);
     }

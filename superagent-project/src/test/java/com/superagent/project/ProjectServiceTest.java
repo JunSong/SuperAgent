@@ -64,6 +64,7 @@ class ProjectServiceTest {
         items = new MysqlProjectItemStore(jdbc);
         service = new ProjectService(new MysqlProjectStore(jdbc), items, new MysqlProjectContextStore(jdbc), folders,
                 files, agents, users);
+        service.setRepoPaths(new com.superagent.storage.jdbc.JdbcProjectRepoPathStore(jdbc));
         // Every project made here gets a1 (ada's agent) as its lead.
         org.springframework.beans.factory.support.StaticListableBeanFactory beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         beans.addBean("leads", (com.superagent.core.project.ProjectLeads) (owner, name) -> "a1");
@@ -184,6 +185,30 @@ class ProjectServiceTest {
         service.deleteMemory(pid, mid, "bob");
         assertThat(service.memories(pid, "ada")).isEmpty();
         assertThatThrownBy(() -> service.memories(pid, "cat")).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void eachMemberSaysWhereTheyKeepTheProjectsRepositoryOnTheirComputer() {
+        String pid = service.create("ada", "看板", null).id();
+        service.addMembers(pid, "ada", List.of("bob"));
+        String repo = service.saveRepo(pid, "ada", null,
+                new ProjectRequests.Repo("api", "https://github.com/x/api.git", "main", "merge", null)).get(0).id();
+
+        assertThat(service.setMyRepoPath(pid, "bob", repo, new ProjectRequests.RepoPath(" /Users/bob/code/api ")))
+                .singleElement().satisfies(r -> assertThat(r.myPath()).isEqualTo("/Users/bob/code/api"));
+        assertThat(service.repos(pid, "ada")).singleElement().satisfies(r -> assertThat(r.myPath()).isNull()); // bob's own
+        service.setMyRepoPath(pid, "ada", repo, new ProjectRequests.RepoPath("C:\\code\\api"));
+        // The same repository however its address is written.
+        assertThat(service.localRepoPath(pid, "https://GitHub.com/x/api/", "bob")).contains("/Users/bob/code/api");
+        assertThat(service.localRepoPath(pid, "https://github.com/x/api", "ada")).contains("C:\\code\\api");
+        assertThat(service.localRepoPath(pid, "https://github.com/x/web", "bob")).isEmpty();
+
+        assertThatThrownBy(() -> service.setMyRepoPath(pid, "bob", repo, new ProjectRequests.RepoPath("code/api")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.setMyRepoPath(pid, "cat", repo, new ProjectRequests.RepoPath("/x")))
+                .isInstanceOf(NotFoundException.class); // not a member
+        service.setMyRepoPath(pid, "bob", repo, new ProjectRequests.RepoPath(""));
+        assertThat(service.localRepoPath(pid, "https://github.com/x/api", "bob")).isEmpty();
     }
 
     @Test

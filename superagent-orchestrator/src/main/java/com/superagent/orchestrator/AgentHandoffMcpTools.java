@@ -87,6 +87,7 @@ public class AgentHandoffMcpTools implements McpToolProvider {
                                 opt("after", "string", TaskWaits.DESCRIPTION),
                                 opt("requirement", "string", "任务关联的需求编号，如 #12；无关联时省略"),
                                 opt("requirement_scope", "string", "关联公司需求池填 pool；省略时沿用任务所属项目，无项目时用需求池"),
+                                opt("run_on", "string", "在哪跑：cloud（云端）或 my_computer（用户自己的电脑，要公司已开启、用户已接入电脑）；用户没提就省略，按用户对这个 Agent 的设置"),
                                 opt("materials", "string", "要读的外部资料链接，多个用换行分开")),
                         "agent_id", "title", "brief", "kind"));
     }
@@ -137,7 +138,8 @@ public class AgentHandoffMcpTools implements McpToolProvider {
             t = tasks.handOff(new CreateTaskRequest(require(args, "title"), require(args, "brief"), "web_chat",
                             strOrNull(args, "repo"), strOrNull(args, "branch"), null, null, null,
                             kinds.require(args), null, null, strOrNull(args, "delivery"), TaskWaits.parse(args),
-                            TaskKinds.genre(args), strOrNull(args, "requirement"), null, strOrNull(args, "requirement_scope")),
+                            TaskKinds.genre(args), strOrNull(args, "requirement"), null, strOrNull(args, "requirement_scope"),
+                            strOrNull(args, "run_on")),
                     user, doer.id(), grant.agentId(), grant.sessionId(), grant.messageId(),
                     materials == null ? null : List.of(materials));
         } catch (UnreadableMaterialsException e) {

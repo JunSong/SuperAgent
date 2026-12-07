@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.superagent</groupId>
+    <artifactId>superagent</artifactId>
+    <version>0.1.0-RELEASE</version>
+  </parent>
+
+  <artifactId>superagent-worker-protocol</artifactId>
+  <packaging>jar</packaging>
+
+  <name>superagent-worker-protocol</name>
+  <description>The protocol between the control plane and a Worker: its messages as records, their JSON Schema and samples (what a Worker in any language implements), and a channel that carries them</description>
+
+  <!-- Only JSON: a Worker in another language implements the same schema, and the Java one shouldn't need the platform. -->
+  <dependencies>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.networknt</groupId>
+      <artifactId>json-schema-validator</artifactId>
+      <version>2.0.0</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

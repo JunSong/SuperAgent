@@ -155,6 +155,11 @@ public class ImageAttachmentStore {
     }
 
     /** The real format from magic bytes, or null when it isn't one we accept. */
+    /** An attachment's bytes, from this store (the control plane's own): what goes to the CLI, wherever it runs. */
+    public static byte[] bytes(com.superagent.core.chat.ImageAttachment image) throws java.io.IOException {
+        return Files.readAllBytes(Path.of(image.path()));
+    }
+
     public static String sniff(byte[] b) {
         if (startsWith(b, 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A)) {
             return "image/png";

@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://superagent/worker-protocol/1",
+  "title": "SuperAgent Worker protocol 1.x (this is 1.12)",
+  "description": "One message between the control plane and a Worker. Its kind is in `type`. Byte content is base64. Fields a receiver doesn't know must be ignored; a type it doesn't know must be ignored too. A newer minor version only adds optional fields.",
+  "oneOf": [
+    { "$ref": "#/$defs/register" }, { "$ref": "#/$defs/registered" }, { "$ref": "#/$defs/refused" }, { "$ref": "#/$defs/heartbeat" }, { "$ref": "#/$defs/resume" },
+    { "$ref": "#/$defs/procStart" }, { "$ref": "#/$defs/procAccepted" }, { "$ref": "#/$defs/procRejected" },
+    { "$ref": "#/$defs/procStdin" }, { "$ref": "#/$defs/procOutput" }, { "$ref": "#/$defs/procAck" },
+    { "$ref": "#/$defs/procExit" }, { "$ref": "#/$defs/procTerminate" }, { "$ref": "#/$defs/procKill" }, { "$ref": "#/$defs/procReplay" },
+    { "$ref": "#/$defs/wsCall" }, { "$ref": "#/$defs/wsResult" }, { "$ref": "#/$defs/userDrop" },
+    { "$ref": "#/$defs/gatewayKeyAsk" }, { "$ref": "#/$defs/gatewayKey" }, { "$ref": "#/$defs/gatewayUsed" }
+  ],
+  "$defs": {
+    "run": { "type": "string", "minLength": 1, "description": "The run id: the idempotency key of one process." },
+    "base64": { "type": "string", "contentEncoding": "base64" },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "output": { "enum": ["pipe", "discard", "merge"] },
+    "error": {
+      "type": "object",
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "enum": ["invalid", "not_found", "io", "duplicate", "busy", "unsupported_version", "internal", "revoked"] },
+        "message": { "type": "string" },
+        "retryable": { "type": "boolean" }
+      }
+    },
+    "register": {
+      "description": "Worker → control plane, first: what it calls itself and which version it speaks. Who it is comes from what it connected with (Authorization: Bearer), never from this message: since 1.6 either the platform's registration token (a new Worker; registered then carries its workerId and credential) or the credential it was given.",
+      "type": "object", "required": ["type", "worker", "major", "minor"],
+      "properties": {
+        "type": { "const": "register" }, "worker": { "type": "string", "minLength": 1 },
+        "major": { "type": "integer" }, "minor": { "type": "integer" }, "labels": { "$ref": "#/$defs/strings" },
+        "info": {
+          "description": "Since 1.2. What it reports about its machine: os, clis (the CLIs it can start), codeDirs (allowed local code directories), workspaces (where workspaces go). Since 1.7 also: cliVersions (CLI name to version), programs (other programs found: ffmpeg, node, npx), capacity (runs it takes at once), isolation (bwrap or none) and capabilities (what may be asked of it beyond the basics: run-scratch, a run working in ${run}; since 1.12 files-mcp, its file MCP at ${files-mcp}). Since 1.9 also: version (the Worker program's own version, e.g. 0.1.0; a control plane refuses one below its minimum with unsupported_version). The control plane goes by capabilities, never by version, for what it may ask of a Worker.",
+          "type": "object"
+        }
+      }
+    },
+    "heartbeat": {
+      "description": "Since 1.2. Worker → control plane, every heartbeatSeconds; missing for 3 of them, the Worker counts as gone. Since 1.10 also the machine's load, each left out when the Worker can't tell: cpu (share in use, 0 to 1), memoryFree / memoryTotal, and diskFree / diskTotal of where its workspaces are, in bytes. Shown to the operator; room for runs is still its capacity. Since 1.15 idle, from an employee's own computer: no keyboard or mouse use for a while and on mains power; left out when it can't tell.",
+      "type": "object", "required": ["type", "running"],
+      "properties": { "type": { "const": "heartbeat" }, "running": { "type": "integer", "minimum": 0 },
+        "cpu": { "type": "number", "minimum": 0, "maximum": 1 }, "memoryFree": { "type": "integer", "minimum": 0 },
+        "memoryTotal": { "type": "integer", "minimum": 0 }, "diskFree": { "type": "integer", "minimum": 0 },
+        "diskTotal": { "type": "integer", "minimum": 0 }, "idle": { "type": "boolean" } }
+    },
+    "resume": {
+      "description": "Since 1.3. Worker → control plane, right after registering again within graceSeconds of a drop: the runs it still has (running, or ended within the grace). Since 1.8 right after every registered (an empty list when it has none): until it comes the control plane starts nothing there, and a run it lists that nothing on the control plane waits for (one of a control plane that restarted since) is ended with proc.kill. It then sends again every output not acknowledged and those runs' exits; the control plane drops what it already had (by seq). A run the control plane had that isn't listed ended unseen: its outcome is unknown. A Worker that wasn't back within the grace has ended everything it ran. Since 1.18 a run listed that nothing waits for may instead be taken back by a control plane that restarted: it is held, not ended, and proc.replay from 0 sends all its output again; one not taken back is ended with proc.kill.",
+      "type": "object", "required": ["type", "runs"],
+      "properties": {
+        "type": { "const": "resume" }, "runs": { "$ref": "#/$defs/strings" },
+        "held": {
+          "description": "Since 1.18. For each run listed: whose it is, and whether the Worker kept all its output (replayable), so that it can be taken back.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["run", "company", "replayable"],
+            "properties": { "run": { "$ref": "#/$defs/run" }, "company": { "type": "string" }, "replayable": { "type": "boolean" } }
+          }
+        }
+      }
+    },
+    "registered": {
+      "description": "Control plane → Worker: accepted, with the timings to keep.",
+      "type": "object", "required": ["type", "major", "minor", "heartbeatSeconds", "graceSeconds"],
+      "properties": {
+        "type": { "const": "registered" }, "major": { "type": "integer" }, "minor": { "type": "integer" },
+        "heartbeatSeconds": { "type": "integer", "minimum": 1 }, "graceSeconds": { "type": "integer", "minimum": 0 },
+        "workerId": { "type": "string", "description": "Since 1.6. Its id on the platform." },
+        "credential": { "type": "string", "description": "Since 1.6. Only to a Worker that registered with the registration token: its own credential, to connect with from now on (kept where only its user can read it). Shown this once: the control plane keeps only its hash." }
+      }
+    },
+    "refused": {
+      "description": "Control plane → Worker: not accepted; the connection closes after it.",
+      "type": "object", "required": ["type", "error"],
+      "properties": { "type": { "const": "refused" }, "error": { "$ref": "#/$defs/error" } }
+    },
+    "procSpec": {
+      "description": "What to run. Since 1.12, ${files-mcp} anywhere in argv, env values or staged files' content is the address of the Worker's file MCP for this run (file_pull / file_push, on 127.0.0.1 only). Paths are the Worker's own, or placeholders the Worker makes real paths: ${run} (this run's own directory, removed when it ends), ${cli-config:<cli>} (the company's config directory for that CLI; an env variable set to exactly this is left out when the company runs as the operator), ${cli-session:<name>/<session>} (one conversation's state directory for a CLI). The child's environment starts from the Worker's allowlist, widened by keepEnv, narrowed by unsetEnv, plus env; inheritEnv keeps the Worker's whole environment. confined: in the sandbox, bound to workdir and writable. stdoutFile: standard output into this file under workdir.",
+      "type": "object", "required": ["argv"],
+      "properties": {
+        "argv": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "workdir": { "type": "string", "description": "A path on the Worker. Since 1.5 also ${run}: the run's own scratch directory, removed when it ends (a run with no workspace, such as a model check)." },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "keepEnv": { "$ref": "#/$defs/strings" }, "unsetEnv": { "$ref": "#/$defs/strings" },
+        "inheritEnv": { "type": "boolean" }, "findCli": { "type": "boolean" }, "confined": { "type": "boolean" },
+        "writable": { "$ref": "#/$defs/strings" },
+        "stdout": { "enum": ["pipe", "discard"] }, "stdoutFile": { "type": "string" }, "stderr": { "$ref": "#/$defs/output" },
+        "timeoutMillis": { "type": "integer", "minimum": 1, "description": "The Worker ends it then, as a kill; exit reason timeout." },
+        "company": { "type": "string", "description": "Since 1.1. Whose run it is: decides where its CLI state lives on the Worker." },
+        "files": {
+          "description": "Since 1.1. Written before it starts (private to the Worker's user: they may hold a key), removed when it ends.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "data"],
+            "properties": { "path": { "type": "string", "pattern": "^\\$\\{" }, "data": { "$ref": "#/$defs/base64" } }
+          }
+        },
+        "collect": { "type": "array", "items": { "$ref": "#/$defs/collect" } }
+      }
+    },
+    "collect": {
+      "description": "Since 1.17. Lines to bring back when the run ends, from the CLI's own state on the Worker (read only, capped): under the directory the variable env names in the run's environment, else home under the user's home, the files matching glob that changed while it ran (at most 20), their lines matching the regular expression match, the last tail of each.",
+      "type": "object", "required": ["env", "home", "glob", "match", "tail"],
+      "properties": {
+        "env": { "type": "string" }, "home": { "type": "string", "pattern": "^[^/]" }, "glob": { "type": "string", "pattern": "^[^/]" },
+        "match": { "type": "string" }, "tail": { "type": "integer", "minimum": 1, "maximum": 200 }
+      }
+    },
+    "procStart": {
+      "description": "Control plane → Worker. Answer within 10 s with proc.accepted or proc.rejected; a second start of the same run is rejected (duplicate), never run again.",
+      "type": "object", "required": ["type", "run", "spec"],
+      "properties": { "type": { "const": "proc.start" }, "run": { "$ref": "#/$defs/run" }, "spec": { "$ref": "#/$defs/procSpec" } }
+    },
+    "procAccepted": {
+      "type": "object", "required": ["type", "run", "pid"],
+      "properties": { "type": { "const": "proc.accepted" }, "run": { "$ref": "#/$defs/run" }, "pid": { "type": "integer" } }
+    },
+    "procRejected": {
+      "description": "Not started, and never will be under this run id.",
+      "type": "object", "required": ["type", "run", "error"],
+      "properties": { "type": { "const": "proc.rejected" }, "run": { "$ref": "#/$defs/run" }, "error": { "$ref": "#/$defs/error" } }
+    },
+    "procStdin": {
+      "description": "Control plane → Worker: bytes for standard input; close ends it after data.",
+      "type": "object", "required": ["type", "run"],
+      "properties": {
+        "type": { "const": "proc.stdin" }, "run": { "$ref": "#/$defs/run" },
+        "data": { "$ref": "#/$defs/base64" }, "close": { "type": "boolean" }
+      }
+    },
+    "procOutput": {
+      "description": "Worker → control plane: seq counts both streams together from 1, strictly increasing, no gaps.",
+      "type": "object", "required": ["type", "run", "stream", "seq", "data"],
+      "properties": {
+        "type": { "const": "proc.output" }, "run": { "$ref": "#/$defs/run" },
+        "stream": { "enum": ["stdout", "stderr"] }, "seq": { "type": "integer", "minimum": 1 }, "data": { "$ref": "#/$defs/base64" }
+      }
+    },
+    "procAck": {
+      "description": "Control plane → Worker: every output up to seq arrived; the Worker may drop it.",
+      "type": "object", "required": ["type", "run", "seq"],
+      "properties": { "type": { "const": "proc.ack" }, "run": { "$ref": "#/$defs/run" }, "seq": { "type": "integer", "minimum": 0 } }
+    },
+    "procExit": {
+      "description": "Worker → control plane, after all output (lastSeq). reason lost: the outcome is unknown, not a failure.",
+      "type": "object", "required": ["type", "run", "code", "reason", "lastSeq"],
+      "properties": {
+        "type": { "const": "proc.exit" }, "run": { "$ref": "#/$defs/run" }, "code": { "type": "integer" },
+        "reason": { "enum": ["exited", "killed", "timeout", "lost"] }, "lastSeq": { "type": "integer", "minimum": 0 },
+        "incomplete": { "type": "boolean" },
+        "collected": {
+          "description": "Since 1.17. What the spec's collect found: each file's path under its directory and the lines kept.",
+          "type": "array",
+          "items": { "type": "object", "required": ["file", "lines"], "properties": { "file": { "type": "string" }, "lines": { "$ref": "#/$defs/strings" } } }
+        }
+      }
+    },
+    "procTerminate": {
+      "description": "End the whole process tree politely, by force after graceMillis; proc.exit follows as usual.",
+      "type": "object", "required": ["type", "run", "graceMillis"],
+      "properties": { "type": { "const": "proc.terminate" }, "run": { "$ref": "#/$defs/run" }, "graceMillis": { "type": "integer", "minimum": 0 } }
+    },
+    "procKill": {
+      "description": "End the whole process tree now; proc.exit follows as usual.",
+      "type": "object", "required": ["type", "run"],
+      "properties": { "type": { "const": "proc.kill" }, "run": { "$ref": "#/$defs/run" } }
+    },
+    "procReplay": {
+      "description": "Since 1.18. Control plane → Worker: send this run's output after fromSeq again, in order, and its exit if it has ended, then go on as before. A control plane taking a run back after a restart asks from 0.",
+      "type": "object", "required": ["type", "run", "fromSeq"],
+      "properties": { "type": { "const": "proc.replay" }, "run": { "$ref": "#/$defs/run" }, "fromSeq": { "type": "integer", "minimum": 0 } }
+    },
+    "gatewayKeyAsk": {
+      "description": "Worker → control plane (1.16): the key for one model call a run made to the Worker's gateway with its run token. failed / reason: the key that call just failed on, asking for the next one. Answered by gateway.key with the same id.",
+      "type": "object", "required": ["type", "id", "token"],
+      "properties": {
+        "type": { "const": "gateway.key.ask" }, "id": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "minLength": 1 }, "failed": { "type": "string" }, "reason": { "type": "string" }
+      }
+    },
+    "gatewayKey": {
+      "description": "Control plane → Worker (1.16): the key for that one call, kept in memory only and never given to the run. Or error: revoked (no such run token, ended, or not sent to this Worker), invalid (not allowed), not_found (no other key to try).",
+      "type": "object", "required": ["type", "id"],
+      "properties": {
+        "type": { "const": "gateway.key" }, "id": { "type": "string", "minLength": 1 }, "error": { "$ref": "#/$defs/error" },
+        "key": { "type": "string" }, "cli": { "type": "string" }, "protocol": { "enum": ["anthropic", "openai"] },
+        "model": { "type": "string" }, "baseUrl": { "type": "string", "pattern": "^https?://" },
+        "apiKey": { "type": "string" }, "bearer": { "type": "boolean" }
+      }
+    },
+    "gatewayUsed": {
+      "description": "Worker → control plane (1.16): what one finished model call used, as the vendor reported it; nothing answers it.",
+      "type": "object", "required": ["type", "token", "input", "output"],
+      "properties": {
+        "type": { "const": "gateway.used" }, "token": { "type": "string", "minLength": 1 }, "model": { "type": "string" },
+        "input": { "type": "integer", "minimum": 0 }, "output": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "userDrop": {
+      "description": "Control plane → Worker (1.14): an employee left their company. Remove their workspaces and CLI session caches on this Worker, ending their runs first; nothing answers it.",
+      "type": "object", "required": ["type", "company", "user"],
+      "properties": {
+        "type": { "const": "user.drop" },
+        "company": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "The company's directory." },
+        "user": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "The employee's directory under it." }
+      }
+    },
+    "wsRef": {
+      "description": "A workspace: the Worker it lives on and its root there. root \"*\" is the machine as a whole: absolute paths, looked at and read only. root \"cli-config:<company>:<cli>\" is that company's config directory for a CLI there (the machine's own when it runs as the operator), read only.",
+      "type": "object", "required": ["worker", "root"],
+      "properties": { "worker": { "type": "string" }, "root": { "type": "string" } }
+    },
+    "wsCall": {
+      "description": "Control plane → Worker: one WorkspaceFiles call. path is relative to the workspace (or absolute within it). Every path is resolved inside the workspace with no symbolic link on the way (else error invalid). place: path is the folder, name the wanted file name; data the content (write, place).",
+      "type": "object", "required": ["type", "id", "op", "ws"],
+      "properties": {
+        "type": { "const": "ws.call" }, "id": { "type": "string", "minLength": 1 },
+        "op": { "enum": ["ensure", "stat", "list", "read", "write", "place", "mkdirs", "delete", "realPath"] },
+        "ws": { "$ref": "#/$defs/wsRef" }, "path": { "type": "string" }, "name": { "type": "string" },
+        "data": { "$ref": "#/$defs/base64" },
+        "url": {
+          "description": "Since 1.4. A large file's content goes over HTTP instead of data: for write and place the Worker GETs it from this path on the control plane, for read it PUTs it there; with its own token (Authorization: Bearer). The URL works once, for this Worker, for a few minutes.",
+          "type": "string", "pattern": "^/"
+        }
+      }
+    },
+    "wsResult": {
+      "description": "Worker → control plane, same id: error, or the result. stat: entry (absent = nothing there). list: names. read: data. place: path (where it went). realPath: path (absent = nothing there).",
+      "type": "object", "required": ["type", "id"],
+      "properties": {
+        "type": { "const": "ws.result" }, "id": { "type": "string" }, "error": { "$ref": "#/$defs/error" },
+        "entry": {
+          "type": "object", "required": ["directory", "size"],
+          "properties": { "directory": { "type": "boolean" }, "size": { "type": "integer", "minimum": 0 } }
+        },
+        "names": { "$ref": "#/$defs/strings" }, "data": { "$ref": "#/$defs/base64" }, "path": { "type": "string" }
+      }
+    }
+  }
+}

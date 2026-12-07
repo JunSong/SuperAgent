@@ -34,6 +34,17 @@ public final class ApiPaths {
     public static final String ADMIN_REQUIREMENT_SOURCE = V1 + "/admin/requirement-source";
     /** How the company's and each project's names and terms are written (subtitles spell by it). */
     public static final String GLOSSARY = V1 + "/glossary";
+    /** The company's Workers (admins); {@code /connect} is where a Worker connects, with its token. */
+    public static final String WORKERS = V1 + "/workers";
+    /** The signed-in employee's own computers (personal Workers). */
+    public static final String MY_COMPUTERS = V1 + "/my-computers";
+    public static final String WORKER_CONNECT = WORKERS + "/connect";
+    /** A large file between the control plane and a Worker: a one-time slot, with the Worker's token. */
+    public static final String WORKER_TRANSFER = WORKERS + "/transfer";
+    /** A run's files, for its Worker's file MCP: with the run's own token (v0.4 §3). */
+    public static final String RUN_FILES = "/worker-api/runs/{run}/files";
+    /** A run's upload in parts: started, each part, finished. */
+    public static final String RUN_UPLOADS = RUN_FILES + "/uploads";
     public static final String FILE_FOLDERS = FILES + "/folders";
     public static final String PROJECT_FOLDERS = FILES + "/project-folders";
 
@@ -105,12 +116,6 @@ public final class ApiPaths {
 
     /** Admin employee handover: preview and execute ownership transfer. */
     public static final String HANDOVER = V1 + "/admin/handover";
-
-    /**
-     * Control-plane model gateway: CLI calls with a per-run token; company keys stay here.
-     * Paths under {@code /model/{protocol}/**} (anthropic / openai).
-     */
-    public static final String GATEWAY = V1 + "/gateway";
 
     private ApiPaths() {
     }

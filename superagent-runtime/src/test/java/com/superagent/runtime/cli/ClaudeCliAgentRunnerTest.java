@@ -141,21 +141,17 @@ class ClaudeCliAgentRunnerTest {
     void aPoolCredentialOutranksTheMachinesSettingsWithTheKeyOutOfArgv() throws Exception {
         ClaudeCliAgentRunner runner = new ClaudeCliAgentRunner("claude", 600);
         AgentRunRequest req = request(null).withCredential(new RunCredential("c1", "https://api.anthropic.com", "sk-official", false));
-        java.nio.file.Path file = ClaudeCliAgentRunner.writeRunSettings(req);
-        try {
-            var env = new com.fasterxml.jackson.databind.ObjectMapper().readTree(file.toFile()).path("env");
-            assertThat(env.path("ANTHROPIC_BASE_URL").asText()).isEqualTo("https://api.anthropic.com");
-            assertThat(env.path("ANTHROPIC_API_KEY").asText()).isEqualTo("sk-official");
-            assertThat(env.path("ANTHROPIC_AUTH_TOKEN").asText()).isEmpty(); // or the machine's token would win
-            assertThat(java.nio.file.Files.getPosixFilePermissions(file)).containsExactlyInAnyOrder(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ, java.nio.file.attribute.PosixFilePermission.OWNER_WRITE);
-            List<String> cmd = runner.buildCommand(req, null, file);
-            assertThat(cmd).containsSubsequence("--settings", file.toString());
-            assertThat(String.join(" ", cmd)).doesNotContain("sk-official");
-        } finally {
-            java.nio.file.Files.deleteIfExists(file);
-        }
-        assertThat(ClaudeCliAgentRunner.writeRunSettings(request(null))).isNull();
+        // A staged file of the run: private to it and removed with it (the launcher's contract), never in argv.
+        com.superagent.core.process.StagedFile file = ClaudeCliAgentRunner.runSettings(req);
+        var env = new com.fasterxml.jackson.databind.ObjectMapper().readTree(file.content()).path("env");
+        assertThat(env.path("ANTHROPIC_BASE_URL").asText()).isEqualTo("https://api.anthropic.com");
+        assertThat(env.path("ANTHROPIC_API_KEY").asText()).isEqualTo("sk-official");
+        assertThat(env.path("ANTHROPIC_AUTH_TOKEN").asText()).isEmpty(); // or the machine's token would win
+        assertThat(file.path()).startsWith(com.superagent.core.process.Placeholders.RUN);
+        List<String> cmd = runner.buildCommand(req, null, file.path());
+        assertThat(cmd).containsSubsequence("--settings", file.path());
+        assertThat(String.join(" ", cmd)).doesNotContain("sk-official");
+        assertThat(ClaudeCliAgentRunner.runSettings(request(null))).isNull();
     }
 
     @Test

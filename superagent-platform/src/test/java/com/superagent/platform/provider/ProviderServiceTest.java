@@ -19,8 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -89,6 +87,7 @@ class ProviderServiceTest {
         private final boolean installed;
         private final boolean authed;
         boolean claudeAuthed;
+        boolean unreachable; // no machine to run a check on (the Workers still connecting after a start)
         FakeProbe(boolean installed, boolean authed) {
             super(new CliPaths(System.getProperty("java.io.tmpdir") + "/sa-test-node"));
             this.installed = installed;
@@ -100,8 +99,12 @@ class ProviderServiceTest {
         @Override public Optional<String> version(Path binary, List<String> args) { return Optional.of("1.2.3"); }
         @Override public boolean looksAuthenticated(ProviderCatalog.Entry e) { return authed; }
         @Override public boolean codexLoggedIn() { return authed; }
-        @Override public boolean claudeLoggedIn() { return claudeAuthed; }
-        @Override public Optional<String> latestNpmVersion(String pkg) { return Optional.of("1.3.0"); }
+        @Override public boolean claudeLoggedIn() throws ProbeUnreachableException {
+            if (unreachable) {
+                throw new ProbeUnreachableException("no Worker connected");
+            }
+            return claudeAuthed;
+        }
     }
 
     /** Fetcher double: returns a fixed list, or fails when {@code error} is set. */
@@ -117,30 +120,6 @@ class ProviderServiceTest {
                 throw new IOException(error);
             }
             return new Result(models, "fake");
-        }
-    }
-
-    /** Node double: a fixed version on this "machine" (null = none). */
-    private static final class FakeNode extends NodeRuntimeService {
-        final String version;
-        /** When set, {@link #ensure} blocks until the latch is released (keeps status "installing"). */
-        final CountDownLatch holdEnsure;
-        FakeNode(ProviderProbe probe, String version) {
-            this(probe, version, null);
-        }
-        FakeNode(ProviderProbe probe, String version, CountDownLatch holdEnsure) {
-            super(new CliPaths(System.getProperty("java.io.tmpdir") + "/sa-test-node"), probe);
-            this.version = version;
-            this.holdEnsure = holdEnsure;
-        }
-        @Override public Optional<String> version() { return Optional.ofNullable(version).map(v -> v.replace("v", "")); }
-        /** The automatic dependency install, as if the server can't reach nodejs.org. */
-        @Override String ensure(String minNode, InstallJob job) throws InterruptedException {
-            job.step("安装 Node.js");
-            if (holdEnsure != null && !holdEnsure.await(5, TimeUnit.SECONDS)) {
-                throw new InterruptedException("test gate timed out waiting to finish ensure()");
-            }
-            return "自动安装 Node.js 失败：无法连接 nodejs.org";
         }
     }
 
@@ -232,14 +211,11 @@ class ProviderServiceTest {
 
     private static ProviderService service(ModelProviderStore store, ProviderProbe probe, FakeFetcher fetcher,
                                            FakeInference inference) {
-        return new ProviderService(store, probe, fetcher, inference, new FakeNode(probe, "v24.11.0"), null);
+        return new ProviderService(store, probe, fetcher, inference, null);
     }
 
     @Test
     void semverComparison() {
-        assertThat(ProviderProbe.isNewer("2.1.10", "2.1.9")).isTrue();
-        assertThat(ProviderProbe.isNewer("2.1.9", "2.1.9")).isFalse();
-        assertThat(ProviderProbe.isNewer(null, "1.0.0")).isFalse();
         assertThat(ProviderProbe.semver("2.1.317 (Claude Code)")).contains("2.1.317");
         assertThat(ProviderProbe.semver("codex-cli 0.154.0")).contains("0.154.0");
     }
@@ -262,18 +238,14 @@ class ProviderServiceTest {
     }
 
     @Test
-    void statusReflectsAuthAndUpgrade() {
+    void statusReflectsAuth() {
         ProviderService noAuth = service(new InMemoryStore(), new FakeProbe(true, false), new FakeFetcher());
         assertThat(noAuth.add("codex").status()).isEqualTo("no_auth");
 
         InMemoryStore store = new InMemoryStore();
         ProviderService authed = service(store, new FakeProbe(true, true), new FakeFetcher());
         ProviderDto p = authed.add("claude");
-        ModelProvider row = store.findById(p.id()).orElseThrow();
-        authed.refreshLatest(row);
-        ModelProvider after = authed.refreshLocal(row);
-        assertThat(after.latestVersion()).isEqualTo("1.3.0");
-        assertThat(after.status()).isEqualTo("needs_upgrade");
+        assertThat(authed.refreshLocal(store.findById(p.id()).orElseThrow()).status()).isEqualTo("ok");
     }
 
     @Test
@@ -285,8 +257,7 @@ class ProviderServiceTest {
         org.mockito.Mockito.when(credentials.allowsCliLogin("codex")).thenReturn(true);
         org.mockito.Mockito.when(credentials.canChoose("codex")).thenReturn(true);
         org.mockito.Mockito.when(credentials.current("codex")).thenReturn(new CredentialService.Choice(null));
-        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), inference,
-                new FakeNode(probe, "v24.11.0"), credentials);
+        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), inference, credentials);
         ModelProvider p = new ModelProvider("codex-test", "codex", true, false, false, null, null,
                 "no_auth", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(p);
@@ -304,8 +275,7 @@ class ProviderServiceTest {
         probe.claudeAuthed = true;
         CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
         org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
-        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
-                new FakeNode(probe, "v24.11.0"), credentials);
+        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
         ModelProvider p = new ModelProvider("claude-test", "claude", true, false, false, null, null,
                 "no_auth", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(p);
@@ -321,12 +291,33 @@ class ProviderServiceTest {
         probe.claudeAuthed = true;
         CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
         org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
-        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
-                new FakeNode(probe, "v24.11.0"), credentials);
+        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
 
         assertThat(service.canAuthenticate("claude")).isTrue();
         probe.claudeAuthed = false;
         assertThat(service.canAuthenticate("claude")).isTrue(); // still the answer from moments ago
+    }
+
+    /** Right after a start no Worker is there to check on: that isn't "not signed in", and isn't kept as an answer. */
+    @Test
+    void aLoginThatCantBeCheckedNowKeepsTheLastStatusAndIsAskedAgain() {
+        InMemoryStore store = new InMemoryStore();
+        FakeProbe probe = new FakeProbe(true, false);
+        probe.claudeAuthed = true;
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
+        ProviderService before = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
+        String id = before.add("claude").id();
+        before.refreshLocal(store.findById(id).orElseThrow());
+        assertThat(store.findByKey("claude").orElseThrow().status()).isEqualTo("ok");
+
+        probe.unreachable = true; // restarted: the Workers aren't back yet
+        ProviderService after = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
+        assertThat(after.canAuthenticate("claude")).isTrue(); // as last checked
+
+        probe.unreachable = false;
+        probe.claudeAuthed = false;
+        assertThat(after.canAuthenticate("claude")).isFalse(); // asked again once it can be, not a cached guess
     }
 
     @Test
@@ -425,43 +416,4 @@ class ProviderServiceTest {
         idle(service, id);
         assertThat(service.canInfer("claude", "claude-b")).isTrue();
         assertThat(inference.calls).isEqualTo(calls + 1);
-    }
-
-    @Test
-    void minimaxInstallRequiresRecentEnoughNodeEvenWhenSupported() throws InterruptedException {
-        InMemoryStore store = new InMemoryStore();
-        FakeProbe probe = new FakeProbe(true, false);
-        // Hold ensure() until after we observe "installing" — a fast FakeNode otherwise finishes
-        // before install()'s return value is asserted (CI flake: expected installing, was no_auth).
-        CountDownLatch holdEnsure = new CountDownLatch(1);
-        ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(),
-                new FakeNode(probe, "v20.11.0", holdEnsure), null);
-        ProviderDto minimax = service.add("minimax");
-        assertThat(minimax.installable()).isTrue();
-        assertThat(minimax.supported()).isTrue();
-        assertThat(minimax.status()).isEqualTo("no_auth"); // supported, installed in fake probe, but no key yet
-        assertThat(minimax.models()).isEmpty();
-
-        // MiniMax Code needs Node ≥ 22.19: its install first installs Node; when that fails the row says why
-        // and the CLI install isn't attempted.
-        try {
-            assertThat(service.install(minimax.id()).status()).isEqualTo("installing");
-        } finally {
-            holdEnsure.countDown();
-        }
-        ProviderDto after = service.detail(minimax.id());
-        for (int i = 0; i < 100 && "installing".equals(after.status()); i++) {
-            Thread.sleep(20);
-            after = service.detail(minimax.id());
-        }
-        assertThat(after.status()).isNotEqualTo("installing");
-        assertThat(after.message()).contains("Node.js").contains("nodejs.org");
-        // The page can show what happened, step by step, not just a status that stopped changing.
-        assertThat(after.hasInstallLog()).isTrue();
-        var installLog = service.installLog(minimax.id());
-        assertThat(installLog.running()).isFalse();
-        assertThat(installLog.error()).contains("nodejs.org");
-        assertThat(installLog.lines()).anyMatch(l -> l.contains("安装 Node.js")).last().asString().startsWith("✗");
-        assertThat(after.installCommand()).isEqualTo("npm install -g @minimax-ai/code@latest --no-fund --no-audit");
-    }
-}
+    }}

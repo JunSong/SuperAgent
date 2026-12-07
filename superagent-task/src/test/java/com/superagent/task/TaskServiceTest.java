@@ -12,6 +12,7 @@ import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentRunner;
 import com.superagent.core.chat.AgentType;
+import com.superagent.platform.provider.CredentialService;
 import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.ChatSession;
@@ -34,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -157,7 +159,10 @@ class TaskServiceTest {
         };
         PluginSettings settings = new PluginSettings(store, List.of(new com.superagent.task.plugin.DemoFlow()));
         service.setPluginSettings(settings);
+        store.put("task.demo.rounds", "2"); // kept under the key it had before kinds were plugins
+        assertThat(settings.value("demo", "rounds")).isEqualTo("2");
         settings.save("demo", java.util.Map.of("rounds", "3"));
+        assertThat(settings.value("demo", "rounds")).isEqualTo("3");
         assertThatThrownBy(() -> settings.save("demo", java.util.Map.of("rounds", "9"))).hasMessageContaining("1 到 5");
 
         // No kind named: the plugin that claims what was given takes it; one it refuses is never created.
@@ -536,6 +541,28 @@ class TaskServiceTest {
         service.recover(id); // the watchdog's action
         await().atMost(Duration.ofSeconds(5)).until(() ->
                 tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+    }
+
+    /** A task from before the Workers, its workspace on this server: it ends with why, and isn't retried. */
+    @Test
+    void aTaskWhoseWorkspaceWasLeftOnThisServerEndsAndIsNotRetried() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
+        TaskService service = service(new FakeRunner(() -> {
+            runs.incrementAndGet();
+            return "交付完成。";
+        }), tasks);
+        String id = service.create(brief("from before")).id();
+        awaitStatus(tasks, id, "DONE");
+
+        // Now the Workers: its workspace (made here before) can't be used.
+        service.setPlacement(org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class));
+        tasks.save(tasks.findTask(id).orElseThrow().withStatus(com.superagent.core.task.TaskStatus.RUNNING));
+        service.recover(id);
+
+        awaitStatus(tasks, id, "ERROR");
+        assertThat(tasks.findTask(id).orElseThrow().error()).contains("执行环境已切到执行机器", "请重新发起");
+        assertThat(runs).as("nothing ran").hasValue(1);
     }
 
     /** Records each agent run's session wiring; blocks the run whose 1-based index is {@code blockAt} until released. */
@@ -979,6 +1006,177 @@ class TaskServiceTest {
     }
 
     /**
+     * On an employee's own computer the run is on their own sign-in: the CLI they named runs as they named it, the
+     * company's tiers neither pick another nor move it to a dearer company model, and the company needs no Key for it.
+     */
+    @Test
+    void onTheirOwnComputerTheCliTheyNamedIsNotRepickedByTheCompanysTiers() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        List<String> models = Collections.synchronizedList(new ArrayList<>());
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public boolean runsOnOwnSignIn() { return true; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                models.add(String.valueOf(req.model()));
+                sink.emit(new AgentEvent(req.sessionId(), null, 0, AgentEventType.RESULT, "done", Instant.now()));
+            }
+        };
+        List<com.superagent.core.task.TaskModelChoice> kept = Collections.synchronizedList(new ArrayList<>());
+        com.superagent.core.task.TaskModelChoiceStore store = new com.superagent.core.task.TaskModelChoiceStore() {
+            @Override public void save(com.superagent.core.task.TaskModelChoice c) { kept.add(c); }
+            @Override public List<com.superagent.core.task.TaskModelChoice> list(String id) {
+                return kept.stream().filter(c -> c.taskId().equals(id)).toList();
+            }
+        };
+        AtomicInteger judged = new AtomicInteger();
+        TaskService service = service(runner, tasks);
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) {
+                judged.incrementAndGet();
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "judge", "easy", "fast", "cheap",
+                        "claude", "judge-model", "- cheap", "easy one", Instant.now()));
+            }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String failure) {
+                return Optional.empty();
+            }
+        }, store);
+        com.superagent.worker.hub.RunLocations places = org.mockito.Mockito.mock(com.superagent.worker.hub.RunLocations.class);
+        org.mockito.Mockito.when(places.decideForTask(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.superagent.worker.hub.RunLocations.MY_COMPUTER);
+        service.setRunLocations(places);
+        // The company has no Key for it: its own sign-in on that computer is what runs, so none is looked for.
+        CredentialService noKeys = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(noKeys.current(org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new IllegalStateException("本公司还没有配置 claude 的 API Key"));
+        service.setCredentials(noKeys);
+        com.superagent.worker.hub.PersonalRuns own = org.mockito.Mockito.mock(com.superagent.worker.hub.PersonalRuns.class);
+        org.mockito.Mockito.when(own.ownerOf(org.mockito.ArgumentMatchers.any())).thenReturn(Optional.of("tester"));
+        org.mockito.Mockito.when(own.onTheirAccount(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(i -> i.getArgument(0));
+        org.mockito.Mockito.when(own.note(org.mockito.ArgumentMatchers.any())).thenReturn("在 tester 的电脑上执行");
+        service.setPersonalRuns(own);
+        service.useScheduler(() -> { });
+
+        String id = service.create(briefFor("整理会议纪要", "claude", null)).id();
+        service.awaitingAdmission().forEach(service::admit);
+        awaitStatus(tasks, id, "DONE");
+
+        assertThat(judged).hasValue(0);
+        assertThat(models).containsExactly("null"); // the CLI's own default, not the tier's "cheap"
+        assertThat(service.modelChoices(id, "tester")).extracting(c -> c.by() + ":" + c.model())
+                .containsExactly("user:claude 自己的默认模型");
+
+        // Set off with a company model and no CLI named (SuperAgent's stand-in): that model isn't what runs there.
+        String other = service.create(briefFor("写周报", null, "strong")).id();
+        assertThat(tasks.findTask(other).orElseThrow().model()).isNull();
+        service.awaitingAdmission().forEach(service::admit);
+        awaitStatus(tasks, other, "DONE");
+        assertThat(judged).hasValue(0);
+        assertThat(models).containsExactly("null", "null");
+        assertThat(service.modelChoices(other, "tester").get(0).reasoning()).contains("默认的 claude");
+    }
+
+    /** A review on an employee's own computer runs there on a CLI's own sign-in: one that can, and that is there. */
+    @Test
+    void aReviewOnTheirOwnComputerIsOnACliThereOnItsOwnSignIn() {
+        AgentRunner claude = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public boolean runsOnOwnSignIn() { return true; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        AgentRunner codex = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CODEX; }
+            @Override public boolean runsOnOwnSignIn() { return true; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        AgentRunner kimi = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.KIMI; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(claude, codex, kimi), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, null, null);
+        List<Set<String>> offered = Collections.synchronizedList(new ArrayList<>());
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String f) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> reviewer(Task t, ReviewPurpose p, Set<String> clis) {
+                offered.add(clis);
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "reviewer", null, null,
+                        "gpt-6-luna", "codex", null, null, "another model than the doer's", Instant.now()));
+            }
+        }, null);
+        com.superagent.worker.hub.PersonalRuns own = org.mockito.Mockito.mock(com.superagent.worker.hub.PersonalRuns.class);
+        org.mockito.Mockito.when(own.ownerOf(org.mockito.ArgumentMatchers.any())).thenReturn(Optional.of("tester"));
+        service.setPersonalRuns(own);
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.runnersOnTheirComputer("tester")).thenReturn(List.of("codex", "kimi"));
+        service.setPlacement(placement);
+        Task task = new Task("t-review", "整理", "做", com.superagent.core.task.TaskSource.WEB_CHAT, null, null, null,
+                com.superagent.core.task.TaskStatus.RUNNING, 0, BigDecimal.ZERO, null, AgentType.CLAUDE,
+                "worker:pc:/home/tester/ws", "tester", null, Instant.now(), null, null, Instant.now(), null);
+
+        com.superagent.core.task.TaskModelChoice review = service.harnessHost.reviewer(task).orElseThrow();
+
+        assertThat(offered).singleElement().isEqualTo(Set.of("codex")); // claude isn't there, kimi can't on its own sign-in
+        assertThat(review.cli()).isEqualTo("codex");
+        assertThat(review.model()).isEqualTo("codex 自己的默认模型");
+    }
+
+    /**
+     * Only Qoder on their computer, the work done on it: the review switches to another model their account lists
+     * (the one they set for reviews, else the first that isn't the default), never the doer's default again.
+     */
+    @Test
+    void aReviewOnTheSameCliOnTheirComputerSwitchesToAnotherModelTheirAccountHas() {
+        AgentRunner qoder = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.QODER; }
+            @Override public boolean runsOnOwnSignIn() { return true; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        TaskService service = new TaskService(new InMemoryTaskStore(), new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(qoder), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, null, null);
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String f) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> reviewer(Task t, ReviewPurpose p, Set<String> clis) {
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "reviewer", null, null,
+                        "qwen-company", "qoder", null, null, "the company's pick", Instant.now()));
+            }
+        }, null);
+        com.superagent.worker.hub.PersonalRuns own = org.mockito.Mockito.mock(com.superagent.worker.hub.PersonalRuns.class);
+        org.mockito.Mockito.when(own.ownerOf(org.mockito.ArgumentMatchers.any())).thenReturn(Optional.of("tester"));
+        service.setPersonalRuns(own);
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.runnersOnTheirComputer("tester")).thenReturn(List.of("qoder"));
+        org.mockito.Mockito.when(placement.modelsOnTheirComputer("tester", "qoder"))
+                .thenReturn(List.of("Auto", "Fast", "Qwen4-Max", "DeepSeek-V4-Pro"));
+        service.setPlacement(placement);
+        Task task = new Task("t-review-q", "整理", "做", com.superagent.core.task.TaskSource.WEB_CHAT, null, null, null,
+                com.superagent.core.task.TaskStatus.RUNNING, 0, BigDecimal.ZERO, null, AgentType.QODER,
+                "worker:pc:/home/tester/ws", "tester", null, Instant.now(), null, null, Instant.now(), null);
+
+        com.superagent.core.task.TaskModelChoice review = service.harnessHost.reviewer(task).orElseThrow();
+        assertThat(review.cli()).isEqualTo("qoder");
+        assertThat(review.model()).as("not Auto or Fast: the doer's default").isEqualTo("Qwen4-Max");
+
+        org.mockito.Mockito.when(placement.reviewModelOnTheirComputer("tester")).thenReturn(Optional.of("DeepSeek-V4-Pro"));
+        assertThat(service.harnessHost.reviewer(task).orElseThrow().model()).as("their own pick").isEqualTo("DeepSeek-V4-Pro");
+
+        org.mockito.Mockito.when(placement.modelsOnTheirComputer("tester", "qoder")).thenReturn(List.of());
+        assertThat(service.harnessHost.reviewer(task).orElseThrow().model()).as("nothing listed: its default")
+                .isEqualTo("qoder 自己的默认模型");
+    }
+
+    /**
      * A harness that stops on something only the user can fix waits on them: no stronger model, no watchdog retry, and
      * saying "continue" with nothing changed neither logs nor notifies again. A failure that isn't the model's doesn't
      * move it up either.
@@ -1242,6 +1440,13 @@ class TaskServiceTest {
             return false;
         }
         return true;
+    }
+
+    @Test
+    void aBriefsMaterialsAreTheFilesItNames() {
+        String a = "11111111-1111-1111-1111-111111111111", b = "22222222-2222-2222-2222-222222222222";
+        assertThat(TaskService.materials("资料：\n→ 文件 " + a + "（文档 A.md）\n→ 文件 " + b + "（文档 B.md）"))
+                .containsExactly(Map.entry(a, "文档 A.md"), Map.entry(b, "文档 B.md"));
     }
 
     @Test

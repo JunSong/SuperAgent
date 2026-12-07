@@ -1,8 +1,11 @@
 package com.superagent.worker.tck;
 
+import com.superagent.core.process.Collect;
 import com.superagent.core.process.LaunchSpec;
 import com.superagent.core.process.LaunchedProcess;
+import com.superagent.core.process.Placeholders;
 import com.superagent.core.process.ProcessLauncher;
+import com.superagent.core.process.StagedFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -51,6 +54,24 @@ public abstract class ProcessLauncherContract {
         assertThat(lines.get(1)).isEqualTo("v1");
         assertThat(p.exitCode()).isEqualTo(3);
         assertThat(p.alive()).isFalse();
+    }
+
+    /**
+     * What its spec asks to collect comes back once it has ended: from the files it changed under the directory the
+     * variable names, the matching lines, the last {@code tail} of each; a file it didn't change isn't read.
+     */
+    @Test
+    void whatItAsksToCollectComesBackWhenItEnds() throws Exception {
+        Path state = newDirectory();
+        String script = "mkdir -p \"$STATE/sessions/2026\" && cd \"$STATE/sessions/2026\""
+                + " && printf '\"type\":\"token_count\" 1\\nother\\n\"type\":\"token_count\" 2\\n' > rollout-a-t1.jsonl"
+                + " && printf '\"type\":\"token_count\" old\\n' > rollout-a-t0.jsonl && touch -t 200001010000 rollout-a-t0.jsonl";
+        LaunchedProcess p = launcher().launch(sh(script, newDirectory()).env(Map.of("STATE", state.toString()))
+                .collect(new Collect("STATE", ".not-used", "sessions/**/rollout-*.jsonl", "\"type\":\"token_count\"", 1)));
+        out(p);
+        assertThat(p.exitCode()).isZero();
+        assertThat(p.collected()).containsExactly(new Collect.Collected("sessions/2026/rollout-a-t1.jsonl",
+                List.of("\"type\":\"token_count\" 2")));
     }
 
     @Test
@@ -104,6 +125,42 @@ public abstract class ProcessLauncherContract {
         p.terminate(Duration.ofMillis(500)); // it ignores the polite way: forced after the grace
         assertThat(p.waitFor(Duration.ofSeconds(20))).isTrue();
         assertThat(p.alive()).isFalse();
+    }
+
+    @Test
+    void stagedFilesAreThereForTheRunOnlyAndPrivate() throws Exception {
+        Path dir = newDirectory();
+        LaunchSpec spec = LaunchSpec.of(List.of("sh", "-c", "cat \"$CONF\"; printf '|'; cat \"$0\"; printf '|%s|' \"$CONF\"; "
+                        + "ls -l \"$CONF\" | cut -c1-10", Placeholders.run("args.txt")), dir).tracked(false)
+                .env(Map.of("CONF", Placeholders.run("conf/a.json")))
+                .stage(StagedFile.text(Placeholders.run("conf/a.json"), "A"))
+                .stage(StagedFile.text(Placeholders.run("args.txt"), "B"));
+        LaunchedProcess p = launcher().launch(spec);
+        String[] out = out(p).strip().split("\\|");
+        assertThat(out[0]).isEqualTo("A");
+        assertThat(out[1]).isEqualTo("B");
+        assertThat(out[3]).as("only the server's user reads it: it may hold a key").isEqualTo("-rw-------");
+        String staged = out[2];
+        assertThat(staged).doesNotContain("${");
+        p.waitFor();
+        // Once waited for, gone: a run started next with the same staged paths must not lose its files to this one's cleanup.
+        assertThat(exists(staged)).as("removed by the time waiting for the run returns").isFalse();
+    }
+
+    @Test
+    void onlyThePlatformsOwnPlaceholdersAreTouchedAndAFileStaysWhereItsPlaceholderSays() throws Exception {
+        // A command's own ${...} (a shell variable) is the command's: it reaches it as written.
+        LaunchedProcess p = launcher().launch(LaunchSpec.of(List.of("sh", "-c", "echo \"${MARK:-unset}\"", "${HOME}"), newDirectory())
+                .tracked(false));
+        assertThat(out(p).strip()).isEqualTo("unset");
+        assertThatThrownBy(() -> launcher().launch(LaunchSpec.of(List.of("true"), newDirectory())
+                .stage(StagedFile.text(Placeholders.run("../../escape"), "x"))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** Whether a path exists on the machine processes run on; an implementation on another machine overrides it. */
+    protected boolean exists(String path) {
+        return java.nio.file.Files.exists(Path.of(path));
     }
 
     @Test

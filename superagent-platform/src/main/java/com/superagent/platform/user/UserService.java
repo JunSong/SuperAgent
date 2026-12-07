@@ -103,6 +103,9 @@ public class UserService {
                 source, existing.createdAt(), Instant.now(), resetPassword || existing.mustChangePassword());
         requireAnAdminLeft(existing, updated);
         users.save(updated);
+        if (existing.enabled() && !updated.enabled()) {
+            left(existing.id()); // what was kept for them goes; enabled again, they start afresh
+        }
         return toDto(updated);
     }
 
@@ -122,6 +125,22 @@ public class UserService {
         User existing = users.findById(id).orElseThrow(() -> new UserNotFoundException(id));
         requireAnAdminLeft(existing, null);
         users.delete(id); // its id is never given to anyone else, so nothing it owned passes to a newcomer
+        if (existing.enabled()) {
+            left(id); // a disabled one was told when disabled
+        }
+    }
+
+    private void left(String id) {
+        if (events != null) {
+            events.publishEvent(new com.superagent.core.tenant.EmployeeLeft(TenantContext.require(), id));
+        }
+    }
+
+    private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
     }
 
     /** A company always keeps an enabled admin: otherwise no one could manage it again. */

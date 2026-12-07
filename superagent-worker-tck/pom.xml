@@ -35,6 +35,17 @@
       <artifactId>superagent-runtime</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- The same contracts over the protocol: the control plane's remote implementations talking to the Java Worker. -->
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker-remote</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

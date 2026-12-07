@@ -14,12 +14,7 @@ Object.assign(api, {
   setProviderEnabled: (id, enabled) => fetch("/api/v1/providers/" + id + "/enabled", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
   }).then(kbJson),
-  installProvider: id => fetch("/api/v1/providers/" + id + "/install", { method: "POST" }).then(r => r.json()),
-  installMissingProviders: () => fetch("/api/v1/providers/install-missing", { method: "POST" }).then(r => r.json()),
-  upgradeOutdatedProviders: () => fetch("/api/v1/providers/upgrade-outdated", { method: "POST" }).then(r => r.json()),
-  upgradeProvider: id => fetch("/api/v1/providers/" + id + "/upgrade", { method: "POST" }).then(r => r.json()),
   refreshProviderModels: id => fetch("/api/v1/providers/" + id + "/models/refresh", { method: "POST" }).then(r => r.json()),
-  nodeRuntime: () => fetch("/api/v1/providers/node").then(r => r.json()),
   checkLatest: id => fetch("/api/v1/providers/" + id + "/check-latest", { method: "POST" }).then(r => r.json()),
   credentials: id => fetch("/api/v1/providers/" + id + "/credentials").then(kbJson),
   importCredentials: id => fetch("/api/v1/providers/" + id + "/credentials/import", { method: "POST" }).then(kbJson),
@@ -31,12 +26,6 @@ Object.assign(api, {
   orderCredentials: (id, ids) => fetch("/api/v1/providers/" + id + "/credentials/order", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
   }).then(kbJson),
-  installNode: () => fetch("/api/v1/providers/node/install", { method: "POST" }).then(r => r.json()),
-  installLog: id => fetch("/api/v1/providers/" + id + "/install-log").then(kbJson),
-  nodeInstallLog: () => fetch("/api/v1/providers/node/install-log").then(kbJson),
-  ffmpeg: () => fetch("/api/v1/providers/ffmpeg").then(r => r.json()),
-  installFfmpeg: () => fetch("/api/v1/providers/ffmpeg/install", { method: "POST" }).then(r => r.json()),
-  ffmpegInstallLog: () => fetch("/api/v1/providers/ffmpeg/install-log").then(kbJson),
 });
 
 const mel = {
@@ -135,24 +124,7 @@ try {
 } catch (e) { /* default */ }
 
 
-// The Software page holds the CLI list and the base software in two tabs.
-const swTabs = document.getElementById("softwareTabs");
-const swCli = document.getElementById("softwareCli");
-const swBase = document.getElementById("softwareBase");
 let modelListTimer = null;
-function setSoftwareTab(tab) {
-  if (!swCli || !swBase) return;
-  swCli.hidden = tab !== "cli";
-  swBase.hidden = tab !== "base";
-  swTabs?.querySelectorAll(".auto-tab").forEach(b => b.classList.toggle("is-active", b.dataset.sw === tab));
-  clearTimeout(modelListTimer);
-  modelListTimer = null;
-  if (tab === "cli") loadModels();
-}
-swTabs?.addEventListener("click", e => {
-  const b = e.target.closest("[data-sw]");
-  if (b) setSoftwareTab(b.dataset.sw);
-});
 
 async function loadModels() {
   let list = [];
@@ -167,31 +139,11 @@ async function loadModels() {
   clearTimeout(modelListTimer);
   modelListTimer = null;
   const pending = shown.some(p => p.installable && (p.checkingSince != null || !p.lastCheckedAt));
-  if (pending && !swCli?.hidden) {
+  if (pending && !document.querySelector('[data-pane="models"]').hidden) {
     modelListTimer = setTimeout(loadModels, 3000);
   }
 }
 
-
-// One click for every CLI: install the ones that aren't, update the ones that are behind. They queue behind each
-// other on the server (npm's global folder isn't safe to write concurrently), so this only starts them.
-async function bulkCli(button, call) {
-  button.disabled = true;
-  try {
-    const res = await call();
-    const n = ((res && res.data) || []).length;
-    showToast(n ? L("models.bulkStarted", { n }) : L("models.bulkNone"), false);
-  } catch (e) {
-    showToast(e.message, true);
-  } finally {
-    button.disabled = false;
-    loadModels();
-  }
-}
-document.getElementById("cliInstallMissing")?.addEventListener("click", e =>
-  bulkCli(e.currentTarget, () => api.installMissingProviders()));
-document.getElementById("cliUpgradeOutdated")?.addEventListener("click", e =>
-  bulkCli(e.currentTarget, () => api.upgradeOutdatedProviders()));
 
 mel.regionTabs?.addEventListener("click", e => {
   const b = e.target.closest("[data-region]");
@@ -201,56 +153,6 @@ mel.regionTabs?.addEventListener("click", e => {
   loadModels();
 });
 
-// ---------- install / upgrade log ----------
-const iel = {
-  drawer: document.getElementById("instDrawer"),
-  title: document.getElementById("instTitle"),
-  meta: document.getElementById("instMeta"),
-  error: document.getElementById("instError"),
-  log: document.getElementById("instLog"),
-};
-let instTimer = null;
-let instLoad = null;
-
-function openInstallLog(name, load) {
-  instLoad = load;
-  iel.title.textContent = L("inst.title", { name });
-  iel.meta.textContent = "";
-  iel.error.hidden = true;
-  iel.log.textContent = "";
-  iel.drawer.hidden = false;
-  renderInstallLog();
-}
-
-function closeInstallLog() {
-  iel.drawer.hidden = true;
-  instLoad = null;
-  if (instTimer) { clearTimeout(instTimer); instTimer = null; }
-}
-
-async function renderInstallLog() {
-  if (instTimer) { clearTimeout(instTimer); instTimer = null; }
-  const load = instLoad;
-  if (!load) return;
-  let j;
-  try { j = await load(); } catch (e) { iel.meta.textContent = e.message; return; }
-  if (load !== instLoad) return; // closed or switched meanwhile
-  if (!j) { iel.meta.textContent = L("inst.none"); return; }
-  const end = j.finishedAt ? new Date(j.finishedAt) : new Date();
-  const secs = Math.max(0, Math.round((end - new Date(j.startedAt)) / 1000));
-  const took = secs >= 60 ? L("inst.minSec", { m: Math.floor(secs / 60), s: secs % 60 }) : L("inst.sec", { s: secs });
-  iel.meta.textContent = [L("inst.action." + j.action), new Date(j.startedAt).toLocaleString(),
-    j.running ? L("inst.running", { t: took }) : j.error ? L("inst.failed", { t: took }) : L("inst.done", { t: took })].join(" · ");
-  iel.error.hidden = !j.error;
-  iel.error.textContent = j.error || "";
-  // Follow the end while the reader is there; leave the scroll alone when they've scrolled up to read.
-  const atEnd = iel.log.scrollHeight - iel.log.scrollTop - iel.log.clientHeight < 40;
-  iel.log.textContent = (j.lines || []).join("\n");
-  if (atEnd) iel.log.scrollTop = iel.log.scrollHeight;
-  if (j.running) instTimer = setTimeout(renderInstallLog, 1500);
-}
-
-iel.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeInstallLog));
 
 function yesNo(v, supported) {
   if (!supported) return "—";
@@ -258,10 +160,9 @@ function yesNo(v, supported) {
 }
 
 /**
- * Two states only: ready (it runs; a newer release is the Upgrade button's business, not a state) or not ready, the
- * reason (not installed, not signed in, installing…) on hover.
+ * Two states only: ready (it runs) or not ready, the reason (not installed on the Workers, not signed in) on hover.
  */
-const modelReady = p => p.status === "ok" || p.status === "needs_upgrade";
+const modelReady = p => p.status === "ok";
 function paintModelStatus(b, p) {
   if (!p.enabled) {
     b.className = "status-badge is-model-disabled";
@@ -292,49 +193,23 @@ function modelRow(p) {
   sub.appendChild(code);
   if (!p.installable) sub.appendChild(document.createTextNode("  · " + L("models.displayOnly")));
   tdName.appendChild(sub);
-  // What the newer CLIs are stays out of the list (it's on hover): the row is for installing and running it.
+  // What the newer CLIs are stays out of the list (it's on hover): the row is for running it.
   const note = L("models.note." + p.key);
   if (p.installable && note !== "models.note." + p.key) tdName.title = note;
 
   const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
 
-  // Whether it installs, and how far that got, is the only state this page has: keys and models are configured elsewhere.
-  if (p.installStep) {
-    const st = document.createElement("small");
-    st.className = "model-step";
-    st.textContent = p.installStep;
-    st.title = p.installStep;
-    tdName.appendChild(st);
-  }
-  if (p.message) {
-    const m = document.createElement("small");
-    m.className = "model-error";
-    m.textContent = p.message;
-    tdName.appendChild(m);
-  }
+  const tdStatus = document.createElement("td");
+  tdStatus.appendChild(modelStatusBadge(p));
 
   const tdActions = document.createElement("td");
   const wrap = document.createElement("div");
   wrap.className = "cell-actions";
-  // Not installed yet: installing it is the only thing to do; nothing else applies until it is.
-  if (!p.installed) {
-    if (p.installable && p.status !== "installing") {
-      wrap.appendChild(linkBtn(L("models.install"), () => providerAction(p, "install")));
-    } else if (p.installable) {
-      wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
-        p.message ? "link-btn--danger" : "link-btn--muted"));
-    }
-  } else {
-    // Every action is a text link of the same size; the one that needs doing (upgrade) in the brand blue.
-    if (p.upgradeAvailable && p.status !== "installing") {
-      wrap.appendChild(linkBtn(L("models.upgrade"), () => providerAction(p, "upgrade")));
-    }
-    // No "check for updates" button: an hourly sweep finds new releases and the Upgrade button appears then.
-    if (p.hasInstallLog) {
-      wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
-        p.message ? "link-btn--danger" : "link-btn--muted"));
-    }
-  }
+  wrap.appendChild(linkBtn(L(p.enabled ? "models.disable" : "models.enable"), () => setProviderEnabled(p),
+    p.enabled ? "link-btn--muted" : ""));
+  wrap.append(
+    linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"),
+    linkBtn(L("mp.remove"), () => removeProvider(p), "link-btn--danger"));
   tdActions.appendChild(wrap);
 
   const yesCell = (v, supported, checking) => {
@@ -359,8 +234,8 @@ function modelRow(p) {
   tr.append(tdName,
     yesCell(p.installed, p.installable, checking),
     cell(p.currentVersion || "—"),
-    cell(p.latestVersion || "—"),
-    tdActions);
+    modelCountCell(p),
+    tdStatus, tdActions);
   return tr;
 }
 
@@ -405,23 +280,6 @@ function modelCountCell(p) {
   parts.push(one);
   td.append(...parts);
   return td;
-}
-
-async function providerAction(p, action) {
-  const cmd = action === "install" ? p.installCommand : p.upgradeCommand;
-  if (!(await uiConfirm({
-    tone: "warn",
-    title: L(action === "install" ? "models.installTitle" : "models.upgradeTitle"),
-    label: L("models.providerLabel"),
-    name: p.name,
-    note: L("models.commandNote", { cmd }),
-    confirmText: L(action === "install" ? "models.install" : "models.upgrade"),
-  }))) return;
-  try {
-    await (action === "install" ? api.installProvider(p.id) : api.upgradeProvider(p.id));
-  } catch (e) { /* ignore */ }
-  refreshModels();
-  openInstallLog(p.name, () => api.installLog(p.id)); // show what it's doing rather than a status that sits still
 }
 
 async function removeProvider(p) {
@@ -500,12 +358,8 @@ async function loadModelDetail(id) {
     [L("models.colInstalled"), yesNo(p.installed, p.supported)],
     [L("models.colInfer"), yesNo(p.canInfer, p.supported)],
     [L("models.colVersion"), p.currentVersion || "—"],
-    [L("models.colLatest"), p.latestVersion || "—"],
-    [L("models.installCmd"), p.installCommand || "—"],
-    [L("models.upgradeCmd"), p.upgradeCommand || "—"],
     [L("models.lastChecked"), formatDateTime(p.lastCheckedAt)],
   ];
-  if (p.message) facts.push([L("models.lastError"), p.message]);
   mel.info.innerHTML = "";
   facts.forEach(([k, v]) => {
     const dt = document.createElement("dt"); dt.textContent = k;

@@ -5,8 +5,6 @@ import com.superagent.core.tenant.TenantPaths;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -79,9 +77,12 @@ class TaskSessionPool {
     Lease acquire(String owner, AgentType agentType, String taskId, String model) {
         List<Session> sessions = sessionsOf(owner);
         Path company = TenantPaths.of(workspaceRoot);
+        String runOn = placer.runOn(taskId);
         // the company check is a backstop: owners are usernames, unique across companies
         List<Session> idle = sessions.stream().filter(s -> s.state == State.IDLE && s.agentType == agentType
-                && s.workspaceDir != null && Path.of(s.workspaceDir).startsWith(company)).toList();
+                && s.workspaceDir != null && inCompany(s.workspaceDir, company)
+                && placer.usable(s.workspaceDir) && placer.fits(s.workspaceDir, runOn, owner))
+                .toList();
         Session same = idle.stream().filter(s -> model == null || s.model == null || model.equals(s.model)).findFirst()
                 .orElse(null);
         if (same != null) {
@@ -106,7 +107,7 @@ class TaskSessionPool {
             return null;
         }
         String id = UUID.randomUUID().toString();
-        Session s = new Session(id, owner, agentType, createWorkspace(id));
+        Session s = new Session(id, owner, agentType, placer.place(id, agentType, owner, runOn));
         s.model = model;
         sessions.add(s);
         bind(s, taskId, State.BUSY);
@@ -218,14 +219,36 @@ class TaskSessionPool {
     }
 
     /**
-     * Startup: re-registers a session that a finished task left on disk, so new tasks can
-     * reuse it instead of the pool starting empty after every restart. With a
-     * {@code reservedFor} task id the session stays held for that task (it is waiting on a
-     * confirmation reply); otherwise it is idle. Missing workspaces are skipped.
+     * The task's Worker can't take runs (gone, revoked, draining): it carries on in a new session with a new workspace
+     * on one that can (v0.4 §5), and its session there is dropped from the pool. No Worker can now: a
+     * {@link com.superagent.core.error.BusyException}, and nothing changed.
+     */
+    Session moveElsewhere(String owner, AgentType agentType, String taskId) {
+        String id = UUID.randomUUID().toString();
+        Session s = new Session(id, owner, agentType, placer.place(id, agentType, owner, placer.runOn(taskId)));
+        Session old = byTask.remove(taskId);
+        if (old != null) {
+            sessionsOf(old.owner).remove(old);
+        }
+        sessionsOf(owner).add(s);
+        bind(s, taskId, State.BUSY);
+        return s;
+    }
+
+    /** Whether runs can go where this workspace is. */
+    boolean usable(String workspaceDir) {
+        return workspaceDir == null || placer.usable(workspaceDir);
+    }
+
+    /**
+     * Startup: re-registers a session that a finished task left, so new tasks can reuse it instead of the pool
+     * starting empty after every restart (one whose Worker is gone isn't taken: {@link #usable}). With a
+     * {@code reservedFor} task id the session stays held for that task (it is waiting on a confirmation reply);
+     * otherwise it is idle.
      */
     void restore(String owner, AgentType agentType, String sessionId, String workspaceDir, String model,
                  String reservedFor) {
-        if (!exists(workspaceDir)) {
+        if (workspaceDir == null) {
             return;
         }
         Session s = findSession(sessionId);
@@ -254,22 +277,48 @@ class TaskSessionPool {
         byTask.put(taskId, s);
     }
 
-    private static boolean exists(String workspaceDir) {
-        try {
-            return workspaceDir != null && com.superagent.runtime.workspace.Workspaces.files().stat(com.superagent.core.workspace.WorkspaceRef.local(workspaceDir), "")
-                    .map(com.superagent.core.workspace.WorkspaceFiles.Entry::directory).orElse(false);
-        } catch (IOException e) {
-            return false;
+    /** One of the company's: under its directory here, or on one of its Workers (which are the company's alone). */
+    private static boolean inCompany(String workspaceDir, Path company) {
+        com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.of(workspaceDir);
+        return !ws.isLocal() || Path.of(ws.root()).startsWith(company);
+    }
+
+    /** Where a new session's workspace goes, and whether an idle one's may take the next task. */
+    interface Placer {
+        /**
+         * A new session's workspace, for {@code owner} (their preferred Worker when it has room), where {@code runOn}
+         * says: the cloud, or their own computer.
+         */
+        String place(String sessionId, AgentType cli, String owner, String runOn);
+
+        boolean usable(String workspace);
+
+        /** Where task {@code taskId} runs. */
+        default String runOn(String taskId) {
+            return com.superagent.core.worker.WorkerPreferenceStore.CLOUD;
+        }
+
+        /** Whether a workspace is where {@code owner}'s runs to {@code runOn} belong. */
+        default boolean fits(String workspace, String runOn, String owner) {
+            return true;
         }
     }
 
-    private String createWorkspace(String sessionId) {
-        Path dir = TenantPaths.of(workspaceRoot).resolve(sessionId);
-        try {
-            com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(dir.toString()));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot create session workspace", e);
-        }
-        return dir.toString();
+    /** Until the service sets the Workers' (tests, which run here): this server. */
+    private Placer placer = new Placer() {
+        @Override public String place(String sessionId, AgentType cli, String owner, String runOn) { return local(sessionId); }
+        @Override public boolean usable(String workspace) { return com.superagent.core.workspace.WorkspaceRef.of(workspace).isLocal(); }
+    };
+
+    void placeWith(Placer placer) {
+        this.placer = placer;
+    }
+
+    private String local(String sessionId) {
+        return TenantPaths.of(workspaceRoot).resolve(sessionId).toString();
+    }
+
+    Path workspaceRoot() {
+        return workspaceRoot;
     }
 }

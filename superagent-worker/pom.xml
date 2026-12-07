@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.superagent</groupId>
+    <artifactId>superagent</artifactId>
+    <version>0.1.0-RELEASE</version>
+  </parent>
+
+  <artifactId>superagent-worker</artifactId>
+  <packaging>jar</packaging>
+
+  <name>superagent-worker</name>
+  <description>The Java Worker: the machine side of the Worker protocol, running processes and reaching workspaces with the same implementations the server uses on its own machine</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker-protocol</artifactId>
+    </dependency>
+    <!-- The local ProcessLauncher and WorkspaceFiles: what runs on a machine, the server's own or a Worker's. -->
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- An executable jar beside the plain one (classifier exec): java -jar superagent-worker-<version>-exec.jar.
+           The plain jar stays what other modules' tests depend on. -->
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>repackage</id>
+            <goals>
+              <goal>repackage</goal>
+            </goals>
+            <configuration>
+              <classifier>exec</classifier>
+              <mainClass>com.superagent.worker.WorkerMain</mainClass>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <!-- With the server's release: mvn clean package -PreleaseTgz → superagent-worker-<version>.tar.gz -->
+    <profile>
+      <id>releaseTgz</id>
+      <build>
+        <plugins>
+          <plugin>
+            <!-- Declared after spring-boot-maven-plugin, so it packs the already-repackaged executable jar. -->
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-assembly-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>worker-tgz</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>single</goal>
+                </goals>
+                <configuration>
+                  <descriptors>
+                    <descriptor>src/assembly/worker-tgz.xml</descriptor>
+                  </descriptors>
+                  <finalName>superagent-worker-${project.version}</finalName>
+                  <appendAssemblyId>false</appendAssemblyId>
+                  <tarLongFileMode>posix</tarLongFileMode>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

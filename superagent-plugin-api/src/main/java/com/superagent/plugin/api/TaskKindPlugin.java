@@ -41,6 +41,14 @@ public interface TaskKindPlugin {
         return java.util.List.of();
     }
 
+    /**
+     * Tools (CLI names) a task of this kind gets on its own runs besides the platform's, for handing in what its
+     * harness reads (coding: {@code spec_submit}, {@code delivery_submit}). Not on review or check turns.
+     */
+    default java.util.List<String> taskTools() {
+        return java.util.List.of();
+    }
+
     /** Whether a request that names no kind is this one (coding: it names a repository). */
     default boolean claims(TaskParams params) {
         return false;

@@ -9,10 +9,7 @@ import com.superagent.api.provider.ProviderRequests;
 import com.superagent.api.provider.CredentialDto;
 import com.superagent.api.provider.CredentialImportDto;
 import com.superagent.api.provider.CredentialRequests;
-import com.superagent.api.provider.NodeRuntimeDto;
 import com.superagent.platform.provider.CredentialService;
-import com.superagent.platform.provider.FfmpegService;
-import com.superagent.platform.provider.NodeRuntimeService;
 import com.superagent.platform.provider.ProviderService;
 import com.superagent.platform.tenant.CompanyService;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,64 +27,18 @@ import java.util.List;
 public class ProviderController {
 
     private final ProviderService service;
-    private final NodeRuntimeService node;
     private final CredentialService credentials;
     private final CompanyService companies;
-    private final FfmpegService ffmpeg;
 
-    public ProviderController(ProviderService service, NodeRuntimeService node, CredentialService credentials,
-                              CompanyService companies, FfmpegService ffmpeg) {
+    public ProviderController(ProviderService service, CredentialService credentials, CompanyService companies) {
         this.companies = companies;
-        this.ffmpeg = ffmpeg;
         this.service = service;
-        this.node = node;
         this.credentials = credentials;
     }
 
     @GetMapping(ApiPaths.PROVIDERS)
     public ApiResponse<List<ProviderDto>> list() {
         return ApiResponse.ok(service.list());
-    }
-
-    /** The Node.js the npm-based CLIs need: which one is in use (system or private), or none. */
-    @GetMapping(ApiPaths.PROVIDERS + "/node")
-    public ApiResponse<NodeRuntimeDto> node() {
-        return ApiResponse.ok(node.status());
-    }
-
-    /** Installs (or replaces) SuperAgent's private Node LTS; runs in the background, poll {@link #node()}. */
-    @PostMapping(ApiPaths.PROVIDERS + "/node/install")
-    public ApiResponse<NodeRuntimeDto> installNode() {
-        return ApiResponse.ok(node.install());
-    }
-
-    /** The last private Node.js install's log (null data when there's been none since the server started). */
-    @GetMapping(ApiPaths.PROVIDERS + "/node/install-log")
-    public ApiResponse<com.superagent.api.provider.InstallLogDto> nodeInstallLog() {
-        return ApiResponse.ok(node.installLog());
-    }
-
-    /** The server's ffmpeg (subtitles and transcription convert and cut audio with it): there or not, and its version. */
-    @GetMapping(ApiPaths.PROVIDERS + "/ffmpeg")
-    public ApiResponse<com.superagent.api.provider.FfmpegDto> ffmpeg() {
-        return ApiResponse.ok(ffmpeg.status());
-    }
-
-    /** Installs ffmpeg with the system's package manager; runs in the background, poll {@link #ffmpeg()}. */
-    @PostMapping(ApiPaths.PROVIDERS + "/ffmpeg/install")
-    public ApiResponse<com.superagent.api.provider.FfmpegDto> installFfmpeg() {
-        return ApiResponse.ok(ffmpeg.install());
-    }
-
-    @GetMapping(ApiPaths.PROVIDERS + "/ffmpeg/install-log")
-    public ApiResponse<com.superagent.api.provider.InstallLogDto> ffmpegInstallLog() {
-        return ApiResponse.ok(ffmpeg.installLog());
-    }
-
-    /** What the last install / upgrade of this CLI did and printed. */
-    @GetMapping(ApiPaths.PROVIDERS + "/{id}/install-log")
-    public ApiResponse<com.superagent.api.provider.InstallLogDto> installLog(@PathVariable String id) {
-        return ApiResponse.ok(service.installLog(id));
     }
 
     @GetMapping(ApiPaths.PROVIDERS + "/catalog")
@@ -115,37 +66,9 @@ public class ProviderController {
     public ApiResponse<ProviderDto> setEnabled(@PathVariable String id, @RequestBody ProviderRequests.Enabled request) {
         return ApiResponse.ok(service.setEnabled(id, request.enabled()));
     }
-
-    /** Every CLI that isn't installed yet, in one go; they install one after another. */
-    @PostMapping(ApiPaths.PROVIDERS + "/install-missing")
-    public ApiResponse<java.util.List<ProviderDto>> installMissing() {
-        return ApiResponse.ok(service.installMissing());
-    }
-
-    /** Every installed CLI with a newer release, in one go. */
-    @PostMapping(ApiPaths.PROVIDERS + "/upgrade-outdated")
-    public ApiResponse<java.util.List<ProviderDto>> upgradeOutdated() {
-        return ApiResponse.ok(service.upgradeOutdated());
-    }
-
-    @PostMapping(ApiPaths.PROVIDERS + "/{id}/install")
-    public ApiResponse<ProviderDto> install(@PathVariable String id) {
-        return ApiResponse.ok(service.install(id));
-    }
-
-    @PostMapping(ApiPaths.PROVIDERS + "/{id}/upgrade")
-    public ApiResponse<ProviderDto> upgrade(@PathVariable String id) {
-        return ApiResponse.ok(service.upgrade(id));
-    }
-
     @PostMapping(ApiPaths.PROVIDERS + "/{id}/models/refresh")
     public ApiResponse<ProviderDto> refreshModels(@PathVariable String id) {
         return ApiResponse.ok(service.refreshModelsNow(id));
-    }
-
-    @PostMapping(ApiPaths.PROVIDERS + "/{id}/check-latest")
-    public ApiResponse<ProviderDto> checkLatest(@PathVariable String id) {
-        return ApiResponse.ok(service.checkLatest(id));
     }
 
     // --- the CLI's key pool (Claude Code, Codex) ---
