@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /** Runs git (and the checks) as plain processes with a time limit, keeping what they printed. */
 final class Git {
@@ -84,7 +83,12 @@ final class Git {
 
     /** A worktree's {@code .git} is a file pointing into its repository; the main repository's is a directory. */
     static boolean isWorktree(Path dir) {
-        return java.nio.file.Files.isRegularFile(dir.resolve(".git"), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        try {
+            return com.superagent.runtime.workspace.Workspaces.files()
+                    .stat(com.superagent.core.workspace.WorkspaceRef.local(dir.toString()), ".git").map(e -> !e.directory()).orElse(false);
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            return false; // a .git that is a link isn't a worktree's
+        }
     }
 
     /**
@@ -113,7 +117,7 @@ final class Git {
             Result r = run(List.of("git", "--exec-path"), dir, 30, Map.of(), false, false);
             if (r.ok()) {
                 Path real = Path.of(r.out().strip(), "git");
-                if (java.nio.file.Files.isExecutable(real)) {
+                if (com.superagent.runtime.process.Programs.executable(real)) {
                     return real.toString();
                 }
             }
@@ -146,30 +150,9 @@ final class Git {
         return gitBash.map(b -> List.of(b.toString(), "-c", command)).orElseGet(() -> List.of("cmd.exe", "/c", command));
     }
 
-    /**
-     * Git for Windows' bash, found from git.exe on {@code path} ({@code <root>\cmd\git.exe} or {@code <root>\bin\git.exe},
-     * bash at {@code <root>\bin\bash.exe}). Looking for "bash" on the PATH instead would usually find
-     * {@code C:\Windows\System32\bash.exe}, which starts WSL, not a shell on this machine's files.
-     */
+    /** Git for Windows' bash, as {@link com.superagent.runtime.process.Programs#gitBash} finds it. */
     static java.util.Optional<Path> gitBash(String path) {
-        for (String entry : path.split(java.io.File.pathSeparator)) {
-            if (entry.isBlank()) {
-                continue;
-            }
-            try {
-                Path git = Path.of(entry.strip(), "git.exe");
-                Path root = git.getParent().getParent();
-                if (root != null && java.nio.file.Files.isRegularFile(git)) {
-                    Path bash = root.resolve("bin").resolve("bash.exe");
-                    if (java.nio.file.Files.isRegularFile(bash)) {
-                        return java.util.Optional.of(bash);
-                    }
-                }
-            } catch (java.nio.file.InvalidPathException e) {
-                // a malformed PATH entry: skip it
-            }
-        }
-        return java.util.Optional.empty();
+        return com.superagent.runtime.process.Programs.gitBash(path);
     }
 
     String text(Path dir, String... args) {

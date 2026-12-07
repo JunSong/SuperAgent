@@ -1,25 +1,27 @@
 package com.superagent.plugin.coding;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.superagent.core.project.ProjectRepo;
 import com.superagent.core.task.Task;
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
 import com.superagent.plugin.api.PlatformServices;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolException;
 import com.superagent.runtime.mcp.McpToolProvider;
 import com.superagent.runtime.mcp.McpToolResult;
+import com.superagent.runtime.workspace.Workspaces;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static com.superagent.runtime.mcp.McpTools.props;
 import static com.superagent.runtime.mcp.McpTools.tool;
@@ -99,33 +101,41 @@ public class CodingTargetsMcpTools implements McpToolProvider {
     private static String currentBranch(String location) {
         try {
             Path dir = Path.of(location);
-            if (Files.exists(dir.resolve(".git"))) {
+            // Looked at as the machine sees it, like every other path here: the platform's own look.
+            if (Workspaces.files().stat(WorkspaceRef.machine(), dir.resolve(".git").toString()).isPresent()) {
                 String branch = new Git(java.util.Map.of()).text(dir, "rev-parse", "--abbrev-ref", "HEAD");
                 if (!branch.isBlank() && !"HEAD".equals(branch)) {
                     return branch;
                 }
             }
-        } catch (RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             // not a repository this machine can read: fall back to the registered default
         }
         return "当前分支";
     }
 
+    /** The admin's code directories, looked at as the machine sees them (links followed): the platform's own look. */
     private static void gitReposUnder(Path dir, int depth, List<String> out) {
-        if (out.size() >= 15 || !Files.isDirectory(dir)) {
-            return;
-        }
-        if (Files.exists(dir.resolve(".git"))) {
-            out.add(dir.toString());
-            return;
-        }
-        if (depth == 0) {
-            return;
-        }
-        try (Stream<Path> kids = Files.list(dir)) {
-            kids.filter(Files::isDirectory).filter(p -> !p.getFileName().toString().startsWith("."))
-                    .sorted().forEach(p -> gitReposUnder(p, depth - 1, out));
-        } catch (IOException e) {
+        WorkspaceFiles files = Workspaces.files();
+        WorkspaceRef machine = WorkspaceRef.machine();
+        try {
+            if (out.size() >= 15 || !files.stat(machine, dir.toString()).map(WorkspaceFiles.Entry::directory).orElse(false)) {
+                return;
+            }
+            if (files.stat(machine, dir.resolve(".git").toString()).isPresent()) {
+                out.add(dir.toString());
+                return;
+            }
+            if (depth == 0) {
+                return;
+            }
+            for (String kid : files.list(machine, dir.toString())) {
+                Path p = dir.resolve(kid);
+                if (!kid.startsWith(".") && files.stat(machine, p.toString()).map(WorkspaceFiles.Entry::directory).orElse(false)) {
+                    gitReposUnder(p, depth - 1, out);
+                }
+            }
+        } catch (IOException | IllegalArgumentException e) {
             // an unreadable directory has no repositories to offer
         }
     }

@@ -1,17 +1,18 @@
 package com.superagent.plugin.writing;
 
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
 import com.superagent.core.writing.StyleLexicon;
 import com.superagent.core.writing.TextChecks;
 import com.superagent.plugin.api.Evidence;
 import com.superagent.plugin.writing.Writing.Issue;
+import com.superagent.runtime.workspace.Workspaces;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -70,23 +71,15 @@ public final class TechChecks {
     private static Optional<String> resolve(Path repo, Ref r, Map<Path, List<String>> cache) {
         Path root = repo.toAbsolutePath().normalize();
         Path file = root.resolve(r.path()).normalize();
-        if (!file.startsWith(root)) {
+        WorkspaceRef ws = WorkspaceRef.local(root.toString());
+        try {
+            if (Workspaces.files().stat(ws, r.path()).map(WorkspaceFiles.Entry::directory).orElse(true)) {
+                return Optional.of(r.text() + "：文件不存在（路径要从仓库根算起）");
+            }
+        } catch (IllegalArgumentException | IOException e) {
             return Optional.of(r.text() + "：路径指到了仓库外面");
         }
-        if (!Files.isRegularFile(file)) {
-            return Optional.of(r.text() + "：文件不存在（路径要从仓库根算起）");
-        }
-        List<String> lines = cache.computeIfAbsent(file, f -> {
-            try {
-                return Files.readAllLines(f, StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                try {
-                    return new String(Files.readAllBytes(f), StandardCharsets.ISO_8859_1).lines().toList();
-                } catch (IOException io) {
-                    return List.of();
-                }
-            }
-        });
+        List<String> lines = cache.computeIfAbsent(file, f -> text(ws, r.path()));
         if (r.start() < 1 || r.end() < r.start() || r.end() > lines.size()) {
             return Optional.of(r.text() + "：行号范围无效，文件只有 " + lines.size() + " 行");
         }
@@ -96,17 +89,28 @@ public final class TechChecks {
         return Optional.empty();
     }
 
+    /** A file's lines, as UTF-8 or, failing that, byte for byte; none when it can't be read. */
+    private static List<String> text(WorkspaceRef repo, String path) {
+        byte[] bytes;
+        try {
+            bytes = Workspaces.files().read(repo, path);
+        } catch (IOException | IllegalArgumentException e) {
+            return List.of();
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().lines().toList();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return new String(bytes, StandardCharsets.ISO_8859_1).lines().toList();
+        }
+    }
+
     /** The lines a reference points at, for a reviewer who can't open the repository. */
     static String snippet(Path repo, Ref r) {
         if (repo == null || resolve(repo, r).isPresent()) {
             return null;
         }
-        try {
-            List<String> lines = Files.readAllLines(repo.resolve(r.path()).normalize(), StandardCharsets.UTF_8);
-            return String.join("\n", lines.subList(r.start() - 1, Math.min(r.end(), r.start() + 39)));
-        } catch (IOException e) {
-            return null;
-        }
+        List<String> lines = text(WorkspaceRef.local(repo.toAbsolutePath().normalize().toString()), r.path());
+        return String.join("\n", lines.subList(r.start() - 1, Math.min(r.end(), r.start() + 39)));
     }
 
     /** Every {@code path:line} in the draft must be a real place in {@code repo}. */

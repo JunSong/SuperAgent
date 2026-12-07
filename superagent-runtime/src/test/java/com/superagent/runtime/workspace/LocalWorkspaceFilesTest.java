@@ -1,6 +1,7 @@
 package com.superagent.runtime.workspace;
 
 import com.superagent.core.workspace.WorkspaceRef;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -50,7 +51,31 @@ class LocalWorkspaceFilesTest {
         assertThatThrownBy(() -> files.write(ws, "link/x", stream("x"))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> files.place(ws, "link", "x", stream("x"))).isInstanceOf(IllegalArgumentException.class);
         assertThat(Files.exists(dir.resolve("x"))).isFalse();
+        files.delete(ws, "key"); // a link is removed itself, what it points to stays
+        assertThat(dir.resolve("ws/key")).doesNotExist();
+        assertThat(outside).exists();
         assertThatThrownBy(() -> files.read(ws, "notes")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void realPathsFollowLinksButStayInsideAndTheMachineIsOnlyRead(@TempDir Path dir) throws Exception {
+        Path repo = Files.createDirectories(dir.resolve("code/repo"));
+        Files.createSymbolicLink(dir.resolve("code/alias"), repo);
+        WorkspaceRef code = WorkspaceRef.local(dir.resolve("code").toString());
+        assertThat(files.realPath(code, "alias")).contains(repo.toRealPath().toString());
+        assertThat(files.realPath(code, "missing")).isEmpty();
+        Files.createSymbolicLink(dir.resolve("code/out"), dir);
+        assertThatThrownBy(() -> files.realPath(code, "out")).isInstanceOf(IllegalArgumentException.class);
+
+        WorkspaceRef machine = WorkspaceRef.machine();
+        assertThat(files.realPath(machine, dir.resolve("code/alias").toString())).contains(repo.toRealPath().toString());
+        assertThat(files.stat(machine, dir.resolve("code/alias").toString()).orElseThrow().directory()).isTrue();
+        assertThatThrownBy(() -> files.stat(machine, "relative")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> files.write(machine, dir.resolve("x").toString(), stream("x")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> files.mkdirs(machine, dir.resolve("y").toString())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> files.delete(machine, repo.toString())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(repo).exists();
     }
 
     private static java.io.InputStream stream(String s) {

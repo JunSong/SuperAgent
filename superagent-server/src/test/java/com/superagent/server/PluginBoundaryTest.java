@@ -104,4 +104,25 @@ class PluginBoundaryTest {
             }
         }
     }
+
+    /**
+     * A plugin reaches files through the workspace interface (WorkspaceFiles), never the machine's own file system: a
+     * task's workspace may be on another machine, and the interface is where links and paths out of it are refused.
+     */
+    @Test
+    void aPluginTouchesNoFilesDirectly() throws IOException {
+        Pattern direct = Pattern.compile("\\bjava\\.nio\\.file\\.Files\\b|\\bFiles\\.[a-zA-Z]+\\(|\\.toRealPath\\(|\\.toFile\\(\\)");
+        List<String> found = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(ROOT.resolve(PLUGINS))) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".java") && p.toString().contains("/src/main/java/")).toList()) {
+                List<String> lines = Files.readAllLines(f);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (direct.matcher(lines.get(i)).find()) {
+                        found.add(ROOT.relativize(f) + ":" + (i + 1));
+                    }
+                }
+            }
+        }
+        assertThat(found).as("direct file access in a plugin").isEmpty();
+    }
 }

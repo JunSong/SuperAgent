@@ -1,16 +1,15 @@
 package com.superagent.plugin.coding;
 
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
+import com.superagent.runtime.workspace.Workspaces;
+
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,7 +20,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
 
 /**
  * Drops a {@code mvn -pl X -am <goal>} that another command's {@code -am} chain already runs (web's chain holds
@@ -87,11 +88,19 @@ final class VerifyCommands {
     private static Map<String, Set<String>> chains(Path root)
             throws IOException, javax.xml.parsers.ParserConfigurationException, org.xml.sax.SAXException {
         Map<String, Set<String>> direct = new HashMap<>();
-        try (Stream<Path> dirs = Files.list(root)) {
-            for (Path d : dirs.filter(Files::isDirectory).toList()) {
-                Path pom = d.resolve("pom.xml");
-                if (Files.isRegularFile(pom, LinkOption.NOFOLLOW_LINKS)) {
-                    Document doc = builder().parse(pom.toFile());
+        WorkspaceRef ws = WorkspaceRef.local(root.toString());
+        WorkspaceFiles files = Workspaces.files();
+        for (String d : files.list(ws, "")) {
+            String pom = d + "/pom.xml";
+            boolean module;
+            try {
+                module = files.stat(ws, pom).map(e -> !e.directory()).orElse(false);
+            } catch (IllegalArgumentException e) {
+                module = false; // a link: not followed
+            }
+            if (module) {
+                try (java.io.InputStream in = files.open(ws, pom)) {
+                    Document doc = builder().parse(in);
                     Element project = doc.getDocumentElement();
                     String id = child(project, "artifactId");
                     Set<String> deps = new HashSet<>();

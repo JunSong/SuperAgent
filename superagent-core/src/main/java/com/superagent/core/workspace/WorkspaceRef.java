@@ -8,6 +8,8 @@ package com.superagent.core.workspace;
 public record WorkspaceRef(String worker, String root) {
 
     public static final String LOCAL = "local";
+    /** The root of a reference to a whole machine rather than one workspace in it. */
+    public static final String MACHINE = "*";
 
     public WorkspaceRef {
         if (worker == null || worker.isBlank() || root == null || root.isBlank()) {
@@ -20,8 +22,23 @@ public record WorkspaceRef(String worker, String root) {
         return root == null || root.isBlank() ? null : new WorkspaceRef(LOCAL, root);
     }
 
+    /**
+     * The whole of this machine: for the platform's own look at it (where a repository really is, git's own state),
+     * by absolute path and with links followed as the operating system does. Never for a path an agent chose.
+     */
+    public static WorkspaceRef machine() {
+        return new WorkspaceRef(LOCAL, MACHINE);
+    }
+
+    public boolean isMachine() {
+        return MACHINE.equals(root);
+    }
+
     /** {@code relative} as a path on the workspace's machine, for a prompt or a command line run there. */
     public String path(String relative) {
+        if (isMachine()) {
+            return relative;
+        }
         String r = relative == null ? "" : relative.replace('\\', '/').replaceAll("^/+", "");
         return r.isEmpty() ? root : root.replaceAll("[/\\\\]+$", "") + "/" + r;
     }

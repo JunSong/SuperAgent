@@ -34,6 +34,12 @@ public interface WorkspaceFiles {
 
     void mkdirs(WorkspaceRef ws, String dir) throws IOException;
 
+    /**
+     * Where {@code path} really is, links followed: its absolute real path, which must still be under the workspace;
+     * empty when nothing is there.
+     */
+    Optional<String> realPath(WorkspaceRef ws, String path) throws IOException;
+
     /** Removes a file or a directory with everything in it; nothing when it isn't there. */
     void delete(WorkspaceRef ws, String path) throws IOException;
 

@@ -36,8 +36,6 @@ import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.provider.CredentialService;
 import com.superagent.core.task.TaskAgentStore;
 import com.superagent.core.task.TaskKind;
-import com.superagent.core.task.TaskPhase;
-import com.superagent.core.task.TaskPhaseStatus;
 import com.superagent.core.task.TaskPhaseStore;
 import com.superagent.core.task.TaskRunState;
 import com.superagent.core.task.TaskRunStateStore;
@@ -2779,7 +2777,11 @@ public class TaskService implements TaskRecovery {
             if (files == null) {
                 throw new IllegalStateException("no file service");
             }
-            return files.saveFrom(files.forTask(task.createdBy(), task.id()), file, name, replaceId, tags).id();
+            // Through the workspace's files: a link the agent left there doesn't hand over a file from elsewhere.
+            Path abs = file.toAbsolutePath().normalize();
+            return files.saveFrom(files.forTask(task.createdBy(), task.id()),
+                    com.superagent.core.workspace.WorkspaceRef.local(abs.getParent().toString()), abs.getFileName().toString(),
+                    name, replaceId, tags).id();
         }
 
         @Override
