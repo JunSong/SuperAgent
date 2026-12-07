@@ -22,6 +22,8 @@ class ProcessBoundaryTest {
     private static final Path ROOT = Path.of("").toAbsolutePath().getParent();
     private static final Pattern STARTS_A_PROCESS = Pattern.compile("new ProcessBuilder\\(|Runtime\\.getRuntime\\(\\)\\.exec\\(");
     /** The launcher itself, and the sandbox's check of whether it can run here at all. */
+    private static final java.util.regex.Pattern MODULE_SOURCE =
+            java.util.regex.Pattern.compile("^superagent-[^/]+/([^/]+/)?src/main/java/");
     private static final List<String> ALLOWED = List.of("com/superagent/runtime/process/", "com/superagent/runtime/sandbox/RunSandbox.java");
 
     @Test
@@ -29,8 +31,10 @@ class ProcessBoundaryTest {
         List<String> found = new ArrayList<>();
         List<Path> sources = new ArrayList<>();
         try (Stream<Path> all = Files.walk(ROOT)) {
-            all.filter(p -> p.toString().endsWith(".java") && p.toString().contains("/src/main/java/")
-                    && ROOT.relativize(p).toString().startsWith("superagent-")).forEach(sources::add);
+            // A module's own sources only (superagent-x/src, superagent-plugins/x/src): not the copies of a repository a
+            // coding task checks out under the server's data directory.
+            all.filter(p -> p.toString().endsWith(".java") && MODULE_SOURCE.matcher(
+                    ROOT.relativize(p).toString().replace('\\', '/')).find()).forEach(sources::add);
         }
         assertThat(sources).as("main sources found").hasSizeGreaterThan(100);
         for (Path f : sources) {
