@@ -34,7 +34,7 @@ public class LocalProcessLauncher implements ProcessLauncher {
 
     /** The process builder as it will start; package-visible for tests. */
     ProcessBuilder build(LaunchSpec spec) {
-        ProcessBuilder pb = new ProcessBuilder(spec.argv());
+        ProcessBuilder pb = new ProcessBuilder(new java.util.ArrayList<>(spec.argv())); // CliPaths rewrites argv[0]
         if (spec.workdir() != null) {
             pb.directory(spec.workdir().toFile());
         }

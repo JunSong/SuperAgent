@@ -31,6 +31,16 @@ class LocalProcessLauncherTest {
     }
 
     @Test
+    void aCliIsFoundOnTheSearchPathAndStartedByItsFullPath(@TempDir Path dir) throws Exception {
+        Path bin = Files.createDirectories(dir.resolve("node/current/bin"));
+        Path cli = Files.writeString(bin.resolve("fake-cli-" + java.util.UUID.randomUUID()), "#!/bin/sh\necho \"$0\"\n");
+        assertThat(cli.toFile().setExecutable(true)).isTrue();
+        LocalProcessLauncher withCli = new LocalProcessLauncher(new com.superagent.runtime.cli.CliPaths(dir.resolve("node").toString()));
+        String out = run(LaunchSpec.of(List.of(cli.getFileName().toString()), dir).findCli(true), withCli);
+        assertThat(out.strip()).isEqualTo(cli.toString());
+    }
+
+    @Test
     void theEnvironmentStartsFromTheAllowlist(@TempDir Path dir) throws Exception {
         ProcessBuilder plain = launcher.build(LaunchSpec.of(List.of("env"), dir));
         assertThat(plain.environment()).containsKey("PATH").doesNotContainKey("JAVA_TOOL_OPTIONS_NOT_SET");

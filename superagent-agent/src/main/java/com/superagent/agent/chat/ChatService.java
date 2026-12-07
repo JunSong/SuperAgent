@@ -1261,7 +1261,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             runner.runChat(request, sink, cancellation);
         } catch (RuntimeException e) {
             // A runner that blows up is a failed attempt like any other: it may count against the session.
-            log.warn("turn attempt failed in session {}: {}", session.id(), e.getMessage());
+            log.warn("turn attempt failed in session {}", session.id(), e); // unexpected: keep where it came from
             error.set(e.getMessage() != null ? e.getMessage() : "agent run failed");
         } finally {
             timer.attemptEnded();
