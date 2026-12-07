@@ -2906,13 +2906,12 @@ public class TaskService implements TaskRecovery {
         List<String> given = new ArrayList<>();
         List<String> unfetched = new ArrayList<>();
         java.util.regex.Matcher m = MATERIAL.matcher(task.brief() == null ? "" : task.brief());
-        Path uploads = task.workspaceDir() == null ? null : Path.of(task.workspaceDir(), FileService.UPLOADS_DIR);
         List<String> there = new ArrayList<>();
-        if (uploads != null && Files.isDirectory(uploads)) {
-            try (var list = Files.list(uploads)) {
-                list.forEach(p -> there.add(p.getFileName().toString()));
-            } catch (IOException e) {
-                log.debug("could not list {}: {}", uploads, e.getMessage());
+        if (task.workspaceDir() != null) {
+            try {
+                there.addAll(com.superagent.runtime.workspace.Workspaces.files().list(com.superagent.core.workspace.WorkspaceRef.local(task.workspaceDir()), FileService.UPLOADS_DIR));
+            } catch (IOException | IllegalArgumentException e) {
+                log.debug("could not list the uploads of task {}: {}", task.id(), e.getMessage());
             }
         }
         while (m.find()) {
@@ -3190,8 +3189,8 @@ public class TaskService implements TaskRecovery {
             return;
         }
         try {
-            Files.writeString(Path.of(task.workspaceDir(), "output.md"), finalText, StandardCharsets.UTF_8);
-        } catch (IOException e) {
+            com.superagent.runtime.workspace.Workspaces.files().write(com.superagent.core.workspace.WorkspaceRef.local(task.workspaceDir()), "output.md", finalText.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException | IllegalArgumentException e) {
             log.debug("could not write output.md for task {}: {}", task.id(), e.getMessage());
         }
     }

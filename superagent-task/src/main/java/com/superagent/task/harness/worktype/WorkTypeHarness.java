@@ -19,6 +19,8 @@ import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import com.superagent.core.workspace.WorkspaceRef;
+import com.superagent.runtime.workspace.Workspaces;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -436,10 +438,9 @@ public class WorkTypeHarness implements TaskHarness {
             out.add(new HarnessState.PlatformCheck("文档", false, "没有找到交付的文档"));
             return out;
         }
-        Path ws = workspace(run);
         java.util.Set<String> delivered = new java.util.HashSet<>(produced.stream().map(HarnessHost.Produced::name).toList());
         com.superagent.plugin.api.CheckInput in = new com.superagent.plugin.api.CheckInput(w.name(), document, notes(run),
-                p -> delivered.contains(Path.of(p).getFileName().toString()) || (ws != null && Files.exists(ws.resolve(p).normalize())),
+                p -> delivered.contains(Path.of(p).getFileName().toString()) || exists(run, p),
                 evidence(run, null), s.repoRoot == null ? null : Path.of(s.repoRoot), def.sections(), def.standards(), hasEvidence(w),
                 w.repo() == WorkType.Repo.REQUIRED, run.host().styleLexicon());
         // Each plugin runs the ones of the step's checks it brings; a name no plugin brings any more is said so.
@@ -461,20 +462,33 @@ public class WorkTypeHarness implements TaskHarness {
     }
 
     /** The task's workspace (where its notes are), or null. */
-    private static Path workspace(HarnessRun run) {
+    /** Whether {@code path} is a file in the run's workspace; one outside it (or behind a link) isn't. */
+    private static boolean exists(HarnessRun run, String path) {
+        WorkspaceRef ws = workspace(run);
+        try {
+            return ws != null && Workspaces.files().stat(ws, path).map(e -> !e.directory()).orElse(false);
+        } catch (IllegalArgumentException | java.io.IOException e) {
+            return false;
+        }
+    }
+
+    private static WorkspaceRef workspace(HarnessRun run) {
         String dir = run.task().workspaceDir();
-        return dir == null || dir.isBlank() ? null : Path.of(dir);
+        return WorkspaceRef.local(dir);
     }
 
     /** What the agent noted along the way (its notes/*.md and each step's answer): what numbers and facts are checked against. */
     static String notes(HarnessRun run) {
         StringBuilder sb = new StringBuilder();
-        Path ws = workspace(run);
-        if (ws != null && Files.isDirectory(ws.resolve("notes"))) {
-            try (java.util.stream.Stream<Path> files = Files.list(ws.resolve("notes"))) {
-                for (Path f : files.filter(p -> p.toString().endsWith(".md")).sorted().toList()) {
-                    sb.append("\n## ").append(f.getFileName()).append("\n").append(Files.readString(f));
+        WorkspaceRef ws = workspace(run);
+        if (ws != null) {
+            try {
+                for (String f : Workspaces.files().list(ws, "notes").stream().filter(n -> n.endsWith(".md")).toList()) {
+                    sb.append("\n## ").append(f).append("\n")
+                            .append(new String(Workspaces.files().read(ws, "notes/" + f), java.nio.charset.StandardCharsets.UTF_8));
                 }
+            } catch (IllegalArgumentException e) {
+                // notes/ is a link the agent made: not followed out of the workspace
             } catch (java.io.IOException e) {
                 throw new java.io.UncheckedIOException(e);
             }
@@ -487,11 +501,12 @@ public class WorkTypeHarness implements TaskHarness {
 
     /** The evidence log: notes/证据.md in the workspace, else what the agent answered ({@code answer}). */
     private static List<com.superagent.plugin.api.Evidence> evidence(HarnessRun run, String answer) {
-        Path ws = workspace(run);
-        Path file = ws == null ? null : ws.resolve("notes").resolve(EVIDENCE_FILE);
+        WorkspaceRef ws = workspace(run);
+        String file = "notes/" + EVIDENCE_FILE;
         try {
-            if (file != null && Files.exists(file)) {
-                List<com.superagent.plugin.api.Evidence> log = com.superagent.plugin.api.EvidenceLog.parse(Files.readString(file));
+            if (ws != null && exists(run, file)) {
+                List<com.superagent.plugin.api.Evidence> log = com.superagent.plugin.api.EvidenceLog.parse(
+                        new String(Workspaces.files().read(ws, file), java.nio.charset.StandardCharsets.UTF_8));
                 if (!log.isEmpty()) {
                     return log;
                 }

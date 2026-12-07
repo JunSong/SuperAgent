@@ -295,7 +295,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         AgentType agentType = AgentType.fromString(request == null ? null : request.agentType());
         Path workspace = TenantPaths.of(workspaceRoot).resolve(id);
         try {
-            Files.createDirectories(workspace);
+            com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(workspace.toString()));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot create workspace for session " + id, e);
         }
@@ -341,7 +341,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return store.findSession(id).orElseGet(() -> {
             Path workspace = TenantPaths.of(workspaceRoot).resolve(id);
             try {
-                Files.createDirectories(workspace);
+                com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(workspace.toString()));
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot create workspace for session " + id, e);
             }
@@ -469,7 +469,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (workspaceDir == null) { // the agent's first session: its workspace is made now, and later ones share it
             Path workspace = TenantPaths.of(workspaceRoot).resolve(id);
             try {
-                Files.createDirectories(workspace);
+                com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(workspace.toString()));
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot create workspace for session " + id, e);
             }

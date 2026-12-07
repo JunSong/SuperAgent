@@ -109,10 +109,10 @@ public class SkillMcpTools implements McpToolProvider {
                     yield "已更新 skill「" + s.name() + "」。";
                 }
                 case "skill_add_image" -> {
-                    Path file = grants.workspaceFile(grant, require(args, "file"));
+                    String file = grants.workspaceFile(grant, require(args, "file"));
                     String fileName = strOrNull(args, "name");
-                    String stored = skills.addImage(require(args, "id"),
-                            fileName != null ? fileName : file.getFileName().toString(), Files.readAllBytes(file), user);
+                    String stored = skills.addImage(require(args, "id"), fileName != null ? fileName : Path.of(file).getFileName().toString(),
+                            com.superagent.runtime.workspace.Workspaces.files().read(grant.workspace(), file), user);
                     yield "已添加图片，在正文中用 ![说明](images/" + stored + ") 引用。";
                 }
                 case "skill_delete" -> {

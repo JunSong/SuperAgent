@@ -109,7 +109,7 @@ public class FileMcpTools implements McpToolProvider {
                 case "file_write" -> placed(grant, owner, files.writeText(origin, require(args, "name"),
                         args.path("content").asText(""), strOrNull(args, "replace_id"), tags(args)), strOrNull(args, "folder"))
                         + writingNotes(args.path("name").asText(""), args.path("content").asText(""));
-                case "file_save" -> placed(grant, owner, files.saveFrom(origin, grants.workspaceFile(grant, require(args, "file")),
+                case "file_save" -> placed(grant, owner, files.saveFrom(origin, grant.workspace(), grants.workspaceFile(grant, require(args, "file")),
                         strOrNull(args, "name"), strOrNull(args, "replace_id"), tags(args)), strOrNull(args, "folder"));
                 case "file_get" -> {
                     if (grant.workspace() == null) {

@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import com.superagent.runtime.workspace.Workspaces;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -64,27 +65,43 @@ public class TranscribeMcpTools implements McpToolProvider {
         String owner = requireOwner(grant, "转写");
         boolean srt = !"text".equalsIgnoreCase(String.valueOf(strOrNull(args, "format")).strip());
         try {
-            Path source = grants.workspaceFile(grant, require(args, "file"));
-            Transcriber.Result r = transcriber.transcribe(source, language(strOrNull(args, "language")),
+            String file = grants.workspaceFile(grant, require(args, "file"));
+            Transcriber.Result r = transcribe(grant, file, language(strOrNull(args, "language")),
                     new UsageContext(owner, UsageContext.SOURCE_TRANSCRIBE, grant.agentId(), grant.taskId(),
                             grant.sessionId(), Transcriber.PROVIDER));
             String content = srt ? r.srt() : r.text();
             if (content.isBlank()) {
                 return McpToolResult.ok("转写完成，但没有识别出任何语音（时长 " + minutes(r.seconds()) + "）。可能是静音、纯音乐或语言没认出来。");
             }
-            String file = source.getFileName().toString();
             int dot = file.lastIndexOf('.');
-            Path out = source.resolveSibling((dot < 0 ? file : file.substring(0, dot)) + (srt ? ".srt" : ".txt"));
-            Files.writeString(out, content, StandardCharsets.UTF_8);
-            Path workspace = grant.workspace().toRealPath();
+            String out = (dot < 0 || dot < file.lastIndexOf('/') ? file : file.substring(0, dot)) + (srt ? ".srt" : ".txt");
+            Workspaces.files().write(grant.workspace(), out, content.getBytes(StandardCharsets.UTF_8));
             List<String> lines = content.lines().limit(PREVIEW_LINES).toList();
             return McpToolResult.ok("已转写 " + minutes(r.seconds()) + "（" + r.segments().size() + " 段），写到了工作区 "
-                    + workspace.relativize(out.toRealPath()) + String.format(Locale.ROOT, "，费用约 $%.3f。", r.usd())
+                    + out + String.format(Locale.ROOT, "，费用约 $%.3f。", r.usd())
                     + "完整内容请读这个文件；要交付给用户用 file_save。开头几段：\n" + String.join("\n", lines));
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw new McpToolException(e.getMessage());
         } catch (IOException e) {
             throw new McpToolException("转写时读写文件出错：" + e.getMessage());
+        }
+    }
+
+    /** Transcribes a file of the run's workspace: a copy on this machine is what the audio tools work on. */
+    private Transcriber.Result transcribe(McpGrants.Grant grant, String file, String language, UsageContext usage)
+            throws IOException {
+        String name = Path.of(file).getFileName().toString();
+        Path dir = Files.createTempDirectory("sa-transcribe-");
+        try {
+            Path copy = dir.resolve(name);
+            try (java.io.InputStream in = Workspaces.files().open(grant.workspace(), file)) {
+                Files.copy(in, copy);
+            }
+            return transcriber.transcribe(copy, language, usage);
+        } finally {
+            try (java.util.stream.Stream<Path> walk = Files.walk(dir)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
         }
     }
 
