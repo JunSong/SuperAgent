@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** MiniMax Code's ACP mode ({@code --acp}): the kept pool's view of it. */
 final class MiniMaxAcpProfile implements AcpKeptSessions.Profile {
@@ -40,14 +41,14 @@ final class MiniMaxAcpProfile implements AcpKeptSessions.Profile {
     }
 
     @Override
-    public void applyCliPaths(ProcessBuilder pb) {
-        runner.applyCliPaths(pb);
+    public boolean findsCli() {
+        return runner.findsCli();
     }
 
     @Override
-    public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) throws IOException {
+    public Map<String, String> prepare(AgentRunRequest request, Path home) throws IOException {
         runner.writeHome(home, request);
-        pb.environment().putAll(runner.environment(request));
+        return runner.environment(request);
     }
 
     @Override

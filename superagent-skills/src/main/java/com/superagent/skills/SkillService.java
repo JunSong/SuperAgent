@@ -272,18 +272,22 @@ public class SkillService {
      * returns the system-prompt index, or null when there are none. Never fails the run: a skill
      * that can't be installed is just left out.
      */
+    /** Where a run's skills are written in its workspace. */
+    static final String SKILLS_DIR = ".superagent/skills";
+
     public String install(String workspaceDir, List<Skill> skills, boolean canManage) {
         if (workspaceDir == null) {
             return null;
         }
-        Path superagentDir = Path.of(workspaceDir).resolve(".superagent");
-        Path skillsDir = superagentDir.resolve("skills");
-        // The agent owns its workspace; refuse to write through a link it may have planted.
-        if (Files.isSymbolicLink(superagentDir) || Files.isSymbolicLink(skillsDir)) {
-            log.warn("workspace {}: .superagent is a symlink; skills not installed", workspaceDir);
+        com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.local(workspaceDir);
+        com.superagent.core.workspace.WorkspaceFiles files = com.superagent.runtime.workspace.Workspaces.files();
+        try {
+            files.delete(ws, SKILLS_DIR); // what an earlier run left
+        } catch (IllegalArgumentException | IOException e) {
+            // The agent owns its workspace; a link it planted there is not written through.
+            log.warn("workspace {}: skills not installed: {}", workspaceDir, e.getMessage());
             return null;
         }
-        deleteTree(skillsDir);
         if (skills.isEmpty()) {
             return canManage ? manageHint() : null;
         }
@@ -291,19 +295,21 @@ public class SkillService {
                 + "Before starting work that matches a skill's description, read its SKILL.md with your file-reading "
                 + "tool and follow it; images it references sit next to it under images/.\n\n");
         for (Skill s : skills) {
+            String dir = SKILLS_DIR + "/" + s.id();
             try {
-                Path dir = skillsDir.resolve(s.id());
-                Files.createDirectories(dir.resolve("images"));
-                Files.writeString(dir.resolve("SKILL.md"), "# " + s.name() + "\n\n"
-                        + (s.description() == null ? "" : "> " + s.description() + "\n\n") + s.content(),
-                        StandardCharsets.UTF_8);
+                files.mkdirs(ws, dir + "/images");
+                files.write(ws, dir + "/SKILL.md", ("# " + s.name() + "\n\n"
+                        + (s.description() == null ? "" : "> " + s.description() + "\n\n") + s.content())
+                        .getBytes(StandardCharsets.UTF_8));
                 for (String image : images(s.id())) {
-                    Files.copy(imageDir(s.id()).resolve(image), dir.resolve("images").resolve(image));
+                    try (java.io.InputStream in = Files.newInputStream(imageDir(s.id()).resolve(image))) {
+                        files.write(ws, dir + "/images/" + image, in);
+                    }
                 }
                 index.append("- ").append(s.name())
                         .append(s.description() == null ? "" : " — " + s.description())
-                        .append(" (").append(dir.resolve("SKILL.md")).append(")\n");
-            } catch (IOException e) {
+                        .append(" (").append(ws.path(dir + "/SKILL.md")).append(")\n");
+            } catch (IllegalArgumentException | IOException e) {
                 log.warn("skill {} not installed into {}: {}", s.id(), workspaceDir, e.getMessage());
             }
         }
@@ -471,19 +477,6 @@ public class SkillService {
             throw new IllegalArgumentException("Skill content is longer than " + MAX_CONTENT_CHARS + " characters");
         }
         return c;
-    }
-
-    private static void deleteTree(Path dir) {
-        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-            return;
-        }
-        try (Stream<Path> all = Files.walk(dir)) { // doesn't follow links: a link is removed, not its target
-            for (Path p : all.sorted(Comparator.reverseOrder()).toList()) {
-                Files.delete(p);
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     private SkillDto toDto(Skill s, Predicate<Skill> writable) {

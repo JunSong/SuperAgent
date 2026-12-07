@@ -11,7 +11,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -23,7 +22,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Runs a CLI that prints newline-delimited JSON: start it in the workspace, feed it the prompt, turn each line into
@@ -76,11 +74,9 @@ abstract class JsonLineCliRunner implements AgentRunner {
         return timeoutSeconds;
     }
 
-    /** Puts the CLI search path on a process, for a runner that starts the CLI itself (the ACP pool). */
-    protected final void applyCliPaths(ProcessBuilder pb) {
-        if (cliPaths != null) {
-            cliPaths.apply(pb);
-        }
+    /** Whether the CLI is looked up on the configured search path, for a runner that starts it itself (the ACP pool). */
+    protected final boolean findsCli() {
+        return cliPaths != null;
     }
 
     /** Records the CLI's own session id, for a runner that speaks a protocol instead of printing it (ACP). */
@@ -147,19 +143,14 @@ abstract class JsonLineCliRunner implements AgentRunner {
         String resumeId = request.isFirstTurn() ? null : readSession(request);
         Object logsBefore = beforeRun(request);
         List<Path> cleanup = new ArrayList<>();
-        Process process;
+        com.superagent.core.process.LaunchedProcess process;
         try {
             List<String> cmd = buildCommand(request, resumeId, cleanup);
             log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
-            ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
-            com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
-            if (cliPaths != null) {
-                cliPaths.apply(pb);
-            }
-            pb.environment().putAll(environment(request));
-            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
-            process = CliProcesses.track(pb.start());
-            try (OutputStream in = process.getOutputStream()) {
+            process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
+                    .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null)
+                    .env(environment(request)).confined(request.addDirs()));
+            try (OutputStream in = process.stdin()) {
                 String stdin = stdin(request, resumeId);
                 if (stdin != null) {
                     in.write(stdin.getBytes(StandardCharsets.UTF_8));
@@ -170,15 +161,15 @@ abstract class JsonLineCliRunner implements AgentRunner {
             emit(sink, request, seq, AgentEventType.ERROR, "Failed to start " + command + ": " + e.getMessage());
             return;
         }
-        cancellation.onCancel(() -> CliProcesses.kill(process)); // with its children: a tool it started must not live on
+        cancellation.onCancel(process::kill); // with its children: a tool it started must not live on
         StringBuilder stderr = new StringBuilder();
-        Thread drain = new Thread(() -> drain(process.getErrorStream(), stderr), command + "-stderr-" + request.sessionId());
+        Thread drain = new Thread(() -> drain(process.stderr(), stderr), command + "-stderr-" + request.sessionId());
         drain.setDaemon(true);
         drain.start();
 
         LineParser parser = newParser();
         boolean concluded = false;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8))) {
             String line;
             List<Line> parsed = new ArrayList<>();
             while ((line = reader.readLine()) != null) {
@@ -198,13 +189,13 @@ abstract class JsonLineCliRunner implements AgentRunner {
                 concluded |= l.type() == AgentEventType.RESULT || l.type() == AgentEventType.ERROR;
                 emit(sink, request, seq++, l.type(), l.payload());
             }
-            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+            if (!process.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+                process.kill();
                 emit(sink, request, seq, AgentEventType.ERROR, command + " timed out after " + timeoutSeconds + "s");
                 return;
             }
             drain.join(2000);
-            int code = process.exitValue();
+            int code = process.exitCode();
             if (code != 0 && !concluded && !cancellation.isCancelled()) {
                 String why;
                 synchronized (stderr) {
@@ -213,11 +204,11 @@ abstract class JsonLineCliRunner implements AgentRunner {
                 emit(sink, request, seq, AgentEventType.ERROR, command + " exited with code " + code + (why.isEmpty() ? "" : ": " + why));
             }
         } catch (IOException e) {
-            process.destroyForcibly();
+            process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, command + " run failed: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            process.destroyForcibly();
+            process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, command + " run interrupted");
         } finally {
             delete(cleanup);

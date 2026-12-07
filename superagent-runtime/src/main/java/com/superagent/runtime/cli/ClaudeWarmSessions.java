@@ -160,9 +160,9 @@ final class ClaudeWarmSessions {
         Path settings = ClaudeCliAgentRunner.writeRunSettings(request);
         Path mcp = runner.writeMcpConfig(request);
         List<String> cmd = runner.buildCommand(request, mcp, settings, true);
-        Process process;
+        com.superagent.core.process.LaunchedProcess process;
         try {
-            process = CliProcesses.track(runner.processFor(cmd, request).start());
+            process = runner.launch(cmd, request);
         } catch (IOException e) {
             runner.deleteQuietly(settings);
             runner.deleteQuietly(mcp);
@@ -200,7 +200,7 @@ final class ClaudeWarmSessions {
 
     /** One kept CLI: its process, the turn-by-turn reader of its output, and what it was started with. */
     private final class Kept {
-        private final Process process;
+        private final com.superagent.core.process.LaunchedProcess process;
         private final String fingerprint;
         private final String token;
         private final Path settings;
@@ -211,15 +211,15 @@ final class ClaudeWarmSessions {
         private String conversation;
         private volatile Instant lastUsed = Instant.now();
 
-        Kept(Process process, String fingerprint, String token, Path settings, Path mcp, String sessionId) {
+        Kept(com.superagent.core.process.LaunchedProcess process, String fingerprint, String token, Path settings, Path mcp, String sessionId) {
             this.process = process;
             this.fingerprint = fingerprint;
             this.token = token;
             this.settings = settings;
             this.mcp = mcp;
-            this.out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-            this.in = process.getOutputStream();
-            Thread stderr = new Thread(() -> runner.drainStderr(process.getErrorStream(), sessionId, stderrTail),
+            this.out = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8));
+            this.in = process.stdin();
+            Thread stderr = new Thread(() -> runner.drainStderr(process.stderr(), sessionId, stderrTail),
                     "claude-kept-stderr-" + sessionId);
             stderr.setDaemon(true);
             stderr.start();
@@ -230,7 +230,7 @@ final class ClaudeWarmSessions {
         }
 
         boolean alive() {
-            return process.isAlive();
+            return process.alive();
         }
 
         Outcome turn(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
@@ -332,16 +332,11 @@ final class ClaudeWarmSessions {
             } catch (IOException ignored) {
                 // already gone
             }
-            List<ProcessHandle> children = process.descendants().toList();
-            process.destroy();
             try {
-                if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                    process.destroyForcibly();
-                }
-                children.forEach(ProcessHandle::destroyForcibly);
+                process.terminate(java.time.Duration.ofSeconds(2));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                process.destroyForcibly();
+                process.kill();
             }
             runner.deleteQuietly(settings);
             runner.deleteQuietly(mcp);

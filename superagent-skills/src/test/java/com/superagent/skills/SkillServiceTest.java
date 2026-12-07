@@ -285,5 +285,12 @@ class SkillServiceTest {
         // A later run with fewer skills doesn't leave the old ones behind.
         svc.install(ws.toString(), List.of(), false);
         assertThat(ws.resolve(".superagent/skills/" + writing)).doesNotExist();
+
+        // A link the agent planted is not written through.
+        Path outside = Files.createDirectories(tmp.resolve("outside"));
+        Path linked = Files.createDirectories(tmp.resolve("ws2"));
+        Files.createSymbolicLink(linked.resolve(".superagent"), outside);
+        assertThat(svc.install(linked.toString(), svc.forTask("task-1", "ada"), true)).isNull();
+        assertThat(outside).isEmptyDirectory();
     }
 }

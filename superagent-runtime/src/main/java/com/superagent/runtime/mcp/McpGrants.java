@@ -22,7 +22,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -55,12 +54,12 @@ public class McpGrants {
      * {@code messageId} (the reply being written) for chats with an agent.
      */
     public record Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
-                        String messageId, Path workspace,
+                        String messageId, com.superagent.core.workspace.WorkspaceRef workspace,
                         /** Tool names or name prefixes this run may see; null: every tool of its kind. */
                         java.util.Set<String> tools) {
 
         public Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
-                     String messageId, Path workspace) {
+                     String messageId, com.superagent.core.workspace.WorkspaceRef workspace) {
             this(token, kind, owner, taskId, agentId, sessionId, messageId, workspace, null);
         }
 
@@ -299,7 +298,7 @@ public class McpGrants {
     public Grant openChat(String owner, String agentId, String sessionId, String messageId, String workspaceDir,
                           java.util.Set<String> tools) {
         return open(Kind.CHAT, owner, null, agentId, sessionId, messageId,
-                workspaceDir == null ? null : Path.of(workspaceDir), tools);
+                com.superagent.core.workspace.WorkspaceRef.local(workspaceDir), tools);
     }
 
     /** A SuperAgent round for {@code owner}; {@code agentId} is that user's SuperAgent. */
@@ -316,15 +315,15 @@ public class McpGrants {
     public Grant openSuper(String owner, String agentId, String sessionId, String messageId, String workspaceDir,
                            java.util.Set<String> tools) {
         return open(Kind.SUPER, owner, null, agentId, sessionId, messageId,
-                workspaceDir == null ? null : Path.of(workspaceDir), tools);
+                com.superagent.core.workspace.WorkspaceRef.local(workspaceDir), tools);
     }
 
     public Grant openTask(String owner, String taskId, String workspaceDir) {
-        return open(Kind.TASK, owner, taskId, null, null, null, Path.of(workspaceDir), null);
+        return open(Kind.TASK, owner, taskId, null, null, null, com.superagent.core.workspace.WorkspaceRef.local(workspaceDir), null);
     }
 
     private Grant open(Kind kind, String owner, String taskId, String agentId, String sessionId, String messageId,
-                       Path workspace, java.util.Set<String> tools) {
+                       com.superagent.core.workspace.WorkspaceRef workspace, java.util.Set<String> tools) {
         byte[] bytes = new byte[24];
         random.nextBytes(bytes);
         Grant grant = new Grant(HexFormat.of().formatHex(bytes), kind, owner, taskId, agentId, sessionId, messageId, workspace, tools);
@@ -439,30 +438,27 @@ public class McpGrants {
     }
 
     /**
-     * A file inside a task grant's workspace, given relative to it (or absolute within it). Compared by
-     * real path, so a symlink in the workspace can't hand out a file from elsewhere on the host.
+     * A file inside a run's workspace, given relative to it (or absolute within it), checked to be one: no path out
+     * of it, no symlink to a file elsewhere on the host. Returns the path to read it by, through the workspace's files.
      */
-    public Path workspaceFile(Grant grant, String file) {
+    public String workspaceFile(Grant grant, String file) {
         if (grant.workspace() == null) {
             throw new IllegalArgumentException("This run has no workspace");
         }
         if (file == null || file.isBlank()) {
             throw new IllegalArgumentException("file is required");
         }
+        String path = file.strip();
         try {
-            Path workspace = grant.workspace().toRealPath();
-            Path requested = Path.of(file.strip());
-            Path candidate = requested.isAbsolute() ? requested : workspace.resolve(requested);
-            if (!Files.exists(candidate)) {
-                throw new IllegalArgumentException("No such file in the task workspace: " + file);
-            }
-            Path real = candidate.toRealPath();
-            if (!real.startsWith(workspace) || !Files.isRegularFile(real)) {
+            var entry = com.superagent.runtime.workspace.Workspaces.files().stat(grant.workspace(), path)
+                    .orElseThrow(() -> new IllegalArgumentException("No such file in the task workspace: " + file));
+            if (entry.directory()) {
                 throw new IllegalArgumentException("Not a file in the task workspace: " + file);
             }
-            return real;
+            return path;
         } catch (IOException e) {
             throw new IllegalArgumentException("Cannot read " + file + ": " + e.getMessage());
         }
     }
+
 }

@@ -11,17 +11,14 @@ import com.superagent.core.file.FileFolderStore;
 import com.superagent.core.file.WorkFile;
 import com.superagent.core.file.WorkFileKind;
 import com.superagent.core.file.WorkFileStore;
-import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskAgentStore;
 import com.superagent.core.task.TaskStore;
 import com.superagent.core.tenant.TenantPaths;
-import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.event.EventListener;
 import org.springframework.core.io.AbstractResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -35,6 +32,9 @@ import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
+import com.superagent.runtime.workspace.Workspaces;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -135,6 +135,20 @@ public class FileService {
 
     public WorkFile saveFrom(Origin origin, Path source, String name, String replaceId, List<String> tags) {
         return tagged(saveFrom(origin, source, name, replaceId), tags);
+    }
+
+    /** Saves a file from a run's workspace ({@code path} inside it), as {@link #saveFrom(Origin, Path, String, String)}. */
+    public WorkFile saveFrom(Origin origin, WorkspaceRef ws, String path, String name, String replaceId, List<String> tags) {
+        String fileName = cleanName(name == null || name.isBlank() ? Path.of(path).getFileName().toString() : name);
+        return tagged(store(origin, fileName, replaceId, target -> {
+            long size = Workspaces.files().stat(ws, path).map(WorkspaceFiles.Entry::size).orElse(0L);
+            if (size > maxBytes) {
+                throw new IllegalArgumentException("文件超过 " + maxBytes / 1024 / 1024 + " MB 上限");
+            }
+            try (InputStream in = Workspaces.files().open(ws, path)) {
+                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }), tags);
     }
 
     public WorkFile saveFrom(Origin origin, Path source, String name, String replaceId) {
@@ -407,22 +421,20 @@ public class FileService {
         if (workspaceDir == null) {
             throw new IllegalStateException("This conversation has no workspace to put the files in");
         }
+        WorkspaceRef ws = WorkspaceRef.local(workspaceDir);
         List<ImageAttachment> images = new ArrayList<>();
         List<String> placed = new ArrayList<>();
-        Path dir = Path.of(workspaceDir).resolve(UPLOADS_DIR);
         try {
-            if (Files.isSymbolicLink(dir)) {
-                throw new IllegalStateException("The workspace's uploads folder is a link");
-            }
-            Files.createDirectories(dir);
             for (Attachment a : files) {
-                Path target = freeTarget(dir, a.name());
-                Files.copy(a.content(), target);
-                placed.add(UPLOADS_DIR + "/" + target.getFileName());
+                try (InputStream in = Files.newInputStream(a.content())) {
+                    placed.add(Workspaces.files().place(ws, UPLOADS_DIR, a.name(), in));
+                }
                 if (MODEL_IMAGES.contains(a.mimeType())) {
                     images.add(new ImageAttachment(a.content().toString(), a.mimeType()));
                 }
             }
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("The workspace's uploads folder is a link", e);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot put the attachments into the workspace", e);
         }
@@ -492,17 +504,6 @@ public class FileService {
             }
         }
         return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static Path freeTarget(Path dir, String name) {
-        Path target = dir.resolve(name);
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String ext = dot > 0 ? name.substring(dot) : "";
-        for (int i = 2; Files.exists(target); i++) {
-            target = dir.resolve(base + " (" + i + ")" + ext);
-        }
-        return target;
     }
 
     private InputStream openContent(WorkFile f) throws IOException {
@@ -653,16 +654,17 @@ public class FileService {
 
     /** Copies a file the user can see into a run's workspace ({@code uploads/}), for it to work on; returns the relative path. */
     public String copyToWorkspace(String id, String user, Path workspace) {
+        return copyToWorkspace(id, user, WorkspaceRef.local(workspace.toString()));
+    }
+
+    /** As above, into any workspace. */
+    public String copyToWorkspace(String id, String user, WorkspaceRef workspace) {
         WorkFile f = visible(id, user);
         if (WorkFile.LINK.equals(f.storage())) {
             throw new IllegalArgumentException("这是一个链接，没有文件内容：" + f.location());
         }
-        try {
-            Path dir = workspace.resolve(UPLOADS_DIR);
-            Files.createDirectories(dir);
-            Path target = freeTarget(dir, f.name());
-            Files.copy(localCopy(f), target);
-            return UPLOADS_DIR + "/" + target.getFileName();
+        try (InputStream in = Files.newInputStream(localCopy(f))) {
+            return Workspaces.files().place(workspace, UPLOADS_DIR, f.name(), in);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot copy file " + id, e);
         }

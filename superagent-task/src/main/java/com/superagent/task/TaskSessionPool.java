@@ -7,7 +7,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -226,7 +225,7 @@ class TaskSessionPool {
      */
     void restore(String owner, AgentType agentType, String sessionId, String workspaceDir, String model,
                  String reservedFor) {
-        if (workspaceDir == null || !Files.isDirectory(Path.of(workspaceDir))) {
+        if (!exists(workspaceDir)) {
             return;
         }
         Session s = findSession(sessionId);
@@ -255,10 +254,19 @@ class TaskSessionPool {
         byTask.put(taskId, s);
     }
 
+    private static boolean exists(String workspaceDir) {
+        try {
+            return workspaceDir != null && com.superagent.runtime.workspace.Workspaces.files().stat(com.superagent.core.workspace.WorkspaceRef.local(workspaceDir), "")
+                    .map(com.superagent.core.workspace.WorkspaceFiles.Entry::directory).orElse(false);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     private String createWorkspace(String sessionId) {
         Path dir = TenantPaths.of(workspaceRoot).resolve(sessionId);
         try {
-            Files.createDirectories(dir);
+            com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(dir.toString()));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot create session workspace", e);
         }

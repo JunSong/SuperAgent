@@ -19,7 +19,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -32,7 +31,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -120,41 +118,38 @@ public class CodexCliAgentRunner implements AgentRunner {
         List<String> cmd = buildCommand(request, threadId);
         log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
 
-        Process process;
+        com.superagent.core.process.LaunchedProcess process;
         try {
-            ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
-            com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
-            if (cliPaths != null) {
-                cliPaths.apply(pb);
-            }
+            java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
             if (codexHome != null) {
-                pb.environment().put("CODEX_HOME", codexHome.toString());
+                env.put("CODEX_HOME", codexHome.toString());
             }
-            applyCredential(pb, request.credential());
+            applyCredential(env, request.credential());
             // MCP bearer tokens go through the environment, never argv (visible in ps / logs).
             for (McpServer server : mcpServers(request)) {
                 if (server.token() != null) {
-                    pb.environment().put(server.tokenEnvVar(), server.token());
+                    env.put(server.tokenEnvVar(), server.token());
                 }
             }
-            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
-            process = CliProcesses.track(pb.start());
-            try (OutputStream stdin = process.getOutputStream()) {
+            process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
+                    .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null).env(env)
+                    .confined(request.addDirs()));
+            try (OutputStream stdin = process.stdin()) {
                 stdin.write(prompt(request, threadId == null).getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException e) {
             emit(sink, request, 0, AgentEventType.ERROR, "Failed to start codex: " + e.getMessage());
             return;
         }
-        cancellation.onCancel(() -> CliProcesses.kill(process)); // with its children: a tool it started must not live on
+        cancellation.onCancel(process::kill); // with its children: a tool it started must not live on
         StringBuilder stderr = new StringBuilder();
-        Thread drain = new Thread(() -> drainStderr(process.getErrorStream(), stderr), "codex-stderr-" + request.sessionId());
+        Thread drain = new Thread(() -> drainStderr(process.stderr(), stderr), "codex-stderr-" + request.sessionId());
         drain.setDaemon(true);
         drain.start();
 
         CodexStreamParser parser = new CodexStreamParser();
         long seq = 0;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) {
@@ -167,22 +162,22 @@ public class CodexCliAgentRunner implements AgentRunner {
                     emit(sink, request, seq++, e.type(), e.payload());
                 }
             }
-            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+            if (!process.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+                process.kill();
                 emit(sink, request, seq, AgentEventType.ERROR, "Codex timed out after " + timeoutSeconds + "s");
                 return;
             }
             drain.join(2000);
-            int code = process.exitValue();
+            int code = process.exitCode();
             if (code != 0 && !parser.finished() && !cancellation.isCancelled()) {
                 emit(sink, request, seq, AgentEventType.ERROR, "codex exited with code " + code + ": " + tail(stderr.toString()));
             }
         } catch (IOException e) {
-            process.destroyForcibly();
+            process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, "Codex run failed: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            process.destroyForcibly();
+            process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, "Codex run interrupted");
         } finally {
             if (threadId == null || before != null) {
@@ -202,8 +197,7 @@ public class CodexCliAgentRunner implements AgentRunner {
      * Injects this run's key and clears any inherited OpenAI/Codex keys from the host process.
      * Managed runs pass a gateway token here; leaving {@code OPENAI_API_KEY} would let Codex skip the gateway.
      */
-    static void applyCredential(ProcessBuilder pb, RunCredential credential) {
-        var env = pb.environment();
+    static void applyCredential(java.util.Map<String, String> env, RunCredential credential) {
         env.remove("CODEX_API_KEY");
         env.remove("OPENAI_API_KEY");
         if (credential != null && credential.apiKey() != null && !credential.apiKey().isBlank()) {

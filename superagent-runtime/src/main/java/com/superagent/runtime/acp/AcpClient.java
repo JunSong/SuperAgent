@@ -74,7 +74,7 @@ public final class AcpClient implements AutoCloseable {
         public static final String REJECT_ALWAYS = "reject_always";
     }
 
-    private final Process process;
+    private final com.superagent.core.process.LaunchedProcess process;
     private final OutputStream stdin;
     private final Thread reader;
     private final AtomicLong ids = new AtomicLong();
@@ -82,9 +82,9 @@ public final class AcpClient implements AutoCloseable {
     private final List<Message> incoming = new ArrayList<>();
     private final Duration requestTimeout;
 
-    public AcpClient(Process process, Duration requestTimeout) {
+    public AcpClient(com.superagent.core.process.LaunchedProcess process, Duration requestTimeout) {
         this.process = process;
-        this.stdin = process.getOutputStream();
+        this.stdin = process.stdin();
         this.requestTimeout = requestTimeout;
         this.reader = new Thread(this::readLoop, "acp-reader");
         this.reader.setDaemon(true);
@@ -186,7 +186,7 @@ public final class AcpClient implements AutoCloseable {
 
     private void readLoop() {
         try (BufferedReader in = new BufferedReader(
-                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                new InputStreamReader(process.stdout(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.isBlank()) {
@@ -235,7 +235,7 @@ public final class AcpClient implements AutoCloseable {
 
     /** Whether the agent is still running. */
     public boolean alive() {
-        return process.isAlive();
+        return process.alive();
     }
 
     @Override
@@ -245,7 +245,7 @@ public final class AcpClient implements AutoCloseable {
         } catch (IOException ignored) {
             // the process is going away anyway
         }
-        process.destroyForcibly();
+        process.kill();
     }
 
     // --- helpers for building params ---

@@ -32,7 +32,7 @@ class ManagedCliNoRealKeyTest {
         RunCredential managed = new RunCredential("run-1", GATEWAY, RUN_TOKEN, true);
         ProcessBuilder pb = new ProcessBuilder("claude");
         pb.environment().put("ANTHROPIC_API_KEY", COMPANY_KEY);
-        ClaudeCliAgentRunner.applyCredential(pb, managed);
+        ClaudeCliAgentRunner.applyCredential(pb.environment(), managed);
         Map<String, String> env = pb.environment();
         assertThat(env).containsEntry("ANTHROPIC_AUTH_TOKEN", RUN_TOKEN)
                 .containsEntry("ANTHROPIC_BASE_URL", GATEWAY)

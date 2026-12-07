@@ -1,9 +1,11 @@
 package com.superagent.plugin.coding;
 
-import com.superagent.plugin.api.HarnessState;
+
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
+import com.superagent.runtime.workspace.Workspaces;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,11 +34,11 @@ final class MergeRecovery {
             return foreign;
         }
         synchronized (Workspace.repoLock(s.repoRoot)) {
-            if (s.dir != null && Files.isDirectory(Path.of(s.dir))) {
+            if (s.dir != null && directory(Path.of(s.dir))) {
                 repairRebase(Path.of(s.dir), s, foreign);
             }
             Path root = Path.of(s.repoRoot);
-            if (Files.isDirectory(root)) {
+            if (directory(root)) {
                 repairMerge(root, s, foreign);
             }
         }
@@ -46,7 +48,7 @@ final class MergeRecovery {
     private void repairRebase(Path dir, CodingState s, List<String> foreign) {
         for (String state : List.of("rebase-merge", "rebase-apply")) {
             Path headName = gitPath(dir, state).resolve("head-name");
-            if (Files.isRegularFile(headName)) {
+            if (file(headName)) {
                 String rebasing = read(headName);
                 if (rebasing.equals("refs/heads/" + s.branch)) {
                     git.git(dir, "rebase", "--abort");
@@ -60,7 +62,7 @@ final class MergeRecovery {
 
     private void repairMerge(Path root, CodingState s, List<String> foreign) {
         Path mergeHead = gitPath(root, "MERGE_HEAD");
-        if (Files.isRegularFile(mergeHead)) {
+        if (file(mergeHead)) {
             if (ours(root, read(mergeHead), s)) {
                 git.git(root, "merge", "--abort");
             } else {
@@ -70,7 +72,7 @@ final class MergeRecovery {
         }
         Path squash = gitPath(root, "SQUASH_MSG");
         boolean staged = !git.git(root, "diff", "--cached", "--quiet").ok();
-        if (!Files.isRegularFile(squash) || !staged) {
+        if (!file(squash) || !staged) {
             return;
         }
         List<String> commits = new ArrayList<>();
@@ -96,10 +98,29 @@ final class MergeRecovery {
         return dir.resolve(git.text(dir, "rev-parse", "--git-path", name));
     }
 
+    // git's own state, where git keeps it (a worktree's is in its repository): the platform's look, not the agent's.
+
+    private static java.util.Optional<WorkspaceFiles.Entry> stat(Path p) {
+        try {
+            return Workspaces.files().stat(WorkspaceRef.machine(), p.toAbsolutePath().toString());
+        } catch (IOException | IllegalArgumentException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    private static boolean directory(Path p) {
+        return stat(p).map(WorkspaceFiles.Entry::directory).orElse(false);
+    }
+
+    private static boolean file(Path p) {
+        return stat(p).map(e -> !e.directory()).orElse(false);
+    }
+
     private static String read(Path file) {
         try {
-            return Files.readString(file).strip();
-        } catch (IOException e) {
+            return new String(Workspaces.files().read(WorkspaceRef.machine(), file.toAbsolutePath().toString()),
+                    java.nio.charset.StandardCharsets.UTF_8).strip();
+        } catch (IOException | IllegalArgumentException e) {
             return "";
         }
     }

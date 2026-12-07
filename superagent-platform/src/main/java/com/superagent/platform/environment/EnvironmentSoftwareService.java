@@ -15,7 +15,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /** Read-only inventory of the software used by the selected execution environment. */
@@ -117,20 +116,18 @@ public class EnvironmentSoftwareService {
         String source = brew.isPresent() ? "Homebrew" : apt.isPresent() ? "APT" : null;
         if (command.isEmpty()) return new Latest(null, null, "当前系统的软件包版本检查暂不支持");
         try {
-            ProcessBuilder builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
-            builder.environment().put("HOMEBREW_NO_AUTO_UPDATE", "1");
-            builder.environment().put("LC_ALL", "C");
-            builder.environment().put("PATH", String.join(java.io.File.pathSeparator, paths.searchPath()));
-            Process process = builder.start();
+            com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(command, null).inheritEnv(true).tracked(false)
+                    .stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD).env(java.util.Map.of("HOMEBREW_NO_AUTO_UPDATE", "1", "LC_ALL", "C",
+                            "PATH", String.join(java.io.File.pathSeparator, paths.searchPath()))));
             var output = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                try { return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8); }
+                try { return new String(process.stdout().readAllBytes(), StandardCharsets.UTF_8); }
                 catch (IOException e) { return ""; }
             });
-            if (!process.waitFor(10, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+            if (!process.waitFor(java.time.Duration.ofSeconds(10))) {
+                process.kill();
                 return new Latest(null, source, "版本检查超时");
             }
-            if (process.exitValue() != 0) return new Latest(null, source, "无法获取软件包版本");
+            if (process.exitCode() != 0) return new Latest(null, source, "无法获取软件包版本");
             String text = output.join();
             String raw = brew.isPresent() ? new ObjectMapper().readTree(text).path("formulae").path(0).path("versions").path("stable").asText("")
                     : text.lines().filter(line -> line.strip().startsWith("Candidate:")).findFirst().orElse("");

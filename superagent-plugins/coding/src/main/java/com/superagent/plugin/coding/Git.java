@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /** Runs git (and the checks) as plain processes with a time limit, keeping what they printed. */
 final class Git {
@@ -84,7 +83,12 @@ final class Git {
 
     /** A worktree's {@code .git} is a file pointing into its repository; the main repository's is a directory. */
     static boolean isWorktree(Path dir) {
-        return java.nio.file.Files.isRegularFile(dir.resolve(".git"), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        try {
+            return com.superagent.runtime.workspace.Workspaces.files()
+                    .stat(com.superagent.core.workspace.WorkspaceRef.local(dir.toString()), ".git").map(e -> !e.directory()).orElse(false);
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            return false; // a .git that is a link isn't a worktree's
+        }
     }
 
     /**
@@ -113,7 +117,7 @@ final class Git {
             Result r = run(List.of("git", "--exec-path"), dir, 30, Map.of(), false, false);
             if (r.ok()) {
                 Path real = Path.of(r.out().strip(), "git");
-                if (java.nio.file.Files.isExecutable(real)) {
+                if (com.superagent.runtime.process.Programs.executable(real)) {
                     return real.toString();
                 }
             }
@@ -146,30 +150,9 @@ final class Git {
         return gitBash.map(b -> List.of(b.toString(), "-c", command)).orElseGet(() -> List.of("cmd.exe", "/c", command));
     }
 
-    /**
-     * Git for Windows' bash, found from git.exe on {@code path} ({@code <root>\cmd\git.exe} or {@code <root>\bin\git.exe},
-     * bash at {@code <root>\bin\bash.exe}). Looking for "bash" on the PATH instead would usually find
-     * {@code C:\Windows\System32\bash.exe}, which starts WSL, not a shell on this machine's files.
-     */
+    /** Git for Windows' bash, as {@link com.superagent.runtime.process.Programs#gitBash} finds it. */
     static java.util.Optional<Path> gitBash(String path) {
-        for (String entry : path.split(java.io.File.pathSeparator)) {
-            if (entry.isBlank()) {
-                continue;
-            }
-            try {
-                Path git = Path.of(entry.strip(), "git.exe");
-                Path root = git.getParent().getParent();
-                if (root != null && java.nio.file.Files.isRegularFile(git)) {
-                    Path bash = root.resolve("bin").resolve("bash.exe");
-                    if (java.nio.file.Files.isRegularFile(bash)) {
-                        return java.util.Optional.of(bash);
-                    }
-                }
-            } catch (java.nio.file.InvalidPathException e) {
-                // a malformed PATH entry: skip it
-            }
-        }
-        return java.util.Optional.empty();
+        return com.superagent.runtime.process.Programs.gitBash(path);
     }
 
     String text(Path dir, String... args) {
@@ -192,30 +175,26 @@ final class Git {
     private Result run(List<String> cmd, Path dir, int timeoutSeconds, Map<String, String> extraEnv, boolean killedOnShutdown,
                        boolean confined) {
         long start = System.currentTimeMillis();
-        ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
+        Map<String, String> runEnv = new java.util.LinkedHashMap<>(env);
+        runEnv.putAll(extraEnv);
+        runEnv.put("GIT_TERMINAL_PROMPT", "0"); // never hang on a password prompt
+        runEnv.put("GIT_CONFIG_NOSYSTEM", "1"); // the machine's system config isn't the task's
         // Checks run the repository's own build, i.e. code an agent wrote: none of the server's secrets for it.
-        com.superagent.core.security.ChildEnvironment.limit(pb, BUILD_ENV);
-        pb.environment().putAll(env);
-        pb.environment().putAll(extraEnv);
-        pb.environment().put("GIT_TERMINAL_PROMPT", "0"); // never hang on a password prompt
-        pb.environment().put("GIT_CONFIG_NOSYSTEM", "1"); // the machine's system config isn't the task's
-        pb.environment().remove("GIT_EXEC_PATH");
-        pb.environment().remove("GIT_EXTERNAL_DIFF");
+        com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec.of(cmd, dir)
+                .keepEnv(List.of(BUILD_ENV)).env(runEnv).unsetEnv(List.of("GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF"))
+                .tracked(killedOnShutdown);
         if (confined) { // code the agent wrote, or git reading config the agent wrote: only inside the sandbox
-            com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, dir);
+            spec = spec.confined(List.of());
         }
         try {
-            Process p = pb.start();
-            if (killedOnShutdown) {
-                com.superagent.runtime.cli.CliProcesses.track(p);
-            }
-            p.getOutputStream().close();
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(spec);
+            p.stdin().close();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
-            Thread a = pump(p.getInputStream(), out);
-            Thread b = pump(p.getErrorStream(), err);
-            if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            Thread a = pump(p.stdout(), out);
+            Thread b = pump(p.stderr(), err);
+            if (!p.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+                p.kill();
                 a.join(2000);
                 b.join(2000);
                 return new Result(124, out.toString(StandardCharsets.UTF_8),
@@ -224,7 +203,7 @@ final class Git {
             }
             a.join(5000);
             b.join(5000);
-            return new Result(p.exitValue(), out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8),
+            return new Result(p.exitCode(), out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8),
                     System.currentTimeMillis() - start);
         } catch (IOException e) {
             return new Result(127, "", e.getMessage(), System.currentTimeMillis() - start);

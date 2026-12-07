@@ -35,7 +35,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 
 /**
@@ -491,20 +490,19 @@ public class ProviderService {
             if (npm) {
                 argv.add("--loglevel=http");
             }
-            ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true);
             // npm needs node on PATH; a service process often lacks the global bin dirs.
-            pb.environment().put("PATH", String.join(File.pathSeparator, probe.searchPath()));
+            java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+            env.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
             // The private Node's npm installs beside it — whatever prefix a user/global npmrc names — so the CLI
             // lands on the search path and nothing outside SuperAgent's data dir changes.
-            bin.flatMap(nodeRuntime::privatePrefixFor)
-                    .ifPresent(prefix -> pb.environment().put("npm_config_prefix", prefix.toString()));
+            bin.flatMap(nodeRuntime::privatePrefixFor).ifPresent(prefix -> env.put("npm_config_prefix", prefix.toString()));
             job.step("运行 " + String.join(" ", argv));
-            Process proc = pb.start();
+            com.superagent.core.process.LaunchedProcess proc = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, null).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE).env(env));
             java.util.concurrent.atomic.AtomicLong lastOutputAt = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
             StringBuilder out = new StringBuilder();
             // Drain while waiting: npm can print enough to fill the pipe and block forever.
             Thread reader = Thread.ofVirtual().start(() -> {
-                try (var r = new java.io.BufferedReader(new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                try (var r = new java.io.BufferedReader(new java.io.InputStreamReader(proc.stdout(), StandardCharsets.UTF_8))) {
                     for (String line; (line = r.readLine()) != null; ) {
                         lastOutputAt.set(System.nanoTime());
                         String clean = line.replaceAll("\u001B\\[[;\\d]*[A-Za-z]", "").stripTrailing();
@@ -521,7 +519,7 @@ public class ProviderService {
             });
             long deadline = System.nanoTime() + TOTAL.toNanos();
             String stopped = null;
-            while (!proc.waitFor(1, TimeUnit.SECONDS)) {
+            while (!proc.waitFor(java.time.Duration.ofSeconds(1))) {
                 if (System.nanoTime() - lastOutputAt.get() > QUIET.toNanos()) {
                     stopped = QUIET.toMinutes() + " 分钟没有任何输出，已停止。多半是连不上 npm 源"
                             + (npm ? "（默认 registry.npmjs.org，配了镜像则是镜像地址）" : "") + "，请检查服务器网络或代理";
@@ -529,9 +527,8 @@ public class ProviderService {
                     stopped = "超过 " + TOTAL.toMinutes() + " 分钟仍未完成，已停止";
                 }
                 if (stopped != null) {
-                    proc.descendants().forEach(ProcessHandle::destroyForcibly);
-                    proc.destroyForcibly();
-                    proc.waitFor(10, TimeUnit.SECONDS);
+                    proc.kill();
+                    proc.waitFor(java.time.Duration.ofSeconds(10));
                     break;
                 }
             }
@@ -540,8 +537,8 @@ public class ProviderService {
             synchronized (out) {
                 output = out.toString();
             }
-            if (stopped != null || proc.exitValue() != 0) {
-                String why = stopped != null ? stopped : InstallFailures.summarize(output, proc.exitValue());
+            if (stopped != null || proc.exitCode() != 0) {
+                String why = stopped != null ? stopped : InstallFailures.summarize(output, proc.exitCode());
                 log.warn("provider {} command failed ({}): {}", entry.key(), command, why);
                 return why;
             }

@@ -5,6 +5,7 @@ import com.superagent.core.chat.AgentRunRequest;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** Gemini's ACP mode ({@code --experimental-acp}): the kept pool's view of it. */
 final class GeminiAcpProfile implements AcpKeptSessions.Profile {
@@ -39,13 +40,13 @@ final class GeminiAcpProfile implements AcpKeptSessions.Profile {
     }
 
     @Override
-    public void applyCliPaths(ProcessBuilder pb) {
-        runner.applyCliPaths(pb);
+    public boolean findsCli() {
+        return runner.findsCli();
     }
 
     @Override
-    public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) {
-        pb.environment().putAll(runner.environment(request));
+    public Map<String, String> prepare(AgentRunRequest request, Path home) {
+        return runner.environment(request);
     }
 
     @Override

@@ -58,7 +58,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -295,7 +294,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         AgentType agentType = AgentType.fromString(request == null ? null : request.agentType());
         Path workspace = TenantPaths.of(workspaceRoot).resolve(id);
         try {
-            Files.createDirectories(workspace);
+            com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(workspace.toString()));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot create workspace for session " + id, e);
         }
@@ -341,7 +340,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return store.findSession(id).orElseGet(() -> {
             Path workspace = TenantPaths.of(workspaceRoot).resolve(id);
             try {
-                Files.createDirectories(workspace);
+                com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(workspace.toString()));
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot create workspace for session " + id, e);
             }
@@ -469,7 +468,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (workspaceDir == null) { // the agent's first session: its workspace is made now, and later ones share it
             Path workspace = TenantPaths.of(workspaceRoot).resolve(id);
             try {
-                Files.createDirectories(workspace);
+                com.superagent.runtime.workspace.Workspaces.files().ensure(com.superagent.core.workspace.WorkspaceRef.local(workspace.toString()));
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot create workspace for session " + id, e);
             }
@@ -1262,7 +1261,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             runner.runChat(request, sink, cancellation);
         } catch (RuntimeException e) {
             // A runner that blows up is a failed attempt like any other: it may count against the session.
-            log.warn("turn attempt failed in session {}: {}", session.id(), e.getMessage());
+            log.warn("turn attempt failed in session {}", session.id(), e); // unexpected: keep where it came from
             error.set(e.getMessage() != null ? e.getMessage() : "agent run failed");
         } finally {
             timer.attemptEnded();

@@ -43,7 +43,7 @@ class McpGrantsTest {
 
         McpGrants.Grant g = grants.openTask("ada", "t1", ws.toString());
         assertThat(grants.mcpConfig(g)).contains("Bearer " + g.token());
-        assertThat(grants.workspaceFile(g, "out.md")).isEqualTo(ws.resolve("out.md").toRealPath());
+        assertThat(grants.workspaceFile(g, "out.md")).isEqualTo("out.md");
         assertThatThrownBy(() -> grants.workspaceFile(g, "../secret.txt")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> grants.workspaceFile(g, "link.txt")).isInstanceOf(IllegalArgumentException.class);
 

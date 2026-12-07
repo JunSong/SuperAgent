@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -76,12 +75,12 @@ public class ProviderProbe {
         cmd.add(binary.toString());
         cmd.addAll(versionArgs);
         try {
-            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            if (!p.waitFor(8, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(cmd, null).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE));
+            if (!p.waitFor(java.time.Duration.ofSeconds(8))) {
+                p.kill();
                 return Optional.empty();
             }
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
             return semver(out);
         } catch (IOException e) {
             return Optional.empty();
@@ -126,16 +125,14 @@ public class ProviderProbe {
         try {
             List<String> cmd = new ArrayList<>(List.of(binary.get().toString()));
             cmd.addAll(args);
-            ProcessBuilder pb = new ProcessBuilder(cmd)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
-            pb.environment().put("PATH", String.join(File.pathSeparator, searchPath()));
-            keyVars.forEach(pb.environment()::remove);
-            Process process = pb.start();
-            if (!process.waitFor(8, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+            com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(cmd, null).inheritEnv(true).tracked(false)
+                    .stdout(com.superagent.core.process.LaunchSpec.Output.DISCARD).stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD)
+                    .env(java.util.Map.of("PATH", String.join(File.pathSeparator, searchPath()))).unsetEnv(List.copyOf(keyVars)));
+            if (!process.waitFor(java.time.Duration.ofSeconds(8))) {
+                process.kill();
                 return false;
             }
-            return process.exitValue() == 0;
+            return process.exitCode() == 0;
         } catch (IOException e) {
             return false;
         } catch (InterruptedException e) {
@@ -158,17 +155,16 @@ public class ProviderProbe {
             return Optional.empty();
         }
         try {
-            ProcessBuilder pb = new ProcessBuilder(npm.get().toString(), "view", npmPackage, "version")
-                    .redirectErrorStream(true);
             // npm's launcher needs node on PATH; a service process often lacks the global bin dirs.
-            pb.environment().put("PATH", String.join(File.pathSeparator, searchPath()));
-            Process p = pb.start();
-            if (!p.waitFor(30, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(List.of(npm.get().toString(), "view", npmPackage, "version"), null)
+                    .inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE)
+                    .env(java.util.Map.of("PATH", String.join(File.pathSeparator, searchPath()))));
+            if (!p.waitFor(java.time.Duration.ofSeconds(30))) {
+                p.kill();
                 return Optional.empty();
             }
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            return p.exitValue() == 0 ? semver(out) : Optional.empty();
+            String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
+            return p.exitCode() == 0 ? semver(out) : Optional.empty();
         } catch (IOException e) {
             return Optional.empty();
         } catch (InterruptedException e) {

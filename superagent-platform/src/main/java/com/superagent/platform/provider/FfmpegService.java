@@ -162,9 +162,9 @@ public class FfmpegService {
             return false;
         }
         try {
-            Process p = new ProcessBuilder(sudo.get().toString(), "-n", "true").redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-            return p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0;
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(List.of(sudo.get().toString(), "-n", "true"), null).inheritEnv(true)
+                    .tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE).stdout(com.superagent.core.process.LaunchSpec.Output.DISCARD));
+            return p.waitFor(java.time.Duration.ofSeconds(10)) && p.exitCode() == 0;
         } catch (IOException e) {
             return false;
         } catch (InterruptedException e) {
@@ -176,19 +176,19 @@ public class FfmpegService {
     /** Runs one command, its output into the job; null when it exits 0, else why not. */
     private String exec(List<String> argv, InstallJob job) throws InterruptedException {
         job.step("运行 " + String.join(" ", argv));
-        ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true);
-        pb.environment().put("PATH", String.join(File.pathSeparator, paths.searchPath()) + File.pathSeparator + "/usr/sbin:/usr/bin:/sbin:/bin");
-        pb.environment().put("DEBIAN_FRONTEND", "noninteractive");
-        pb.environment().put("HOMEBREW_NO_AUTO_UPDATE", "1");
-        pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
-        Process proc;
+        java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+        env.put("PATH", String.join(File.pathSeparator, paths.searchPath()) + File.pathSeparator + "/usr/sbin:/usr/bin:/sbin:/bin");
+        env.put("DEBIAN_FRONTEND", "noninteractive");
+        env.put("HOMEBREW_NO_AUTO_UPDATE", "1");
+        com.superagent.core.process.LaunchedProcess proc;
         try {
-            proc = pb.start();
+            proc = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, null).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE).env(env));
+            proc.stdin().close(); // nothing to read: an installer that asks gets end of input, not a hang
         } catch (IOException e) {
             return "启动 " + argv.get(0) + " 失败：" + e.getMessage();
         }
         Thread reader = Thread.ofVirtual().start(() -> {
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(proc.stdout(), StandardCharsets.UTF_8))) {
                 for (String line; (line = r.readLine()) != null; ) {
                     String clean = line.replaceAll("\u001B\\[[;\\d]*[A-Za-z]", "").stripTrailing();
                     if (!clean.isBlank()) {
@@ -199,12 +199,11 @@ public class FfmpegService {
                 // the process is gone
             }
         });
-        if (!proc.waitFor(30, TimeUnit.MINUTES)) {
-            proc.descendants().forEach(ProcessHandle::destroyForcibly);
-            proc.destroyForcibly();
+        if (!proc.waitFor(java.time.Duration.ofMinutes(30))) {
+            proc.kill();
             return "超过 30 分钟仍未完成，已停止";
         }
         reader.join(TimeUnit.SECONDS.toMillis(5));
-        return proc.exitValue() == 0 ? null : String.join(" ", argv) + " 失败（退出码 " + proc.exitValue() + "）";
+        return proc.exitCode() == 0 ? null : String.join(" ", argv) + " 失败（退出码 " + proc.exitCode() + "）";
     }
 }

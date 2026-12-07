@@ -20,7 +20,6 @@ import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import com.superagent.core.chat.RunCredential;
 import com.superagent.core.settings.SystemSettingStore;
 
@@ -619,27 +618,24 @@ public class ProviderInferenceProbe {
             throws IOException, InterruptedException {
         Path dir = Files.createTempDirectory("sa-infer-");
         try {
-            ProcessBuilder pb = new ProcessBuilder(argv).directory(dir.toFile()).redirectErrorStream(true);
-            pb.environment().put("PATH", String.join(File.pathSeparator, probe.searchPath()));
-            pb.environment().putAll(extraEnv);
-            if (codexLogin) {
-                pb.environment().remove("CODEX_API_KEY");
-                pb.environment().remove("OPENAI_API_KEY");
-            }
-            Process p = pb.start();
-            try (OutputStream in = p.getOutputStream()) {
+            java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+            env.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
+            env.putAll(extraEnv);
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, dir).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE).env(env)
+                    .unsetEnv(codexLogin ? List.of("CODEX_API_KEY", "OPENAI_API_KEY") : List.of()));
+            try (OutputStream in = p.stdin()) {
                 if (stdin != null) {
                     in.write(stdin.getBytes(StandardCharsets.UTF_8));
                 }
             }
-            CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> readAll(p.getInputStream()));
-            if (!p.waitFor(CLI_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
+            CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
+            if (!p.waitFor(java.time.Duration.ofSeconds(CLI_TIMEOUT_SECONDS))) {
+                p.kill();
                 throw new IOException("timed out after " + CLI_TIMEOUT_SECONDS + "s");
             }
             String out = output.join();
-            if (p.exitValue() != 0) {
-                String detail = cliFailure(p.exitValue(), out);
+            if (p.exitCode() != 0) {
+                String detail = cliFailure(p.exitCode(), out);
                 throw unreachable(out) ? new ProbeUnreachableException(detail) : new IOException(detail);
             }
             return out;

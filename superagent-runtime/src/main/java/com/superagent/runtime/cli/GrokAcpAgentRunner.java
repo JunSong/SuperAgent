@@ -18,7 +18,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -108,11 +107,11 @@ public class GrokAcpAgentRunner implements AgentRunner {
         try {
             Path home = grokHome(request);
             Files.createDirectories(home);
-            Process process = start(request, home);
+            com.superagent.core.process.LaunchedProcess process = start(request, home);
             client = new AcpClient(process, Duration.ofSeconds(timeoutSeconds));
             AcpClient toClose = client;
             cancellation.onCancel(() -> {
-                CliProcesses.kill(process);
+                process.kill();
                 toClose.close();
             });
             turn(request, sink, seq, client);
@@ -130,7 +129,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
     }
 
     /** Starts {@code grok agent stdio} in the run's workspace, with its own home. */
-    private Process start(AgentRunRequest request, Path home) throws IOException {
+    private com.superagent.core.process.LaunchedProcess start(AgentRunRequest request, Path home) throws IOException {
         List<String> cmd = new ArrayList<>();
         cmd.add(command);
         cmd.add("agent");
@@ -148,21 +147,16 @@ public class GrokAcpAgentRunner implements AgentRunner {
         }
         cmd.add("stdio");
 
-        ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir()));
-        com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
-        pb.redirectErrorStream(false);
-        if (cliPaths != null) {
-            cliPaths.apply(pb);
-        }
-        Map<String, String> env = pb.environment();
+        Map<String, String> env = new java.util.LinkedHashMap<>();
         // Its own home: the machine's own Grok config, MCP servers and skills stay invisible.
         // Kept under the workspace so session/load finds the previous turn's session file.
         env.put("HOME", home.toString());
         env.put("GROK_HOME", home.resolve(".grok").toString());
         applyCredential(env, request.credential());
         log.info("session {} running: grok agent stdio (cwd={})", request.sessionId(), request.workspaceDir());
-        com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
-        return CliProcesses.track(pb.start());
+        return com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
+                .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null).env(env)
+                .confined(request.addDirs()));
     }
 
     /**
@@ -649,18 +643,17 @@ public class GrokAcpAgentRunner implements AgentRunner {
         }
 
         @Override
-        public void applyCliPaths(ProcessBuilder pb) {
-            if (runner.cliPaths != null) {
-                runner.cliPaths.apply(pb);
-            }
+        public boolean findsCli() {
+            return runner.cliPaths != null;
         }
 
         @Override
-        public void prepare(ProcessBuilder pb, AgentRunRequest request, Path home) {
-            Map<String, String> env = pb.environment();
+        public Map<String, String> prepare(AgentRunRequest request, Path home) {
+            Map<String, String> env = new java.util.LinkedHashMap<>();
             env.put("HOME", home.toString());
             env.put("GROK_HOME", home.resolve(".grok").toString());
             applyCredential(env, request.credential());
+            return env;
         }
 
         @Override

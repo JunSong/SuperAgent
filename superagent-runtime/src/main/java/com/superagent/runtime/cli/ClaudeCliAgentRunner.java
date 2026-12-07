@@ -18,7 +18,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -31,7 +30,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -112,14 +110,12 @@ public class ClaudeCliAgentRunner implements AgentRunner {
     }
 
     /** Where the CLI runs and with what: the search path and the run's endpoint and key. */
-    ProcessBuilder processFor(List<String> cmd, AgentRunRequest request) {
-        ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(request.workspaceDir())).redirectErrorStream(false);
-        com.superagent.core.security.ChildEnvironment.limit(pb); // none of the server's secrets for the agent's shell
-        if (cliPaths != null) {
-            cliPaths.apply(pb);
-        }
-        applyEnvironment(pb, request);
-        return com.superagent.runtime.sandbox.RunSandbox.current().confine(pb, java.nio.file.Path.of(request.workspaceDir()), request.addDirs());
+    com.superagent.core.process.LaunchedProcess launch(List<String> cmd, AgentRunRequest request) throws IOException {
+        java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+        applyEnvironment(env, request);
+        return com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
+                .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null).env(env)
+                .confined(request.addDirs()));
     }
 
     @Override
@@ -132,21 +128,21 @@ public class ClaudeCliAgentRunner implements AgentRunner {
      * first: Claude Code prefers an API key over a token, so a leftover one would silently win over the choice.
      */
     /** The run's endpoint and key; a subclass running Claude Code against another vendor adds what it needs. */
-    protected void applyEnvironment(ProcessBuilder pb, AgentRunRequest request) {
-        applyCredential(pb, request.credential());
-        pinHelperModelsToRun(pb.environment(), request);
+    protected void applyEnvironment(java.util.Map<String, String> env, AgentRunRequest request) {
+        applyCredential(env, request.credential());
+        pinHelperModelsToRun(env, request);
         // Another company's runs keep their own config dir (transcripts, settings, login), not the operator's ~/.claude.
         java.nio.file.Path companyConfig = CliHomes.companyConfig("claude");
         if (companyConfig != null) {
-            pb.environment().put("CLAUDE_CONFIG_DIR", companyConfig.toString());
+            env.put("CLAUDE_CONFIG_DIR", companyConfig.toString());
         }
         // No update check, telemetry or error reporting on each run: measured 4.7s → 3.2s to the CLI's first event.
-        pb.environment().put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        env.put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         // Some platform tools take minutes (transcribing an hour of audio).
-        pb.environment().put("MCP_TOOL_TIMEOUT", String.valueOf(com.superagent.runtime.mcp.McpGrants.TOOL_TIMEOUT_SECONDS * 1000L));
-        applyContextLimits(pb);
+        env.put("MCP_TOOL_TIMEOUT", String.valueOf(com.superagent.runtime.mcp.McpGrants.TOOL_TIMEOUT_SECONDS * 1000L));
+        applyContextLimits(env);
         if (request.thinkingTokens() != null) {
-            pb.environment().put("MAX_THINKING_TOKENS", String.valueOf(request.thinkingTokens()));
+            env.put("MAX_THINKING_TOKENS", String.valueOf(request.thinkingTokens()));
         }
     }
 
@@ -164,18 +160,16 @@ public class ClaudeCliAgentRunner implements AgentRunner {
      * Keeps a long run's context, and so the cost of each of its requests, down. The output that's cut is the middle of
      * a long log; the CLI keeps its head and tail, which is where a build's or a test's result is.
      */
-    static void applyContextLimits(ProcessBuilder pb) {
-        var env = pb.environment();
+    static void applyContextLimits(java.util.Map<String, String> env) {
         env.putIfAbsent("BASH_MAX_OUTPUT_LENGTH", String.valueOf(BASH_OUTPUT_CHARS));
         env.putIfAbsent("MAX_MCP_OUTPUT_TOKENS", String.valueOf(MCP_OUTPUT_TOKENS));
         env.putIfAbsent("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", String.valueOf(AUTOCOMPACT_PERCENT));
     }
 
-    static void applyCredential(ProcessBuilder pb, com.superagent.core.chat.RunCredential credential) {
+    static void applyCredential(java.util.Map<String, String> env, com.superagent.core.chat.RunCredential credential) {
         if (credential == null) {
             return;
         }
-        var env = pb.environment();
         env.remove("ANTHROPIC_API_KEY");
         env.remove("ANTHROPIC_AUTH_TOKEN");
         env.remove("ANTHROPIC_BASE_URL");
@@ -253,13 +247,11 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                 String.join(" ", stdinMessage != null ? cmd : cmd.subList(0, cmd.size() - 1)),
                 request.workspaceDir(), request.images().size());
 
-        ProcessBuilder pb = processFor(cmd, request);
-
-        Process process;
+        com.superagent.core.process.LaunchedProcess process;
         try {
-            process = CliProcesses.track(pb.start());
+            process = launch(cmd, request);
             if (stdinMessage != null) {
-                try (OutputStream stdin = process.getOutputStream()) {
+                try (OutputStream stdin = process.stdin()) {
                     stdin.write(stdinMessage.getBytes(StandardCharsets.UTF_8));
                 }
             }
@@ -271,9 +263,9 @@ public class ClaudeCliAgentRunner implements AgentRunner {
         }
 
         // Let the orchestrator stop this turn by killing the subprocess.
-        cancellation.onCancel(() -> CliProcesses.kill(process)); // with its children: a tool it started must not live on
+        cancellation.onCancel(process::kill); // with its children: a tool it started must not live on
 
-        Thread stderr = new Thread(() -> drainStderr(process.getErrorStream(), request.sessionId(), stderrTail),
+        Thread stderr = new Thread(() -> drainStderr(process.stderr(), request.sessionId(), stderrTail),
                 "claude-stderr-" + request.sessionId());
         stderr.setDaemon(true);
         stderr.start();
@@ -281,7 +273,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
         ClaudeStreamParser parser = new ClaudeStreamParser(); // per run: it tracks this run's token usage
         String conversation = null;
         try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                new InputStreamReader(process.stdout(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) {
@@ -310,12 +302,12 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                     emitUsage(request, sink, seq, e.usage());
                 }
             }
-            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+            if (!process.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+                process.kill();
                 emitError(sink, request, seq.getAndIncrement(), "Agent timed out after " + timeoutSeconds + "s");
                 return Retry.NONE;
             }
-            int code = process.exitValue();
+            int code = process.exitCode();
             if (code != 0) {
                 log.warn("session {} claude exited with code {}", request.sessionId(), code);
                 if (!concluded && !conversationMissing && !cancellation.isCancelled()) {
@@ -333,14 +325,14 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                 }
             }
         } catch (IOException e) {
-            process.destroyForcibly();
+            process.kill();
             // A turn the platform ended on purpose (its tool budget, a stop) closes the stream: not a failure.
             if (!cancellation.isCancelled()) {
                 emitError(sink, request, seq.getAndIncrement(), "Agent run failed: " + e.getMessage());
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            process.destroyForcibly();
+            process.kill();
             if (!cancellation.isCancelled()) {
                 emitError(sink, request, seq.getAndIncrement(), "Agent run interrupted");
             }

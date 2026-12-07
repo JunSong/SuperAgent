@@ -1,10 +1,12 @@
 package com.superagent.plugin.coding;
 
-import com.superagent.plugin.api.HarnessState;
+
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
+import com.superagent.runtime.workspace.Workspaces;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -54,7 +56,7 @@ final class Workspace {
                         + "或者改用远程仓库地址");
             }
             Path given = Path.of(s.repo);
-            if (!given.isAbsolute() || !Files.isDirectory(given)) {
+            if (!given.isAbsolute() || !machineDirectory(given)) {
                 throw new IllegalArgumentException("找不到代码目录 " + s.repo + "：请写这台服务器上的完整路径");
             }
             Path path = real(given);
@@ -87,20 +89,44 @@ final class Workspace {
 
     private static Path real(Path p) {
         try {
-            return p.toRealPath();
+            return Path.of(files().realPath(WorkspaceRef.machine(), p.toString())
+                    .orElseThrow(() -> new IllegalArgumentException("找不到代码目录 " + p)));
         } catch (IOException e) {
             throw new IllegalArgumentException("找不到代码目录 " + p);
         }
     }
 
+    /** {@code p} (a real path) lies in one of {@code roots}, each taken as it really is. */
     private static boolean under(Path p, List<Path> roots) {
         return roots.stream().anyMatch(r -> {
             try {
-                return p.startsWith(r.toRealPath());
-            } catch (IOException e) {
-                return false; // a root that no longer exists allows nothing
+                return files().realPath(WorkspaceRef.machine(), r.toString()).map(real -> p.startsWith(Path.of(real)))
+                        .orElse(false); // a root that no longer exists allows nothing
+            } catch (IOException | IllegalArgumentException e) {
+                return false;
             }
         });
+    }
+
+    private static WorkspaceFiles files() {
+        return Workspaces.files();
+    }
+
+    private static boolean machineDirectory(Path p) {
+        try {
+            return files().stat(WorkspaceRef.machine(), p.toString()).map(WorkspaceFiles.Entry::directory).orElse(false);
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** A path inside {@code dir} (a workspace the agent writes) that is a directory; links lead nowhere. */
+    private static boolean directoryIn(Path dir, String path) {
+        try {
+            return files().stat(WorkspaceRef.local(dir.toString()), path).map(WorkspaceFiles.Entry::directory).orElse(false);
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /** Uncommitted changes in the user's own checkout, which a later merge might run into (a warning, not a stop). */
@@ -132,18 +158,18 @@ final class Workspace {
     /** Makes the task's own working copy on its own branch, and returns where it is. */
     Path provision(CodingState s, Path workRoot, String taskId, Map<String, String> auth) throws IOException {
         Path dir = workRoot.resolve("code").resolve(taskId);
-        Files.createDirectories(dir.getParent());
+        files().mkdirs(WorkspaceRef.local(workRoot.toString()), "code");
         s.branch = "agent/" + taskId.substring(0, Math.min(8, taskId.length()));
         if (s.mode.equals("local")) {
             Path root = Path.of(s.repoRoot);
-            if (!Files.isDirectory(dir)) {
+            if (!directoryIn(workRoot, "code/" + taskId)) {
                 Git.Result add = git.git(root, "worktree", "add", "-B", s.branch, dir.toString(), s.baseSha);
                 if (!add.ok()) {
                     throw new Git.GitException("worktree add", add.output());
                 }
             }
         } else {
-            if (!Files.isDirectory(dir.resolve(".git"))) {
+            if (!directoryIn(dir, ".git")) {
                 List<String> args = new ArrayList<>(List.of("clone", "--filter=blob:none"));
                 if (s.baseBranch != null) {
                     args.addAll(List.of("--branch", s.baseBranch));
@@ -289,13 +315,13 @@ final class Workspace {
         git.text(dir, "reset", "-q", "--hard", before.head());
         for (String line : snapshot(dir).status()) {
             if (line.startsWith("? ") && !before.status().contains(line)) {
-                Path added = dir.resolve(entryPath(line)).normalize();
-                if (added.startsWith(dir)) {
-                    try {
-                        Files.deleteIfExists(added);
-                    } catch (IOException e) {
-                        throw new IllegalStateException("could not undo the reviewer's file " + added + ": " + e.getMessage(), e);
-                    }
+                String added = entryPath(line);
+                try {
+                    files().delete(WorkspaceRef.local(dir.toString()), added);
+                } catch (IllegalArgumentException e) {
+                    // outside the worktree, or through a link: not the reviewer's file to remove
+                } catch (IOException e) {
+                    throw new IllegalStateException("could not undo the reviewer's file " + added + ": " + e.getMessage(), e);
                 }
             }
         }
@@ -460,7 +486,7 @@ final class Workspace {
         Path dir = Path.of(s.dir);
         for (String what : List.of("rebase-merge", "rebase-apply")) {
             Path p = Path.of(git.text(dir, "rev-parse", "--git-path", what));
-            if (Files.isDirectory(p.isAbsolute() ? p : dir.resolve(p))) {
+            if (machineDirectory((p.isAbsolute() ? p : dir.resolve(p)).toAbsolutePath())) {
                 return true;
             }
         }
@@ -518,7 +544,7 @@ final class Workspace {
         Map<String, String> hunks = new java.util.LinkedHashMap<>();
         int budget = 30_000;
         for (String f : files) {
-            String h = hunks(dir.resolve(f), 6_000);
+            String h = hunks(dir, f, 6_000);
             if (budget > 0 && !h.isEmpty()) {
                 hunks.put(f, h);
                 budget -= h.length();
@@ -532,11 +558,11 @@ final class Workspace {
     }
 
     /** The conflicted parts of a file, each with a few lines around it (capped). */
-    private static String hunks(Path file, int maxChars) {
+    private static String hunks(Path dir, String file, int maxChars) {
         List<String> lines;
         try {
-            lines = Files.readAllLines(file);
-        } catch (IOException | java.io.UncheckedIOException e) {
+            lines = lines(dir, file);
+        } catch (IOException | IllegalArgumentException | java.io.UncheckedIOException e) {
             return ""; // deleted on one side, or not text
         }
         StringBuilder sb = new StringBuilder();
@@ -558,6 +584,11 @@ final class Workspace {
         return sb.length() <= maxChars ? sb.toString() : sb.substring(0, maxChars) + "\n…（太长，后面没有贴出）";
     }
 
+    private static List<String> lines(Path dir, String file) throws IOException {
+        return new String(files().read(WorkspaceRef.local(dir.toString()), file), java.nio.charset.StandardCharsets.UTF_8)
+                .lines().toList();
+    }
+
     /**
      * The files still holding conflict markers. A bare {@code =======} line counts only when there are more of them
      * than either side had (a Markdown heading underline is not a marker).
@@ -568,8 +599,8 @@ final class Workspace {
         for (String f : files) {
             List<String> lines;
             try {
-                lines = Files.readAllLines(dir.resolve(f));
-            } catch (IOException | java.io.UncheckedIOException e) {
+                lines = lines(dir, f);
+            } catch (IOException | IllegalArgumentException | java.io.UncheckedIOException e) {
                 continue;
             }
             boolean marked = lines.stream().anyMatch(l -> l.matches("^(<{7}|>{7})( .*)?$"));
@@ -613,9 +644,7 @@ final class Workspace {
         Path dir = Path.of(s.dir);
         ignorePlatformFolder(dir); // the folder is the platform's own: a repository needn't ignore it
         String diff = git.text(dir, "diff", from + "..HEAD");
-        Path file = dir.resolve(REVIEW_DIFF);
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, diff);
+        files().write(WorkspaceRef.local(dir.toString()), REVIEW_DIFF, diff.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return (int) diff.lines().count();
     }
 
@@ -633,10 +662,16 @@ final class Workspace {
             file = dir.resolve(file);
         }
         try {
-            Files.createDirectories(file.getParent());
-            String text = Files.exists(file) ? Files.readString(file) : "";
+            // git's own file: in the worktree's repository, which may sit outside the worktree itself
+            Path repo = Path.of(git.text(dir, "rev-parse", "--git-common-dir"));
+            Path base = (repo.isAbsolute() ? repo : dir.resolve(repo)).normalize().getParent();
+            WorkspaceRef ws = WorkspaceRef.local(base.toString());
+            String rel = base.relativize(file.normalize()).toString();
+            String text = files().stat(ws, rel).isPresent()
+                    ? new String(files().read(ws, rel), java.nio.charset.StandardCharsets.UTF_8) : "";
             if (text.lines().noneMatch(l -> l.strip().equals(PLATFORM_DIR + "/") || l.strip().equals(PLATFORM_DIR))) {
-                Files.writeString(file, text + (text.isEmpty() || text.endsWith("\n") ? "" : "\n") + PLATFORM_DIR + "/\n");
+                files().write(ws, rel, (text + (text.isEmpty() || text.endsWith("\n") ? "" : "\n") + PLATFORM_DIR + "/\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         } catch (IOException | RuntimeException ignore) {
             // best effort: a worktree whose folder shows as untracked changes nothing about the commit
@@ -658,8 +693,11 @@ final class Workspace {
 
     /** Whether the flow can write in the workspace at all (a sandbox may refuse): tried with a temp file. */
     boolean writable(String dir) {
+        WorkspaceRef ws = WorkspaceRef.local(dir);
+        String probe = ".sa-write-" + java.util.UUID.randomUUID() + ".tmp";
         try {
-            Files.deleteIfExists(Files.createTempFile(Path.of(dir), ".sa-write-", ".tmp"));
+            files().write(ws, probe, new byte[0]);
+            files().delete(ws, probe);
             return true;
         } catch (IOException | RuntimeException e) {
             return false;
