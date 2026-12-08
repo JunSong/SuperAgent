@@ -1510,7 +1510,14 @@ class TaskServiceTest {
                 String p = req.prompt();
                 if (p.contains("## 这一轮：拆分")) {
                     for (int i = 1; i <= 7; i++) {
-                        svc.get().createSubtask(parentId.get(), "tester", "第 " + i + " 块", "调研第 " + i + " 块");
+                        String kid = svc.get().createSubtask(parentId.get(), "tester", "第 " + i + " 块", "调研第 " + i + " 块").id();
+                        // The clock is set back after this (NTP, a VM resuming): the subtasks look newer than the
+                        // summary that follows them, which must still run once, not again and again.
+                        Task k = tasks.findTask(kid).orElseThrow();
+                        tasks.save(new Task(k.id(), k.title(), k.brief(), k.source(), k.repo(), k.branch(), k.flow(),
+                                k.status(), k.progress(), k.spend(), k.model(), k.agentType(), k.workspaceDir(), k.createdBy(),
+                                k.error(), k.createdAt().plus(Duration.ofHours(1)), k.startedAt(), k.finishedAt(),
+                                k.updatedAt(), k.tier()));
                     }
                     reply(req, sink, "计划：分 7 块同时调研");
                 } else if (p.startsWith(com.superagent.task.plugin.DemoSplit.MARK)) {

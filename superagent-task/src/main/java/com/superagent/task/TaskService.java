@@ -1381,6 +1381,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         int round = summaryRounds(parent) + 1;
         String prompt = kind.summary(results, round, round < kind.maxRounds() ? subtaskRoom(parent.id()) : 0);
         log.info("task {}: its {} subtasks have finished, summing up (round {})", parent.id(), kids.size(), round);
+        summedSubtasks.put(parent.id(), kids.size());
         long done = kids.stream().filter(k -> k.status() == TaskStatus.DONE).count();
         // Said in its run before the summary starts: the summary can take minutes with nothing else to show.
         runStore.appendEvent(AgentEvent.of(parent.id(), Long.MAX_VALUE, AgentEventType.SYSTEM,
@@ -1473,12 +1474,24 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
     /** Whether the complex task handed out subtasks since it last summed up (so this turn was a plan, not a conclusion). */
     private boolean handedOutWork(Task task) {
+        Integer summed = summedSubtasks.get(task.id());
+        if (summed != null) {
+            return children(task.id()).size() > summed;
+        }
+        // Nothing summed in this process (its first split, or after a restart): by time, as only the clock is left.
         com.superagent.plugin.api.SubtaskKind kind = splitter(task);
         Instant lastSummary = runStore.listMessages(task.id()).stream()
                 .filter(m -> m.role() == MessageRole.USER && kind != null && kind.isSummary(m.content()))
                 .map(ChatMessage::createdAt).max(Comparator.naturalOrder()).orElse(Instant.MIN);
         return children(task.id()).stream().anyMatch(k -> k.createdAt().isAfter(lastSummary));
     }
+
+    /**
+     * How many subtasks a complex task had when its latest summary started: more after the summary turn means it
+     * handed out more work. Counted, not compared by time: a clock set back (NTP, a VM resuming) made subtasks look
+     * newer than the summary after them, and the task summed up again and again, a paid turn each time.
+     */
+    private final Map<String, Integer> summedSubtasks = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** The subtasks' results as the complex task's messages count them: one summing-up round per mark. */
     private int summaryRounds(Task task) {
