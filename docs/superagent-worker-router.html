@@ -553,7 +553,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <h3>草稿区与会话缓存</h3>
     <ul class="tight">
-      <li><b>草稿区</b>：每个员工在每台 Worker 上一个目录，每次运行在其中一个子目录里进行（对话按会话、任务按任务）。空闲 24 小时清理，磁盘紧张时提前清。草稿区丢了不影响任何东西：要用的文件再取一次就是。</li>
+      <li><b>草稿区</b>：每个员工在每台 Worker 上一个目录，每次运行在其中一个子目录里进行（对话按会话、任务按任务）。员工的对话、任务目录空闲 14 天才清理（磁盘紧张也不提前）；平台自己一次性运行的 scratch 空闲 24 小时清理，磁盘紧张时提前清。草稿区丢了不影响任何东西：要用的文件再取一次就是。</li>
       <li><b>会话缓存</b>：CLI 的会话文件（续聊用）留在 Worker 上，按员工保存。同一个人下次落到这台 Worker，就接着这个会话；落到别处或缓存被清，就开新会话，带上记忆、最近对话和文件清单。</li>
       <li><b>Agent 的规则</b>：系统提示里写明「草稿区随时会被清空；交付给用户的东西必须用 <code>file_write</code> 或 <code>file_push</code> 交回，不要只留在本地」。</li>
     </ul>
@@ -579,6 +579,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <li><b>换凭证</b>：控制面校验后发 <code>workerId</code> 和这台 Worker 专属的凭证，以后用它重连。个人 Worker 的凭证绑定到注册的员工。管理员可以吊销任意一台。</li>
       <li><b>心跳</b>：每 10 秒一次：正在跑的运行数、CPU / 内存 / 磁盘、个人 Worker 是否空闲。30 秒收不到标为失联，不再派新活。</li>
       <li><b>重连</b>：指数退避（1、2、4… 最长 60 秒）；重连后报告还在跑的运行，控制面接回输出流。</li>
+      <li><b>控制面重启后接回</b>：任务的一轮在 Worker 上跑时，控制面在库里记下它（<code>task_turn_run</code>：运行 id、Worker、步骤、会话，令牌只存哈希）。Worker 把每个运行的全部输出另存一份（上限 256MB）；新控制面连上后，库里还记着的运行先留着（最多 10 分钟），任务恢复时按同一步、同一会话接回同一个进程：输出从头补发一遍（<code>proc.replay</code>，已存过的事件不重复存），旧的 MCP 和网关令牌映射到这一轮的新令牌。没人要的运行照旧结束。正常关机不等也不杀这些轮次，留给下次启动接回，不计重试。</li>
       <li><b>版本</b>：低于控制面要求的最低版本时拒绝注册，并在页面上提示升级。</li>
     </ol>
   </section>
@@ -729,7 +730,7 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
         <tr><td>公司设置：允许个人 Worker</td><td>关</td><td>可限定用于对话 / 任务 / 编码任务</td></tr>
         <tr><td>公司设置：离线任务改到云端</td><td>2 小时</td><td>员工可在自己的设置里改；0 = 一直等</td></tr>
         <tr><td>Worker 端：<code>SUPERAGENT_CONTROL_URL</code>、令牌</td><td>—</td><td>控制面地址；注册令牌或绑定码</td></tr>
-        <tr><td>Worker 端：容量、草稿区目录、清理时间</td><td>按内存算；24 小时</td><td>容量默认（总内存 − 4 GB）÷ 2 GB</td></tr>
+        <tr><td>Worker 端：容量、草稿区目录、清理时间</td><td>按内存算；员工目录 14 天，平台 scratch 24 小时</td><td>容量默认（总内存 − 4 GB）÷ 2 GB</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -739,7 +740,7 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     <div class="table-wrap"><table>
       <thead><tr><th>情况</th><th>处理</th></tr></thead>
       <tbody>
-        <tr><td>运行中 Worker 断线</td><td>Worker 侧进程继续跑，输出先缓存（有上限），2 分钟内重连就补发；超过就按失败处理：对话这一轮报错，任务按现有的失败重试，下一次落到别的 Worker</td></tr>
+        <tr><td>运行中 Worker 断线</td><td>Worker 侧进程继续跑，输出先缓存（有上限），5 分钟内重连就补发；超过就按失败处理：对话这一轮报错，任务按现有的失败重试，下一次落到别的 Worker</td></tr>
         <tr><td>Worker 彻底坏了</td><td>什么都不用搬：文件在「文件」，代码在远程仓库，会话缓存丢了就开新会话</td></tr>
         <tr><td>控制面重启</td><td>Worker 上的进程不因控制面重启被杀，重连后能接回的接回</td></tr>
         <tr><td>个人电脑合盖</td><td>等同断线；运行中的任务失败后按「离线任务改到云端」处理</td></tr>
