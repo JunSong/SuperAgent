@@ -2976,10 +2976,11 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         if (finalText != null && !finalText.isBlank()) {
             lastReply.put(task.id(), finalText);
         }
-        // On an employee's own computer the turn ran on their CLI's own sign-in: what that CLI says it cost isn't the
-        // company's, so it adds nothing to the task's spend (nor to its budget, or to this month's total).
-        boolean theirs = personalRuns != null && personalRuns.ownerOf(task.workspaceDir()).isPresent();
-        BigDecimal cost = theirs ? BigDecimal.ZERO : estimated.get() != null ? estimated.get() : turnCost.get();
+        // On an employee's computer, on its CLI's own sign-in, the turn costs what its tokens are priced at when the
+        // company pays for that account (its setting, on by default), else nothing: never what the CLI says it cost
+        // (a plan's own figure), which the company's books don't take.
+        boolean ownSignIn = personalRuns != null && personalRuns.ownerOf(task.workspaceDir()).isPresent();
+        BigDecimal cost = estimated.get() != null ? estimated.get() : ownSignIn ? BigDecimal.ZERO : turnCost.get();
         return new TurnResult(finalText, cost, cancellation.isCancelled(), hitBudget);
     }
 

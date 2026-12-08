@@ -122,6 +122,7 @@ const sel = {
   personalWorkers: document.getElementById("sfPersonalWorkers"),
   personalWait: document.getElementById("sfPersonalWait"),
   personalDefault: document.getElementById("sfPersonalDefault"),
+  personalCompanyPays: document.getElementById("sfPersonalCompanyPays"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   missing: document.getElementById("sfAgentModelMissing"),
@@ -182,6 +183,7 @@ async function loadSettingsForm() {
     sel.personalWorkers.checked = !!(p && p.data && p.data.allowed);
     sel.personalWait.value = p && p.data ? p.data.offlineWaitMinutes : 120;
     sel.personalDefault.value = p && p.data && p.data.defaultRunOn === "my_computer" ? "my_computer" : "cloud";
+    sel.personalCompanyPays.checked = !(p && p.data && p.data.companyPays === false);
   } catch (e) { /* off */ }
 
   renderModelChoices(groups, listed, failed, current);
@@ -512,11 +514,12 @@ sel.form.addEventListener("submit", async e => {
     // Employees' own computers: their own endpoint too.
     const personal = await api.putPersonalWorkers({ allowed: sel.personalWorkers.checked,
       offlineWaitMinutes: sel.personalWait.value === "" ? null : Number(sel.personalWait.value),
-      defaultRunOn: sel.personalDefault.value });
+      defaultRunOn: sel.personalDefault.value, companyPays: sel.personalCompanyPays.checked });
     if (personal && personal.data) {
       sel.personalWorkers.checked = !!personal.data.allowed;
       sel.personalWait.value = personal.data.offlineWaitMinutes;
       sel.personalDefault.value = personal.data.defaultRunOn === "my_computer" ? "my_computer" : "cloud";
+      sel.personalCompanyPays.checked = personal.data.companyPays !== false;
     }
     systemSettings = res.data;
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;

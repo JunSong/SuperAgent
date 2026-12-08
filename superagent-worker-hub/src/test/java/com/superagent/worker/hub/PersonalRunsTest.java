@@ -37,7 +37,10 @@ class PersonalRunsTest {
         assertThat(theirs.prompt()).isEqualTo("hi");
         assertThat(theirs.allowedTools()).containsExactly("Read");
         assertThat(theirs.effort()).isEqualTo("low");
-        assertThat(runs.note("ada")).contains("ada 的电脑上执行").contains("不计入公司额度");
+        assertThat(runs.note("ada")).contains("ada 的电脑上执行").contains("算公司的");
+        PersonalWorkerSettings employeesOwn = org.mockito.Mockito.mock(PersonalWorkerSettings.class);
+        runs.setSettings(employeesOwn); // the company says those accounts are the employees' own
+        assertThat(runs.note("ada")).contains("不计入公司额度");
 
         // A CLI that reads the platform's tools only from its own config would need the company's key there: refused.
         com.superagent.core.chat.AgentRunner kimi = org.mockito.Mockito.mock(com.superagent.core.chat.AgentRunner.class);

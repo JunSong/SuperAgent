@@ -11,7 +11,8 @@ import java.util.Optional;
 /**
  * v0.4 §7, §9: a run on an employee's own computer uses the account its CLI is signed in to there, never the
  * company's: no company Key or endpoint goes with it, nor a model picked for the company's; the CLI's own default runs.
- * What it uses is theirs (marked so on usage, not counted against quotas), and the run log says whose computer it was.
+ * What it uses is the company's spend unless the company says those accounts are the employees' own
+ * ({@link PersonalWorkerSettings#companyPays}), and the run log says whose computer it was.
  */
 @Service
 public class PersonalRuns {
@@ -26,6 +27,13 @@ public class PersonalRuns {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsers(com.superagent.core.user.UserStore users) {
         this.users = users;
+    }
+
+    private PersonalWorkerSettings settings; // absent in tests: the default, the company's
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(PersonalWorkerSettings settings) {
+        this.settings = settings;
     }
 
     /** Whose computer {@code workspace} is on (the employee's id), if it's anyone's own. */
@@ -63,6 +71,8 @@ public class PersonalRuns {
     public String note(String ownerId) {
         String who = users == null ? ownerId : users.findById(ownerId)
                 .map(u -> u.displayName() == null || u.displayName().isBlank() ? u.username() : u.displayName()).orElse(ownerId);
-        return "这一轮在 " + who + " 的电脑上执行：用这台电脑上 CLI 自己登录的账号和默认模型，不用公司的 Key，不计入公司额度";
+        boolean companys = settings == null || settings.companyPays();
+        return "这一轮在 " + who + " 的电脑上执行：用这台电脑上 CLI 登录的账号和默认模型，不用公司的 Key；"
+                + (companys ? "用量按 token 计价，算公司的" : "公司设置为员工自己的账号，不计花费，不计入公司额度");
     }
 }

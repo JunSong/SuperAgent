@@ -13,7 +13,8 @@ package com.superagent.core.usage;
  * @param step      a task's step the run was for (a coding phase: develop, review…), or null
  * @param runId     managed model-run id when the CLI went through the company gateway; null otherwise
  * @param localAccount the run was on an employee's own computer, on the account its CLI is signed in to there (v0.4
- *                     §7): shown as theirs, not counted against the company's quotas
+ *                     §7): the company's spend like any other run, unless its {@link OwnAccountBilling} says those
+ *                     accounts are the employees' own (then shown as theirs, not counted against quotas)
  */
 public record UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
                            String messageId, String step, String runId, boolean localAccount) {

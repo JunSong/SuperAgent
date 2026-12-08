@@ -92,18 +92,31 @@ class TokenUsageServiceTest {
         assertThat(bob.agentTotal().total()).isEqualTo(bob.total().total());
     }
 
-    /** On an employee's own account their plan prices it: its tokens are kept and shown, no money is put on them. */
+    /**
+     * On an employee's computer, on its CLI's own sign-in: the company's spend by default, priced like any other run;
+     * a company that says those accounts are the employees' own keeps their tokens and puts no money on them.
+     */
     @Test
-    void aRunOnTheirOwnAccountKeepsItsTokensButNoCost() {
+    @SuppressWarnings("unchecked")
+    void aRunOnAComputersOwnSignInIsTheCompanysUnlessItSaysOtherwise() {
         when(prices.price("Qwen4-Max")).thenReturn(Optional.of(new ModelPriceService.Price(1, 5, null, null, "qwen")));
-        Double usd = service.record(new UsageContext("cy", UsageContext.SOURCE_TASK, null, "t9", null, "qoder").onLocalAccount(),
-                "[{\"model\":\"Qwen4-Max\",\"input\":1000,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,"
-                        + "\"output\":200,\"reasoning\":0,\"cliCostUsd\":0.5}]");
-        assertThat(usd).isNull();
+        String used = "[{\"model\":\"Qwen4-Max\",\"input\":1000,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,"
+                + "\"output\":200,\"reasoning\":0,\"cliCostUsd\":0.5}]";
+        UsageContext onTheirComputer = new UsageContext("cy", UsageContext.SOURCE_TASK, null, "t9", null, "qoder").onLocalAccount();
+
+        Double usd = service.record(onTheirComputer, used);
+        assertThat(usd).as("tokens × price, not the CLI's own figure").isCloseTo(0.002, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(service.summary("cy", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).localAccountTotal().total()).isZero();
+
+        org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.OwnAccountBilling> theirs =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(theirs.getIfAvailable()).thenReturn(() -> false);
+        service.setOwnAccountBilling(theirs);
+        assertThat(service.record(new UsageContext("cy", UsageContext.SOURCE_TASK, null, "t10", null, "qoder").onLocalAccount(), used)).isNull();
         UsageDtos.Summary cy = service.summary("cy", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
         assertThat(cy.localAccountTotal().total()).isEqualTo(1200);
         assertThat(cy.localAccountTotal().costUsd()).isNull();
-        assertThat(service.forTask("t9").rows()).singleElement().satisfies(r -> {
+        assertThat(service.forTask("t10").rows()).singleElement().satisfies(r -> {
             assertThat(r.costUsd()).isNull();
             assertThat(r.cliCostUsd()).isNull();
         });
