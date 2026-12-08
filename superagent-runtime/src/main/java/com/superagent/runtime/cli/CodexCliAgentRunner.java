@@ -201,8 +201,11 @@ public class CodexCliAgentRunner implements AgentRunner {
             if (CodexRollouts.compactionsSince(found, thread, started) > 0) {
                 emit(sink, request, seq++, AgentEventType.COMPACTED, Compaction.payload("auto", 0, context));
             }
+            // No model asked for (the CLI's own default, on its own sign-in): billed under the one its rollout names.
+            String model = request.model() != null && !request.model().isBlank() ? request.model()
+                    : CodexRollouts.model(found, thread).orElse(null);
             Tokens.emit(sink, request.sessionId(), seq + 1,
-                    Tokens.withContext(parser.tokens(request.model(), before), context));
+                    Tokens.withContext(parser.tokens(model, before), context));
         }
     }
 
