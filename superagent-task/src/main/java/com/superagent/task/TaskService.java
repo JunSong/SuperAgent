@@ -2976,8 +2976,11 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         if (finalText != null && !finalText.isBlank()) {
             lastReply.put(task.id(), finalText);
         }
-        return new TurnResult(finalText, estimated.get() != null ? estimated.get() : turnCost.get(),
-                cancellation.isCancelled(), hitBudget);
+        // On an employee's own computer the turn ran on their CLI's own sign-in: what that CLI says it cost isn't the
+        // company's, so it adds nothing to the task's spend (nor to its budget, or to this month's total).
+        boolean theirs = personalRuns != null && personalRuns.ownerOf(task.workspaceDir()).isPresent();
+        BigDecimal cost = theirs ? BigDecimal.ZERO : estimated.get() != null ? estimated.get() : turnCost.get();
+        return new TurnResult(finalText, cost, cancellation.isCancelled(), hitBudget);
     }
 
     /** Single-pass execution for non-coding tasks: run the turn, then settle to a terminal/confirmation status. */
