@@ -176,6 +176,22 @@ class MergeRecoveryTest {
         assertThat(Path.of(s.dir)).doesNotExist();
     }
 
+    /** As above, after a failed delivery that had rebased the branch onto that tip and recorded it as the base. */
+    @Test
+    void aBranchMergedByHandStillDeliversAfterAFailedDeliveryRebasedIt() throws Exception {
+        CodingState s = taskWithCommit("t7");
+        Path root = Path.of(s.repoRoot);
+        sh(root, "git", "merge", "-q", "--ff-only", s.branch);
+        String tip = sh(root, "git", "rev-parse", "HEAD").strip();
+        s.baseSha = tip;
+
+        Workspace.Merge m = new Workspace(git).mergeLocal(s, "deliver t7", () -> true);
+
+        assertThat(m.problem()).isNull();
+        assertThat(m.commit()).isEqualTo(tip);
+        assertThat(sh(root, "git", "branch", "--list", s.branch)).isBlank();
+    }
+
     /** A local repository on main, and the task's worktree on agent/{id} with one commit. */
     private CodingState taskWithCommit(String id) throws Exception {
         return taskWithCommit(id, false);

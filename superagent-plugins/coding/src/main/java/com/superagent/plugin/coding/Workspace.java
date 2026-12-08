@@ -554,11 +554,15 @@ final class Workspace {
         }
     }
 
-    /** The task's work, all of it committed, is already in {@code target}. */
+    /**
+     * The task's work, all of it committed, is already in {@code target}. Its head may equal baseSha: a delivery that
+     * failed after rebasing onto the tip recorded that tip as the base, and a rebase onto a target that holds the
+     * branch's commits leaves the branch at that tip. A squash would find nothing to add either way.
+     */
     private boolean mergedAlready(CodingState s, Path dir, Path root, String target) {
         Git.Result head = git.git(dir, "rev-parse", "HEAD");
-        if (!head.ok() || head.out().strip().equals(s.baseSha)) {
-            return false; // nothing done, or no working copy to tell
+        if (!head.ok()) {
+            return false; // no working copy to tell
         }
         Git.Result status = git.git(dir, "status", "--porcelain");
         return status.ok() && status.out().isBlank()
