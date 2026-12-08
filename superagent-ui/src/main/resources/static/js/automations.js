@@ -138,6 +138,7 @@ function describeSchedule(a) {
 
 // --- list ---
 function showAutoList() {
+  if (currentView === "automation") setDetailHash("automation", null);
   autoDetailId = null;
   ael2.listView.hidden = false;
   ael2.detailView.hidden = true;
@@ -276,6 +277,7 @@ ael2.back.addEventListener("click", () => { showAutoList(); loadAutomations(); }
 
 // --- detail ---
 async function openAutomation(id, freshToken) {
+  if (currentView === "automation") setDetailHash("automation", id);
   const res = await api.automationDetail(id).catch(() => null);
   const d = res && res.data;
   if (!d) { showAutoList(); return; }

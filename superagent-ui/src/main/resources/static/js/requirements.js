@@ -42,7 +42,7 @@ const rqel = {
 
 const RQ_ALL = Symbol("all");
 const RQ_COLS = ["todo", "doing", "done"];
-let rqFilter = RQ_ALL;
+let rqFilter = remembered("superagent.rq.filter", RQ_ALL);
 let rqProjectChoices = [];
 let rqContext = null;
 let rqData = null;
@@ -82,6 +82,7 @@ function rqRenderScopes() {
       if (rqFilter === id) return;
       rqClose();
       rqFilter = id;
+      remember("superagent.rq.filter", rqFilter);
       rqRenderScopes();
       rqMount(rqel.main, id);
     });
@@ -471,6 +472,7 @@ rqel.newForm.addEventListener("submit", async e => {
     rqel.newInput.value = "";
     if (context.host === rqel.main && rqFilter !== RQ_ALL && rqFilter !== projectId) {
       rqFilter = projectId;
+      remember("superagent.rq.filter", rqFilter);
       rqRenderScopes();
       rqMount(rqel.main, rqFilter);
     } else {
@@ -495,12 +497,14 @@ rqel.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("cl
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !rqel.drawer.hidden) rqClose(); });
 
 function rqClose() {
+  if (currentView === "requirements" && rqOpened) setDetailHash("requirements", null);
   rqel.drawer.hidden = true;
   rqOpened = null;
   rqDetailRequest++;
 }
 
 async function rqOpen(projectId, key) {
+  if (currentView === "requirements") setDetailHash("requirements", (projectId || "") + "/" + key); // a refresh reopens it
   const request = ++rqDetailRequest;
   try {
     const d = await api.rqDetail(projectId, key);

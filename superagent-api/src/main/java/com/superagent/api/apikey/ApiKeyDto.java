@@ -19,6 +19,10 @@ public record ApiKeyDto(String id, String name, String openaiBaseUrl, String ant
     public record SetEnabled(boolean enabled) {
     }
 
+    /** Whether a key (not yet saved) reaches its endpoint: {@code error} says why not. */
+    public record TestResult(boolean ok, String error) {
+    }
+
     public record Order(List<String> ids) {
     }
 
@@ -26,10 +30,14 @@ public record ApiKeyDto(String id, String name, String openaiBaseUrl, String ant
     public record ImportResult(int found, int added, int kept) {
     }
 
+    /** A read-only CLI subscription login on this server; it is never an API key and cannot be edited here. */
+    public record LocalLogin(String cli, boolean loggedIn) {
+    }
+
     /**
      * One model a key can reach, the CLI that should run it (its vendor's own, or a protocol-compatible one), and its
      * last inference status through that CLI ({@code ok} / {@code error}; null = not checked yet).
      */
-    public record Discovered(String id, String cli, String source, String status, String keyName) {
+    public record Discovered(String id, String cli, String source, String status, String keyName, String error) {
     }
 }

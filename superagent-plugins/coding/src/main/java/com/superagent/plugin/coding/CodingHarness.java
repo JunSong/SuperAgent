@@ -185,6 +185,19 @@ public class CodingHarness implements TaskHarness {
     }
 
     @Override
+    public java.util.Map<String, String> parts(HarnessState state) {
+        return state instanceof CodingState coding ? java.util.Map.copyOf(coding.patches) : java.util.Map.of();
+    }
+
+    @Override
+    public HarnessState withParts(HarnessState state, java.util.Map<String, String> parts) {
+        if (state instanceof CodingState coding && parts != null) {
+            coding.patches.putAll(parts);
+        }
+        return state;
+    }
+
+    @Override
     public String script() {
         return "plugins/coding.js";
     }
@@ -675,8 +688,9 @@ public class CodingHarness implements TaskHarness {
                 again ? s.reviewedSha : null, ws.stat(s, from), diffFile, diffLines);
         // A review is a bounded look: at most this many tool calls, fewer for a small change. Past it the platform
         // ends the turn and asks once for the conclusion, so exploring the repository can't cost dozens of rounds.
-        int budget = diffLines >= 0 && diffLines <= SMALL_REVIEW_LINES ? SMALL_REVIEW_TOOLS : REVIEW_TOOLS;
-        Looked look = look(run, ws, prompt, REVIEW, budget);
+        boolean small = diffLines >= 0 && diffLines <= SMALL_REVIEW_LINES;
+        int budget = small ? SMALL_REVIEW_TOOLS : REVIEW_TOOLS;
+        Looked look = look(run, ws, prompt, REVIEW, budget, small);
         if (look.turn().cancelled()) {
             run.stopped(step);
             return;
@@ -698,7 +712,7 @@ public class CodingHarness implements TaskHarness {
                     ? "审查用到了工具调用上限还没给结论" : "审查的回复里没有结论（没有 VERDICT 行，也没有问题）";
             run.note(why + "，换新会话、只读改动重问一次");
             look = look(run, ws, prompt + (look.turn().hitBudget() ? CodingPrompts.concludeNote(diffFile)
-                    : CodingPrompts.retryNote()), REVIEW, CONCLUDE_TOOLS);
+                    : CodingPrompts.retryNote()), REVIEW, CONCLUDE_TOOLS, small);
             if (look.turn().cancelled()) {
                 run.stopped(step);
                 return;
@@ -852,12 +866,15 @@ public class CodingHarness implements TaskHarness {
      * {@code maxTools}: the platform ends the turn after this many tool calls (0: no budget).
      */
     private Looked look(HarnessRun run, Workspace ws, String prompt, String label, int maxTools) {
+        return look(run, ws, prompt, label, maxTools, false);
+    }
+
+    private Looked look(HarnessRun run, Workspace ws, String prompt, String label, int maxTools, boolean smallChange) {
         CodingState s = st(run);
-        // A conflict review only judges the conflict hunks: the cheaper checker model is enough there, and the
-        // strongest reviewer is kept for the full change. Empty: the task's own model.
-        HarnessHost.Model model = RESOLVE_REVIEW.equals(label)
-                ? run.host().checkerModel(run.task()).orElseGet(() -> reviewer(run))
-                : reviewer(run);
+        // A conflict review only judges the conflict hunks. Likewise, a tiny diff is self-contained enough for the
+        // cheapest independent checker; full changes retain the stronger, cross-vendor reviewer.
+        HarnessHost.Model model = (RESOLVE_REVIEW.equals(label) || smallChange)
+                ? checker(run, smallChange).orElseGet(() -> reviewer(run)) : reviewer(run);
         Workspace.Snapshot before = ws.snapshot(s);
         HarnessHost.Turn turn;
         try {
@@ -894,6 +911,24 @@ public class CodingHarness implements TaskHarness {
             run.note("审查用 " + choice.model() + "：" + choice.reasoning());
         }
         return new HarnessHost.Model(choice.model(), choice.cli());
+    }
+
+    /** The cheap independent checker for a bounded review; the host records its model choice. */
+    private static java.util.Optional<HarnessHost.Model> checker(HarnessRun run, boolean smallChange) {
+        try {
+            java.util.Optional<HarnessHost.Model> model = run.host().checkerModel(run.task());
+            if (smallChange) model.ifPresent(m -> {
+                CodingState s = st(run);
+                if (!m.model().equals(s.reviewerModel)) {
+                    s.reviewerModel = m.model();
+                    s.reviewerCli = m.cli();
+                    run.note("小改动审查用便宜模型：" + m.model());
+                }
+            });
+            return model;
+        } catch (RuntimeException e) {
+            return java.util.Optional.empty();
+        }
     }
 
     /** Why the loop stopped, what is left, and how the count went round by round. */

@@ -23,6 +23,22 @@ abstract class AbstractJdbcTaskPhaseStore implements TaskPhaseStore {
         for (String ddl : schemaDdl) {
             TenantSchema.create(jdbc, ddl);
         }
+        // Tables created before per-file diffs moved out of phases_json.
+        ensureColumn("task_phase", "diffs_json", "MEDIUMTEXT");
+    }
+
+    /** Adds a column to an already-created table idempotently (MySQL has no ADD COLUMN IF NOT EXISTS). */
+    private void ensureColumn(String table, String column, String type) {
+        try {
+            Integer present = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns "
+                            + "WHERE table_schema = SCHEMA() AND LOWER(table_name) = LOWER(?) AND LOWER(column_name) = LOWER(?)",
+                    Integer.class, table, column);
+            if (present == null || present == 0) {
+                jdbc.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type);
+            }
+        } catch (RuntimeException ignored) {
+            // not MySQL, or no rights to alter: reads and writes below already tolerate a missing column
+        }
     }
 
     /** "" for MySQL, " FINAL" for ClickHouse. */
@@ -33,6 +49,13 @@ abstract class AbstractJdbcTaskPhaseStore implements TaskPhaseStore {
         return jdbc.query("SELECT phases_json FROM task_phase" + phaseFinal() + " WHERE company_id = ? AND task_id = ?",
                         (rs, n) -> rs.getString("phases_json"), TenantSchema.company(), taskId)
                 .stream().findFirst();
+    }
+
+    @Override
+    public Optional<String> findDiffsJson(String taskId) {
+        return jdbc.query("SELECT diffs_json FROM task_phase" + phaseFinal() + " WHERE company_id = ? AND task_id = ?",
+                        (rs, n) -> rs.getString("diffs_json"), TenantSchema.company(), taskId)
+                .stream().filter(java.util.Objects::nonNull).findFirst();
     }
 
     protected static LocalDateTime nowUtc() {

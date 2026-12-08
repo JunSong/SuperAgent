@@ -84,6 +84,7 @@ class CodingHarnessTest {
         boolean budgetHit; // the next review turn reports it ran out of its tool-call budget
         final List<Integer> reviewBudgets = new ArrayList<>(); // the budget each review turn was given
         String reviewerModel;
+        HarnessHost.Model checker;
         BigDecimal spent = BigDecimal.ZERO;
         ReviewLoop.Limits limits = new ReviewLoop.Limits(CodingHarness.REVIEW_ROUNDS_DEFAULT,
                 CodingHarness.REVIEW_SPEND_DEFAULT);
@@ -243,6 +244,7 @@ class CodingHarnessTest {
         }
 
         @Override public void recordChoice(TaskModelChoice choice) { recorded.add(choice); }
+        @Override public Optional<HarnessHost.Model> checkerModel(Task task) { return Optional.ofNullable(checker); }
         @Override public BigDecimal spend(Task task) { return spent; }
         @Override public Task workIn(Task task, String dir) { return task.withWorkspaceDir(dir); }
         @Override public void progress(Task task, int percent) { }
@@ -1324,6 +1326,22 @@ class CodingHarnessTest {
         // A one-file change is reviewed from the diff alone: no source files are opened.
         assertThat(prompt).contains("这是小改动").doesNotContain("最多 3 个");
         assertThat(host.reviewBudgets).first().isEqualTo(CodingHarness.SMALL_REVIEW_TOOLS);
+    }
+
+    @Test
+    void aSmallChangeUsesTheCheapestIndependentChecker() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0217-aaaa", repo, "加 o.txt");
+        Host host = new Host("o.txt");
+        host.checker = new HarnessHost.Model("cheap-checker", "claude");
+        host.reviewerModel = "strong-reviewer";
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        assertThat(host.calls(CodingHarness.REVIEW)).singleElement().extracting(Call::model).isEqualTo("cheap-checker");
+        assertThat(host.notes).anyMatch(n -> n.contains("小改动审查用便宜模型：cheap-checker"));
     }
 
     @Test

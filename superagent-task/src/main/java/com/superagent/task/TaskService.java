@@ -661,13 +661,21 @@ public class TaskService implements TaskRecovery {
     public com.superagent.api.timing.TaskTimingDto timing(String id, String owner) {
         Task task = requireVisible(id, owner);
         List<com.superagent.core.timing.TurnTiming> turns = timings == null ? List.of() : timings.forSessions(List.of(id));
-        List<ChatMessage> asked = runStore.listMessages(id).stream().filter(m -> m.role() == MessageRole.USER)
-                .sorted(java.util.Comparator.comparing(ChatMessage::createdAt)).toList();
-        // A splitting task's summary prompt is posted by the system once its subtasks are over, not by the user.
+        // Only role and time are needed; a splitting task's summary prompt also needs its text, so only those read
+        // the messages and every other task reads the lightweight list.
         com.superagent.plugin.api.SubtaskKind sk = splitter(task);
-        java.util.function.Predicate<ChatMessage> summary = m -> sk != null && sk.isSummary(m.content());
-        List<Instant> summaries = asked.stream().filter(summary).map(ChatMessage::createdAt).toList();
-        List<Instant> replies = asked.stream().filter(summary.negate()).map(ChatMessage::createdAt).toList();
+        List<Instant> summaries;
+        List<Instant> replies;
+        if (sk != null) {
+            List<ChatMessage> asked = runStore.listMessages(id).stream().filter(m -> m.role() == MessageRole.USER)
+                    .sorted(java.util.Comparator.comparing(ChatMessage::createdAt)).toList();
+            summaries = asked.stream().filter(m -> sk.isSummary(m.content())).map(ChatMessage::createdAt).toList();
+            replies = asked.stream().filter(m -> !sk.isSummary(m.content())).map(ChatMessage::createdAt).toList();
+        } else {
+            summaries = List.of();
+            replies = runStore.messageTimes(id).stream().filter(m -> m.role() == MessageRole.USER)
+                    .map(com.superagent.core.chat.MessageTime::createdAt).sorted().toList();
+        }
         List<com.superagent.api.timing.TaskTimingDto.Segment> out = new ArrayList<>();
         Instant at = task.createdAt();
         for (com.superagent.core.timing.TurnTiming t : turns) {
@@ -708,15 +716,37 @@ public class TaskService implements TaskRecovery {
     public TaskDetailDto detail(String id, String owner) {
         Task task = requireVisible(id, owner);
         List<MessageDto> messages = runStore.listMessages(id).stream().map(m -> toMessageDto(id, m)).toList();
-        List<TaskEventDto> events = runStore.listEvents(id).stream().map(TaskService::toEventDto).toList();
+        long total = runStore.countEvents(id);
+        List<TaskEventDto> events = runStore.listEventsBefore(id, Long.MAX_VALUE, DETAIL_EVENTS)
+                .stream().map(TaskService::toEventDto).toList();
         com.superagent.plugin.api.HarnessState state = harnessState(id).orElse(null);
-        List<TaskPhaseDto> phases = state == null ? List.of() : state.steps.stream()
+        return new TaskDetailDto(toDto(task), task.brief(), messages, events, phasesOf(state), harnessDto(state), total);
+    }
+
+    /** The newest page of a task's events the detail page loads; earlier ones come on demand. */
+    public static final int DETAIL_EVENTS = 200;
+
+    /** The flow's live record for polling: phases and harness view only, no event stream. */
+    public com.superagent.api.task.TaskStateDto state(String id, String owner) {
+        requireVisible(id, owner);
+        com.superagent.plugin.api.HarnessState state = harnessState(id).orElse(null);
+        return new com.superagent.api.task.TaskStateDto(phasesOf(state), harnessDto(state),
+                state == null ? null : state.reply);
+    }
+
+    private static List<TaskPhaseDto> phasesOf(com.superagent.plugin.api.HarnessState state) {
+        return state == null ? List.of() : state.steps.stream()
                 .map(st -> new TaskPhaseDto(st.key, st.name, st.status.name().toLowerCase(), null, st.note)).toList();
-        com.superagent.plugin.api.TaskHarness harness = state == null ? null : harnesses.get(state.harness);
-        return new TaskDetailDto(toDto(task), task.brief(), messages, events, phases, state == null ? null
-                : com.superagent.task.harness.HarnessViews.dto(state, harness == null ? null : harness.view(state),
+    }
+
+    private com.superagent.api.task.HarnessDto harnessDto(com.superagent.plugin.api.HarnessState state) {
+        if (state == null) {
+            return null;
+        }
+        com.superagent.plugin.api.TaskHarness harness = harnesses.get(state.harness);
+        return com.superagent.task.harness.HarnessViews.dto(state, harness == null ? null : harness.view(state),
                 harness == null || harness.kind().equals(com.superagent.task.harness.general.GeneralHarness.KIND)
-                        || harness.kind().equals(com.superagent.task.harness.worktype.WorkTypeHarness.KIND)));
+                        || harness.kind().equals(com.superagent.task.harness.worktype.WorkTypeHarness.KIND));
     }
 
     /** A piece of a harness-run task's record fetched on demand (a coding task's diff of one file); empty when none. */
@@ -724,20 +754,32 @@ public class TaskService implements TaskRecovery {
         requireVisible(id, owner);
         return harnessState(id).map(s -> {
             com.superagent.plugin.api.TaskHarness h = harnesses.get(s.harness);
-            String part = h == null ? null : h.part(s, name, arg);
+            if (h == null) {
+                return "";
+            }
+            String part = h.part(h.withParts(s, harnessParts(id)), name, arg);
             return part == null ? "" : part;
         }).orElse("");
     }
 
-    /** Events from {@code offset} onward (chronological), for incremental polling of a running task. */
-    public List<TaskEventDto> eventsFrom(String id, String owner, int offset) {
+    /** Events after a mark (chronological), for incremental polling of a running task. */
+    public List<TaskEventDto> eventsFrom(String id, String owner, long afterSeq, int limit) {
+        return eventsFrom(id, owner, null, afterSeq, limit);
+    }
+
+    /** {@code afterAt} makes the mark robust to platform notes written before they carried a real sequence. */
+    public List<TaskEventDto> eventsFrom(String id, String owner, java.time.Instant afterAt, long afterSeq, int limit) {
         requireVisible(id, owner);
-        List<AgentEvent> all = runStore.listEvents(id);
-        int from = Math.max(0, offset);
-        if (from >= all.size()) {
-            return List.of();
+        if (afterAt == null && afterSeq <= 0) {
+            return runStore.listEventsBefore(id, Long.MAX_VALUE, limit).stream().map(TaskService::toEventDto).toList();
         }
-        return all.subList(from, all.size()).stream().map(TaskService::toEventDto).toList();
+        return runStore.listEventsAfter(id, afterAt, afterSeq, limit).stream().map(TaskService::toEventDto).toList();
+    }
+
+    /** The page of events immediately before {@code beforeSeq}: "load earlier" in the run log. */
+    public List<TaskEventDto> eventsBefore(String id, String owner, long beforeSeq, int limit) {
+        requireVisible(id, owner);
+        return runStore.listEventsBefore(id, beforeSeq, limit).stream().map(TaskService::toEventDto).toList();
     }
 
     /** Lightweight status/progress snapshot for polling, without the event stream. */
@@ -981,10 +1023,10 @@ public class TaskService implements TaskRecovery {
                 null, who, null, now, null, null, now, null);
         if (harness != null) {
             // Before the task row: the scheduler may pick it up at once, and then must find it a harness task.
-            phaseStore.save(id, harness.start(task, params(request)).toJson());
+            saveHarness(id, harness.start(task, params(request)));
         } else if (splitters.containsKey(kind) && splitters.get(kind).checksConclusion() && general() != null) {
             // Its conclusion is checked: only a complex task created with this record is (not one from before).
-            phaseStore.save(id, general().startSummary(kind).toJson());
+            saveHarness(id, general().startSummary(kind));
         }
         try {
             tasks.save(task);
@@ -1662,12 +1704,12 @@ public class TaskService implements TaskRecovery {
                 return false;
             }
             state.pendingReply = retryReply;
-            phaseStore.save(id, state.toJson());
+            saveHarness(id, state);
             if (escalate(task, why, why)) {
                 return true;
             }
             state.pendingReply = null;
-            phaseStore.save(id, state.toJson());
+            saveHarness(id, state);
             return false;
         }
     }
@@ -2278,6 +2320,23 @@ public class TaskService implements TaskRecovery {
         AtomicInteger toolCalls = new AtomicInteger();
         // Whatever the run prints is shown and kept for everyone on the task: mask secrets first.
         com.superagent.core.security.SecretRedactor redactor = new com.superagent.core.security.SecretRedactor();
+        // The model streams text in token-sized pieces. The run log needs blocks, not each piece: buffer them and
+        // write one row per block (when something else happens, every ~0.75s, or at 4k characters). Thinking is not
+        // kept at all — it costs the most to store and adds little to reading back what the task did.
+        StringBuilder textBuf = new StringBuilder();
+        long[] textFlushAt = {0};
+        long[] textSeq = {0};
+        java.time.Instant[] textAt = {null};
+        Runnable flushText = () -> {
+            if (textBuf.isEmpty()) {
+                return;
+            }
+            runStore.appendEvent(new AgentEvent(task.id(), messageId, textSeq[0], AgentEventType.TEXT,
+                    textBuf.toString(), textAt[0] == null ? java.time.Instant.now() : textAt[0]));
+            textBuf.setLength(0);
+            textFlushAt[0] = System.currentTimeMillis();
+            textAt[0] = null;
+        };
         AgentEventSink sink = timer.tapTools(redactor.wrap(event -> {
             if (event.type() == AgentEventType.TOKENS) {
                 Double usd = usage == null ? null : usage.record(paying, event.payload(), meter.stats());
@@ -2291,10 +2350,29 @@ public class TaskService implements TaskRecovery {
                 return; // cost metadata, not part of the visible output stream
             }
             meter.see(event);
-            runStore.appendEvent(new AgentEvent(task.id(), messageId, event.seq(),
-                    event.type(), event.payload(), event.createdAt()));
+            if (event.type() == AgentEventType.THINKING) {
+                return; // not kept: the run log says what was done, not what was considered
+            }
+            if (event.type() == AgentEventType.TEXT) {
+                if (textBuf.isEmpty()) {
+                    textSeq[0] = event.seq();
+                    textAt[0] = event.createdAt();
+                    textFlushAt[0] = System.currentTimeMillis(); // the clock starts with the block, not at 0
+                }
+                textBuf.append(event.payload() == null ? "" : event.payload());
+                text.append(event.payload() == null ? "" : event.payload());
+                if (textBuf.length() >= 4096 || System.currentTimeMillis() - textFlushAt[0] >= 750) {
+                    flushText.run();
+                }
+                return;
+            }
+            flushText.run(); // a block of text ends where another kind of event starts
+            // Platform notes (a step starting, a check passing) arrive with no number of their own; give them one,
+            // or the page's incremental read could never move past them.
+            long seq = event.seq() == Long.MAX_VALUE ? runStore.nextSeq(task.id()) : event.seq();
+            runStore.appendEvent(new AgentEvent(task.id(), messageId, seq,
+                    event.type(), forStorage(event.type(), event.payload()), event.createdAt()));
             switch (event.type()) {
-                case TEXT -> text.append(event.payload());
                 case RESULT -> result.set(event.payload());
                 case TOOL_USE -> {
                     if (onToolUse != null) onToolUse.run();
@@ -2304,7 +2382,7 @@ public class TaskService implements TaskRecovery {
                     }
                 }
                 case ERROR -> error.set(event.payload());
-                default -> { /* thinking / system / tool_result already persisted */ }
+                default -> { /* system / tool_result already persisted */ }
             }
         }));
 
@@ -2369,6 +2447,7 @@ public class TaskService implements TaskRecovery {
                 }
             }
         } finally {
+            flushText.run(); // a turn ending on a block of text still writes it
             stalled.close();
             if (managedRun != null) {
                 managedRun.close(modelRunLeases);
@@ -2528,17 +2607,59 @@ public class TaskService implements TaskRecovery {
         });
     }
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper PARTS_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private static final int TOOL_HEAD = 8_000;
+    private static final int TOOL_TAIL = 2_000;
+
+    /** A tool's output kept short enough for the run log: its ends, and how much was left out. */
+    private static String forStorage(com.superagent.core.chat.AgentEventType type, String payload) {
+        if (type != com.superagent.core.chat.AgentEventType.TOOL_RESULT
+                || payload == null || payload.length() <= TOOL_HEAD + TOOL_TAIL) {
+            return payload;
+        }
+        return payload.substring(0, TOOL_HEAD)
+                + "\n…（已省略 " + (payload.length() - TOOL_HEAD - TOOL_TAIL) + " 个字符，共 " + payload.length() + "）…\n"
+                + payload.substring(payload.length() - TOOL_TAIL);
+    }
+
+    /**
+     * Writes a flow's state, keeping its big parts (a coding task's per-file diffs) beside it rather than inside the
+     * JSON the page loads on every poll.
+     */
+    private void saveHarness(String taskId, com.superagent.plugin.api.HarnessState state) {
+        phaseStore.save(taskId, state.toJson());
+        com.superagent.plugin.api.TaskHarness h = harnesses.get(state.harness);
+        java.util.Map<String, String> parts = h == null ? java.util.Map.of() : h.parts(state);
+        try {
+            phaseStore.saveDiffs(taskId, parts == null || parts.isEmpty() ? null : PARTS_JSON.writeValueAsString(parts));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Unreadable harness parts: " + e.getMessage(), e);
+        }
+    }
+
+    private java.util.Map<String, String> harnessParts(String taskId) {
+        return phaseStore.findDiffsJson(taskId).map(json -> {
+            try {
+                return PARTS_JSON.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, String>>() {
+                });
+            } catch (Exception e) {
+                return java.util.Map.<String, String>of();
+            }
+        }).orElse(java.util.Map.of());
+    }
+
     private void driveHarness(Task task, com.superagent.plugin.api.TaskHarness harness, String reply,
                               String agentSessionId, boolean sessionFirstTurn, Cancellation cancellation) {
         com.superagent.plugin.api.HarnessState state = harnessState(task.id()).orElseGet(() -> {
             com.superagent.plugin.api.HarnessState s = harness.start(task, (String) null);
-            phaseStore.save(task.id(), s.toJson());
+            saveHarness(task.id(), s);
             return s;
         });
         if (reply == null && state.pendingReply != null) {
             reply = state.pendingReply; // given while it was requeued on a stronger model
             state.pendingReply = null;
-            phaseStore.save(task.id(), state.toJson());
+            saveHarness(task.id(), state);
         }
         if (harness.usesTaskSession()) {
             state.conversation = agentSessionId; // the pool's session: it changes when the task moves to a new one
@@ -2713,7 +2834,7 @@ public class TaskService implements TaskRecovery {
 
         @Override
         public void save(Task task, com.superagent.plugin.api.HarnessState state) {
-            phaseStore.save(task.id(), state.toJson());
+            saveHarness(task.id(), state);
         }
 
         @Override

@@ -82,6 +82,16 @@ class ApiKeyServiceTest {
     }
 
     @Test
+    void aKeyAddressMayNotCarryCredentials() {
+        ApiKeyService keys = new ApiKeyService(new Store(),
+                new SecretCipher(null, tmp.resolve("creds.key").toString()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> keys.create(
+                        new ApiKeyDto.Save("relay", "http://user:pass@relay.example/v1", null, "sk-a", false, true)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("用户名或密码");
+    }
+
+    @Test
     void aModelsLastInferenceStatusIsShown() throws Exception {
         com.sun.net.httpserver.HttpServer server =
                 com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);

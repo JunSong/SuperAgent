@@ -431,6 +431,7 @@
           <div class="task-detail__actions">
             <button class="btn" id="taskResumeBtn" type="button" data-i18n="tasks.resume" data-i18n-title="tasks.resumeHint" hidden>Continue</button>
             <button class="btn" id="taskFollowBtn" type="button" data-i18n="tasks.followUp" data-i18n-title="tasks.followUpHint" hidden>Carry on</button>
+            <button class="btn" id="taskExportBtn" type="button" data-i18n="tasks.export" data-i18n-title="tasks.exportHint">Export</button>
             <button class="btn" id="taskStopBtn" type="button" data-i18n="tasks.stop">Stop</button>
             <button class="btn" id="taskDeleteBtn" type="button" data-i18n="tasks.delete">Delete</button>
           </div>
@@ -749,6 +750,7 @@
         <div>
           <h2 class="admin__title" data-i18n="apikeys.title">API Keys</h2>
           <p class="admin__sub" data-i18n="apikeys.sub">One key can serve an OpenAI-compatible endpoint and an Anthropic-compatible one; every CLI uses it, in priority order.</p>
+        <p class="admin__sub" data-i18n="apikeys.refreshNote">Adding, replacing or deleting a key re-reads the model lists in the background.</p>
         </div>
         <div class="model-add">
           <button class="btn" id="akImportAll" type="button" data-i18n="models.importAll" hidden>Import all from this server</button>
@@ -838,8 +840,8 @@
             <th class="num" data-i18n="mp.colPrice" data-i18n-title="mp.unitHint">Input / output</th>
             <th data-i18n="mp.colTasks" data-i18n-title="mp.tasksHint">For tasks</th>
             <th data-i18n="mp.colState">Status</th><th></th>
-          </tr></thead><tbody id="mtRows"></tbody></table></div>
-          <p class="field-hint" id="mtEmpty" hidden></p>
+          </tr></thead><tbody id="mtRows"></tbody></table>
+          <p class="mt-empty" id="mtEmpty" hidden></p></div>
         </div>
       </div>
     </section>
@@ -868,10 +870,13 @@
         <label class="field"><span data-i18n="apikeys.fName">Name</span><input type="text" id="akName" maxlength="100" /></label>
         <label class="field"><span data-i18n="apikeys.fOpenai">OpenAI-compatible endpoint</span><input type="url" id="akOpenai" placeholder="https://…/v1" /></label>
         <label class="field"><span data-i18n="apikeys.fAnthropic">Anthropic-compatible endpoint</span><input type="url" id="akAnthropic" placeholder="https://…/anthropic" /></label>
-        <label class="field"><span data-i18n="apikeys.fKey">API key</span><input type="password" id="akKey" autocomplete="off" /></label>
+        <label class="field" id="akKeyField"><span data-i18n="apikeys.fKey">API key</span><input type="password" id="akKey" autocomplete="off" /></label>
         <label class="check-field"><input type="checkbox" id="akBearer" /><span data-i18n="apikeys.fBearer">Send the key as a Bearer token on the Anthropic endpoint</span></label>
+        <p class="field-hint ak-test" id="akTestResult" hidden></p>
         <p class="field-hint kb-modal__error" id="akError" hidden></p>
         <div class="modal__actions">
+          <span class="modal__actions-note" id="akTestNote" data-i18n="apikeys.testNote">Test the key first — Save appears once it works.</span>
+          <button type="button" class="btn" id="akTestBtn" data-i18n="apikeys.test">Test key</button>
           <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
           <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
         </div>
@@ -1748,6 +1753,22 @@
           <option value="ADMIN" data-i18n="users.roleAdmin">Administrator</option>
         </select>
       </label>
+      <div class="field" id="ufIdentitiesField" hidden>
+        <span data-i18n="users.identities">External identities</span>
+        <div class="identity-list" id="ufIdentities"></div>
+        <div class="identity-add">
+          <input type="text" id="ufIdentityProvider" autocomplete="off" list="ufIdentityProviders"
+                 data-i18n-ph="users.identityProviderPh" />
+          <datalist id="ufIdentityProviders">
+            <option value="wecom"></option>
+            <option value="oidc"></option>
+            <option value="saml"></option>
+          </datalist>
+          <input type="text" id="ufIdentityExternalId" autocomplete="off"
+                 data-i18n-ph="users.identityExternalIdPh" />
+          <button type="button" class="btn" id="ufIdentityBind" data-i18n="users.identityBind">Bind</button>
+        </div>
+      </div>
       <p class="field-hint" id="ufHint"></p>
       <div class="modal__actions">
         <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>

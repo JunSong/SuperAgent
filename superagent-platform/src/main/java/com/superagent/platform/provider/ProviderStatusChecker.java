@@ -3,6 +3,7 @@ package com.superagent.platform.provider;
 import com.superagent.core.provider.ModelProvider;
 import com.superagent.core.provider.ModelProviderStore;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.platform.apikey.ApiKeyService;
 import com.superagent.platform.tenant.CompanyService;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -38,6 +39,7 @@ public class ProviderStatusChecker {
     private final long inferSeconds;
     private final long credentialSeconds;
     private final CredentialService credentials;
+    private final ApiKeyService apiKeys;
     // One thread per cadence: the network refresh and the inference sweep (both slow) must not stall the
     // 3s local probe. ProviderService serializes the row writes, so the cadences can't clobber each other.
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(3, r -> {
@@ -56,7 +58,7 @@ public class ProviderStatusChecker {
             @Value("${superagent.provider.checker.latest-interval-seconds:3600}") long latestSeconds,
             @Value("${superagent.provider.checker.infer-interval-seconds:3600}") long inferSeconds,
             @Value("${superagent.provider.checker.credential-interval-seconds:600}") long credentialSeconds,
-            CredentialService credentials) {
+            CredentialService credentials, ApiKeyService apiKeys) {
         this.companies = companies;
         this.store = store;
         this.service = service;
@@ -66,6 +68,7 @@ public class ProviderStatusChecker {
         this.inferSeconds = Math.max(60, inferSeconds);
         this.credentialSeconds = Math.max(60, credentialSeconds);
         this.credentials = credentials;
+        this.apiKeys = apiKeys;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -74,9 +77,10 @@ public class ProviderStatusChecker {
             return;
         }
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshLocal), 0, localSeconds, TimeUnit.SECONDS);
-        // Startup: fetch the model list, then probe it right away — waiting a full hourly cycle would leave
-        // every model "not checked" (or stale from before the restart) for an hour.
+        // Startup order is intentional: choose a verified key (or the local Codex login), re-list models through
+        // that credential, then probe them. "Add all runnable" therefore never needs to trust a prior run's key.
         scheduler.execute(() -> companies.forEach(() -> {
+            checkCredentials();
             refreshLatest();
             refreshInference();
         }));
@@ -144,9 +148,14 @@ public class ProviderStatusChecker {
 
     private void checkCredentials() {
         try {
+            apiKeys.checkAll();
+        } catch (RuntimeException e) {
+            log.warn("API key check failed (will retry)", e);
+        }
+        try {
             credentials.checkAll();
         } catch (RuntimeException e) {
-            log.warn("credential check failed (will retry)", e); // the stack: a bare message is often null
+            log.warn("legacy credential check failed (will retry)", e); // the stack: a bare message is often null
         }
     }
 

@@ -76,6 +76,7 @@ function refreshModels() {
 }
 
 function showModelList() {
+  setDetailHash("models", null);
   modelDetailId = null;
   mel.detailView.hidden = true;
   mel.listView.hidden = false;
@@ -142,6 +143,7 @@ const swBase = document.getElementById("softwareBase");
 let modelListTimer = null;
 function setSoftwareTab(tab) {
   if (!swCli || !swBase) return;
+  if (currentView === "environment-software") setDetailHash("environment-software", tab);
   swCli.hidden = tab !== "cli";
   swBase.hidden = tab !== "base";
   swTabs?.querySelectorAll(".auto-tab").forEach(b => b.classList.toggle("is-active", b.dataset.sw === tab));
@@ -471,6 +473,7 @@ mpl.form.addEventListener("submit", async e => {
 
 function openModelDetail(id) {
   modelDetailId = id;
+  setDetailHash("models", id);
   credLoadedFor = null;
   modelStatusView = "ok";
   mel.listView.hidden = true;

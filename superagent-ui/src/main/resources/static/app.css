@@ -1014,6 +1014,8 @@ button.stat-card:hover { border-color: var(--line-strong); }
 
 /* ---------- Toast ---------- */
 /* Toasts: one stack at the bottom centre; info is near-black, errors the same shape in red. */
+.ak-test.is-ok { color: #15803d; }
+.ak-test.is-bad { color: #b91c1c; }
 .toast-stack {
   position: fixed; left: 50%; bottom: 28px; z-index: 100; transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -1403,6 +1405,14 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .task-live { margin: 10px 0 0; font-size: 12px; color: var(--muted); animation: sa-fade 1.6s ease-in-out infinite; }
 .task-live::before { content: "● "; color: var(--accent); }
 .task-stream__empty { color: var(--muted); padding: 24px 0; text-align: center; }
+.task-stream__loading { animation: sa-fade 1.6s ease-in-out infinite; }
+.task-stream__error { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.task-load-earlier {
+  display: block; margin: 0 auto 12px; padding: 4px 12px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 12px; cursor: pointer;
+}
+.task-load-earlier:hover { color: var(--ink); border-color: var(--line-strong); }
+.task-load-earlier:disabled { opacity: .6; cursor: default; }
 
 /* steering composer */
 .task-steer {
@@ -2106,6 +2116,9 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .settings-body { padding: 20px 28px 0; }
 /* A save row under a settings form: the button sits on the right, its status beside it. */
 .settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+/* Why Save isn't there yet, on the left of the buttons that are. */
+.modal__actions-note { margin-right: auto; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.modal__actions-note[hidden] { display: none; }
 .settings-status { font-size: 12px; color: var(--muted); }
 .settings-form { display: flex; flex-direction: column; gap: 16px; }
 .settings-panel { display: flex; flex-direction: column; gap: 16px; }
@@ -2492,6 +2505,11 @@ button.ws-item.is-active { background: #e9e9eb; }
 .mt-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
 .mt-table { width: 100%; }
 .mt-table td, .mt-table th { white-space: nowrap; }
+.mt-empty {
+  min-height: 144px; margin: 0; padding: 24px;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center; color: var(--muted); font-size: 13px;
+}
 .mt-table select { font: inherit; font-size: 12px; padding: 3px 6px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
 .mt-model { font-weight: 600; font-size: 12.5px; }
 .mt-use { margin-left: 8px; font-size: 11px; font-weight: 600; color: #15803d; }
@@ -2993,6 +3011,10 @@ button.t-chip { font: inherit; font-size: 11px; cursor: pointer; }
 }
 .hn-step__name { font-weight: 600; font-size: 12px; }
 .hn-step__meta { font-size: 10.5px; color: var(--muted-2); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.hn-step__note {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  margin-top: 4px; font-size: 11px; line-height: 1.5; color: var(--muted);
+}
 /* Done: green; not reached yet: grey. */
 .hn-step.is-done .hn-dot { background: #16a34a; border-color: #16a34a; color: #fff; }
 .hn-step.is-done::after { background: #16a34a; }
@@ -4232,3 +4254,15 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 .rqsrc-project .field-hint { margin: 0; }
 .rqsrc-project .field-hint.is-warn { color: #b45309; }
 .rq-bar__source.is-review { color: #b45309; }
+
+/* External identities in the user editor */
+.identity-list { display: flex; flex-direction: column; gap: 4px; }
+.identity-list:empty { display: none; }
+.identity-list__row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink); }
+.identity-list__row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity-list__row span:first-child { flex: 1 1 0; min-width: 0; }
+.identity-list__row .identity-list__provider { color: var(--muted); }
+.identity-add { display: flex; gap: 6px; }
+.identity-add input { flex: 1 1 0; min-width: 0; }
+.identity-add .btn { flex: none; padding: 6px 10px; }
+.identity-list__empty { font-size: 11.5px; color: var(--muted); }

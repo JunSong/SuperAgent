@@ -27,6 +27,19 @@ public interface TaskHarness extends TaskKindPlugin {
         return null;
     }
 
+    /**
+     * The parts worth keeping outside the state JSON (one diff per file for a coding task): written beside the state,
+     * so the page's state stays small. Empty when nothing is kept apart.
+     */
+    default java.util.Map<String, String> parts(HarnessState state) {
+        return java.util.Map.of();
+    }
+
+    /** Puts {@link #parts(HarnessState)} back on a state read from storage, before a part is looked up. */
+    default HarnessState withParts(HarnessState state, java.util.Map<String, String> parts) {
+        return state;
+    }
+
 
     /** On shutdown: waits up to {@code millis} for work it must not leave half done (a merge); whether it did. */
     default boolean awaitIdle(long millis) {

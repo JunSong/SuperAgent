@@ -202,6 +202,100 @@ class TaskServiceTest {
     }
 
     @Test
+    void legacyNotesWithTheSentinelNumberDoNotStopPolling() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        InMemoryRunStore runs = new InMemoryRunStore();
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(), runs,
+                List.of(new FakeRunner(() -> "done.")), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, null, null);
+        String id = service.create(brief("Build widget")).id();
+        await().atMost(Duration.ofSeconds(15)).until(() ->
+                tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+
+        // Rows written before notes got a real number: the sentinel is beyond JavaScript's integer range, so the
+        // page sends it back imprecisely. The timestamp still moves the cursor past it.
+        Instant noteAt = Instant.now().plusSeconds(1);
+        runs.appendEvent(new AgentEvent(id, null, Long.MAX_VALUE, AgentEventType.SYSTEM, "old note", noteAt));
+        runs.appendEvent(new AgentEvent(id, null, 10, AgentEventType.TEXT, "later", noteAt.plusMillis(1000)));
+
+        var after = service.eventsFrom(id, "tester", noteAt, Long.MAX_VALUE, 200);
+        assertThat(after).extracting(com.superagent.api.task.TaskEventDto::seq).containsExactly(10L);
+    }
+
+    @Test
+    void runLogKeepsTextBlocksNotTokenDeltasAndCutsHugeToolOutput() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        String big = "x".repeat(20_000);
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                long seq = 0;
+                sink.emit(new AgentEvent(req.sessionId(), null, seq++, AgentEventType.THINKING,
+                        "considering this and that", Instant.now()));
+                for (int i = 0; i < 50; i++) {
+                    sink.emit(new AgentEvent(req.sessionId(), null, seq++, AgentEventType.TEXT, "字", Instant.now()));
+                }
+                // A platform note arrives without a number of its own; it must not end the page's live view.
+                sink.emit(new AgentEvent(req.sessionId(), null, Long.MAX_VALUE, AgentEventType.SYSTEM,
+                        "── 开发 ──", Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, seq++, AgentEventType.TOOL_USE, "Read", Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, seq++, AgentEventType.TOOL_RESULT, big, Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, seq, AgentEventType.RESULT, "完成", Instant.now()));
+            }
+        };
+        TaskService service = service(runner, tasks);
+        String id = service.create(brief("Build widget")).id();
+        await().atMost(Duration.ofSeconds(15)).until(() ->
+                tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+
+        var events = service.detail(id, "tester").events();
+        // Thinking is not stored; a run of text pieces becomes one block per turn, not fifty rows.
+        assertThat(events).noneMatch(e -> "thinking".equals(e.type()));
+        // The step note got a real number instead of the sentinel that used to freeze polling.
+        assertThat(events).noneMatch(e -> e.seq() == Long.MAX_VALUE);
+        assertThat(events).anyMatch(e -> "system".equals(e.type()) && e.payload().contains("开发"));
+        var texts = events.stream().filter(e -> "text".equals(e.type())).toList();
+        assertThat(texts).isNotEmpty();
+        assertThat(texts).allSatisfy(e -> assertThat(e.payload().length()).isGreaterThan(1));
+        assertThat(texts.size()).isLessThan(10);
+        // A huge tool output is kept as its ends, with how much was left out.
+        var results = events.stream().filter(e -> "tool_result".equals(e.type())).toList();
+        assertThat(results).isNotEmpty();
+        assertThat(results).allSatisfy(e -> {
+            assertThat(e.payload()).contains("已省略");
+            assertThat(e.payload().length()).isLessThan(big.length());
+        });
+        assertThat(events).anyMatch(e -> "result".equals(e.type()) && "完成".equals(e.payload()));
+    }
+
+    @Test
+    void eventPollsReadOnlyTheNewPageAndTheOneBeforeIt() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        InMemoryRunStore runs = new InMemoryRunStore();
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(), runs,
+                List.of(new FakeRunner(() -> "done.")), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, null, null);
+        String id = service.create(brief("Build widget")).id();
+        await().atMost(Duration.ofSeconds(5)).until(() ->
+                tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+        for (int i = 3; i < 10; i++) {
+            runs.appendEvent(new AgentEvent(id, null, i, AgentEventType.TEXT, "part " + i, Instant.now()));
+        }
+
+        // Polling asks for what came after the newest event; the detail asks for the newest page and reports the total.
+        assertThat(service.eventsFrom(id, "tester", 5, 3))
+                .extracting(com.superagent.api.task.TaskEventDto::seq).containsExactly(6L, 7L, 8L);
+        assertThat(service.eventsFrom(id, "tester", 9, 200)).isEmpty();
+        assertThat(service.eventsBefore(id, "tester", 5, 2))
+                .extracting(com.superagent.api.task.TaskEventDto::seq).containsExactly(3L, 4L);
+        TaskDetailDto detail = service.detail(id, "tester");
+        assertThat(detail.eventsTotal()).isEqualTo(10);
+        assertThat(detail.events()).hasSize(10);
+    }
+
+    @Test
     void aStreamedAnswerWithAnEmptyResultIsNotLost() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         AgentRunner runner = new AgentRunner() {

@@ -1,10 +1,40 @@
-# SuperAgent + MySQL on one host:
-#   cp docker/.env.example docker/.env   # then set the passwords in it
+# SuperAgent in one container: it carries its own MySQL, so `docker run` alone is a working install. Nothing else
+# is needed; the database's data and generated password live in the superagent-data volume.
+#   cp docker/.env.example docker/.env      # optional: port, public URL, proxy
 #   docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
 # Open http://<host>:18080 and register your organization.
+#
+# To use a MySQL of your own instead: start the mysql service below (profile external-db), then set
+# SUPERAGENT_STORAGE_MYSQL_URL / _USERNAME / _PASSWORD on the superagent service (the env file has the lines).
 services:
+  superagent:
+    image: ${SUPERAGENT_IMAGE:-ghcr.io/oryx-labs/superagent:latest}
+    restart: unless-stopped
+    ports:
+      - "${SUPERAGENT_PORT:-18080}:18080"
+    environment:
+      SUPERAGENT_REGISTRATION_ENABLED: ${SUPERAGENT_REGISTRATION_ENABLED:-true}
+      SUPERAGENT_BASE_URL: ${SUPERAGENT_BASE_URL:-}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx2g}
+      # Outbound proxy for the model APIs, when the host can't reach them directly (e.g. http://host.docker.internal:7890).
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1,mysql
+      # An external database: uncomment all three and start the mysql service with --profile external-db.
+      # SUPERAGENT_STORAGE_MYSQL_URL: jdbc:mysql://mysql:3306/superagent?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+      # SUPERAGENT_STORAGE_MYSQL_USERNAME: superagent
+      # SUPERAGENT_STORAGE_MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - superagent-data:/app/data
+      - superagent-logs:/app/logs
+      - superagent-home:/home/superagent
+
+  # Only with --profile external-db, for a database outside the SuperAgent container.
   mysql:
     image: mysql:8.4
+    profiles: ["external-db"]
     restart: unless-stopped
     environment:
       MYSQL_DATABASE: superagent
@@ -20,34 +50,8 @@ services:
       timeout: 5s
       retries: 30
 
-  superagent:
-    image: ${SUPERAGENT_IMAGE:-ghcr.io/oryx-labs/superagent:latest}
-    restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
-    ports:
-      - "${SUPERAGENT_PORT:-18080}:18080"
-    environment:
-      SUPERAGENT_REGISTRATION_ENABLED: ${SUPERAGENT_REGISTRATION_ENABLED:-true}
-      SUPERAGENT_STORAGE_MYSQL_URL: jdbc:mysql://mysql:3306/superagent?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
-      SUPERAGENT_STORAGE_MYSQL_USERNAME: superagent
-      SUPERAGENT_STORAGE_MYSQL_PASSWORD: ${MYSQL_PASSWORD}
-      SUPERAGENT_BASE_URL: ${SUPERAGENT_BASE_URL:-}
-      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx2g}
-      # Outbound proxy for the model APIs, when the host can't reach them directly (e.g. http://host.docker.internal:7890).
-      HTTPS_PROXY: ${HTTPS_PROXY:-}
-      HTTP_PROXY: ${HTTP_PROXY:-}
-      NO_PROXY: localhost,127.0.0.1,mysql
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - superagent-data:/app/data
-      - superagent-logs:/app/logs
-      - superagent-home:/home/superagent
-
 volumes:
-  mysql-data:
   superagent-data:
   superagent-logs:
   superagent-home:
+  mysql-data:

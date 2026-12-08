@@ -9,14 +9,20 @@ OryxWork is self-hosted: you run it on your own server, with MySQL. Each [releas
 
 ## Option 1: Docker (recommended)
 
-The image has Java 21, Node.js 24 and the coding-agent CLIs preinstalled (Claude Code, Codex, Gemini CLI, Qwen Code, Kimi Code, DeepSeek Harness).
+The image has Java 21, Node.js 24, MySQL 8 and the coding-agent CLIs preinstalled (Claude Code, Codex, Gemini CLI,
+Qwen Code, Kimi Code, DeepSeek Harness), so one container is a working install:
 
 ```bash
-cp docker/.env.example docker/.env      # set the admin and MySQL passwords
-docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
+docker run -d --name superagent -p 18080:18080 \
+  -v superagent-data:/app/data -v superagent-logs:/app/logs -v superagent-home:/home/superagent \
+  ghcr.io/oryx-labs/superagent:latest
 ```
 
-This starts OryxWork and MySQL on `http://<host>:18080`. If the server can't reach the model APIs directly, set `HTTPS_PROXY` in `docker/.env`.
+On the first start it creates the database, its account and a password under `/app/data/mysql`; later starts reuse
+them. Open `http://<host>:18080` and register your organization. If the server can't reach the model APIs directly,
+pass `-e HTTPS_PROXY=http://…`. For a MySQL of your own, set `SUPERAGENT_STORAGE_MYSQL_URL` (and `_USERNAME`,
+`_PASSWORD`). Compose users: `cp docker/.env.example docker/.env`, then
+`docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`.
 
 ## Option 2: Release tarball
 
@@ -72,4 +78,4 @@ mvn clean install                           # build and test all modules
 mvn -pl superagent-server spring-boot:run   # run everything on :18080
 ```
 
-Release from a pull request titled `release: …` with the version bumped in the pom: merging it publishes the GitHub Release (tarball + `.sha256`) and the Docker images.
+A version is released by pushing its tag, with the pom already at that version: `git tag v1.2.3 && git push origin v1.2.3` publishes the GitHub Release (tarball + `.sha256`) and the Docker images. A pull request titled `release: …` only checks the release without publishing.

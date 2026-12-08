@@ -35,6 +35,18 @@ public class MysqlTaskPhaseStore extends AbstractJdbcTaskPhaseStore {
     }
 
     @Override
+    public void saveDiffs(String taskId, String diffsJson) {
+        if (diffsJson == null) {
+            jdbc.update("UPDATE task_phase SET diffs_json = NULL, updated_at = ? WHERE company_id = ? AND task_id = ?",
+                    nowUtc(), TenantSchema.company(), taskId);
+            return;
+        }
+        jdbc.update("INSERT INTO task_phase (company_id, task_id, phases_json, diffs_json, updated_at) "
+                        + "VALUES (?, ?, '{}', ?, ?) ON DUPLICATE KEY UPDATE diffs_json=VALUES(diffs_json), updated_at=VALUES(updated_at)",
+                TenantSchema.company(), taskId, diffsJson, nowUtc());
+    }
+
+    @Override
     public void delete(String taskId) {
         jdbc.update("DELETE FROM task_phase WHERE company_id = ? AND task_id = ?", TenantSchema.company(), taskId);
     }

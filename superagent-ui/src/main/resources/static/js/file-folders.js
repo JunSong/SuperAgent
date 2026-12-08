@@ -41,7 +41,7 @@ const ffEl = {
   projects: document.getElementById("ffProjects"),
 };
 let ffFolders = [];       // [{id, name, parentId, path}], sorted by path
-let ffChosen = FF_ALL;
+let ffChosen = remembered("superagent.files.folder", FF_ALL);
 const ffCollapsed = new Set();
 let ffProjects = [];       // [{projectId, name, archived, writable, folders, placements: {fileId: folderId|""}}]
 let ffProjectFiles = null; // the chosen project's files (members see files there they may not see elsewhere)
@@ -184,6 +184,7 @@ function ffRenderTree() {
 
 async function ffChoose(id) {
   ffChosen = id;
+  remember("superagent.files.folder", ffChosen);
   await ffLoadProjectFiles();
   renderFileTable();
 }

@@ -258,6 +258,7 @@ const settingsTabs = document.getElementById("settingsTabs");
 let settingsTab = "company";
 
 function showSettingsTab(tab) {
+  if (currentView === "settings") setDetailHash("settings", tab); // a refresh comes back to this tab
   settingsTab = tab;
   settingsTabs.querySelectorAll("[data-settings-tab]").forEach(b => {
     const on = b.dataset.settingsTab === tab;

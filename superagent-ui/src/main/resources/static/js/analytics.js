@@ -2,7 +2,7 @@
 // Classic script sharing one global scope with the others; index.html loads them in order.
 "use strict";
 
-let anDays = 30;
+let anDays = Number(remembered("superagent.analytics.days", 30)) || 30;
 
 async function loadAnalytics() {
   anPeoplePage = 1;
@@ -69,6 +69,7 @@ document.getElementById("anPeriods").addEventListener("click", e => {
   const b = e.target.closest("button[data-days]");
   if (!b) return;
   anDays = Number(b.dataset.days);
+  remember("superagent.analytics.days", anDays);
   loadAnalytics();
 });
 

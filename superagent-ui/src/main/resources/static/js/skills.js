@@ -274,12 +274,14 @@ function renderSkillMarkdown(skill) {
 
 function openSkillDrawer(id) {
   skSelectedId = id;
+  if (currentView === "skills") setDetailHash("skills", id);
   skEditing = null;
   skel.drawer.hidden = false;
   renderSkill();
 }
 
 function closeSkillDrawer() {
+  if (currentView === "skills" && skSelectedId) setDetailHash("skills", null);
   skel.drawer.hidden = true;
   skSelectedId = null;
   skEditing = null;

@@ -6,6 +6,7 @@ import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.PhoneNumbers;
 import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.tenant.QuotaService;
@@ -34,11 +35,13 @@ public class UserService {
     private final UserStore users;
     private final PasswordEncoder encoder;
     private final QuotaService quotas;
+    private final UserIdentityStore identities;
 
-    public UserService(UserStore users, PasswordEncoder encoder, QuotaService quotas) {
+    public UserService(UserStore users, PasswordEncoder encoder, QuotaService quotas, UserIdentityStore identities) {
         this.quotas = quotas;
         this.users = users;
         this.encoder = encoder;
+        this.identities = identities;
     }
 
     /** Everyone in the company who can sign in. */
@@ -121,6 +124,7 @@ public class UserService {
     public void delete(String id) {
         User existing = users.findById(id).orElseThrow(() -> new UserNotFoundException(id));
         requireAnAdminLeft(existing, null);
+        identities.deleteByUser(id);
         users.delete(id); // its id is never given to anyone else, so nothing it owned passes to a newcomer
     }
 

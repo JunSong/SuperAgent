@@ -557,6 +557,7 @@ const ctEl = {
 let ctFor = null;
 
 function openConnTools(c) {
+  if (currentView === "connectors") setDetailHash("connectors", c.id);
   ctFor = c;
   ctEl.title.textContent = L("conn.toolsTitle", { name: c.name });
   ctEl.drawer.hidden = false;
@@ -653,7 +654,12 @@ function connToolRow(t) {
 }
 
 ctEl.refresh.addEventListener("click", () => loadConnTools(true));
-ctEl.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { ctEl.drawer.hidden = true; ctFor = null; }));
+function closeConnTools() {
+  ctEl.drawer.hidden = true;
+  ctFor = null;
+  if (currentView === "connectors") setDetailHash("connectors", null);
+}
+ctEl.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeConnTools));
 
 // ---------- the admin's add / edit form ----------
 
@@ -779,7 +785,7 @@ document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!cel.modal.hidden) closeConnectorModal();
   if (!cel.tokenModal.hidden) cel.tokenModal.hidden = true;
-  if (!ctEl.drawer.hidden) { ctEl.drawer.hidden = true; ctFor = null; }
+  if (!ctEl.drawer.hidden) closeConnTools();
 });
 
 // Full-page navigation to the provider's authorize endpoint (the built-in OAuth connectors' id is the provider:

@@ -121,6 +121,8 @@ public class ModelPriceService implements ModelRouter {
     private volatile java.util.Map<String, String> discoveredCli = java.util.Map.of();
     /** Which shared keys list each model; for the model detail page. */
     private volatile java.util.Map<String, java.util.List<String>> discoveredKeys = java.util.Map.of();
+    /** A Models-page refresh produced an authoritative key/login catalogue; old CLI caches must not leak into it. */
+    private volatile boolean discoveredCurrent;
 
     private final java.util.Map<String, Instant> failedUntil = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, String> failedWhy = new java.util.concurrent.ConcurrentHashMap<>();
@@ -217,19 +219,21 @@ public class ModelPriceService implements ModelRouter {
         Map<String, String> saved = store.all();
         Map<String, String> clis = new LinkedHashMap<>();
         Map<String, Boolean> available = new LinkedHashMap<>();
-        for (ProviderCatalog.Entry e : ProviderCatalog.all()) {
-            if (!providers.enabled(e.key())) {
-                continue;
-            }
-            for (ProviderModelDto m : providers.storedModels(e.key())) {
-                if (m.canInfer()) {
-                    providers.cliFor(m.id()).ifPresent(cli -> {
-                        clis.put(m.id(), cli);
-                        available.put(m.id(), true);
-                    });
+        if (!discoveredCurrent) {
+            for (ProviderCatalog.Entry e : ProviderCatalog.all()) {
+                if (!providers.enabled(e.key())) {
+                    continue;
                 }
-                clis.putIfAbsent(m.id(), e.key());
-                available.putIfAbsent(m.id(), false);
+                for (ProviderModelDto m : providers.storedModels(e.key())) {
+                    if (m.canInfer()) {
+                        providers.cliFor(m.id()).ifPresent(cli -> {
+                            clis.put(m.id(), cli);
+                            available.put(m.id(), true);
+                        });
+                    }
+                    clis.putIfAbsent(m.id(), e.key());
+                    available.putIfAbsent(m.id(), false);
+                }
             }
         }
         // A model on the company's list that no CLI lists any more still shows, as one that can't run.
@@ -241,8 +245,8 @@ public class ModelPriceService implements ModelRouter {
                 });
         discoveredCli.forEach((id, cli) -> {
             clis.putIfAbsent(id, cli);
-            // Listed by a key is not the same as working: only a model that passed its inference check may be added.
-            available.putIfAbsent(id, false);
+            // The explicit refresh just listed this from a healthy key (or checked local Codex login).
+            available.put(id, true);
         });
         List<Candidate> all = clis.entrySet().stream().map(e -> {
             String id = e.getKey();
@@ -489,6 +493,7 @@ public class ModelPriceService implements ModelRouter {
     public void setDiscovered(java.util.Map<String, String> cliById, java.util.Map<String, java.util.List<String>> keysById) {
         this.discoveredCli = java.util.Map.copyOf(cliById);
         this.discoveredKeys = java.util.Map.copyOf(keysById);
+        this.discoveredCurrent = true;
     }
 
     public ModelPricesDto overview() {

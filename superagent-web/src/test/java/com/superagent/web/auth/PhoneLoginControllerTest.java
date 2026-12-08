@@ -14,6 +14,8 @@ import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentity;
+import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
 import com.superagent.core.verification.LoginConfigLog;
@@ -29,6 +31,7 @@ import com.superagent.platform.tenant.CompanyService;
 import com.superagent.platform.tenant.QuotaService;
 import com.superagent.platform.user.AccountService;
 import com.superagent.platform.user.PhoneLoginService;
+import com.superagent.platform.user.UserIdentityService;
 import com.superagent.platform.user.UserService;
 import com.superagent.platform.verification.VerificationService;
 import com.superagent.web.GlobalExceptionHandler;
@@ -97,6 +100,7 @@ class PhoneLoginControllerTest {
             PhoneLoginController.class,
             SettingsController.class,
             UserController.class,
+            UserIdentityService.class,
             AppUserDetailsService.class
     })
     static class TestApp {
@@ -445,9 +449,21 @@ class PhoneLoginControllerTest {
         }
 
         @Bean
-        UserService userService(UserStore users, PasswordEncoder encoder, CompanyStore companies) {
+        UserIdentityStore userIdentityStore() {
+            return new UserIdentityStore() {
+                public List<UserIdentity> listByUser(String userId) { return List.of(); }
+                public Optional<UserIdentity> find(String provider, String externalId) { return Optional.empty(); }
+                public void save(UserIdentity identity) { }
+                public boolean delete(String userId, String provider) { return false; }
+                public void deleteByUser(String userId) { }
+            };
+        }
+
+        @Bean
+        UserService userService(UserStore users, PasswordEncoder encoder, CompanyStore companies,
+                                UserIdentityStore identities) {
             QuotaService quotas = new QuotaService(companies, null, 0, 0, 0L);
-            return new UserService(users, encoder, quotas);
+            return new UserService(users, encoder, quotas, identities);
         }
     }
 

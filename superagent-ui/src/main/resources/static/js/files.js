@@ -64,7 +64,9 @@ async function renderFileProjects() {
   const list = await refreshProjects();
   flel.project.replaceChildren(new Option(L("proj.filterAll"), ""),
     ...list.map(p => new Option(p.name + (p.status === "archived" ? " · " + L("proj.archived") : ""), p.id)));
-  flel.project.value = list.some(p => p.id === current) ? current : "";
+  const saved = remembered("superagent.files.project", "");
+  flel.project.value = list.some(p => p.id === current) ? current
+    : list.some(p => p.id === saved) ? saved : "";
   flel.project.hidden = !list.length;
 }
 
@@ -182,7 +184,10 @@ function fileRow(f) {
 
 flel.search.addEventListener("input", renderFileTable);
 flel.agent.addEventListener("change", renderFileTable);
-flel.project.addEventListener("change", loadFiles);
+flel.project.addEventListener("change", () => {
+  remember("superagent.files.project", flel.project.value);
+  loadFiles();
+});
 flel.tabs.addEventListener("click", e => {
   const t = e.target.closest(".model-tab");
   if (t) { flKind = t.dataset.kind; renderFileTable(); }
@@ -196,6 +201,7 @@ async function openFile(fileOrId) {
     try { f = await api.getFile(fileOrId); } catch (e) { showToast(L("fl.gone"), true); return; }
   }
   flOpen = f;
+  if (currentView === "files") setDetailHash("files", f.id); // a refresh comes back to this file
   flel.title.textContent = fileIcon(f) + " " + f.name;
   const link = f.kind === "link";
   flel.meta.textContent = [fileSource(f), L(link ? "fl.sharedBy" : "fl.askedBy", { name: f.ownerName || personName(f.owner) }),
@@ -358,7 +364,11 @@ async function saveFileTags(f, tags) {
   if (focus) focus.focus();
 }
 
-function closeFile() { flel.drawer.hidden = true; flOpen = null; }
+function closeFile() {
+  flel.drawer.hidden = true;
+  flOpen = null;
+  if (currentView === "files") setDetailHash("files", null);
+}
 flel.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeFile));
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !flel.drawer.hidden && document.getElementById("kbModal").hidden) closeFile();

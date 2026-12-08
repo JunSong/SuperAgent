@@ -109,10 +109,12 @@ class ProviderServiceTest {
         List<ProviderModelDto> models = List.of(
                 new ProviderModelDto("gpt-6-sol", "GPT-6 Sol", List.of("low", "medium", "high"), "medium", "model", 400000, true));
         String error;
+        RunCredential lastCredential;
         FakeFetcher() { super(new FakeProbe(true, true), new MachineCredentials(Map.<String, String>of()::get,
                 Path.of(System.getProperty("java.io.tmpdir"), "sa-test-claude"),
                 Path.of(System.getProperty("java.io.tmpdir"), "sa-test-codex"))); }
         @Override public Result fetch(String key, RunCredential credential) throws IOException {
+            lastCredential = credential;
             if (error != null) {
                 throw new IOException(error);
             }
@@ -293,8 +295,61 @@ class ProviderServiceTest {
         assertThat(service.refreshLocal(p).canInfer()).isTrue();
         ModelProvider fetched = service.refreshModels(p);
         assertThat(fetched.modelsJson()).contains("gpt-6-sol");
+        assertThat(service.localLogins()).containsExactly(new ProviderService.LocalLogin("codex", true));
         service.refreshInference(fetched, true);
         assertThat(inference.calls).isGreaterThan(0);
+    }
+
+    @Test
+    void refreshingLocalCodexLoginModelsUsesItsSubscriptionInsteadOfAnOldKeyCache() {
+        InMemoryStore store = new InMemoryStore();
+        FakeFetcher fetcher = new FakeFetcher();
+        FakeInference inference = new FakeInference();
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(credentials.allowsCliLogin("codex")).thenReturn(true);
+        org.mockito.Mockito.when(credentials.current("codex")).thenReturn(new CredentialService.Choice(null));
+        ProviderService service = new ProviderService(store, new FakeProbe(true, true), fetcher, inference,
+                new FakeNode(new FakeProbe(true, true), "v24.11.0"), credentials);
+        ModelProvider provider = new ModelProvider("codex-local-login", "codex", true, true, true, "1.2.3", null,
+                "ok", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+        store.save(provider);
+
+        service.refreshLocalLoginModelsNow();
+
+        assertThat(fetcher.lastCredential).isNull();
+        assertThat(service.detail(provider.id()).models()).extracting(ProviderModelDto::id).containsExactly("gpt-6-sol");
+        assertThat(service.detail(provider.id()).models()).singleElement()
+                .satisfies(model -> assertThat(model.canInfer()).isTrue());
+        assertThat(inference.calls).isEqualTo(1);
+    }
+
+    @Test
+    void losingTheLastApiKeyMakesPreviouslyProbedModelsUnavailable() {
+        InMemoryStore store = new InMemoryStore();
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(credentials.hasOwnKey("codex")).thenReturn(true);
+        org.mockito.Mockito.when(credentials.canChoose("codex")).thenReturn(true);
+        org.mockito.Mockito.when(credentials.current("codex"))
+                .thenReturn(new CredentialService.Choice(new RunCredential("key", null, "secret", true)));
+        ProviderService service = new ProviderService(store, new FakeProbe(true, true), new FakeFetcher(), new FakeInference(),
+                new FakeNode(new FakeProbe(true, true), "v24.11.0"), credentials);
+        ModelProvider provider = new ModelProvider("codex-key-loss", "codex", true, true, true, "1.2.3", null,
+                "ok", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+        store.save(provider);
+
+        ModelProvider fetched = service.refreshModels(provider);
+        service.refreshInference(fetched, true);
+        idle(service, provider.id());
+        assertThat(service.detail(provider.id()).models()).singleElement().satisfies(m -> assertThat(m.canInfer()).isTrue());
+
+        org.mockito.Mockito.when(credentials.hasOwnKey("codex")).thenReturn(false);
+        org.mockito.Mockito.when(credentials.canChoose("codex")).thenReturn(false);
+        service.refreshModels(store.findById(provider.id()).orElseThrow());
+
+        assertThat(service.detail(provider.id()).models()).singleElement().satisfies(m -> {
+            assertThat(m.canInfer()).isFalse();
+            assertThat(m.inferError()).isEqualTo("没有可用的 API Key");
+        });
     }
 
     @Test

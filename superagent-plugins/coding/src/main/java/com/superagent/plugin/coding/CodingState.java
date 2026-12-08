@@ -55,7 +55,8 @@ public class CodingState extends HarnessState {
     public List<ChangedFile> files = new ArrayList<>();
     /** Uncommitted files in the user's checkout when the task started: what a merge may collide with. */
     public List<String> dirtyAtStart = new ArrayList<>();
-    public Map<String, String> patches = new LinkedHashMap<>();
+    /** Each file's diff: too big for the state JSON, kept beside it and fetched when a file is opened. */
+    public transient Map<String, String> patches = new LinkedHashMap<>();
     public List<Round> rounds = new ArrayList<>();
     public int fixBudget = 3;
     /** Times the spec step was entered without a usable spec; past the cap the platform stops rewriting it. */

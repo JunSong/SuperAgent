@@ -259,8 +259,14 @@ const uel = {
   orgTitle: document.getElementById("orgTeamTitle"),
   orgMembers: document.getElementById("orgMembers"),
   orgEmpty: document.getElementById("orgEmpty"),
+  identitiesField: document.getElementById("ufIdentitiesField"),
+  identities: document.getElementById("ufIdentities"),
+  identityProvider: document.getElementById("ufIdentityProvider"),
+  identityExternalId: document.getElementById("ufIdentityExternalId"),
+  identityBind: document.getElementById("ufIdentityBind"),
 };
 let allUsers = [];
+let userIdentities = [];
 let org = { members: [], teams: [] };
 let usersTab = "users";
 let orgTeam = null;          // the team picked in the organisation tab
@@ -275,6 +281,12 @@ Object.assign(api, {
   handoverExecute: body => fetch("/api/v1/admin/handover", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
   }).then(r => r.json()),
+  listIdentities: userId => fetch("/api/v1/users/" + userId + "/identities").then(r => r.json()),
+  bindIdentity: (userId, body) => fetch("/api/v1/users/" + userId + "/identities", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  }).then(r => r.json()),
+  unbindIdentity: (userId, provider) => fetch("/api/v1/users/" + userId + "/identities?provider="
+    + encodeURIComponent(provider), { method: "DELETE" }).then(r => r.json()),
 });
 
 async function loadUsers() {
@@ -304,6 +316,63 @@ function renderUsers() {
   uel.empty.textContent = L(allUsers.length ? "users.noMatch" : "users.empty");
 }
 uel.search.addEventListener("input", renderUsers);
+
+// ---- external identities (edit mode) ----
+
+function renderIdentities() {
+  if (!userIdentities.length) {
+    const empty = document.createElement("span");
+    empty.className = "identity-list__empty";
+    empty.textContent = L("users.identityEmpty");
+    uel.identities.replaceChildren(empty);
+    return;
+  }
+  uel.identities.replaceChildren(...userIdentities.map(i => {
+    const row = document.createElement("div");
+    row.className = "identity-list__row";
+    const id = document.createElement("span");
+    id.textContent = i.displayName ? i.displayName + " · " + i.externalId : i.externalId;
+    id.title = i.externalId;
+    const provider = document.createElement("span");
+    provider.className = "identity-list__provider";
+    provider.textContent = i.provider;
+    row.append(id, provider, linkBtn(L("users.identityUnbind"), () => unbindIdentity(i), "link-btn--danger"));
+    return row;
+  }));
+}
+
+async function loadIdentities(userId) {
+  const res = await api.listIdentities(userId).catch(() => null);
+  if (!editingUser || editingUser.id !== userId) return; // another user was opened meanwhile
+  userIdentities = (res && res.data) || [];
+  renderIdentities();
+}
+
+async function unbindIdentity(identity) {
+  if (!editingUser) return;
+  const res = await api.unbindIdentity(editingUser.id, identity.provider).catch(() => null);
+  if (!res || res.code !== "ok") {
+    showToast((res && res.message) || L("users.identityUnbindFailed"), true);
+    return;
+  }
+  await loadIdentities(editingUser.id);
+}
+
+uel.identityBind.addEventListener("click", async () => {
+  if (!editingUser) return;
+  const provider = uel.identityProvider.value.trim();
+  const externalId = uel.identityExternalId.value.trim();
+  if (!provider || !externalId) { showToast(L("users.identityRequired"), true); return; }
+  uel.identityBind.disabled = true;
+  try {
+    const res = await api.bindIdentity(editingUser.id, { provider, externalId }).catch(() => null);
+    if (!res || !res.data) { showToast((res && res.message) || L("users.identityBindFailed"), true); return; }
+    uel.identityExternalId.value = "";
+    await loadIdentities(editingUser.id);
+  } finally {
+    uel.identityBind.disabled = false;
+  }
+});
 
 function userRow(u) {
   const tr = document.createElement("tr");
@@ -441,6 +510,12 @@ function openUserModal(u) {
   uel.passwordLabel.textContent = L(u ? "users.fNewPassword" : "users.fPassword");
   uel.password.placeholder = u ? L("users.fNewPasswordPh") : "";
   uel.role.value = u && (u.roles || []).includes("ADMIN") ? "ADMIN" : "USER";
+  userIdentities = [];
+  uel.identitiesField.hidden = !u;
+  uel.identityProvider.value = u ? "wecom" : "";
+  uel.identityExternalId.value = "";
+  renderIdentities();
+  if (u) loadIdentities(u.id);
   uel.modal.hidden = false;
   (u ? uel.displayName : userKind === "phone" ? uel.displayName : uel.username).focus();
 }

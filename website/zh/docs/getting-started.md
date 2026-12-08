@@ -9,14 +9,15 @@ OryxWork 是自托管的：部署在你们自己的服务器上，配合 MySQL �
 
 ## 方式一：Docker（推荐）
 
-镜像里预装了 Java 21、Node.js 24 和编码 Agent CLI（Claude Code、Codex、Gemini CLI、Qwen Code、Kimi Code、DeepSeek Harness）。
+镜像里预装了 Java 21、Node.js 24、MySQL 8 和编码 Agent CLI（Claude Code、Codex、Gemini CLI、Qwen Code、Kimi Code、DeepSeek Harness），一个容器就是完整安装：
 
 ```bash
-cp docker/.env.example docker/.env      # 设置管理员密码和 MySQL 密码
-docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
+docker run -d --name superagent -p 18080:18080 \
+  -v superagent-data:/app/data -v superagent-logs:/app/logs -v superagent-home:/home/superagent \
+  ghcr.io/oryx-labs/superagent:latest
 ```
 
-这会在 `http://<host>:18080` 启动 OryxWork 和 MySQL。如果服务器不能直接访问模型 API，在 `docker/.env` 里设置 `HTTPS_PROXY`。
+首次启动会在 `/app/data/mysql` 下建库、建账号并生成密码，之后重启沿用。打开 `http://<host>:18080` 注册组织即可。服务器不能直接访问模型 API 时，加 `-e HTTPS_PROXY=http://…`。要接自己的 MySQL，设 `SUPERAGENT_STORAGE_MYSQL_URL`（以及 `_USERNAME`、`_PASSWORD`）。用 compose：`cp docker/.env.example docker/.env`，再 `docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`。
 
 ## 方式二：发布包
 
@@ -72,4 +73,4 @@ mvn clean install                           # 构建并测试所有模块
 mvn -pl superagent-server spring-boot:run   # 在 :18080 上运行全部
 ```
 
-发版：提一个标题以 `release: …` 开头、并在 pom 里升好版本号的 Pull Request，合并后会自动发布 GitHub Release（发布包 + `.sha256`）和 Docker 镜像。
+发版：在 pom 里升好版本号后打 tag 并推送（`git tag v1.2.3 && git push origin v1.2.3`），会发布 GitHub Release（发布包 + `.sha256`）和 Docker 镜像；标题以 `release: …` 开头的 Pull Request 只做发布前检查，不发布。

@@ -6,6 +6,7 @@ import com.superagent.core.connector.ConnectorCredentialStore;
 import com.superagent.core.connector.ConnectorStore;
 import com.superagent.core.task.TaskStore;
 import com.superagent.core.task.TaskPhaseStore;
+import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserStore;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -103,6 +104,11 @@ public class JdbcStorageConfiguration {
         @Bean
         UserStore mysqlUserStore(JdbcTemplate mysqlJdbcTemplate) {
             return new MysqlUserStore(mysqlJdbcTemplate);
+        }
+
+        @Bean
+        UserIdentityStore mysqlUserIdentityStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlUserIdentityStore(mysqlJdbcTemplate);
         }
     }
 

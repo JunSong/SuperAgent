@@ -24,7 +24,7 @@ const tdel = {
   messages: document.getElementById("todoMessages"),
 };
 let notices = [];
-let todoFilter = "all";
+let todoFilter = remembered("superagent.todo.filter", "all");
 
 const TODO_KIND = {
   confirm: { icon: "⚠️", label: "todo.kindConfirm" },
@@ -138,7 +138,11 @@ async function renderTodoStats() {
       el.append(v, l);
       if (m.filter) {
         el.type = "button";
-        el.addEventListener("click", () => { todoFilter = todoFilter === m.filter ? "all" : m.filter; renderTodos(); });
+        el.addEventListener("click", () => {
+          todoFilter = todoFilter === m.filter ? "all" : m.filter;
+          remember("superagent.todo.filter", todoFilter);
+          renderTodos();
+        });
       }
       return el;
     }));
@@ -225,7 +229,12 @@ function todoActions(n) {
         ...(projectList.some(p => p.status !== "archived")
           ? [[L("rq.todoToReq"), () => rqTodoToRequirement(n.linkId, n.title)]] : []),
         [L("todo.markDone"), () => api.todoStatus(n.linkId, "done")],
-        [L("todo.sourceMessages"), () => { todoFilter = "messages"; renderTodos(); loadInbox(); }], ignore];
+        [L("todo.sourceMessages"), () => {
+          todoFilter = "messages";
+          remember("superagent.todo.filter", todoFilter);
+          renderTodos();
+          loadInbox();
+        }], ignore];
     case "done":
       return [[L("todo.viewResult"), async () => { await api.noticeAction(n.id, "done"); openTaskFromTodo(n.linkId); }, true], read];
     default:
@@ -272,6 +281,7 @@ tdel.tabs.addEventListener("click", e => {
   const t = e.target.closest(".ws-tab");
   if (!t) return;
   todoFilter = t.dataset.filter;
+  remember("superagent.todo.filter", todoFilter);
   renderTodos();
   if (todoFilter === "messages") loadInbox();
 });
