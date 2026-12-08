@@ -50,11 +50,15 @@ class PersonalMachineTest {
         session.receive(new Message.WsCall("c1", Message.WsOp.list, new Message.WsRef("w", elsewhere.toString()), "", null, null, null));
         session.receive(new Message.WsCall("c2", Message.WsOp.list, new Message.WsRef("w", workspaces.toString()), "", null, null, null));
         // The platform's look at the whole machine (where a repository really is): fine inside, refused outside.
-        session.receive(new Message.WsCall("c3", Message.WsOp.stat, new Message.WsRef("w", "/"), repo.toString(), null, null, null));
-        session.receive(new Message.WsCall("c4", Message.WsOp.stat, new Message.WsRef("w", "/"), elsewhere.toString(), null, null, null));
-        session.receive(new Message.WsCall("c5", Message.WsOp.stat, new Message.WsRef("w", "/"), repo + "/../private", null, null, null));
+        // (Its root is "*", which isn't a path on Windows: the path asked for is what's checked.)
+        String machine = com.superagent.core.workspace.WorkspaceRef.MACHINE;
+        session.receive(new Message.WsCall("c3", Message.WsOp.stat, new Message.WsRef("w", machine), repo.toString(), null, null, null));
+        session.receive(new Message.WsCall("c4", Message.WsOp.stat, new Message.WsRef("w", machine), elsewhere.toString(), null, null, null));
+        session.receive(new Message.WsCall("c5", Message.WsOp.stat, new Message.WsRef("w", machine), repo + "/../private", null, null, null));
+        session.receive(new Message.WsCall("c6", Message.WsOp.realPath, new Message.WsRef("w", machine), repo.toString(), null, null, null));
+        session.receive(new Message.WsCall("c7", Message.WsOp.list, new Message.WsRef("w", machine), "", null, null, null));
 
-        await().atMost(Duration.ofSeconds(10)).until(() -> out.stream().filter(m -> m instanceof Message.WsResult).count() == 5
+        await().atMost(Duration.ofSeconds(10)).until(() -> out.stream().filter(m -> m instanceof Message.WsResult).count() == 7
                 && out.stream().anyMatch(m -> m instanceof Message.ProcAccepted));
         assertThat(out).filteredOn(m -> m instanceof Message.ProcRejected).extracting(m -> ((Message.ProcRejected) m).run())
                 .containsExactlyInAnyOrder("r1", "r2");
@@ -63,7 +67,7 @@ class PersonalMachineTest {
         assertThat(out).filteredOn(m -> m instanceof Message.WsResult r && r.id().equals("c1"))
                 .singleElement().satisfies(m -> assertThat(((Message.WsResult) m).error().message()).contains("outside"));
         assertThat(out).filteredOn(m -> m instanceof Message.WsResult r && r.error() == null)
-                .extracting(m -> ((Message.WsResult) m).id()).containsExactlyInAnyOrder("c2", "c3");
+                .extracting(m -> ((Message.WsResult) m).id()).containsExactlyInAnyOrder("c2", "c3", "c6");
     }
 
     private static Message.ProcSpec sh(Path dir) {

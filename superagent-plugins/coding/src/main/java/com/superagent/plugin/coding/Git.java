@@ -135,10 +135,39 @@ final class Git {
 
     /** A check, through the shell, as a person would type it. */
     Result shell(Path dir, String command, int timeoutSeconds) {
-        // A Worker's shell is taken as POSIX (Linux, macOS): Windows Workers aren't supported yet.
-        boolean windows = WINDOWS && !remote(dir);
-        java.util.Optional<Path> bash = windows ? GIT_BASH.computeIfAbsent(searchPath(), Git::gitBash) : java.util.Optional.empty();
+        boolean remote = remote(dir);
+        boolean windows = remote ? Machines.windows(dir) : WINDOWS;
+        java.util.Optional<Path> bash = !windows ? java.util.Optional.empty()
+                : remote ? remoteGitBash(dir) : GIT_BASH.computeIfAbsent(searchPath(), Git::gitBash);
         return run(shellCommand(command, windows, bash), dir, timeoutSeconds, Map.of(), true, true);
+    }
+
+    /** Per Worker: Git for Windows' bash there, once found (a coding task there has git). */
+    private static final Map<String, Path> REMOTE_GIT_BASH = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Git for Windows' bash on {@code dir}'s Windows Worker: {@code <root>/bin/bash.exe}, the root three levels above
+     * git's exec path ({@code <root>/mingw64/libexec/git-core}); kept once it starts. Not "bash" on the search path:
+     * that is usually WSL's. Empty when it isn't there, for {@code cmd /c}.
+     */
+    private java.util.Optional<Path> remoteGitBash(Path dir) {
+        String worker = com.superagent.core.workspace.WorkspaceRef.of(dir.toString()).worker();
+        Path known = REMOTE_GIT_BASH.get(worker);
+        if (known != null) {
+            return java.util.Optional.of(known);
+        }
+        Result exec = git(dir, 30, Map.of(), "--exec-path");
+        Path root = exec.ok() ? Path.of(Machines.slashes(exec.out().strip())).getParent() : null;
+        root = root == null || root.getParent() == null ? null : root.getParent().getParent();
+        if (root == null) {
+            return java.util.Optional.empty();
+        }
+        Path bash = Path.of(root.toString().replace('\\', '/') + "/bin/bash.exe");
+        if (run(List.of(bash.toString(), "-c", "true"), dir, 30, Map.of(), false, false).ok()) {
+            REMOTE_GIT_BASH.put(worker, bash);
+            return java.util.Optional.of(bash);
+        }
+        return java.util.Optional.empty();
     }
 
     private static final boolean WINDOWS = WINDOWS_OS;

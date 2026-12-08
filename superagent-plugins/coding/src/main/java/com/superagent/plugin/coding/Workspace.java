@@ -58,7 +58,7 @@ final class Workspace {
             }
             String where = s.machine == null ? "这台服务器" : "Worker";
             Path given = Machines.on(s.machine, s.repo);
-            if (!Path.of(s.repo).isAbsolute() || !machineDirectory(given)) {
+            if (!Machines.absolute(s.repo) || !machineDirectory(given)) {
                 throw new IllegalArgumentException("找不到代码目录 " + s.repo + "：请写" + where + "上的完整路径");
             }
             Path path = real(given);
@@ -104,7 +104,8 @@ final class Workspace {
         Path mine = Path.of(Machines.abs(p));
         return roots.stream().anyMatch(r -> {
             try {
-                return files().realPath(Machines.machineOf(p), r.toString()).map(real -> mine.startsWith(Path.of(real)))
+                return files().realPath(Machines.machineOf(p), r.toString())
+                        .map(real -> mine.startsWith(Path.of(Machines.slashes(real))))
                         .orElse(false); // a root that no longer exists allows nothing
             } catch (IOException | IllegalArgumentException e) {
                 return false;
