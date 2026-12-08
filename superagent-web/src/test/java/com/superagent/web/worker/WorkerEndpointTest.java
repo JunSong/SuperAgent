@@ -28,6 +28,9 @@ import static org.assertj.core.api.Assertions.catchThrowable;
  * Only the current registration token or a Worker's own, unrevoked credential opens the endpoint: anything else is
  * turned away before the upgrade.
  */
+// Starts a Spring Boot application, which sets up the JVM's one Logback context as it starts: two at once break each
+// other (ConcurrentModificationException in LoggerContext). Every test that starts one takes this lock.
+@org.junit.jupiter.api.parallel.ResourceLock("spring-boot-logging")
 class WorkerEndpointTest {
 
     private static int status(String auth) throws Exception {

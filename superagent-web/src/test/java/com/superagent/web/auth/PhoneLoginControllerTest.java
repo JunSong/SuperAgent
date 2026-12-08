@@ -82,6 +82,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+// Starts a Spring Boot application, which sets up the JVM's one Logback context as it starts: two at once break each
+// other (ConcurrentModificationException in LoggerContext). Every test that starts one takes this lock.
+@org.junit.jupiter.api.parallel.ResourceLock("spring-boot-logging")
 @SpringBootTest(classes = PhoneLoginControllerTest.TestApp.class)
 @AutoConfigureMockMvc
 @Execution(ExecutionMode.SAME_THREAD)

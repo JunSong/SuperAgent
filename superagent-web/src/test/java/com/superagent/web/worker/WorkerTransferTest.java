@@ -20,6 +20,9 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** A large file goes over a one-time HTTP slot, both ways; the slot is that Worker's alone, and works once. */
+// Starts a Spring Boot application, which sets up the JVM's one Logback context as it starts: two at once break each
+// other (ConcurrentModificationException in LoggerContext). Every test that starts one takes this lock.
+@org.junit.jupiter.api.parallel.ResourceLock("spring-boot-logging")
 class WorkerTransferTest {
 
     @Test

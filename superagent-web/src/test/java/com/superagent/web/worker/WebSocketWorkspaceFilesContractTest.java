@@ -12,6 +12,9 @@ import java.nio.file.Path;
 import java.util.UUID;
 
 /** Workspaces on a Worker connected over the real endpoint meet the same contract as ones here. */
+// Starts a Spring Boot application, which sets up the JVM's one Logback context as it starts: two at once break each
+// other (ConcurrentModificationException in LoggerContext). Every test that starts one takes this lock.
+@org.junit.jupiter.api.parallel.ResourceLock("spring-boot-logging")
 class WebSocketWorkspaceFilesContractTest extends WorkspaceFilesContract {
 
     @TempDir
