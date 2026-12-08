@@ -3253,7 +3253,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
         @Override
         public Model plannerModel(Task task) {
-            if (selector == null) {
+            // On an employee's own computer the CLI runs on their own sign-in and default model: there is no cheaper
+            // company model to plan on, so the spec is written by the task's own CLI.
+            if (selector == null || (personalRuns != null && personalRuns.ownerOf(task.workspaceDir()).isPresent())) {
                 return null;
             }
             Set<String> clis = runners.keySet().stream().map(AgentType::cliName).collect(java.util.stream.Collectors.toSet());

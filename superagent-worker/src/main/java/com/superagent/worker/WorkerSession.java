@@ -414,14 +414,25 @@ public final class WorkerSession implements Channel.Receiver {
 
     private Message.WsResult call(Message.WsCall c) {
         try {
-            // What the call reaches: a look at the whole machine (root "/") is fine for a path inside what's allowed.
-            java.nio.file.Path root = java.nio.file.Path.of(c.ws().root());
-            checkWithin(c.path() == null || c.path().isBlank() ? root : root.resolve(c.path()).normalize(), "workspace");
+            checkWithin(reached(c), "workspace");
             // The control plane names this Worker; here, it's this machine.
             return WorkspaceCalls.apply(files, c, new WorkspaceRef(WorkspaceRef.LOCAL, c.ws().root()), http);
         } catch (IOException | RuntimeException e) {
             return new Message.WsResult(c.id(), errorOf(e), null, null, null, null);
         }
+    }
+
+    /**
+     * What a call reaches: a path in a workspace, or, on the whole machine (its root is {@link WorkspaceRef#MACHINE},
+     * "*", not a path on Windows), the absolute path itself; the whole machine as such is outside any allowed directory.
+     */
+    private static java.nio.file.Path reached(Message.WsCall c) {
+        boolean blank = c.path() == null || c.path().isBlank();
+        if (WorkspaceRef.MACHINE.equals(c.ws().root())) {
+            return blank ? java.nio.file.Path.of(java.io.File.listRoots()[0].getPath()) : java.nio.file.Path.of(c.path()).normalize();
+        }
+        java.nio.file.Path root = java.nio.file.Path.of(c.ws().root());
+        return blank ? root : root.resolve(c.path()).normalize();
     }
 
     static Message.ErrorBody errorOf(Exception e) {

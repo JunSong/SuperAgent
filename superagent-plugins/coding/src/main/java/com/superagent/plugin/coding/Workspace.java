@@ -58,7 +58,7 @@ final class Workspace {
             }
             String where = s.machine == null ? "这台服务器" : "Worker";
             Path given = Machines.on(s.machine, s.repo);
-            if (!Path.of(s.repo).isAbsolute() || !machineDirectory(given)) {
+            if (!Machines.absolute(s.repo) || !machineDirectory(given)) {
                 throw new IllegalArgumentException("找不到代码目录 " + s.repo + "：请写" + where + "上的完整路径");
             }
             Path path = real(given);
@@ -104,7 +104,8 @@ final class Workspace {
         Path mine = Path.of(Machines.abs(p));
         return roots.stream().anyMatch(r -> {
             try {
-                return files().realPath(Machines.machineOf(p), r.toString()).map(real -> mine.startsWith(Path.of(real)))
+                return files().realPath(Machines.machineOf(p), r.toString())
+                        .map(real -> mine.startsWith(Path.of(Machines.slashes(real))))
                         .orElse(false); // a root that no longer exists allows nothing
             } catch (IOException | IllegalArgumentException e) {
                 return false;
@@ -492,6 +493,14 @@ final class Workspace {
             }
             String target = s.deliveryBranch();
             String tip = git.text(root, "rev-parse", target);
+            if (mergedAlready(s, dir, root, target)) {
+                // Someone merged the branch by hand (the agent itself, told by a spec to "merge into main"): a squash
+                // would find nothing to add and its commit fail. It's delivered as it stands there.
+                committed.accept(tip);
+                git.git(root, "worktree", "remove", "--force", Machines.abs(dir));
+                git.git(root, "branch", "-D", s.branch);
+                return new Merge(tip, null, false);
+            }
             boolean rebased = false;
             if (!tip.equals(s.baseSha)) {
                 commitAll(s, LEFTOVERS);
@@ -543,6 +552,21 @@ final class Workspace {
             git.git(root, "branch", "-D", s.branch);
             return new Merge(sha, null, rebased);
         }
+    }
+
+    /**
+     * The task's work, all of it committed, is already in {@code target}. Its head may equal baseSha: a delivery that
+     * failed after rebasing onto the tip recorded that tip as the base, and a rebase onto a target that holds the
+     * branch's commits leaves the branch at that tip. A squash would find nothing to add either way.
+     */
+    private boolean mergedAlready(CodingState s, Path dir, Path root, String target) {
+        Git.Result head = git.git(dir, "rev-parse", "HEAD");
+        if (!head.ok()) {
+            return false; // no working copy to tell
+        }
+        Git.Result status = git.git(dir, "status", "--porcelain");
+        return status.ok() && status.out().isBlank()
+                && git.git(root, "merge-base", "--is-ancestor", head.out().strip(), target).ok();
     }
 
     // --- resolving a conflicted rebase, in the task's own worktree (the user's checkout is never touched) ---
