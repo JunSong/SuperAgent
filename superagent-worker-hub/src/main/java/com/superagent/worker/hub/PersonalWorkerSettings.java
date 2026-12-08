@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
  * they may connect one at all (off by default).
  */
 @Service
-public class PersonalWorkerSettings {
+public class PersonalWorkerSettings implements com.superagent.core.usage.OwnAccountBilling {
 
     static final String ALLOWED = "worker.personal.allowed";
 
@@ -25,6 +25,18 @@ public class PersonalWorkerSettings {
 
     public void setAllowed(boolean allowed) {
         settings.put(ALLOWED, String.valueOf(allowed));
+    }
+
+    static final String COMPANY_PAYS = "worker.personal.company-pays";
+
+    /** Unset: yes. An office computer works for the company, and the account on it is usually the company's. */
+    @Override
+    public boolean companyPays() {
+        return !"false".equals(settings.all().get(COMPANY_PAYS));
+    }
+
+    public void setCompanyPays(boolean pays) {
+        settings.put(COMPANY_PAYS, String.valueOf(pays));
     }
 
     static final String DEFAULT_RUN_ON = "worker.personal.default-run-on";

@@ -126,6 +126,19 @@ public class TokenUsageService implements UsageRecorder {
         this.reportPolicy = policy;
     }
 
+    private ObjectProvider<com.superagent.core.usage.OwnAccountBilling> ownAccounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnAccountBilling(ObjectProvider<com.superagent.core.usage.OwnAccountBilling> ownAccounts) {
+        this.ownAccounts = ownAccounts;
+    }
+
+    /** No company setting to ask (a test, a deployment without employees' computers): the default, the company's. */
+    private boolean companyPaysOwnAccounts() {
+        com.superagent.core.usage.OwnAccountBilling b = ownAccounts == null ? null : ownAccounts.getIfAvailable();
+        return b == null || b.companyPays();
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjectStore(com.superagent.core.project.ProjectStore projectStore) {
         this.projectStore = projectStore;
@@ -203,20 +216,22 @@ public class TokenUsageService implements UsageRecorder {
         Instant now = Instant.now();
         Double total = null;
         String project = projectOf(context);
+        // On a computer's own sign-in: the company's spend unless it said otherwise, then priced like any other run.
+        boolean theirs = context.localAccount() && !companyPaysOwnAccounts();
         boolean first = true;
         for (TokenUsage u : used) {
             if (u.nothingUsed()) {
                 continue;
             }
             // On an employee's own account their plan prices it (Qoder in its own credits): tokens only, no estimate.
-            Double usd = context.localAccount() ? null : cost(u);
+            Double usd = theirs ? null : cost(u);
             // The run's tools and time go on its first model only, so adding records up counts them once.
             store.save(new UsageRecord(UUID.randomUUID().toString(), now, context.user(), context.source(),
                     context.agentId(), context.taskId(), context.sessionId(), context.cli(), u.model(), u.input(),
                     u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.contextTokens(), usd,
-                    context.localAccount() ? null : u.cliCostUsd(), context.messageId(), project, context.step(), u.requests(),
+                    theirs ? null : u.cliCostUsd(), context.messageId(), project, context.step(), u.requests(),
                     first ? stats.toolCalls() : 0, first ? stats.durationMs() : 0, stats.outcome(), context.runId(),
-                    context.localAccount() ? UsageRecord.LOCAL : null));
+                    theirs ? UsageRecord.LOCAL : null));
             first = false;
             if (usd != null) {
                 total = (total == null ? 0 : total) + usd;

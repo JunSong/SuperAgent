@@ -1112,6 +1112,8 @@ class TaskServiceTest {
             @Override public boolean runsOnOwnSignIn() { return true; }
             @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
                 models.add(String.valueOf(req.model()));
+                // What the CLI says its own sign-in spent: not the company's money.
+                sink.emit(new AgentEvent(req.sessionId(), null, 0, AgentEventType.USAGE, "1.25", Instant.now()));
                 sink.emit(new AgentEvent(req.sessionId(), null, 0, AgentEventType.RESULT, "done", Instant.now()));
             }
         };
@@ -1161,6 +1163,7 @@ class TaskServiceTest {
         assertThat(models).containsExactly("null"); // the CLI's own default, not the tier's "cheap"
         assertThat(service.modelChoices(id, "tester")).extracting(c -> c.by() + ":" + c.model())
                 .containsExactly("user:claude 自己的默认模型");
+        assertThat(java.util.Objects.requireNonNullElse(tasks.findTask(id).orElseThrow().spend(), BigDecimal.ZERO)).as("not the company's spend").isZero();
 
         // Set off with a company model and no CLI named (SuperAgent's stand-in): that model isn't what runs there.
         String other = service.create(briefFor("写周报", null, "strong")).id();

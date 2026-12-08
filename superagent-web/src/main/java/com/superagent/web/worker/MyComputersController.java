@@ -128,7 +128,7 @@ public class MyComputersController {
     @GetMapping(ApiPaths.SETTINGS + "/personal-workers")
     public ApiResponse<PersonalWorkerSettingsDto> settings() {
         return ApiResponse.ok(new PersonalWorkerSettingsDto(personal.allowed(), personal.offlineWaitMinutes(),
-                personal.defaultRunOn()));
+                personal.defaultRunOn(), personal.companyPays()));
     }
 
     @PutMapping(ApiPaths.SETTINGS + "/personal-workers")
@@ -139,6 +139,9 @@ public class MyComputersController {
         }
         if (request.defaultRunOn() != null) {
             personal.setDefaultRunOn(request.defaultRunOn());
+        }
+        if (request.companyPays() != null) {
+            personal.setCompanyPays(request.companyPays());
         }
         return settings();
     }
