@@ -493,6 +493,14 @@ final class Workspace {
             }
             String target = s.deliveryBranch();
             String tip = git.text(root, "rev-parse", target);
+            if (mergedAlready(s, dir, root, target)) {
+                // Someone merged the branch by hand (the agent itself, told by a spec to "merge into main"): a squash
+                // would find nothing to add and its commit fail. It's delivered as it stands there.
+                committed.accept(tip);
+                git.git(root, "worktree", "remove", "--force", Machines.abs(dir));
+                git.git(root, "branch", "-D", s.branch);
+                return new Merge(tip, null, false);
+            }
             boolean rebased = false;
             if (!tip.equals(s.baseSha)) {
                 commitAll(s, LEFTOVERS);
@@ -544,6 +552,17 @@ final class Workspace {
             git.git(root, "branch", "-D", s.branch);
             return new Merge(sha, null, rebased);
         }
+    }
+
+    /** The task's work, all of it committed, is already in {@code target}. */
+    private boolean mergedAlready(CodingState s, Path dir, Path root, String target) {
+        Git.Result head = git.git(dir, "rev-parse", "HEAD");
+        if (!head.ok() || head.out().strip().equals(s.baseSha)) {
+            return false; // nothing done, or no working copy to tell
+        }
+        Git.Result status = git.git(dir, "status", "--porcelain");
+        return status.ok() && status.out().isBlank()
+                && git.git(root, "merge-base", "--is-ancestor", head.out().strip(), target).ok();
     }
 
     // --- resolving a conflicted rebase, in the task's own worktree (the user's checkout is never touched) ---

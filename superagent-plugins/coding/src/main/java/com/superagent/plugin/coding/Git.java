@@ -221,7 +221,12 @@ final class Git {
         }
         runEnv.putAll(extraEnv);
         runEnv.put("GIT_TERMINAL_PROMPT", "0"); // never hang on a password prompt
-        runEnv.put("GIT_CONFIG_NOSYSTEM", "1"); // the machine's system config isn't the task's
+        // The machine's system config isn't the task's; except on Windows, where Git for Windows keeps its line-ending
+        // rule there (core.autocrlf=true): without it the CRLF files of every checkout read as modified, and a merge
+        // writes LF into them. What it could set that runs programs is overridden by HARDENING on the command line.
+        if (!(remote ? Machines.windows(dir) : WINDOWS)) {
+            runEnv.put("GIT_CONFIG_NOSYSTEM", "1");
+        }
         // Checks run the repository's own build, i.e. code an agent wrote: none of the server's secrets for it.
         com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
                 .in(com.superagent.core.workspace.WorkspaceRef.of(dir.toString()), cmd).findCli(remote)

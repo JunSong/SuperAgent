@@ -159,6 +159,23 @@ class MergeRecoveryTest {
         assertThat(root.resolve(".superagent/skills/a/SKILL.md")).exists(); // the platform's folder isn't the task's change
     }
 
+    /** The agent merged its branch into main itself (a spec said "merge into main"): delivered as it is, not failed. */
+    @Test
+    void aBranchAlreadyMergedByHandIsDeliveredAsItIs() throws Exception {
+        CodingState s = taskWithCommit("t6");
+        Path root = Path.of(s.repoRoot);
+        sh(root, "git", "merge", "-q", "--ff-only", s.branch);
+        String tip = sh(root, "git", "rev-parse", "HEAD").strip();
+
+        Workspace.Merge m = new Workspace(git).mergeLocal(s, "deliver t6", () -> true);
+
+        assertThat(m.problem()).isNull();
+        assertThat(m.commit()).isEqualTo(tip);
+        assertThat(sh(root, "git", "rev-parse", "HEAD").strip()).isEqualTo(tip); // no empty commit on top
+        assertThat(sh(root, "git", "branch", "--list", s.branch)).isBlank();  // its branch and worktree cleaned up
+        assertThat(Path.of(s.dir)).doesNotExist();
+    }
+
     /** A local repository on main, and the task's worktree on agent/{id} with one commit. */
     private CodingState taskWithCommit(String id) throws Exception {
         return taskWithCommit(id, false);
