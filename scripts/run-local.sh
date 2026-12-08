@@ -13,7 +13,7 @@ set -euo pipefail
 
 # Modification time in epoch seconds, BSD (macOS) or GNU.
 mtime() {
-  stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0  # GNU first: GNU stat -f means the file system, not BSD's format
 }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
