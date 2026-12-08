@@ -19,9 +19,10 @@ const hnEl = {
   check: document.getElementById("hnCheck"),
   gtabs: { gcrit: document.getElementById("hnTabCriteria"), gcheck: document.getElementById("hnTabCheck") },
 };
-// The tabs in the order the page declares them; a general task puts what it produced and how it was checked first.
+// The tabs in the order the page declares them; a general task follows its own work: criteria, the run, the
+// check, then what it produced.
 const hnTabOrder = [...tel.tabs.children];
-const HN_GENERAL_FIRST = ["output", "gcrit", "run", "gcheck"];
+const HN_GENERAL_FIRST = ["gcrit", "run", "gcheck", "output"];
 let hnOpenFiles = new Set(); // diffs kept open across refreshes
 let hnShown = null; // the harness last drawn, for the Output tab
 
@@ -105,6 +106,12 @@ function renderHarnessPipe(h) {
     if (s.note) li.title = s.note;
     if (s.status === "done" && s.finishedAt) li.title = (s.note ? s.note + "\n" : "") + formatDateTime(s.finishedAt);
     li.append(top, meta);
+    if (s.note) {
+      // Each step says what it came to, right under its name: a run is read without hovering.
+      const note = hnEl2("span", "hn-step__note", s.note);
+      note.title = s.note;
+      li.appendChild(note);
+    }
     return li;
   }));
 }
@@ -121,7 +128,7 @@ function hnStepName(h, s) {
   return round ? name + " · " + L("hn.g.round", { n: round }) : name;
 }
 
-/** A general task leads with what it produced and how it was checked; any other task keeps the page's order. */
+/** A general task follows its work: criteria, the run, the check, then the deliverable; other tasks keep the page's order. */
 function hnArrangeTabs(general) {
   const first = general ? HN_GENERAL_FIRST : null;
   const order = first

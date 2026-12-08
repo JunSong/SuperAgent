@@ -9,6 +9,7 @@
 Object.assign(api, {
   mpOverview: () => fetch("/api/v1/admin/model-prices").then(kbJson),
   mpRefresh: () => kbPost("/api/v1/admin/model-prices/refresh", {}),
+  mpDiscover: () => kbPost("/api/v1/admin/model-prices/discover", {}),
   mpSetPrice: (model, price) => fetch("/api/v1/admin/model-prices/price?model=" + encodeURIComponent(model), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(price),
   }).then(kbJson),
@@ -409,14 +410,25 @@ function mpAddPicked() {
     ...MP_TIERS.map(t => new Option(mpTierName(t), t)));
 }
 
-mtEl.add.addEventListener("click", () => {
-  const list = (mpView && mpView.addable) || [];
-  mpAddChosen = list.length ? list[0].id : null;
-  mpAddEl.error.hidden = true;
-  mpAddEl.tier.replaceChildren();
-  mpAddList();
-  mpAddPicked();
-  mpAddEl.modal.hidden = false;
+mtEl.add.addEventListener("click", async () => {
+  // Read the current API-key model lists only. Do not start a CLI model/inference refresh here.
+  mtEl.add.disabled = true;
+  mtEl.add.classList.add("is-loading");
+  try {
+    mpRender(await api.mpDiscover());
+    const list = (mpView && mpView.addable) || [];
+    mpAddChosen = list.length ? list[0].id : null;
+    mpAddEl.error.hidden = true;
+    mpAddEl.tier.replaceChildren();
+    mpAddList();
+    mpAddPicked();
+    mpAddEl.modal.hidden = false;
+  } catch (e) {
+    showToast(e.message, true);
+  } finally {
+    mtEl.add.classList.remove("is-loading");
+    mtEl.add.disabled = false;
+  }
 });
 mpAddEl.model.addEventListener("change", () => { mpAddChosen = mpAddEl.model.value || null; mpAddPicked(); });
 mpAddEl.form.addEventListener("submit", async e => {
@@ -446,6 +458,7 @@ const mpd = {
 let mpDetail = null;
 
 function openModelDetail(m) {
+  if (currentView === "model-prices") setDetailHash("model-prices", m.id);
   mpDetail = m;
   mpd.drawer.hidden = false;
   mpd.title.textContent = m.id;
@@ -454,6 +467,13 @@ function openModelDetail(m) {
 function closeModelDetail() {
   mpd.drawer.hidden = true;
   mpDetail = null;
+  if (currentView === "model-prices") setDetailHash("model-prices", null);
+}
+
+/** Opens one by id after a refresh: the overview the page just read has it. */
+function openModelDetailById(id) {
+  const m = ((mpView && mpView.models) || []).find(x => x.id === id);
+  if (m) openModelDetail(m);
 }
 function renderModelDetail() {
   const m = mpDetail;

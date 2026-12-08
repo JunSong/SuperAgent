@@ -351,34 +351,56 @@ async function loadPluginScripts() {
 
 // A tip inside a scrolling panel is cut off at the panel's edge. While one shows, its bubble is placed against the
 // viewport instead, clamped to the window, with its arrow still pointing at the icon.
-function placeTip(tip) {
-  const bubble = tip.querySelector(".tip__bubble");
+function placeTip(host) {
+  const bubble = host.querySelector(".tip__bubble, .cred-tip__body");
   if (!bubble) return;
-  const r = tip.getBoundingClientRect();
+  const r = host.getBoundingClientRect();
   bubble.style.position = "fixed";
   bubble.style.transform = "none";
+  bubble.style.display = "block"; // cred-tip shows on :hover itself; measure (and keep) it either way
   const w = bubble.offsetWidth || 280;
   const h = bubble.offsetHeight || 0;
   const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
-  const top = Math.max(8, Math.min(r.bottom + 8, window.innerHeight - h - 8));
+  // Below the icon when it fits, above it when not: never half off the screen.
+  const below = r.bottom + 8;
+  const top = below + h <= window.innerHeight - 8 ? below : Math.max(8, r.top - h - 8);
   bubble.style.left = left + "px";
   bubble.style.top = top + "px";
   bubble.style.setProperty("--tip-arrow", Math.round(r.left + r.width / 2 - left) + "px");
 }
-function clearTip(tip) {
-  const bubble = tip.querySelector(".tip__bubble");
+function clearTip(host) {
+  const bubble = host.querySelector(".tip__bubble, .cred-tip__body");
   if (!bubble) return;
   bubble.style.position = "";
   bubble.style.transform = "";
+  bubble.style.display = "";
   bubble.style.left = "";
   bubble.style.top = "";
   bubble.style.removeProperty("--tip-arrow");
 }
-const tipOf = e => e.target && e.target.closest ? e.target.closest(".tip") : null;
+const tipOf = e => e.target && e.target.closest ? e.target.closest(".tip, .cred-tip") : null;
 document.addEventListener("mouseover", e => { const t = tipOf(e); if (t) placeTip(t); });
 document.addEventListener("mouseout", e => { const t = tipOf(e); if (t && !t.contains(e.relatedTarget)) clearTip(t); });
 document.addEventListener("focusin", e => { const t = tipOf(e); if (t) placeTip(t); });
 document.addEventListener("focusout", e => { const t = tipOf(e); if (t) clearTip(t); });
+
+// What a page was looking at (a filter, a tab) is a convenience of this browser: remember it, and never let a
+// storage that is blocked or full break the page.
+function remembered(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return v == null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+function remember(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch (e) {
+    /* not remembered */
+  }
+}
 
 // One toast for the whole app: bottom centre, one shape, an error tone that only changes the colour. Toasts stack
 // instead of covering each other, and the oldest goes first.

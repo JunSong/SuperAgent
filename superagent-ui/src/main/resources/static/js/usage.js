@@ -532,7 +532,11 @@ function usTable(title, rows, opts = {}) {
   return box;
 }
 
-usEl.period.addEventListener("change", loadUsage);
+usEl.period.value = remembered("superagent.usage.period", usEl.period.value);
+usEl.period.addEventListener("change", () => {
+  remember("superagent.usage.period", usEl.period.value);
+  loadUsage();
+});
 usEl.kinds.addEventListener("click", e => {
   const b = e.target.closest(".model-tab");
   if (!b) return;

@@ -133,6 +133,17 @@ class ModelPriceServiceTest {
     }
 
     @Test
+    void anExplicitKeyDiscoveryReplacesRatherThanMergesOldCliModels() {
+        running.add(new ProviderModelDto("old-key-model", "old", List.of(), null, "none", null, true)
+                .withInference("ok", null, null));
+
+        prices.setDiscovered(Map.of("current-key-model", "codex"), Map.of("current-key-model", List.of("current")));
+
+        assertThat(prices.overview().models()).extracting(com.superagent.api.provider.ModelPricesDto.Model::id)
+                .containsExactly("current-key-model");
+    }
+
+    @Test
     void conversationsLeaveABrokenDefaultForTheBackupThenTheStrongestAndComeBack() throws Exception {
         for (String id : List.of("strong", "mid", "fast")) {
             running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));

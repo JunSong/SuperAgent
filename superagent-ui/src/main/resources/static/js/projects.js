@@ -98,7 +98,7 @@ let projectList = [];
 let pjCurrent = null;     // the project the page shows
 let pjTasks = [];         // its tasks (the panel, the sidebar and the search use them)
 let pjAutoTaskIds = new Set(); // its tasks that automations started (they place an automation in the project)
-let pjPanelTab = "tasks";
+let pjPanelTab = remembered("superagent.projects.tab", "tasks");
 let pjArchivedOpen = false;
 let pjAgentBeforeProjects = null; // the agent open on the Chat page, given back when leaving this page
 let projOpen = null;      // the project in the settings dialog
@@ -224,6 +224,7 @@ function openTaskFromProject(t) {
 // ---------- one project: the header, the conversation and the panel ----------
 
 function showNoProject() {
+  if (currentView === "projects") setDetailHash("projects", null);
   pjCurrent = null;
   pjTasks = [];
   renderProjectSide();
@@ -238,7 +239,18 @@ function showNoProject() {
   pjPaintTabCounts({});
 }
 
+/** Opens one the caller only knows by id (a refresh): the list is already loaded, or read again once. */
+async function openProjectById(id) {
+  let p = projectList.find(x => x.id === id);
+  if (!p) {
+    await refreshProjects();
+    p = projectList.find(x => x.id === id);
+  }
+  if (p) openProject(p);
+}
+
 async function openProject(p) {
+  if (currentView === "projects") setDetailHash("projects", p.id); // the project on screen survives a refresh
   const switching = !pjCurrent || pjCurrent.id !== p.id;
   pjCurrent = p;
   try { localStorage.setItem(PJ_LAST_KEY(), p.id); } catch (e) { /* no storage */ }
@@ -354,6 +366,7 @@ pjel.panelTabs.addEventListener("click", e => {
 function showPanelTab(tab) {
   if (pjPanelTab === "requirements" && tab !== pjPanelTab) rqClose();
   pjPanelTab = tab;
+  remember("superagent.projects.tab", pjPanelTab);
   pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === tab));
   renderProjectPanel();
 }

@@ -40,6 +40,20 @@ public class ApiKeyService {
         return guardOverride != null ? guardOverride : com.superagent.core.net.EgressGuard.ANY;
     }
 
+    /** Re-lists the CLIs' models after a key changed; lazy, so the two services can point at each other. */
+    private org.springframework.beans.factory.ObjectProvider<com.superagent.platform.provider.ProviderService> providers;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProviders(org.springframework.beans.factory.ObjectProvider<com.superagent.platform.provider.ProviderService> providers) {
+        this.providers = providers;
+    }
+
+    private void modelsMayHaveChanged() {
+        if (providers != null) {
+            providers.ifAvailable(p -> p.refreshModelsInBackground());
+        }
+    }
+
     /** The CLIs' stored model lists (read directly, not through ProviderService: that would close a bean cycle). */
     private com.superagent.core.provider.ModelProviderStore providerModels;
 
@@ -80,7 +94,9 @@ public class ApiKeyService {
     public List<ApiKeyDto.Discovered> discover() {
         java.util.List<ApiKeyDto.Discovered> out = new java.util.ArrayList<>();
         for (ApiKey k : store.list()) {
-            if (!k.enabled()) {
+            // A key marked failing must not repopulate a catalogue it used to expose. Unknown keys are tried here:
+            // a successful /models response is itself the current discovery result.
+            if (!k.enabled() || ApiKey.ERROR.equals(k.status())) {
                 continue;
             }
             String key;
@@ -91,12 +107,12 @@ public class ApiKeyService {
             }
             if (k.openaiBaseUrl() != null) {
                 for (String id : fetchModels(openaiModelsUrl(k.openaiBaseUrl()), key, true)) {
-                    out.add(new ApiKeyDto.Discovered(id, cliOf(id), "openai", statusOf(nativeCli(id), id), k.name()));
+                    out.add(discovered(id, "openai", k));
                 }
             }
             if (k.anthropicBaseUrl() != null) {
                 for (String id : fetchModels(anthropicModelsUrl(k.anthropicBaseUrl()), key, k.anthropicBearer())) {
-                    out.add(new ApiKeyDto.Discovered(id, cliOf(id), "anthropic", statusOf(nativeCli(id), id), k.name()));
+                    out.add(discovered(id, "anthropic", k));
                 }
             }
         }
@@ -218,6 +234,7 @@ public class ApiKeyService {
         ApiKey saved = store.save(new ApiKey(UUID.randomUUID().toString(), name(req.name()), base(req.openaiBaseUrl()),
                 base(req.anthropicBaseUrl()), cipher.encrypt(key), Boolean.TRUE.equals(req.anthropicBearer()),
                 req.enabled() == null || req.enabled(), next, ApiKey.UNKNOWN, null, null, now, now));
+        modelsMayHaveChanged(); // a new key: the CLIs' model lists are re-read
         return toDto(saved);
     }
 
@@ -226,12 +243,10 @@ public class ApiKeyService {
         String keyCipher = current.keyCipher();
         String openai = base(req.openaiBaseUrl());
         String anthropic = base(req.anthropicBaseUrl());
+        boolean newKey = req.apiKey() != null && !req.apiKey().isBlank();
         boolean moved = !java.util.Objects.equals(openai, current.openaiBaseUrl())
                 || !java.util.Objects.equals(anthropic, current.anthropicBaseUrl());
-        boolean newKey = req.apiKey() != null && !req.apiKey().isBlank();
-        if (moved && !newKey) {
-            throw new IllegalArgumentException("修改地址时请重新填写 API Key");
-        }
+        boolean enabledChanged = req.enabled() != null && req.enabled() != current.enabled();
         if (newKey) {
             keyCipher = cipher.encrypt(req.apiKey().strip());
         }
@@ -240,16 +255,25 @@ public class ApiKeyService {
                 req.anthropicBearer() == null ? current.anthropicBearer() : req.anthropicBearer(),
                 req.enabled() == null ? current.enabled() : req.enabled(), current.priority(), ApiKey.UNKNOWN, null,
                 null, current.createdAt(), Instant.now()));
+        if (newKey || moved || enabledChanged) {
+            modelsMayHaveChanged(); // another key or endpoint: the CLIs' model lists are re-read
+        }
         return toDto(saved);
     }
 
     public void delete(String id) {
         require(id);
         store.delete(id);
+        modelsMayHaveChanged(); // the models this key reached are gone from the CLIs' lists
     }
 
     public ApiKeyDto setEnabled(String id, boolean enabled) {
-        return toDto(store.save(require(id).withEnabled(enabled)));
+        ApiKey current = require(id);
+        ApiKey saved = store.save(current.withEnabled(enabled));
+        if (current.enabled() != enabled) {
+            modelsMayHaveChanged();
+        }
+        return toDto(saved);
     }
 
     public List<ApiKeyDto> order(List<String> ids) {
@@ -384,6 +408,57 @@ public class ApiKeyService {
         return k.withStatus(ApiKey.ERROR, String.join("；", errors), Instant.now());
     }
 
+    /** Tries a key against its endpoints before it is saved (the dialog's Test); nothing is stored. */
+    public ApiKeyDto.TestResult test(ApiKeyDto.Save req) {
+        return probeKey(req.apiKey(), req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer());
+    }
+
+    /**
+     * The edit dialog's Test: a typed key is tried as given, an empty one stands for the saved key — so changing only
+     * the endpoints is still tested before it is saved.
+     */
+    public ApiKeyDto.TestResult testSaved(String id, ApiKeyDto.Save req) {
+        String typed = req.apiKey() == null ? "" : req.apiKey().strip();
+        if (!typed.isEmpty()) {
+            return probeKey(typed, req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer());
+        }
+        String secret;
+        try {
+            secret = cipher.decrypt(require(id).keyCipher());
+        } catch (RuntimeException e) {
+            return new ApiKeyDto.TestResult(false, "已保存的 Key 无法读取（主密钥可能已更换）");
+        }
+        return probeKey(secret, req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer());
+    }
+
+    private ApiKeyDto.TestResult probeKey(String key, String openaiBase, String anthropicBase, Boolean bearer) {
+        String secret = key == null ? "" : key.strip();
+        if (secret.isEmpty()) {
+            return new ApiKeyDto.TestResult(false, "还没有填写 API Key");
+        }
+        String openai = base(openaiBase);
+        String anthropic = base(anthropicBase);
+        if (openai == null && anthropic == null) {
+            return new ApiKeyDto.TestResult(false, "没有配置地址");
+        }
+        java.util.List<String> errors = new java.util.ArrayList<>();
+        if (openai != null) {
+            Probe p = probe(openaiModelsUrl(openai), secret, true);
+            if (p.ok()) {
+                return new ApiKeyDto.TestResult(true, null);
+            }
+            errors.add("OpenAI：" + p.error());
+        }
+        if (anthropic != null) {
+            Probe p = probe(anthropicModelsUrl(anthropic), secret, Boolean.TRUE.equals(bearer));
+            if (p.ok()) {
+                return new ApiKeyDto.TestResult(true, null);
+            }
+            errors.add("Anthropic：" + p.error());
+        }
+        return new ApiKeyDto.TestResult(false, String.join("；", errors));
+    }
+
     private record Probe(boolean ok, String error) {
     }
 
@@ -466,22 +541,31 @@ public class ApiKeyService {
         java.util.Map<String, ApiKeyDto.Discovered> out = new java.util.LinkedHashMap<>();
         if (k.openaiBaseUrl() != null && !k.openaiBaseUrl().isBlank()) {
             for (String m : fetchModels(openaiModelsUrl(k.openaiBaseUrl()), secret, true)) {
-                out.putIfAbsent(m, new ApiKeyDto.Discovered(m, cliOf(m), "openai", statusOf(nativeCli(m), m), k.name()));
+                out.putIfAbsent(m, discovered(m, "openai", k));
             }
         }
         if (k.anthropicBaseUrl() != null && !k.anthropicBaseUrl().isBlank()) {
             for (String m : fetchModels(anthropicModelsUrl(k.anthropicBaseUrl()), secret, k.anthropicBearer())) {
-                out.putIfAbsent(m, new ApiKeyDto.Discovered(m, cliOf(m), "anthropic", statusOf(nativeCli(m), m), k.name()));
+                out.putIfAbsent(m, discovered(m, "anthropic", k));
             }
         }
         return new java.util.ArrayList<>(out.values());
     }
 
 
-    /** The model's last inference result through its CLI; null when that CLI hasn't checked it. */
-    private String statusOf(String cli, String modelId) {
+    /** A model's last inference result through its CLI: status null when unchecked, with the reason when it failed. */
+    private ApiKeyDto.Discovered discovered(String id, String source, ApiKey k) {
+        ModelState st = stateOf(nativeCli(id), id);
+        return new ApiKeyDto.Discovered(id, cliOf(id), source, st.status(), k.name(), st.error());
+    }
+
+    private record ModelState(String status, String error) {
+        static final ModelState NONE = new ModelState(null, null);
+    }
+
+    private ModelState stateOf(String cli, String modelId) {
         if (providerModels == null || cli == null) {
-            return null;
+            return ModelState.NONE;
         }
         return providerModels.findByKey(cli).map(p -> {
             try {
@@ -492,15 +576,17 @@ public class ApiKeyService {
                 for (com.fasterxml.jackson.databind.JsonNode m : root) {
                     if (modelId.equals(m.path("id").asText())) {
                         String status = m.path("inferStatus").asText(null);
-                        return status == null || status.isBlank() ? null : status;
+                        String error = m.path("inferError").asText(null);
+                        return status == null || status.isBlank() ? ModelState.NONE
+                                : new ModelState(status, error == null || error.isBlank() ? null : error);
                     }
                 }
-                return null;
+                return ModelState.NONE;
             } catch (Exception e) {
                 log.warn("cannot read model status for {} on {}: {}", modelId, cli, e.getMessage());
-                return null;
+                return ModelState.NONE;
             }
-        }).orElse(null);
+        }).orElse(ModelState.NONE);
     }
 
     private ApiKey require(String id) {
@@ -528,6 +614,10 @@ public class ApiKeyService {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
         if ((!scheme.equals("http") && !scheme.equals("https")) || uri.getHost() == null || uri.getHost().isBlank()) {
             throw new IllegalArgumentException("地址必须是 http:// 或 https:// 开头的完整地址");
+        }
+        if (uri.getUserInfo() != null) {
+            // Credentials in the URL would be sent with the key and are easy to smuggle past a review.
+            throw new IllegalArgumentException("访问地址里不要带用户名或密码");
         }
         return url;
     }

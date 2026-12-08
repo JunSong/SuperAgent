@@ -16,11 +16,21 @@ Object.assign(api, {
   createTask: body => fetch("/api/v1/tasks", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
-  taskDetail: id => fetch("/api/v1/tasks/" + id).then(r => r.json()),
+  taskDetail: async id => {
+    // A detail may be a large body: give up rather than hang the page forever, then ask again fresh if the
+    // browser's cache answered 304 without a body.
+    const r = await taskFetch("/api/v1/tasks/" + id, 30000);
+    if (r.status === 304) return (await taskFetch("/api/v1/tasks/" + id + "?v=" + Date.now(), 30000)).json();
+    return r.json();
+  },
+  taskState: id => fetch("/api/v1/tasks/" + id + "/state").then(r => r.json()),
   taskAgents: () => fetch("/api/v1/tasks/agents").then(r => r.json()),
   taskStatus: id => fetch("/api/v1/tasks/" + id + "/status").then(r => r.json()),
   taskModelChoices: id => fetch("/api/v1/tasks/" + id + "/model-choices").then(r => r.json()),
-  taskEvents: (id, offset) => fetch("/api/v1/tasks/" + id + "/events?offset=" + offset).then(r => r.json()),
+  taskEvents: (id, afterSeq, afterAt, limit) => fetch("/api/v1/tasks/" + id + "/events?after=" + (afterSeq || 0)
+    + "&afterAt=" + encodeURIComponent(afterAt || "") + "&limit=" + (limit || 200)).then(r => r.json()),
+  taskEventsBefore: (id, beforeSeq, limit) => fetch("/api/v1/tasks/" + id + "/events?before=" + beforeSeq
+    + "&limit=" + (limit || 200)).then(r => r.json()),
   taskFiles: id => fetch("/api/v1/files?task=" + encodeURIComponent(id)).then(kbJson),
   /** questionId: the question this answers; refused if the task no longer asks it. */
   taskMessage: (id, content, images, fileIds, questionId) => fetch("/api/v1/tasks/" + id + "/messages", {
@@ -32,6 +42,13 @@ Object.assign(api, {
   runTaskNow: id => fetch("/api/v1/tasks/" + id + "/run-now", { method: "POST" }).then(kbJson),
   deleteTask: id => fetch("/api/v1/tasks/" + id, { method: "DELETE" }),
 });
+
+/** fetch with a deadline, so a slow endpoint shows an error instead of leaving the page blank. */
+function taskFetch(url, ms) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms);
+  return fetch(url, { signal: c.signal }).finally(() => clearTimeout(t));
+}
 
 const TASK_STATUS_LABEL = {
   pending: L("status.pending"), running: L("status.running"), needs_confirmation: L("status.needs_confirmation"),
@@ -57,6 +74,7 @@ const tel = {
   dMeta: document.getElementById("taskDetailMeta"),
   dStatus: document.getElementById("taskDetailStatus"),
   stopBtn: document.getElementById("taskStopBtn"),
+  exportBtn: document.getElementById("taskExportBtn"),
   deleteBtn: document.getElementById("taskDeleteBtn"),
   stream: document.getElementById("taskStream"),
   promptBody: document.getElementById("taskPromptBody"),
@@ -97,6 +115,7 @@ function isActiveStatus(s) { return s === "running" || s === "pending" || s === 
 function canStopStatus(s) { return isActiveStatus(s) || s === "needs_confirmation"; }
 
 function showTaskList() {
+  setDetailHash("tasks", null); // back on the list: a refresh stays here
   stopTaskPolling();
   task.id = null;
   taskBack.length = 0;
@@ -700,18 +719,56 @@ async function openTask(id, opts = {}) {
     }
   }
   task.id = id;
+  setDetailHash("tasks", id);
   task.renderedEvents = 0;
+  task.lastSeq = 0;
+  task.lastAt = "";
+  task.firstSeq = 0;
+  task.loadedEvents = 0;
+  task.eventsTotal = 0;
+  task.idlePolls = 0;
   task.mergeEl = null;
   task.mergeType = null;
   task.toolGroup = null;
   tel.listView.hidden = true;
   tel.detailView.hidden = false;
   tel.stream.innerHTML = "";
+  tel.dTitle.textContent = L("tasks.loadingDetail");
+  const waiting = document.createElement("p");
+  waiting.className = "task-stream__empty task-stream__loading";
+  waiting.textContent = L("tasks.loadingDetail");
+  tel.stream.appendChild(waiting);
   let res;
-  try { res = await api.taskDetail(id); } catch (e) { showTaskList(); return; }
+  try {
+    res = await api.taskDetail(id);
+  } catch (e) {
+    if (task.id === id) renderDetailError(id);
+    return;
+  }
   const d = res && res.data;
-  if (!d) { showTaskList(); return; }
+  if (!d) {
+    if (task.id === id) renderDetailError(id);
+    return;
+  }
+  if (task.id !== id) return; // another task was opened meanwhile
   renderDetail(d);
+}
+
+/** A detail that could not be loaded stays on the page, says so, and offers another try. */
+function renderDetailError(id) {
+  tel.stream.innerHTML = "";
+  const box = document.createElement("div");
+  box.className = "task-stream__empty task-stream__error";
+  const p = document.createElement("p");
+  p.textContent = L("tasks.detailFailed");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "btn btn--sm";
+  retry.textContent = L("common.retry");
+  retry.addEventListener("click", () => openTask(id));
+  box.append(p, retry);
+  tel.stream.appendChild(box);
+  tel.dTitle.textContent = L("tasks.detailFailedShort");
 }
 
 function renderDetail(d) {
@@ -737,6 +794,12 @@ function renderDetail(d) {
   task.toolGroup = null;
   coalesce(timeline).forEach(appendStreamItem);
   task.renderedEvents = (d.events || []).length;
+  task.eventsTotal = d.eventsTotal || task.renderedEvents;
+  task.loadedEvents = task.renderedEvents;
+  task.firstSeq = task.renderedEvents ? d.events[0].seq : 0;
+  task.lastSeq = task.renderedEvents ? d.events[task.renderedEvents - 1].seq : 0;
+  task.lastAt = task.renderedEvents ? d.events[task.renderedEvents - 1].createdAt : "";
+  renderLoadEarlier();
   if (timeline.length === 0) {
     const empty = document.createElement("p");
     empty.className = "task-stream__empty";
@@ -769,11 +832,17 @@ function renderDetail(d) {
   // A finished task opens on what it came up with; one still at work on its run log.
   const last = [...(d.events || [])].reverse().find(e => e.type === "result");
   renderTaskOutput(task.general ? generalNote(d) : last ? last.payload : null, t);
-  // A complex task still at work opens on its subtasks: that is where its progress is. A general task always opens
-  // on what it produced.
+  // A complex task still at work opens on its subtasks: that is where its progress is. A general task opens on
+  // its run while it is still at work, and on what it produced once it is done.
   const answered = last || (d.harness && d.harness.delivery);
-  setTaskTab(task.general && !(t.splits && t.subtasks && isActiveStatus(t.status)) ? "output"
-    : answered && t.status === "done" ? "output" : t.splits && t.subtasks ? "subtasks" : "run");
+  const defaultTab = task.general
+    ? (t.splits && t.subtasks && isActiveStatus(t.status) ? "subtasks" : t.status === "done" ? "output" : "run")
+    : answered && t.status === "done" ? "output" : t.splits && t.subtasks ? "subtasks" : "run";
+  // The tab this browser last used, when this task has it (a subtask tab only exists for a complex one); the saved
+  // value is read before the default is applied, or the default would overwrite it.
+  const savedTab = remembered("superagent.task.tab", null);
+  const savedBtn = savedTab && tel.tabs.querySelector('[data-tab="' + savedTab + '"]');
+  setTaskTab(savedBtn && !savedBtn.hidden ? savedTab : defaultTab);
   loadTaskFiles(t.id);
   task.choiceKey = t.status + "|" + t.model;
   loadModelChoices(t);
@@ -870,6 +939,7 @@ function generalNote(d) {
 
 // Detail tabs: Prompt / Model choice / Conversation (run log + coding phases) / Output / Session.
 function setTaskTab(tab) {
+  remember("superagent.task.tab", tab);
   tel.tabs.querySelectorAll(".model-tab").forEach(b => b.classList.toggle("is-active", b.dataset.tab === tab));
   tel.detailView.querySelectorAll("[data-pane-tab]").forEach(p => { p.hidden = p.dataset.paneTab !== tab; });
   if (tab === "run") scrollRunToEnd();
@@ -885,6 +955,55 @@ tel.tabs.addEventListener("click", e => {
 function scrollRunToEnd() {
   scrollStream();
   requestAnimationFrame(scrollStream);
+}
+
+/** Older events load a page at a time; the button sits at the top of the run log. */
+function renderLoadEarlier() {
+  const old = tel.stream.querySelector(".task-load-earlier");
+  if (old) old.remove();
+  if (!task.id || !task.eventsTotal || task.loadedEvents >= task.eventsTotal) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "task-load-earlier";
+  btn.textContent = L("tasks.loadEarlier", { n: task.eventsTotal - task.loadedEvents });
+  btn.addEventListener("click", async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const id = task.id;
+    try {
+      const res = await api.taskEventsBefore(id, task.firstSeq, 200);
+      const list = (res && res.data) || [];
+      if (task.id !== id) return;
+      if (!list.length) { btn.remove(); return; }
+      // Draw the older items into a detached box (appendStreamItem writes to tel.stream), then put them under
+      // the button so the log keeps its order.
+      const box = document.createElement("div");
+      const real = tel.stream;
+      const group = task.toolGroup;
+      const at = task.lastEventAt;
+      task.toolGroup = null;
+      tel.stream = box;
+      try {
+        coalesce(list.map(e => ({ kind: e.type, payload: e.payload, at: e.createdAt }))).forEach(appendStreamItem);
+      } finally {
+        tel.stream = real;
+        task.toolGroup = group;
+        task.lastEventAt = at;
+      }
+      const frag = document.createDocumentFragment();
+      while (box.firstChild) frag.appendChild(box.firstChild);
+      tel.stream.insertBefore(frag, btn.nextSibling);
+      task.firstSeq = list[0].seq;
+      task.loadedEvents += list.length;
+      btn.disabled = false;
+      if (task.loadedEvents >= task.eventsTotal || list.length < 200) { btn.remove(); return; }
+      btn.textContent = L("tasks.loadEarlier", { n: task.eventsTotal - task.loadedEvents });
+    } catch (e) {
+      btn.disabled = false;
+      showToast(e.message || L("tasks.detailFailedShort"), true);
+    }
+  });
+  tel.stream.insertBefore(btn, tel.stream.firstChild);
 }
 
 /**
@@ -1031,9 +1150,9 @@ function appendStreamItem(item) {
   // The CLI's own system events carry just its session id: noise. SuperAgent's notes (moving to a stronger
   // model after a failure) are worth showing.
   if (type === "system" && (!item.payload || /^[0-9a-f-]{36}$/i.test(item.payload.trim()))) return;
-  // A bare "Thinking" with nothing under it only breaks the run's tool calls into separate blocks; drop it so they
-  // fold into one summary line.
-  if (type === "thinking" && !(item.payload || "").trim()) return;
+  // Thinking is not kept (and thinking stored before this rule is not shown): the log says what was done,
+  // not what was considered.
+  if (type === "thinking") return;
 
   // A run of tool calls folds into one compact, collapsible block (one row per call).
   if (type === "tool_use" || type === "tool_result") { appendToolEvent(item); return; }
@@ -1492,26 +1611,45 @@ function renderPhases(phases) {
 function startTaskPolling() {
   stopTaskPolling();
   task.polling = true;
-  task.pollTimer = setTimeout(pollLoop, 1500);
+  task.pollTimer = setTimeout(pollLoop, taskPollDelay());
 }
 function stopTaskPolling() {
   task.polling = false;
   if (task.pollTimer) { clearTimeout(task.pollTimer); task.pollTimer = null; }
 }
+/** Busy tasks poll often; a quiet or hidden page backs off rather than asking every 1.5s. */
+function taskPollDelay() {
+  if (document.hidden) return 15000;
+  return (task.idlePolls || 0) > 3 ? 5000 : 1500;
+}
 async function pollLoop() {
   await pollTask();
-  if (task.polling) task.pollTimer = setTimeout(pollLoop, 1500);
+  if (task.polling) task.pollTimer = setTimeout(pollLoop, taskPollDelay());
 }
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && task.polling) { // back on screen: catch up at once, then keep the normal cadence
+    if (task.pollTimer) clearTimeout(task.pollTimer);
+    task.pollTimer = setTimeout(pollLoop, 0);
+  }
+});
 
 async function pollTask() {
   const id = task.id;
   if (!id) { stopTaskPolling(); return; }
   try {
-    const [evRes, stRes] = await Promise.all([api.taskEvents(id, task.renderedEvents), api.taskStatus(id)]);
+    // Only what came after the newest event the page holds: the server reads a page, not the whole stream.
+    const [evRes, stRes] = await Promise.all([api.taskEvents(id, task.lastSeq, task.lastAt, 200), api.taskStatus(id)]);
     if (task.id !== id) return; // another task was opened meanwhile
     const newEvents = (evRes && evRes.data) || [];
+    task.idlePolls = newEvents.length ? 0 : (task.idlePolls || 0) + 1;
     coalesce(newEvents.map(e => ({ kind: e.type, payload: e.payload, at: e.createdAt }))).forEach(appendStreamItem);
     task.renderedEvents += newEvents.length;
+    task.loadedEvents += newEvents.length;
+    task.eventsTotal = Math.max(task.eventsTotal || 0, task.loadedEvents);
+    if (newEvents.length) {
+      task.lastSeq = Math.max(task.lastSeq, newEvents[newEvents.length - 1].seq);
+      task.lastAt = newEvents[newEvents.length - 1].createdAt || task.lastAt;
+    }
     const result = [...newEvents].reverse().find(e => e.type === "result");
     // A general task's Output comes from its record (refetched below), not whatever turn answered last (the checker).
     if (result && !task.general) renderTaskOutput(result.payload, null);
@@ -1525,19 +1663,19 @@ async function pollTask() {
     loadTaskRelations(t); // refetched only when its subtasks or its status moved on
     // The model is decided before the task starts, and again whenever it moves to a dearer one after failing.
     if (task.choiceKey !== t.status + "|" + t.model) { task.choiceKey = t.status + "|" + t.model; loadModelChoices(t); loadTaskUsage(t.id); }
-    // Phases only change when the task moves on: refetch the (large) detail then, not every poll. A harness-run task
-    // also records each check as it runs, so new events mean its checks may have moved on.
+    // Phases only change when the task moves on: refetch the (small) flow state then, not the whole detail. A
+    // harness-run task also records each check as it runs, so new events mean its checks may have moved on.
     const phaseKey = t.status + "|" + t.progress;
     const harnessMoved = task.harness && newEvents.length && Date.now() - (task.harnessAt || 0) > 4000;
     if (task.hasPhases && (phaseKey !== task.lastPhaseKey || harnessMoved)) {
       task.lastPhaseKey = phaseKey;
       task.harnessAt = Date.now();
       try {
-        const dRes = await api.taskDetail(id);
-        if (dRes && dRes.data && task.id === id) {
-          renderPhases(dRes.data.harness ? [] : dRes.data.phases);
-          renderHarness(dRes.data.harness, t);
-          if (task.general) renderTaskOutput(generalNote(dRes.data), t);
+        const sRes = await api.taskState(id);
+        if (sRes && sRes.data && task.id === id) {
+          renderPhases(sRes.data.harness ? [] : (sRes.data.phases || []));
+          renderHarness(sRes.data.harness, t);
+          if (task.general && sRes.data.generalReply != null) renderTaskOutput(sRes.data.generalReply, t);
         }
       } catch (e) { /* ignore */ }
     }
@@ -1619,6 +1757,16 @@ tel.resumeBtn.addEventListener("click", async () => {
     await openTask(task.id);
   } catch (e) { showToast(e.message, true); }
   tel.resumeBtn.disabled = false;
+});
+tel.exportBtn.addEventListener("click", () => {
+  if (!task.id) return;
+  // The run's time and cost breakdown (timing, usage, flow, model choices); ?scope=full adds the raw stream.
+  const a = document.createElement("a");
+  a.href = "/api/v1/tasks/" + encodeURIComponent(task.id) + "/export?scope=summary";
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 });
 tel.stopBtn.addEventListener("click", async () => {
   if (!task.id) return;

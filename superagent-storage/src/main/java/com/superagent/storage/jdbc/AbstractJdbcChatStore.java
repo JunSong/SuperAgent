@@ -7,6 +7,7 @@ import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.ChatSession;
 import com.superagent.core.chat.ChatStore;
 import com.superagent.core.chat.MessageRole;
+import com.superagent.core.chat.MessageTime;
 import com.superagent.core.chat.SessionStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -170,6 +171,57 @@ abstract class AbstractJdbcChatStore implements ChatStore {
     public List<AgentEvent> listEvents(String sessionId) {
         return jdbc.query("SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? ORDER BY created_at, seq",
                 eventMapper, TenantSchema.company(), sessionId);
+    }
+
+    @Override
+    public List<AgentEvent> listEventsAfter(String sessionId, java.time.Instant afterAt, long afterSeq, int limit) {
+        if (afterAt == null) {
+            return jdbc.query("SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? AND seq > ? "
+                            + "ORDER BY created_at, seq LIMIT ?",
+                    eventMapper, TenantSchema.company(), sessionId, afterSeq, limit);
+        }
+        // Time first, then the number: platform notes used to carry Long.MAX_VALUE, so a number alone could stop
+        // polling; the timestamp always moves forward.
+        return jdbc.query("SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? "
+                        + "AND (created_at > ? OR (created_at = ? AND seq > ?)) ORDER BY created_at, seq LIMIT ?",
+                eventMapper, TenantSchema.company(), sessionId, utc(afterAt), utc(afterAt), afterSeq, limit);
+    }
+
+    @Override
+    public long nextSeq(String sessionId) {
+        Long next = jdbc.queryForObject("SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_event "
+                        + "WHERE company_id = ? AND session_id = ? AND seq < 9223372036854775807",
+                Long.class, TenantSchema.company(), sessionId);
+        return next == null ? 1 : next;
+    }
+
+    @Override
+    public List<AgentEvent> listEventsBefore(String sessionId, long beforeSeq, int limit) {
+        // The newest rows before the mark, then turned back into chronological order.
+        return jdbc.query("SELECT * FROM (SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? AND seq < ? "
+                        + "ORDER BY seq DESC LIMIT ?) recent ORDER BY seq",
+                eventMapper, TenantSchema.company(), sessionId, beforeSeq, limit);
+    }
+
+    @Override
+    public List<AgentEvent> listEventsBeforeUnbounded(String sessionId, long beforeSeq) {
+        return jdbc.query("SELECT * FROM agent_event WHERE company_id = ? AND session_id = ? AND seq < ? ORDER BY seq",
+                eventMapper, TenantSchema.company(), sessionId, beforeSeq);
+    }
+
+    @Override
+    public long countEvents(String sessionId) {
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM agent_event WHERE company_id = ? AND session_id = ?",
+                Long.class, TenantSchema.company(), sessionId);
+        return n == null ? 0 : n;
+    }
+
+    @Override
+    public List<MessageTime> messageTimes(String sessionId) {
+        return jdbc.query("SELECT role, created_at FROM chat_message WHERE company_id = ? AND session_id = ? "
+                        + "ORDER BY created_at",
+                (rs, n) -> new MessageTime(MessageRole.valueOf(rs.getString("role")), instant(rs, "created_at")),
+                TenantSchema.company(), sessionId);
     }
 
     @Override

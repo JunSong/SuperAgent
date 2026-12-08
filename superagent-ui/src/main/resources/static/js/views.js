@@ -40,8 +40,28 @@ const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "integrat
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
+/** The hash as a page and, when a detail is open, its id: {@code #tasks/<id>}. */
+function hashState() {
+  const raw = (window.location.hash || "").replace(/^#/, "");
+  const slash = raw.indexOf("/");
+  if (slash < 0) return { view: raw, detail: null };
+  try {
+    return { view: raw.slice(0, slash), detail: decodeURIComponent(raw.slice(slash + 1)) || null };
+  } catch (e) {
+    return { view: raw.slice(0, slash), detail: raw.slice(slash + 1) || null };
+  }
+}
+
+/** Writes {@code #view} or {@code #view/id}: what a refresh comes back to. */
+function setDetailHash(view, id) {
+  const next = id ? "#" + view + "/" + encodeURIComponent(id) : "#" + view;
+  if (window.location.hash !== next) {
+    history.replaceState(history.state, document.title, window.location.pathname + window.location.search + next);
+  }
+}
+
 function initialView() {
-  const view = (window.location.hash || "").replace(/^#/, "");
+  const { view } = hashState();
   if (!KNOWN_VIEWS.has(view)) return DEFAULT_VIEW;
   if (ADMIN_VIEWS.has(view) && !isAdmin) return DEFAULT_VIEW;
   return view;
@@ -62,8 +82,12 @@ function setView(view) {
   }
   const from = currentView;
   currentView = view;
-  if (window.location.hash !== "#" + view) {
-    history.replaceState(history.state, document.title, window.location.pathname + window.location.search + "#" + view);
+  // A detail open under this very view survives a reload or a browser jump; but clicking the nav item for the page
+  // you are already on means "back to its list", so only an entry from elsewhere honours it.
+  const state = hashState();
+  const pendingDetail = state.view === view && from !== view ? state.detail : null;
+  if (state.view !== view) {
+    setDetailHash(view, null);
   }
   navItems.forEach(a => a.classList.toggle("is-active", a.dataset.view === view));
   document.getElementById("myUsageLink").classList.toggle("is-active", view === "usage");
@@ -111,7 +135,15 @@ function setView(view) {
   automationPane.hidden = !isAutomation;
   document.querySelector('[data-pane="requirements"]').hidden = !isRequirements;
   if (from !== view) rqClose();
-  if (isRequirements) rqShowSpace();
+  if (isRequirements) {
+    rqShowSpace().then(() => {
+      if (!pendingDetail) return;
+      const cut = pendingDetail.indexOf("/");
+      const projectId = cut < 0 ? pendingDetail : pendingDetail.slice(0, cut) || null;
+      const key = cut < 0 ? null : pendingDetail.slice(cut + 1);
+      if (key) rqOpen(projectId, key); // the requirement that was open before the refresh
+    });
+  }
   connectorsPane.hidden = !isConnectors;
   tasksPane.hidden = !isTasks;
   usersPane.hidden = !isUsers;
@@ -132,31 +164,57 @@ function setView(view) {
     || isSettings || isReqSource || isLoginConfig || isIntegrations || isFileStorage || isRequirements || isAutomation
     || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isWorkers || isComputers || isApiKeys;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
-  if (isConnectors) loadConnectors(); // Integrations loads them itself, to join the apps in one list
+  // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
+  if (isConnectors) loadConnectors().then(() => {
+    const c = pendingDetail && (connList || []).find(x => x.id === pendingDetail);
+    if (c) openConnTools(c);
+  });
   if (isUsers) loadUsers();
-  if (isApiKeys) loadApiKeys();
-  if (isSettings) loadSettingsForm();
+  if (isApiKeys) {
+    // Like the other list/detail pages: entering shows the list, and only a refresh reopens the key in the hash.
+    akDetailId = null;
+    ak.detailView.hidden = true;
+    ak.listView.hidden = false;
+    loadApiKeys().then(() => { if (pendingDetail) openApiKeyDetail(pendingDetail); });
+  }
+  if (isSettings) {
+    loadSettingsForm();
+    if (pendingDetail && document.querySelector('[data-settings-tab="' + pendingDetail + '"]')) {
+      showSettingsTab(pendingDetail);
+    }
+  }
   if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
   if (isIntegrations) loadIntegrations();
   if (isFileStorage) loadFileStorage();
   if (isWorkers) loadWorkers();
   if (isComputers) loadMyComputers();
-  if (isSkills) loadSkills();
-  if (isProjects) loadProjects();
+  if (isSkills) loadSkills().then(() => { if (pendingDetail) openSkillDrawer(pendingDetail); });
+  if (isProjects) loadProjects().then(() => { if (pendingDetail) openProjectById(pendingDetail); });
   if (isAnalytics) loadAnalytics();
   if (isUsage) { usScope = view === "company-usage" ? "all" : "me"; loadUsage(); }
   if (isTodo) loadTodos();
-  if (isFiles) loadFiles();
-  if (isAutomation) { showAutoList(); loadAutomations(); }
-  if (isTasks) { showTaskList(); loadTasks(); } else { stopTaskPolling(); }
+  if (isFiles) loadFiles().then(() => { if (pendingDetail) openFile(pendingDetail); });
+  if (isAutomation) {
+    showAutoList();
+    loadAutomations().then(() => { if (pendingDetail) openAutomation(pendingDetail); });
+  }
+  if (isTasks) {
+    showTaskList();
+    loadTasks();
+    if (pendingDetail) openTask(pendingDetail); // a task opened before the refresh stays open
+  } else { stopTaskPolling(); }
   // Set after showTaskList (which forgets where the list was entered from): a task opened next can go back there.
   // Only for a task opened right away (setView("tasks"); openTask(id)): entering the list from the nav and then
   // picking a task must go back to the list, not to the page before it.
   enteredTasksFrom = isTasks && from && from !== "tasks" ? from : null;
   if (enteredTasksFrom) setTimeout(() => { enteredTasksFrom = null; }, 0);
-  if (isModels) { showModelList(); startModelPolling(); } else { stopModelPolling(); }
-  if (isModelPrices) mpLoad();
+  if (isModels) {
+    showModelList();
+    startModelPolling();
+    if (pendingDetail) openModelDetail(pendingDetail);
+  } else { stopModelPolling(); }
+  if (isModelPrices) mpLoad().then(() => { if (pendingDetail) openModelDetailById(pendingDetail); });
 }
 
 // The admin sidebar folds down to a narrow strip (open by default); the choice is remembered on this browser.

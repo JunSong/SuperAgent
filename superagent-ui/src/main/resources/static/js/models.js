@@ -65,6 +65,7 @@ function refreshModels() {
 }
 
 function showModelList() {
+  setDetailHash("models", null);
   modelDetailId = null;
   mel.detailView.hidden = true;
   mel.listView.hidden = false;
@@ -329,6 +330,7 @@ mpl.form.addEventListener("submit", async e => {
 
 function openModelDetail(id) {
   modelDetailId = id;
+  setDetailHash("models", id);
   credLoadedFor = null;
   modelStatusView = "ok";
   mel.listView.hidden = true;

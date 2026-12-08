@@ -37,12 +37,18 @@ Design documents (HTML, open in a browser): [core thesis](docs/prd/superagent-co
 
 Each [release](https://github.com/oryx-labs/SuperAgent/releases) has a Docker image and a tarball.
 
-**Docker** (Java, Node.js, ffmpeg and the agent CLIs preinstalled):
+**Docker** — one container, with its own MySQL, Java, Node.js, ffmpeg and the agent CLIs inside:
 
 ```bash
-cp docker/.env.example docker/.env      # set the admin and MySQL passwords
-docker compose -f docker/docker-compose.yml --env-file docker/.env up -d
+docker run -d --name superagent -p 18080:18080 \
+  -v superagent-data:/app/data -v superagent-logs:/app/logs -v superagent-home:/home/superagent \
+  ghcr.io/oryx-labs/superagent:latest
 ```
+
+Or with compose (the same, plus an optional external database): `cp docker/.env.example docker/.env`, then
+`docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`. The database, its account and its
+password are created on the first start under `/app/data/mysql`; set `SUPERAGENT_STORAGE_MYSQL_URL` to use a MySQL
+of your own instead.
 
 **Tarball** (Java 21+ and MySQL 8; install ffmpeg and the agent CLIs on each machine that runs a Worker, this one included: the **Workers** page shows what each has):
 
@@ -99,7 +105,7 @@ mvn clean package -PreleaseTgz   # the release tarball
 
 Core modules run from `superagent-core` up to `superagent-server`; kinds of task are plugins under `superagent-plugins/`, depending only on `superagent-plugin-api`. Every module is named `superagent-…`; [CLAUDE.md](CLAUDE.md) has the layering rules. Front-end edits show on a browser refresh; Java changes need `scripts/run-local.sh` again.
 
-A pull request to `main` titled `release: …` publishes the pom's version: tag, GitHub Release, and images on `ghcr.io` ([workflow](.github/workflows/release.yml)).
+A version is released by pushing its tag (`git tag v1.2.3 && git push origin v1.2.3`, with the pom already at that version): it publishes the GitHub Release and the images on `ghcr.io`. A pull request to `main` titled `release: …` only checks the release without publishing ([workflow](.github/workflows/release.yml)).
 
 ## License
 

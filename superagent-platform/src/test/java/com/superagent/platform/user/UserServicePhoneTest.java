@@ -4,6 +4,8 @@ import com.superagent.api.user.SaveUserRequest;
 import com.superagent.api.user.UserDto;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentity;
+import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
 import org.junit.jupiter.api.AfterEach;
@@ -39,8 +41,19 @@ class UserServicePhoneTest {
         public void delete(String id) { rows.remove(id); }
     }
 
+    /** Records the cascade a deleted employee's external identities must get. */
+    private static final class Identities implements UserIdentityStore {
+        final List<String> deletedUsers = new java.util.ArrayList<>();
+        public List<UserIdentity> listByUser(String id) { return List.of(); }
+        public Optional<UserIdentity> find(String provider, String externalId) { return Optional.empty(); }
+        public void save(UserIdentity identity) { }
+        public boolean delete(String userId, String provider) { return false; }
+        public void deleteByUser(String userId) { deletedUsers.add(userId); }
+    }
+
     private final Users users = new Users();
-    private final UserService service = new UserService(users, new BCryptPasswordEncoder(4), null);
+    private final Identities identities = new Identities();
+    private final UserService service = new UserService(users, new BCryptPasswordEncoder(4), null, identities);
 
     @BeforeEach
     void rows() {
@@ -72,5 +85,12 @@ class UserServicePhoneTest {
                 .hasMessageContaining("手机号");
         assertThatThrownBy(() -> service.update("2", phone("13900000001"))).isInstanceOf(PhoneTakenException.class);
         assertThat(service.update("1", phone("139-0000-0001")).phone()).isEqualTo("+8613900000001"); // its own number again
+    }
+
+    @Test
+    void deletingAnEmployeeRemovesTheirExternalIdentities() {
+        service.delete("2");
+        assertThat(identities.deletedUsers).containsExactly("2");
+        assertThat(users.findById("2")).isEmpty();
     }
 }

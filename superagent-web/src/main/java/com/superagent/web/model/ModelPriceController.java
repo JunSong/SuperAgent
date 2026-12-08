@@ -22,6 +22,8 @@ public class ModelPriceController {
     private final ModelPriceService prices;
     /** Optional: the shared key pool, used to discover the models the company's keys can reach. */
     private com.superagent.platform.apikey.ApiKeyService apiKeys;
+    /** Optional: exposes the last manually refreshed local Codex catalogue alongside the API-key catalogue. */
+    private com.superagent.platform.provider.ProviderService providers;
 
     public ModelPriceController(ModelPriceService prices) {
         this.prices = prices;
@@ -32,15 +34,26 @@ public class ModelPriceController {
         this.apiKeys = apiKeys;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProviders(com.superagent.platform.provider.ProviderService providers) {
+        this.providers = providers;
+    }
+
     @GetMapping(ApiPaths.ADMIN_MODEL_PRICES)
     public ApiResponse<ModelPricesDto> overview() {
         return ApiResponse.ok(prices.overview());
     }
 
     /** Reads the price directory now instead of waiting for the next check. */
-    /** One refresh: prices, and the models the shared keys can reach (with the CLI each vendor owns). */
     @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/refresh")
     public ApiResponse<ModelPricesDto> refresh() {
+        prices.refresh();
+        return ApiResponse.ok(prices.overview());
+    }
+
+    /** Reads current API-key model lists into the add-model cache; it does not run or probe any CLI. */
+    @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/discover")
+    public ApiResponse<ModelPricesDto> discoverModels() {
         if (apiKeys != null) {
             try {
                 java.util.Map<String, String> cliById = new java.util.HashMap<>();
@@ -54,12 +67,16 @@ public class ModelPriceController {
                         }
                     }
                 });
+                if (providers != null) {
+                    providers.localLoginModels().stream().filter(m -> "ok".equals(m.status())).forEach(m ->
+                            cliById.putIfAbsent(m.id(), "codex"));
+                }
                 prices.setDiscovered(cliById, keysById);
             } catch (RuntimeException e) {
-                // keep the last discovery: the price refresh still goes ahead
+                // A failed endpoint is simply absent from this new discovery; do not retain its old models.
+                prices.setDiscovered(java.util.Map.of(), java.util.Map.of());
             }
         }
-        prices.refresh();
         return ApiResponse.ok(prices.overview());
     }
 
@@ -98,7 +115,7 @@ public class ModelPriceController {
         return ApiResponse.ok(prices.addModel(model, body == null ? null : body.tier()));
     }
 
-    /** Adds every model the keys can run now, each in the tier its price gives it. */
+    /** Adds every model that the current keys or local subscription login can run, each in the tier its price gives it. */
     @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/models/all")
     public ApiResponse<ModelPricesDto> addAllRunnable() {
         return ApiResponse.ok(prices.addAllRunnable());

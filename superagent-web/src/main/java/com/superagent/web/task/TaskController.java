@@ -10,6 +10,7 @@ import com.superagent.api.task.TaskDto;
 import com.superagent.api.task.TaskEventDto;
 import com.superagent.api.task.TaskPageDto;
 import com.superagent.api.task.TaskStatsDto;
+import com.superagent.api.task.TaskStateDto;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.provider.ProviderCatalog;
 import com.superagent.platform.provider.ProviderService;
@@ -114,8 +115,24 @@ public class TaskController {
     }
 
     @GetMapping(ApiPaths.TASKS + "/{id}")
-    public ApiResponse<TaskDetailDto> detail(@PathVariable String id, Authentication auth) {
-        return ApiResponse.ok(taskService.detail(id, auth.getName()));
+    public ResponseEntity<ApiResponse<TaskDetailDto>> detail(@PathVariable String id, Authentication auth,
+                                                             @org.springframework.web.bind.annotation.RequestHeader(
+                                                                     value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+        TaskDetailDto detail = taskService.detail(id, auth.getName());
+        // Unchanged since the page last asked: 304, so a refresh costs no body.
+        String etag = "\"" + Integer.toHexString(java.util.Objects.hash(detail.task().id(), detail.task().updatedAt(),
+                detail.eventsTotal(), detail.messages().size(), detail.phases().size(),
+                detail.harness() == null ? 0 : detail.harness().steps().size())) + "\"";
+        if (etag.equals(ifNoneMatch)) {
+            return ResponseEntity.status(304).eTag(etag).build();
+        }
+        return ResponseEntity.ok().eTag(etag).body(ApiResponse.ok(detail));
+    }
+
+    /** The flow's live record for polling: phases and harness view only, not the event stream. */
+    @GetMapping(ApiPaths.TASKS + "/{id}/state")
+    public ApiResponse<TaskStateDto> state(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(taskService.state(id, auth.getName()));
     }
 
     /** A piece of a task's flow record fetched when the page opens it (a coding task's diff of one file: part=diff, arg=path). */
@@ -126,10 +143,36 @@ public class TaskController {
         return ApiResponse.ok(taskService.harnessPart(id, auth.getName(), part, arg));
     }
 
+    /** Events after a mark (polling), or the page before one (loading earlier history). */
     @GetMapping(ApiPaths.TASKS + "/{id}/events")
     public ApiResponse<List<TaskEventDto>> events(@PathVariable String id,
-                                                  @RequestParam(defaultValue = "0") int offset, Authentication auth) {
-        return ApiResponse.ok(taskService.eventsFrom(id, auth.getName(), offset));
+                                                  @RequestParam(defaultValue = "0") String after,
+                                                  @RequestParam(required = false) String afterAt,
+                                                  @RequestParam(defaultValue = "0") long before,
+                                                  @RequestParam(defaultValue = "200") int limit,
+                                                  Authentication auth) {
+        List<TaskEventDto> events = before > 0
+                ? taskService.eventsBefore(id, auth.getName(), before, Math.min(limit, 500))
+                : taskService.eventsFrom(id, auth.getName(), parseInstant(afterAt), parseSeq(after),
+                Math.min(limit, 500));
+        return ApiResponse.ok(events);
+    }
+
+    /** A number the page may send imprecisely (a long beyond JavaScript's range) counts as "past everything". */
+    private static long parseSeq(String value) {
+        try {
+            return Long.parseLong(value == null ? "0" : value.strip());
+        } catch (NumberFormatException e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    private static java.time.Instant parseInstant(String value) {
+        try {
+            return value == null || value.isBlank() ? null : java.time.Instant.parse(value.strip());
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     @GetMapping(ApiPaths.TASKS + "/{id}/model-choices")

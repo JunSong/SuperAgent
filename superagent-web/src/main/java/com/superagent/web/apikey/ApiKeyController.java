@@ -4,6 +4,7 @@ import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.apikey.ApiKeyDto;
 import com.superagent.platform.apikey.ApiKeyService;
+import com.superagent.platform.provider.ProviderService;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,14 +20,41 @@ import java.util.List;
 public class ApiKeyController {
 
     private final ApiKeyService keys;
+    private final ProviderService providers;
 
-    public ApiKeyController(ApiKeyService keys) {
+    public ApiKeyController(ApiKeyService keys, ProviderService providers) {
         this.keys = keys;
+        this.providers = providers;
     }
 
     @GetMapping(ApiPaths.ADMIN_API_KEYS)
     public ApiResponse<List<ApiKeyDto>> list() {
         return ApiResponse.ok(keys.list());
+    }
+
+    /** Read-only server-local CLI logins, which can be used only when explicitly enabled. */
+    @GetMapping(ApiPaths.ADMIN_API_KEYS + "/local-logins")
+    public ApiResponse<List<ApiKeyDto.LocalLogin>> localLogins() {
+        return ApiResponse.ok(providers.localLogins().stream().map(l -> new ApiKeyDto.LocalLogin(l.cli(), l.loggedIn())).toList());
+    }
+
+    /** Models last found with the server's read-only Codex subscription login. */
+    @GetMapping(ApiPaths.ADMIN_API_KEYS + "/local-logins/codex/models")
+    public ApiResponse<List<ApiKeyDto.Discovered>> localCodexModels() {
+        return ApiResponse.ok(localCodexModelsDto());
+    }
+
+    /** Re-list and re-check models using the server's local Codex subscription login. */
+    @PostMapping(ApiPaths.ADMIN_API_KEYS + "/local-logins/codex/models/refresh")
+    public ApiResponse<List<ApiKeyDto.Discovered>> refreshLocalCodexModels() {
+        providers.refreshLocalLoginModelsNow();
+        return ApiResponse.ok(localCodexModelsDto());
+    }
+
+    private List<ApiKeyDto.Discovered> localCodexModelsDto() {
+        return providers.localLoginModels().stream()
+                .map(m -> new ApiKeyDto.Discovered(m.id(), "codex", "local Codex login", m.status(), null, m.error()))
+                .toList();
     }
 
     /** The models the pool's keys can reach, each with the CLI that should run it. */
@@ -39,6 +67,18 @@ public class ApiKeyController {
     @PostMapping(ApiPaths.ADMIN_API_KEYS + "/import")
     public ApiResponse<ApiKeyDto.ImportResult> importMachine() {
         return ApiResponse.ok(keys.importMachine());
+    }
+
+    /** Tries a key before it is saved: the add dialog's Test button. Nothing is stored. */
+    @PostMapping(ApiPaths.ADMIN_API_KEYS + "/test")
+    public ApiResponse<ApiKeyDto.TestResult> test(@RequestBody ApiKeyDto.Save body) {
+        return ApiResponse.ok(keys.test(body));
+    }
+
+    /** The edit dialog's Test: an empty key means the saved one, tried against the endpoints in the form. */
+    @PostMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/test")
+    public ApiResponse<ApiKeyDto.TestResult> testSaved(@PathVariable String id, @RequestBody ApiKeyDto.Save body) {
+        return ApiResponse.ok(keys.testSaved(id, body));
     }
 
     @PostMapping(ApiPaths.ADMIN_API_KEYS)

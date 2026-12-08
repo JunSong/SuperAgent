@@ -95,7 +95,8 @@ public class ProviderService {
             Map<String, String> seen = new java.util.concurrent.ConcurrentHashMap<>(); // company + "/" + CLI key
             credentials.onSwitch("models", key -> {
                 if (!credentials.canChoose(key)) {
-                    return; // its last key was removed: nothing to check models with
+                    store.findByKey(key).ifPresent(this::markModelsUnavailable); // old successful probes no longer apply
+                    return;
                 }
                 String now = endpointOf(credentials.current(key));
                 String before = seen.put(TenantContext.require() + "/" + key, now);
@@ -110,6 +111,66 @@ public class ProviderService {
                     store.findById(p.id()).ifPresent(x -> refreshInference(x, true)); // another endpoint: check them all
                 })));
             });
+        }
+    }
+
+    /** The configured models stay visible, but a probe made with a now-deleted key must never keep them routable. */
+    ModelProvider markModelsUnavailable(ModelProvider provider) {
+        return update(provider, cur -> cur.withModelsJson(toJson(parseModels(cur.modelsJson()).stream()
+                .map(m -> m.checked(false, "没有可用的 API Key", Instant.now())).toList())));
+    }
+
+    /** Read-only local logins the built-in company has explicitly enabled. */
+    public java.util.List<LocalLogin> localLogins() {
+        return ProviderCatalog.find("codex").filter(e -> credentials != null && credentials.allowsCliLogin(e.key()))
+                .map(e -> java.util.List.of(new LocalLogin(e.key(), machineLogin(e, false)))).orElse(java.util.List.of());
+    }
+
+    public record LocalLogin(String cli, boolean loggedIn) {
+    }
+
+    /** The last catalogue and inference results obtained through the read-only local Codex subscription login. */
+    public java.util.List<LocalLoginModel> localLoginModels() {
+        return store.findByKey("codex").map(p -> parseModels(p.modelsJson()).stream()
+                .map(m -> new LocalLoginModel(m.id(), m.inferStatus(), m.inferError())).toList())
+                .orElse(java.util.List.of());
+    }
+
+    public record LocalLoginModel(String id, String status, String error) {
+    }
+
+    /**
+     * Re-reads Codex's catalogue through its subscription login. This is deliberately synchronous: callers that are
+     * about to offer or bulk-add models must not use the catalogue or successful probes left by a removed API key.
+     */
+    public void refreshLocalLoginModelsNow() {
+        ProviderCatalog.find("codex")
+                .filter(e -> credentials != null && credentials.allowsCliLogin(e.key()) && machineLogin(e, false))
+                .flatMap(e -> store.findByKey(e.key()))
+                .ifPresent(p -> {
+                    ModelProvider refreshed = refreshModels(p);
+                    // "Add all runnable" needs a verdict now, not a later background result. Force every model,
+                    // including an id that happened to have been checked through a former API key.
+                    refreshInference(refreshed, true);
+                });
+    }
+
+    /**
+     * Refreshes every enabled CLI's catalogue and re-checks every listed model before a UI offers them for use.
+     * This is intentionally synchronous for an explicit Models-page refresh / bulk-add request: stale successes from
+     * an earlier key must not make a model appear runnable.
+     */
+    public void refreshRunnableModelsNow() {
+        for (ModelProvider provider : store.list()) {
+            if (!provider.enabled()) {
+                continue;
+            }
+            try {
+                ModelProvider refreshed = refreshModels(provider);
+                refreshInference(refreshed, true);
+            } catch (RuntimeException e) {
+                log.warn("provider {} model refresh failed: {}", provider.providerKey(), e.getMessage());
+            }
         }
     }
 
@@ -316,6 +377,21 @@ public class ProviderService {
         return toDto(update(p, cur -> cur.enabled() == enabled ? cur : cur.withEnabled(enabled)));
     }
 
+    /**
+     * Re-lists every installed CLI's models in the background: an API key was added, replaced or removed, so which
+     * models those CLIs can reach may have changed with it. Runs on the lookup thread, never on the caller's.
+     */
+    public void refreshModelsInBackground() {
+        List<ModelProvider> all = store.list();
+        lookup.execute(TenantContext.wrap(() -> all.forEach(p -> {
+            try {
+                refreshModels(p);
+            } catch (RuntimeException e) {
+                log.warn("re-listing models for {} failed: {}", p.providerKey(), e.getMessage());
+            }
+        })));
+    }
+
     /** Re-fetches the model list now (the detail page's Refresh button). Synchronous so the caller sees the result. */
     /** The list now; whether each model answers follows in the background (one inference per model). */
     public ProviderDto refreshModelsNow(String id) {
@@ -379,8 +455,8 @@ public class ProviderService {
             return p;
         }
         // A company with no key of its own (and no right to the machine's login) has nothing to list models with yet.
-        if (credentials != null && !credentials.canChoose(entry.key())) {
-            return p;
+        if (credentials != null && !canAuthenticate(entry.key())) {
+            return markModelsUnavailable(p);
         }
         String json;
         String error;
@@ -595,8 +671,8 @@ public class ProviderService {
 
     private boolean sweep(ModelProvider p, ProviderCatalog.Entry entry, java.util.function.Predicate<ProviderModelDto> due,
                           java.time.Duration speechOk, java.time.Duration speechFailing) {
-        if (credentials != null && !credentials.canChoose(entry.key())) {
-            return true; // no key of the company's own: nothing to test its models with (never the machine's login)
+        if (credentials != null && !canAuthenticate(entry.key())) {
+            return true; // neither an own key nor an enabled, logged-in local CLI can test these models
         }
         if (speechProbes != null && speechOk != null) {
             speechProbes.check(entry.key(), speechOk, speechFailing); // the speech models on this key: subtitle tasks use what answers
