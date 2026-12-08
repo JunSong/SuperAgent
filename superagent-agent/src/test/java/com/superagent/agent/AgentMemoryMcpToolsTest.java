@@ -51,4 +51,14 @@ class AgentMemoryMcpToolsTest {
         assertThatThrownBy(() -> tools.call(eve, "agent_memory_write", json.readTree("{\"category\":\"a\",\"content\":\"b\"}")))
                 .isInstanceOf(McpToolException.class);
     }
+
+    /** A task no agent set off has no memory: its run isn't offered the tool at all (it could only refuse). */
+    @Test
+    void onlyAnAgentsRunIsOfferedTheTool() {
+        when(taskAgents.agentOf("t1")).thenReturn(Optional.of("a1"));
+        when(taskAgents.agentOf("t2")).thenReturn(Optional.empty());
+        assertThat(tools.offeredTo(new McpGrants.Grant("t", McpGrants.Kind.CHAT, "alice", null, "a1", "s1", "m1", null))).isTrue();
+        assertThat(tools.offeredTo(new McpGrants.Grant("t", McpGrants.Kind.TASK, "alice", "t1", null, null, null, null))).isTrue();
+        assertThat(tools.offeredTo(new McpGrants.Grant("t", McpGrants.Kind.TASK, "alice", "t2", null, null, null, null))).isFalse();
+    }
 }

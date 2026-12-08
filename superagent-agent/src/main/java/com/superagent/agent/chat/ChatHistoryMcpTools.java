@@ -59,6 +59,17 @@ public class ChatHistoryMcpTools implements McpToolProvider {
         return Set.of(McpGrants.Kind.CHAT, McpGrants.Kind.TASK);
     }
 
+    /** Only a run that is some agent's: a task set off by no agent has no conversation to look back in. */
+    @Override
+    public boolean offeredTo(McpGrants.Grant grant) {
+        return agentIdOf(grant) != null;
+    }
+
+    private String agentIdOf(McpGrants.Grant grant) {
+        return grant.agentId() != null ? grant.agentId()
+                : grant.taskId() == null ? null : taskAgents.agentOf(grant.taskId()).orElse(null);
+    }
+
     @Override
     public List<ObjectNode> tools() {
         return List.of(
@@ -92,8 +103,7 @@ public class ChatHistoryMcpTools implements McpToolProvider {
 
     /** A chat's own agent; a task's, the agent that set it off. The run's person must be able to see that agent. */
     private Agent agentOf(McpGrants.Grant grant) {
-        String agentId = grant.agentId() != null ? grant.agentId()
-                : grant.taskId() == null ? null : taskAgents.agentOf(grant.taskId()).orElse(null);
+        String agentId = agentIdOf(grant);
         if (agentId == null) {
             throw new McpToolException("这次运行不属于任何 Agent 的对话，没有可查的历史");
         }

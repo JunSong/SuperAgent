@@ -1266,8 +1266,52 @@ class TaskServiceTest {
         assertThat(service.harnessHost.reviewer(task).orElseThrow().model()).as("their own pick").isEqualTo("DeepSeek-V4-Pro");
 
         org.mockito.Mockito.when(placement.modelsOnTheirComputer("tester", "qoder")).thenReturn(List.of());
-        assertThat(service.harnessHost.reviewer(task).orElseThrow().model()).as("nothing listed: its default")
-                .isEqualTo("qoder 自己的默认模型");
+        com.superagent.core.task.TaskModelChoice same = service.harnessHost.reviewer(task).orElseThrow();
+        assertThat(same.model()).as("nothing listed: its default").isEqualTo("qoder 自己的默认模型");
+        assertThat(same.reasoning()).as("said plainly").contains("评审和开发是同一个模型");
+    }
+
+    /** The company's pick is the doer's own CLI, another is on their computer: the review goes to that one. */
+    @Test
+    void aReviewOnTheirComputerGoesToAnotherCliThanTheDoersWhenOneIsThere() {
+        AgentRunner claude = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public boolean runsOnOwnSignIn() { return true; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        AgentRunner codex = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CODEX; }
+            @Override public boolean runsOnOwnSignIn() { return true; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        TaskService service = new TaskService(new InMemoryTaskStore(), new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(claude, codex), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, null, null);
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String f) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> reviewer(Task t, ReviewPurpose p, Set<String> clis) {
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "reviewer", null, null,
+                        "sonnet", "claude", null, null, "the company's cheaper Claude", Instant.now()));
+            }
+        }, null);
+        com.superagent.worker.hub.PersonalRuns own = org.mockito.Mockito.mock(com.superagent.worker.hub.PersonalRuns.class);
+        org.mockito.Mockito.when(own.ownerOf(org.mockito.ArgumentMatchers.any())).thenReturn(Optional.of("tester"));
+        service.setPersonalRuns(own);
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.runnersOnTheirComputer("tester")).thenReturn(List.of("claude", "codex"));
+        service.setPlacement(placement);
+        Task task = new Task("t-review-c", "整理", "做", com.superagent.core.task.TaskSource.WEB_CHAT, null, null, null,
+                com.superagent.core.task.TaskStatus.RUNNING, 0, BigDecimal.ZERO, null, AgentType.CLAUDE,
+                "worker:pc:/home/tester/ws", "tester", null, Instant.now(), null, null, Instant.now(), null);
+
+        com.superagent.core.task.TaskModelChoice review = service.harnessHost.reviewer(task).orElseThrow();
+
+        assertThat(review.cli()).isEqualTo("codex");
+        assertThat(review.model()).isEqualTo("codex 自己的默认模型");
+        assertThat(review.reasoning()).contains("开发用的是 claude");
     }
 
     /**
@@ -1466,7 +1510,14 @@ class TaskServiceTest {
                 String p = req.prompt();
                 if (p.contains("## 这一轮：拆分")) {
                     for (int i = 1; i <= 7; i++) {
-                        svc.get().createSubtask(parentId.get(), "tester", "第 " + i + " 块", "调研第 " + i + " 块");
+                        String kid = svc.get().createSubtask(parentId.get(), "tester", "第 " + i + " 块", "调研第 " + i + " 块").id();
+                        // The clock is set back after this (NTP, a VM resuming): the subtasks look newer than the
+                        // summary that follows them, which must still run once, not again and again.
+                        Task k = tasks.findTask(kid).orElseThrow();
+                        tasks.save(new Task(k.id(), k.title(), k.brief(), k.source(), k.repo(), k.branch(), k.flow(),
+                                k.status(), k.progress(), k.spend(), k.model(), k.agentType(), k.workspaceDir(), k.createdBy(),
+                                k.error(), k.createdAt().plus(Duration.ofHours(1)), k.startedAt(), k.finishedAt(),
+                                k.updatedAt(), k.tier()));
                     }
                     reply(req, sink, "计划：分 7 块同时调研");
                 } else if (p.startsWith(com.superagent.task.plugin.DemoSplit.MARK)) {

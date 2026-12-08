@@ -43,6 +43,17 @@ public class AgentMemoryMcpTools implements McpToolProvider {
         return Set.of(McpGrants.Kind.CHAT, McpGrants.Kind.TASK);
     }
 
+    /** Only a run that is some agent's: a task set off by no agent has no memory to write, so isn't offered the tool. */
+    @Override
+    public boolean offeredTo(McpGrants.Grant grant) {
+        return agentOf(grant) != null;
+    }
+
+    private String agentOf(McpGrants.Grant grant) {
+        return grant.agentId() != null ? grant.agentId()
+                : grant.taskId() == null ? null : taskAgents.agentOf(grant.taskId()).orElse(null);
+    }
+
     @Override
     public List<ObjectNode> tools() {
         return List.of(tool("agent_memory_write", "直接写你自己的长期记忆（不需要先问用户），以后每次新会话都会带上。"
@@ -65,8 +76,7 @@ public class AgentMemoryMcpTools implements McpToolProvider {
         if (mode != null && !replace && !"append".equalsIgnoreCase(mode.strip())) {
             throw new McpToolException("mode 只能是 append 或 replace");
         }
-        String agentId = grant.agentId() != null ? grant.agentId()
-                : grant.taskId() == null ? null : taskAgents.agentOf(grant.taskId()).orElse(null);
+        String agentId = agentOf(grant);
         if (agentId == null) {
             throw new McpToolException("这次运行不属于任何 Agent，没有记忆可写");
         }

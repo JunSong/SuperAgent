@@ -60,7 +60,8 @@ public final class GeneralPrompts {
     static String fix(HarnessState s, CheckRound failed) {
         StringBuilder sb = new StringBuilder("\n\n---\n平台检查（第 ").append(failed.round()).append(" 轮）没有通过，下面这些要改：\n");
         failed.issues().forEach(i -> sb.append("- ").append(i).append("\n"));
-        sb.append("\n改完重新交付（改已交付的文件时带 replace_id 覆盖，不要另存一份），结尾照样写交付总结。完整清单：\n\n")
+        sb.append("\n改完重新交付（改已交付的文件时带 replace_id 覆盖，不要另存一份；目录里的文件也一样，改名或换位置时删掉旧的，不留两份），"
+                        + "结尾照样写交付总结。完整清单：\n\n")
                 .append(checklist(s));
         return sb.toString();
     }
@@ -76,7 +77,8 @@ public final class GeneralPrompts {
             failed.issues().forEach(i -> sb.append("- ").append(i).append("\n"));
             sb.append("和用户的意见冲突时，以用户的意见为准。\n");
         }
-        return sb.append("\n按这些修改（改已交付的文件时带 replace_id 覆盖），改完重新交付，结尾写交付总结。平台会再按清单检查：\n\n")
+        return sb.append("\n按这些修改（改已交付的文件时带 replace_id 覆盖；目录里的文件改名或换位置时删掉旧的，不留两份），"
+                        + "改完重新交付，结尾写交付总结。平台会再按清单检查：\n\n")
                 .append(checklist(s)).toString();
     }
 

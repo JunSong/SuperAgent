@@ -1381,6 +1381,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         int round = summaryRounds(parent) + 1;
         String prompt = kind.summary(results, round, round < kind.maxRounds() ? subtaskRoom(parent.id()) : 0);
         log.info("task {}: its {} subtasks have finished, summing up (round {})", parent.id(), kids.size(), round);
+        summedSubtasks.put(parent.id(), kids.size());
         long done = kids.stream().filter(k -> k.status() == TaskStatus.DONE).count();
         // Said in its run before the summary starts: the summary can take minutes with nothing else to show.
         runStore.appendEvent(AgentEvent.of(parent.id(), Long.MAX_VALUE, AgentEventType.SYSTEM,
@@ -1473,12 +1474,24 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
     /** Whether the complex task handed out subtasks since it last summed up (so this turn was a plan, not a conclusion). */
     private boolean handedOutWork(Task task) {
+        Integer summed = summedSubtasks.get(task.id());
+        if (summed != null) {
+            return children(task.id()).size() > summed;
+        }
+        // Nothing summed in this process (its first split, or after a restart): by time, as only the clock is left.
         com.superagent.plugin.api.SubtaskKind kind = splitter(task);
         Instant lastSummary = runStore.listMessages(task.id()).stream()
                 .filter(m -> m.role() == MessageRole.USER && kind != null && kind.isSummary(m.content()))
                 .map(ChatMessage::createdAt).max(Comparator.naturalOrder()).orElse(Instant.MIN);
         return children(task.id()).stream().anyMatch(k -> k.createdAt().isAfter(lastSummary));
     }
+
+    /**
+     * How many subtasks a complex task had when its latest summary started: more after the summary turn means it
+     * handed out more work. Counted, not compared by time: a clock set back (NTP, a VM resuming) made subtasks look
+     * newer than the summary after them, and the task summed up again and again, a paid turn each time.
+     */
+    private final Map<String, Integer> summedSubtasks = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** The subtasks' results as the complex task's messages count them: one summing-up round per mark. */
     private int summaryRounds(Task task) {
@@ -1635,6 +1648,40 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 "评审在员工自己的电脑上跑，用 " + c.cli() + " 本机登录的账号；" + (set ? "用你在「我的电脑」里设的评审模型 "
                         : "换成账号里另一个模型 ") + chosen.get() + "，不让做事的默认模型自己评自己。",
                 c.createdAt());
+    }
+
+    /**
+     * A review on the employee's own computer, where every CLI runs on its own sign-in and default model: so a different
+     * CLI than the one that did the work is what makes it another model. The picked one when it is different, else the
+     * first other CLI there ({@code able}, in the catalog's order); only the work's own CLI there: another model its
+     * account lists (see {@link #ownReview}), and when there is none, said plainly that the model reviews its own work.
+     */
+    private java.util.Optional<com.superagent.core.task.TaskModelChoice> ownReviewer(
+            Task task, java.util.Optional<com.superagent.core.task.TaskModelChoice> picked, List<String> able) {
+        String dev = task.agentType().cliName();
+        if (picked.filter(c -> c.cli() != null && !c.cli().equals(dev)).isPresent()) {
+            return picked.map(c -> ownReview(task, c));
+        }
+        java.util.Optional<String> other = able.stream().filter(cli -> !cli.equals(dev)).findFirst();
+        if (other.isPresent()) {
+            return java.util.Optional.of(new com.superagent.core.task.TaskModelChoice(task.id(), 0,
+                    com.superagent.core.task.TaskModelChoice.BY_REVIEWER, null, null, other.get() + " 自己的默认模型",
+                    other.get(), null, String.join("、", able),
+                    "评审在员工自己的电脑上跑，每个 CLI 都用本机登录的账号和它自己的默认模型：开发用的是 " + dev
+                            + "，评审换成这台电脑上的 " + other.get() + "，不让做事的模型自己评自己。",
+                    Instant.now()));
+        }
+        com.superagent.core.task.TaskModelChoice same = ownReview(task, picked.orElseGet(() ->
+                new com.superagent.core.task.TaskModelChoice(task.id(), 0, com.superagent.core.task.TaskModelChoice.BY_REVIEWER,
+                        null, null, dev + " 自己的默认模型", dev, null, dev, "", Instant.now())));
+        if (!same.model().endsWith(" 自己的默认模型")) {
+            return java.util.Optional.of(same); // another model of the same account
+        }
+        return java.util.Optional.of(new com.superagent.core.task.TaskModelChoice(same.taskId(), same.seq(), same.by(),
+                same.difficulty(), same.tier(), same.model(), same.cli(), same.judge(), same.candidates(),
+                "评审在员工自己的电脑上跑，这台电脑上能用本机账号评审的只有 " + dev + "，它又列不出别的模型："
+                        + "评审和开发是同一个模型。装上并登录另一个 CLI（Claude Code、Codex 或 Qoder），评审就会换成它。",
+                same.createdAt()));
     }
 
     /** What a CLI's own model list calls its default picks: never a review's "other" model. */
@@ -3475,7 +3522,8 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     .map(e -> e.getKey().cliName()).collect(java.util.stream.Collectors.toSet());
             java.util.Optional<com.superagent.core.task.TaskModelChoice> picked = selector.reviewer(now,
                     com.superagent.core.task.TaskModelSelector.ReviewPurpose.REVIEW, clis);
-            return own ? picked.map(c -> ownReview(now, c)) : picked;
+            return own ? ownReviewer(now, picked, there == null ? List.of() : there.stream().filter(clis::contains).toList())
+                    : picked;
         }
 
         @Override

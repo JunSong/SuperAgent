@@ -31,4 +31,19 @@ class CodexRolloutsTest {
         assertThat(CodexRollouts.lastRequestInput(found, "unknown")).isEmpty();
         assertThat(CodexRollouts.lastRequestInput(List.of(), THREAD)).as("nothing brought back: unknown, as before").isEmpty();
     }
+
+    /** On its own sign-in Codex runs its default, unnamed to the platform: the thread's last turn_context names it. */
+    @Test
+    void theModelARunWasOnComesFromItsThreadsLastTurnContext() {
+        List<Collect.Collected> found = List.of(
+                new Collect.Collected("sessions/2026/12/07/rollout-2026-12-07T09-00-00-" + THREAD + ".jsonl", List.of(
+                        "{\"timestamp\":\"2026-12-07T09:00:01Z\",\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/w\","
+                                + "\"approval_policy\":\"never\",\"model\":\"gpt-6-luna\",\"effort\":\"medium\"}}")),
+                new Collect.Collected("sessions/2026/12/07/rollout-2026-12-07T09-00-00-another.jsonl", List.of(
+                        "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-6-sol\"}}")));
+
+        assertThat(CodexRollouts.model(found, THREAD)).contains("gpt-6-luna");
+        assertThat(CodexRollouts.model(found, "unknown")).isEmpty();
+        assertThat(CodexRollouts.COLLECT).anyMatch(c -> c.match().contains("turn_context")); // brought back by its machine
+    }
 }
