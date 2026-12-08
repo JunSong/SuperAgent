@@ -8,7 +8,7 @@ Object.assign(api, {
 });
 
 // The stages of a turn, in the order they happen; they add up to the whole.
-const TM_STAGES = ["prep", "retry", "startup", "model", "tools", "output", "save"];
+const TM_STAGES = ["prep", "retry", "dispatch", "startup", "model", "tools", "output", "save"];
 
 function tmDuration(ms) {
   if (ms < 1000) return L("tm.s", { n: (ms / 1000).toFixed(1) });
@@ -18,7 +18,7 @@ function tmDuration(ms) {
   return m >= 60 ? L("tm.hm", { h: Math.floor(m / 60), m: m % 60 }) : L("tm.ms", { m, s });
 }
 
-const tmStageMs = t => ({ prep: t.prepMs, retry: t.retryMs, startup: t.startupMs, model: t.modelMs, tools: t.toolsMs,
+const tmStageMs = t => ({ prep: t.prepMs, retry: t.retryMs, dispatch: t.dispatchMs || 0, startup: t.startupMs, model: t.modelMs, tools: t.toolsMs,
   output: t.outputMs, save: t.saveMs });
 
 // One stacked bar: each stage's share of the turn.
@@ -173,7 +173,7 @@ async function loadTaskTiming(id) {
   if (sum("wait_subtasks")) head.appendChild(stat(L("tm.waitSubtasks"), sum("wait_subtasks")));
 
   // All turns together: what the runs themselves spent their time on.
-  const parts = { prepMs: 0, retryMs: 0, startupMs: 0, modelMs: 0, toolsMs: 0, outputMs: 0, saveMs: 0, totalMs: 0 };
+  const parts = { prepMs: 0, retryMs: 0, dispatchMs: 0, startupMs: 0, modelMs: 0, toolsMs: 0, outputMs: 0, saveMs: 0, totalMs: 0 };
   const tools = new Map();
   turns.forEach(s => {
     Object.keys(parts).forEach(k => { parts[k] += s.turn[k] || 0; });

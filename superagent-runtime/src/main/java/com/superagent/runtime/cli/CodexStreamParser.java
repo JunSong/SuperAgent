@@ -117,6 +117,18 @@ public class CodexStreamParser {
         tokens[4] += Tokens.n(u, "reasoning_output_tokens");
     }
 
+    /** Whether the run reported any usage. */
+    public boolean reported() {
+        return java.util.Arrays.stream(tokens).anyMatch(t -> t != 0);
+    }
+
+    /** What it reported, as Codex words it: on {@code exec resume}, the thread's running total. */
+    public JsonNode total() {
+        return new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("input_tokens", tokens[0])
+                .put("cached_input_tokens", tokens[1]).put("cache_write_input_tokens", tokens[2])
+                .put("output_tokens", tokens[3]).put("reasoning_output_tokens", tokens[4]);
+    }
+
     /**
      * What the run used. Codex reports input as a total that includes the cached part (checked against a real run:
      * 20588 in, 20224 of them cached) and reasoning inside output, so input is split and reasoning kept as a part.

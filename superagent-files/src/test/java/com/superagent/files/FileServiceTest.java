@@ -195,6 +195,102 @@ class FileServiceTest {
         assertThat(svc.list("bob", null)).extracting(WorkFileDto::id).containsExactly(adas.id());
     }
 
+    /** v0.4 §3: what a task's runs fetch or read is recorded on the control plane, per company, for its materials check. */
+    @Test
+    void aTaskRunsFetchesAreRecordedPerCompany() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        WorkFile f = svc.writeText(chat("bob", "dev", "m1"), "资料.md", "要点", null);
+        com.superagent.runtime.mcp.McpGrants grants = new com.superagent.runtime.mcp.McpGrants("http://127.0.0.1:1/mcp");
+        FileMcpTools tools = new FileMcpTools(svc, grants, null, null);
+        RecentFileUses uses = new RecentFileUses();
+        tools.setUses(uses);
+
+        com.superagent.runtime.mcp.McpGrants.Grant task = grants.openTask("bob", "t1", tmp.toString());
+        tools.pull(task, f.id());
+        assertThat(uses.fetched("t1")).containsExactly(f.id());
+        com.superagent.runtime.mcp.McpGrants.Grant chat = grants.openChat("bob", "dev", "s1", "m2", tmp.toString());
+        tools.call(chat, "file_read", new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"file_id\":\"" + f.id() + "\"}"));
+        assertThat(uses.fetched("t1")).as("a chat's reads belong to no task").containsExactly(f.id());
+        assertThat(com.superagent.core.tenant.TenantContext.call("other", () -> uses.fetched("t1"))).isEmpty();
+    }
+
+    /** Unfinished uploads, in memory, per company. */
+    static final class InMemoryUploads implements com.superagent.core.file.FileUploadStore {
+        final Map<String, Upload> rows = new LinkedHashMap<>();
+        private String key(String id) { return com.superagent.core.tenant.TenantContext.require() + "/" + id; }
+        @Override public synchronized void create(Upload u) { rows.put(key(u.id()), u); }
+        @Override public synchronized Optional<Upload> find(String id) { return Optional.ofNullable(rows.get(key(id))); }
+        @Override public synchronized boolean advance(String id, long received, long now) {
+            Upload u = rows.get(key(id));
+            if (u == null || u.received() != received) return false;
+            rows.put(key(id), new Upload(u.id(), u.owner(), u.size(), now, u.parts() + 1, u.storage(), u.createdAt()));
+            return true;
+        }
+        @Override public synchronized void delete(String id) { rows.remove(key(id)); }
+        @Override public synchronized List<Upload> startedBefore(Instant before) {
+            String c = com.superagent.core.tenant.TenantContext.require() + "/";
+            return rows.entrySet().stream().filter(e -> e.getKey().startsWith(c) && e.getValue().createdAt().isBefore(before))
+                    .map(Map.Entry::getValue).toList();
+        }
+    }
+
+    /** v0.4 §3: a large file_push comes in parts, each from where the last left off, and lands as one file. */
+    @Test
+    void anUploadInPartsCarriesOnFromWhereItIsAndLandsAsOneFile() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        com.superagent.runtime.mcp.McpGrants grants = new com.superagent.runtime.mcp.McpGrants("http://127.0.0.1:1/mcp");
+        FileMcpTools tools = new FileMcpTools(svc, grants, null, null);
+        InMemoryUploads rows = new InMemoryUploads();
+        FileUploads uploads = new FileUploads(rows, svc, storage, tools);
+        com.superagent.runtime.mcp.McpGrants.Grant bob = grants.openChat("bob", "dev", "s1", "m1", tmp.toString());
+        com.superagent.runtime.mcp.McpGrants.Grant carl = grants.openChat("carl", "ops", "s2", "m2", tmp.toString());
+
+        com.superagent.core.tenant.TenantContext.callChecked("acme", () -> {
+            var u = uploads.start(bob, 9);
+            uploads.append(bob, u.id(), 0, new java.io.ByteArrayInputStream("abc".getBytes()));
+            assertThatThrownBy(() -> uploads.append(bob, u.id(), 0, new java.io.ByteArrayInputStream("abc".getBytes())))
+                    .as("sent again after its answer was lost: the Worker asks where it is")
+                    .isInstanceOf(com.superagent.core.error.ConflictException.class).hasMessageContaining("3 字节");
+            assertThat(uploads.status(bob, u.id()).received()).isEqualTo(3);
+            assertThatThrownBy(() -> uploads.status(carl, u.id())).as("someone else's").isInstanceOf(com.superagent.core.error.NotFoundException.class);
+            assertThatThrownBy(() -> uploads.finish(bob, u.id(), "视频.mp4", null, null, null)).hasMessageContaining("还没传完");
+            assertThatThrownBy(() -> uploads.append(bob, u.id(), 3, new java.io.ByteArrayInputStream("defghijk".getBytes())))
+                    .hasMessageContaining("超出");
+            uploads.append(bob, u.id(), 3, new java.io.ByteArrayInputStream("def".getBytes()));
+            uploads.append(bob, u.id(), 6, new java.io.ByteArrayInputStream("ghi".getBytes()));
+
+            String said = uploads.finish(bob, u.id(), "视频.mp4", null, List.of("课程"), null);
+            WorkFile f = store.rows.values().stream().filter(x -> x.name().equals("视频.mp4")).findFirst().orElseThrow();
+            assertThat(said).contains(f.id());
+            try (java.io.InputStream in = svc.content(f.id(), "bob").resource().getInputStream()) {
+                assertThat(new String(in.readAllBytes())).isEqualTo("abcdefghi");
+            }
+            assertThat(rows.rows).isEmpty();
+            assertThat(svc.staging()).isEmptyDirectory();
+            assertThatThrownBy(() -> uploads.start(bob, 2L * 1024 * 1024)).hasMessageContaining("MB 上限");
+            return null;
+        });
+    }
+
+    /** v0.4 §3: what a Worker sends up for a run's file_push is stored as it streams in, within the size limit. */
+    @Test
+    void aStreamedDeliveryIsSavedAndOneOverTheLimitIsRefused() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        WorkFile f = svc.saveStream(chat("bob", "dev", "m1"), "封面.png",
+                new java.io.ByteArrayInputStream(new byte[]{1, 2, 3}), null, List.of("封面"));
+        assertThat(f.name()).isEqualTo("封面.png");
+        assertThat(f.tags()).containsExactly("封面");
+        try (java.io.InputStream in = svc.content(f.id(), "bob").resource().getInputStream()) {
+            assertThat(in.readAllBytes()).containsExactly(1, 2, 3);
+        }
+        java.io.InputStream big = new java.io.ByteArrayInputStream(new byte[1024 * 1024 + 1]); // the limit here: 1 MB
+        assertThatThrownBy(() -> svc.saveStream(chat("bob", "dev", "m1"), "大.bin", big, null, null))
+                .hasMessageContaining("MB 上限");
+    }
+
     @Test
     void uploadsLandUnderTheAgentDedupeAndAreDeliveredIntoTheWorkspace() throws Exception {
         InMemoryFiles store = new InMemoryFiles();
@@ -210,14 +306,13 @@ class FileServiceTest {
         assertThatThrownBy(() -> svc.upload("carl", "dev", null, "x.txt", new java.io.ByteArrayInputStream(doc)))
                 .isInstanceOf(WorkFileNotFoundException.class);
 
-        // Sending links it to the message and copies it into the workspace for the agent to read itself.
-        Path ws = Files.createDirectories(tmp.resolve("ws"));
+        // Sending links it to the message; the run is told its name and id, and fetches it itself (v0.4 §3).
         byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0};
         WorkFileDto image = svc.upload("bob", "dev", null, "图.png", new java.io.ByteArrayInputStream(png));
-        FileService.Delivered d = FileService.deliver(svc.attach(List.of(first.id(), image.id()), "bob", "s1", "m1"), ws.toString());
-        assertThat(ws.resolve("uploads/需求.docx")).hasBinaryContent(doc);
+        FileService.Delivered d = FileService.deliver(svc.attach(List.of(first.id(), image.id()), "bob", "s1", "m1"));
         assertThat(d.images()).hasSize(1); // the image also goes to the model as an image
-        assertThat(d.note()).contains("uploads/需求.docx", "uploads/图.png");
+        assertThat(d.note()).contains("需求.docx（id: " + first.id() + "）", "图.png（id: " + image.id() + "）", "file_pull")
+                .doesNotContain("uploads/");
         assertThat(svc.get(first.id(), "bob").messageIds()).containsExactly("m1");
         assertThatThrownBy(() -> svc.attach(List.of(first.id()), "carl", "s1", "m2")).isInstanceOf(WorkFileNotFoundException.class);
     }
@@ -435,16 +530,17 @@ class FileServiceTest {
     }
 
     @Test
-    void aMemberFetchesAFileItWasPointedAtIntoItsWorkspace() throws Exception {
+    void aToolReadsAFileByIdAsItsUserMaySeeIt() {
         InMemoryFiles store = new InMemoryFiles();
         FileService svc = service(store);
         WorkFile f = svc.writeText(chat("bob", "dev", "m1"), "风格.md", "参考内容", null);
-        Path workspace = tmp.resolve("ws");
-        assertThat(svc.copyToWorkspace(f.id(), "ada", workspace)).isEqualTo("uploads/风格.md");
-        assertThat(Files.readString(workspace.resolve("uploads/风格.md"))).isEqualTo("参考内容");
-        assertThat(svc.copyToWorkspace(f.id(), "ada", workspace)).isNotEqualTo("uploads/风格.md"); // never overwrites
-        assertThatThrownBy(() -> svc.copyToWorkspace(f.id(), "carl", workspace))
-                .isInstanceOf(com.superagent.core.error.NotFoundException.class); // can't see it, can't fetch it
+        assertThat(svc.read(f.id(), "ada", 1024)).satisfies(r -> {
+            assertThat(r.name()).isEqualTo("风格.md");
+            assertThat(new String(r.bytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("参考内容");
+        });
+        assertThatThrownBy(() -> svc.read(f.id(), "ada", 4)).isInstanceOf(IllegalArgumentException.class); // too big here
+        assertThatThrownBy(() -> svc.read(f.id(), "carl", 1024))
+                .isInstanceOf(com.superagent.core.error.NotFoundException.class); // can't see it, can't read it
     }
 
     private static String read(FileService svc, String id) throws Exception {

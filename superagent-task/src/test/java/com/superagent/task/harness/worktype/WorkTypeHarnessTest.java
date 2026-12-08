@@ -119,7 +119,6 @@ class WorkTypeHarnessTest {
             this.output = output;
         }
         @Override public Optional<String> connectorToken(String connectorId, String owner) { return Optional.empty(); }
-        @Override public List<Path> localRoots() { return List.of(); }
         @Override public Optional<String> connectorSite(String connectorId, String owner) { return Optional.empty(); }
         @Override public Path workRoot() { return Path.of("/tmp"); }
     }
@@ -164,8 +163,6 @@ class WorkTypeHarnessTest {
         assertThat(host.asks).isEmpty();
     }
 
-    @org.junit.jupiter.api.io.TempDir
-    Path tmp;
 
     @Test
     void theEvidenceIsKeptTheWritingChecksCatchABannedWordAndEachReviewerHasItsOwnView() throws Exception {
@@ -211,26 +208,26 @@ class WorkTypeHarnessTest {
                 new com.superagent.plugin.api.Reviewer("editor", "编辑", "编辑：结构顺不顺", false, false),
                 new com.superagent.plugin.api.Reviewer("fact_checker", "事实核查", "事实核查：数字有没有出处", true, false))));
         HarnessState s = WorkTypeHarness.state(w);
-        java.nio.file.Files.createDirectories(tmp.resolve("notes"));
-        Task task = task().withWorkspaceDir(tmp.toString());
+        Task task = task(); // no workspace: what's checked is what was handed in (v0.4 §3)
         List<String> reviewPrompts = new ArrayList<>();
+        java.util.Map<String, String> notes = new java.util.LinkedHashMap<>();
         Host host = new Host() {
             @Override
             public Turn turn(Task t, String prompt, String conversation, boolean first, String label, Cancellation c) {
                 labels.add(label);
                 prompts.add(prompt);
-                try {
-                    if (label.equals("look")) {
-                        java.nio.file.Files.writeString(tmp.resolve("notes/证据.md"),
-                                "### E1 | 代码 | src/Cache.java:10\n看到什么：缓存 60 秒。\n");
-                        return new Turn("记了 1 条证据。", BigDecimal.ZERO, false);
-                    }
-                } catch (java.io.IOException e) {
-                    throw new java.io.UncheckedIOException(e);
+                if (label.equals("look")) { // as notes_submit does
+                    notes.put("证据", "### E1 | 代码 | src/Cache.java:10\n看到什么：缓存 60 秒。\n");
+                    return new Turn("交了 1 条证据。", BigDecimal.ZERO, false);
                 }
                 // The first draft is thick with banned phrases (one alone only warns); the fix has none.
                 doc = doc == null ? "# 报告\n## 结论\n推荐甲，全方位赋能业务。值得注意的是，缓存很快。综上所述，选甲。\n" : "# 报告\n## 结论\n推荐甲：缓存 60 秒，命中后 1 毫秒返回。\n";
                 return new Turn("交付了报告.md", BigDecimal.ZERO, false);
+            }
+
+            @Override
+            public java.util.Map<String, String> notes(Task t) {
+                return notes;
             }
 
             @Override
@@ -243,7 +240,7 @@ class WorkTypeHarnessTest {
         harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
 
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
-        assertThat(host.prompts.get(0)).contains("notes/证据.md", "### E编号");
+        assertThat(host.prompts.get(0)).contains("notes_submit", "「证据」", "### E编号");
         assertThat(s.steps.get(0).note).startsWith("1 条证据");
         assertThat(host.labels).containsExactly("look", "write", "write"); // the banned word sent it back once
         assertThat(host.told).anyMatch(m -> m.contains("禁用"));

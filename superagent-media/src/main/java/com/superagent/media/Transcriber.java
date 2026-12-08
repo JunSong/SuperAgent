@@ -4,8 +4,12 @@ import com.superagent.core.chat.RunCredential;
 import com.superagent.core.error.NeedsUserException;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageRecorder;
+import com.superagent.core.worker.CliMachines;
+import com.superagent.core.workspace.WorkspaceFiles;
+import com.superagent.core.workspace.WorkspaceRef;
 import com.superagent.platform.provider.CredentialService;
-import com.superagent.platform.provider.FfmpegService;
+import com.superagent.runtime.workspace.Workspaces;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -13,20 +17,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
  * Speech to text with timings, on the company's own OpenAI keys (the Codex pool: the same account, and its failover).
  * The platform makes the call, so the key never reaches an agent's shell. Long or unusual files are cut into mono mp3
- * pieces with ffmpeg first, when the server has it (looked up on each call, so one installed meanwhile is used at
- * once); each piece's timings are shifted back onto the whole.
+ * pieces with ffmpeg first, on the Worker the file is on, when that machine
+ * has it (looked up on each call, so one installed meanwhile is used at once); only the pieces come here. Each piece's
+ * timings are shifted back onto the whole.
  */
 @Service
 public class Transcriber {
@@ -99,28 +102,41 @@ public class Transcriber {
 
     private final CredentialService credentials;
     private final Api api;
-    private final Supplier<Ffmpeg> ffmpeg; // gives null: the server has none, so only files the API takes as they are
+    /** ffmpeg on a workspace's machine; null: it has none, so only files the API takes as they are. */
+    private final java.util.function.Function<WorkspaceRef, Ffmpeg> ffmpeg;
+    /** The company's scratch on a Worker that has ffmpeg; empty: none has, or in tests. */
+    private java.util.function.Supplier<java.util.Optional<WorkspaceRef>> cutting = java.util.Optional::empty;
     private UsageRecorder usage; // null in tests
     private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases; // null / unmanaged: legacy OpenAI path
 
     @Autowired
-    public Transcriber(CredentialService credentials, FfmpegService ffmpeg) {
-        this(credentials, new OpenAiTranscriptions(), () -> ffmpeg.find().map(Ffmpeg::new).orElse(null));
+    public Transcriber(CredentialService credentials, ObjectProvider<CliMachines> machines) {
+        this(credentials, new OpenAiTranscriptions(), ws -> {
+            if (ws.isLocal()) {
+                return null; // the control plane runs nothing (v0.4 §2): ffmpeg is a Worker's
+            }
+            CliMachines m = machines.getIfAvailable();
+            return m != null && m.hasProgram(ws.worker(), "ffmpeg") ? new Ffmpeg("ffmpeg") : null;
+        });
+        this.cutting = () -> {
+            CliMachines m = machines.getIfAvailable();
+            return m == null ? java.util.Optional.empty() : m.scratchRoot("ffmpeg").map(WorkspaceRef::of);
+        };
     }
 
     Transcriber(CredentialService credentials, Api api, Ffmpeg ffmpeg) {
-        this(credentials, api, () -> ffmpeg);
+        this(credentials, api, ws -> ffmpeg);
     }
 
-    private Transcriber(CredentialService credentials, Api api, Supplier<Ffmpeg> ffmpeg) {
+    private Transcriber(CredentialService credentials, Api api, java.util.function.Function<WorkspaceRef, Ffmpeg> ffmpeg) {
         this.credentials = credentials;
         this.api = api;
         this.ffmpeg = ffmpeg;
     }
 
-    /** Whether the server has ffmpeg now: without it a file goes in as it is, at most 24 MB in one of the formats. */
+    /** Whether this server has ffmpeg now: without it a file goes in as it is, at most 24 MB in one of the formats. */
     public boolean converts() {
-        return ffmpeg.get() != null;
+        return ffmpeg.apply(WorkspaceRef.of(System.getProperty("java.io.tmpdir"))) != null;
     }
 
     @Autowired(required = false)
@@ -151,39 +167,51 @@ public class Transcriber {
         return transcribe(MODEL, file, null, language, paying);
     }
 
-    /** {@code prompt}: terms to spell right (null: none). */
+    /** {@code prompt}: terms to spell right (null: none). A file on this server. */
     public Result transcribe(String model, Path file, String prompt, String language, UsageContext paying) throws IOException {
+        Path abs = file.toAbsolutePath();
+        return transcribe(model, WorkspaceRef.of(abs.getParent().toString()), abs.getFileName().toString(), prompt,
+                language, paying);
+    }
+
+    /**
+     * A file of a workspace ({@code file} relative to it), on whichever machine that is: cut there when it must be,
+     * in a directory of the workspace removed afterwards.
+     */
+    public Result transcribe(String model, WorkspaceRef ws, String file, String prompt, String language, UsageContext paying)
+            throws IOException {
         if (!USD_PER_MINUTE.containsKey(model)) {
             throw new NeedsUserException("不支持的转写模型：" + model);
         }
-        Ffmpeg ffmpeg = this.ffmpeg.get();
-        String ext = extension(file);
-        long size = Files.size(file);
+        Ffmpeg ffmpeg = this.ffmpeg.apply(ws);
+        String ext = extension(Path.of(file));
+        long size = Workspaces.files().stat(ws, file).map(WorkspaceFiles.Entry::size)
+                .orElseThrow(() -> new IllegalArgumentException("工作区里没有这个文件：" + file));
         boolean timed = timed(model);
-        Path scratch = null;
+        String scratch = null;
         try {
-            List<Path> pieces;
+            List<String> pieces;
             if (!timed && ffmpeg != null) {
-                scratch = Files.createTempDirectory("sa-transcribe-");
-                pieces = ffmpeg.split(file, scratch, UNTIMED_PIECE_SECONDS);
+                scratch = scratchDir();
+                pieces = ffmpeg.split(ws, file, scratch, UNTIMED_PIECE_SECONDS);
             } else if (size <= MAX_BYTES && ACCEPTED.contains(ext)) {
                 pieces = List.of(file);
             } else if (ffmpeg == null) {
                 throw new NeedsUserException((size > MAX_BYTES
                         ? String.format(Locale.ROOT, "这个文件有 %.0f MB，超过转写单次上限 24 MB", size / 1048576.0)
                         : "转写不直接支持 ." + ext + " 格式（支持 " + String.join("、", ACCEPTED.stream().sorted().toList()) + "）")
-                        + "，服务器上又没有 ffmpeg，没法自动转码切段。办法：请管理员在「模型」页安装 ffmpeg（装好不用重启）；"
+                        + "，文件所在的机器上又没有 ffmpeg，没法自动转码切段。办法：请管理员在执行机器上装好 ffmpeg（「执行机器」页能看到每台装了什么）；"
                         + "或者先把它转成单声道 mp3 并压到 24 MB 以内再上传。处理好后回复「继续」");
             } else {
-                scratch = Files.createTempDirectory("sa-transcribe-");
-                pieces = ffmpeg.split(file, scratch, PIECE_SECONDS);
+                scratch = scratchDir();
+                pieces = ffmpeg.split(ws, file, scratch, PIECE_SECONDS);
             }
             int pieceSeconds = timed ? PIECE_SECONDS : UNTIMED_PIECE_SECONDS;
             List<Segment> all = new ArrayList<>();
             double offset = 0;
             double usd = 0;
-            for (Path piece : pieces) {
-                Piece p = call(piece, new Request(model, prompt, language));
+            for (String piece : pieces) {
+                Piece p = call(ws, piece, new Request(model, prompt, language));
                 double seconds = p.seconds() > 0 ? p.seconds() : pieces.size() > 1 ? pieceSeconds : 0;
                 for (Segment s : p.segments()) {
                     all.add(new Segment(s.start() + offset, (timed ? s.end() : seconds) + offset, s.text()));
@@ -198,10 +226,66 @@ public class Transcriber {
             return new Result(all, offset, usd);
         } finally {
             if (scratch != null) {
-                try (Stream<Path> walk = Files.walk(scratch)) {
-                    walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-                }
+                Workspaces.files().delete(ws, scratch);
             }
+        }
+    }
+
+    /**
+     * A file of Files ({@code name}, {@code content}): sent to the API from here when it takes it as it is; otherwise
+     * cut with ffmpeg on a Worker that has it, in the company's scratch there (the platform's own run, like a model
+     * check: no agent's workspace), which is removed afterwards.
+     */
+    public Result transcribeStored(String name, java.io.InputStream content, String language, UsageContext paying)
+            throws IOException {
+        Path dir = Files.createTempDirectory("superagent-transcribe-");
+        String fileName = name == null || Path.of(name).getFileName() == null ? "media" : Path.of(name).getFileName().toString();
+        Path local = dir.resolve(fileName);
+        try {
+            try (java.io.InputStream in = content) {
+                Files.copy(in, local);
+            }
+            java.util.Optional<WorkspaceRef> scratch = Files.size(local) <= MAX_BYTES && ACCEPTED.contains(extension(local))
+                    ? java.util.Optional.empty() : cutting.get();
+            if (scratch.isEmpty()) {
+                return transcribe(MODEL, local, null, language, paying); // as it is, or the reason it can't be
+            }
+            String sub = ".transcribe-" + java.util.UUID.randomUUID();
+            try {
+                String placed;
+                try (java.io.InputStream in = Files.newInputStream(local)) {
+                    placed = Workspaces.files().place(scratch.get(), sub, fileName, in);
+                }
+                return transcribe(MODEL, scratch.get(), placed, null, language, paying);
+            } finally {
+                Workspaces.files().delete(scratch.get(), sub);
+            }
+        } finally {
+            Files.deleteIfExists(local);
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    /** Where a file's pieces are cut, in its workspace (hidden, and gone when the transcription ends). */
+    private static String scratchDir() {
+        return ".transcribe-" + java.util.UUID.randomUUID();
+    }
+
+    /** One piece to the API: from where it lies, through a private copy here when it's on a Worker. */
+    private Piece call(WorkspaceRef ws, String piece, Request request) throws IOException {
+        if (ws.isLocal()) {
+            return call(Path.of(ws.root()).resolve(piece), request);
+        }
+        Path dir = Files.createTempDirectory("superagent-transcribe-");
+        Path copy = dir.resolve(Path.of(piece).getFileName().toString());
+        try {
+            try (java.io.InputStream in = Workspaces.files().open(ws, piece)) {
+                Files.copy(in, copy);
+            }
+            return call(copy, request);
+        } finally {
+            Files.deleteIfExists(copy);
+            Files.deleteIfExists(dir);
         }
     }
 

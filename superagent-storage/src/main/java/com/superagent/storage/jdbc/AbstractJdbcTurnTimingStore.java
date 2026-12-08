@@ -26,7 +26,8 @@ abstract class AbstractJdbcTurnTimingStore implements TurnTimingStore {
     protected abstract String readFinal();
 
     protected static final String INSERT = "(company_id, message_id, session_id, label, started_at, finished_at, prep_ms, startup_ms, "
-            + "model_ms, tools_ms, output_ms, retry_ms, save_ms, attempts, tools) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "model_ms, tools_ms, output_ms, retry_ms, save_ms, attempts, tools, dispatch_ms) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     protected Object[] params(TurnTiming t) {
         StringBuilder tools = new StringBuilder();
@@ -34,7 +35,7 @@ abstract class AbstractJdbcTurnTimingStore implements TurnTimingStore {
                 .append(x.count()).append('\t').append(x.ms()).append('\n'));
         return new Object[]{TenantSchema.company(), t.messageId(), t.sessionId(), t.label() == null ? "" : t.label(), utc(t.startedAt()),
                 utc(t.finishedAt()), t.prepMs(), t.startupMs(), t.modelMs(), t.toolsMs(), t.outputMs(), t.retryMs(),
-                t.saveMs(), t.attempts(), tools.toString()};
+                t.saveMs(), t.attempts(), tools.toString(), t.dispatchMs()};
     }
 
     private static LocalDateTime utc(Instant t) {
@@ -55,7 +56,8 @@ abstract class AbstractJdbcTurnTimingStore implements TurnTimingStore {
                 rs.getObject("started_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 rs.getObject("finished_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 rs.getLong("prep_ms"), rs.getLong("startup_ms"), rs.getLong("model_ms"), rs.getLong("tools_ms"),
-                rs.getLong("output_ms"), rs.getLong("retry_ms"), rs.getLong("save_ms"), rs.getInt("attempts"), tools);
+                rs.getLong("output_ms"), rs.getLong("retry_ms"), rs.getLong("save_ms"), rs.getInt("attempts"), tools,
+                rs.getLong("dispatch_ms"));
     };
 
     @Override

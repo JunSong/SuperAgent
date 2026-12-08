@@ -55,6 +55,28 @@ class OrganizationServiceTest {
         return new OrganizationService(companyService, userStore, encoder);
     }
 
+    /** Nobody can register the platform operator's organization: its admin is made on the first start, once. */
+    @Test
+    void thePlatformOperatorIsMadeOnTheFirstStartAndCannotBeRegistered(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        OrganizationService orgs = service();
+        assertThatThrownBy(() -> orgs.register("抢注", Company.DEFAULT_ID)).hasMessageContaining("保留词");
+
+        Optional<String> password = orgs.ensureOperator();
+        assertThat(password).isPresent();
+        User admin = TenantContext.call(Company.DEFAULT_ID, () -> userStore.findByUsername(Company.DEFAULT_ID)).orElseThrow();
+        assertThat(admin.roles()).contains("ADMIN");
+        assertThat(encoder.matches(password.get(), admin.passwordHash())).isTrue();
+        assertThat(orgs.ensureOperator()).as("only when it has nobody").isEmpty();
+
+        java.nio.file.Path file = dir.resolve("data/operator-admin-password");
+        OperatorAdmin.write(file, password.get());
+        assertThat(java.nio.file.Files.readString(file).strip()).isEqualTo(password.get());
+        assertThat(java.nio.file.Files.getPosixFilePermissions(file))
+                .containsExactlyInAnyOrder(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE);
+    }
+
     @Test
     void anyoneRegistersAnOrganizationAndGetsItsAdminOnce() {
         OrganizationService orgs = service();

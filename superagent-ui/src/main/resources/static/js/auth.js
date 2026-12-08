@@ -184,11 +184,11 @@ document.getElementById("acTabs").addEventListener("click", e => {
   if (b) showAccountTab(b.dataset.acTab);
 });
 
-// My usage sits in the avatar menu: following the link closes the menu like any other item.
-document.getElementById("myUsageLink").addEventListener("click", () => {
+// My usage and My computer sit in the avatar menu: following a link closes the menu like any other item.
+["myUsageLink", "myComputersLink"].forEach(id => document.getElementById(id).addEventListener("click", () => {
   document.getElementById("userMenu").classList.remove("is-open");
   document.activeElement.blur();
-});
+}));
 
 document.getElementById("accountBtn").addEventListener("click", () => {
   document.getElementById("userMenu").classList.remove("is-open");

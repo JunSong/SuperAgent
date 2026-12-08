@@ -40,12 +40,6 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                 /** Each person's monthly limit in USD unless set apart for them (0 = no limit; null on a save keeps it). */
                                 Double userMonthlyQuotaUsd,
                                 /**
-                                 * Directories on this server tasks may work in as a local repository (anywhere under
-                                 * one): coding tasks change code there, work types read it. None: remote ones only.
-                                 * Null on a save keeps them.
-                                 */
-                                java.util.List<String> codeRoots,
-                                /**
                                  * The currency usage amounts are shown in: {@code USD} (default) or {@code CNY}.
                                  * Amounts are kept in USD; this only changes how they read. Null on a save keeps it.
                                  */
@@ -57,10 +51,10 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,
                              java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
                              Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
-                             Double userMonthlyQuotaUsd, java.util.List<String> codeRoots) {
+                             Double userMonthlyQuotaUsd) {
         this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
                 taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
-                userMonthlyQuotaUsd, codeRoots, null, null);
+                userMonthlyQuotaUsd, null, null);
     }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName) {
@@ -73,6 +67,6 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, null, null, null, null, null, null, null, null);
+        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, null, null, null, null, null, null, null);
     }
 }

@@ -10,15 +10,35 @@ CONSOLE_LOG="$APP_HOME/logs/console.out"
 cd "$APP_HOME" || exit 1
 mkdir -p "$APP_HOME/logs" "$APP_HOME/data"
 
+# KEY=value lines (comments and blank lines skipped; quotes around a value removed), read as text rather than run, so a
+# value may hold & or ? (a MySQL URL does). An empty value sets nothing, and values already in the environment win.
+load_env() {
+  local line key value from_file=" "
+  [ -f "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"
+    value="${BASH_REMATCH[2]}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    [ -n "$value" ] || continue
+    # The environment wins over the file; within the file, a later line over an earlier one.
+    if [ -z "${!key:-}" ] || [[ "$from_file" == *" $key "* ]]; then
+      export "$key=$value"
+      from_file="$from_file$key "
+    fi
+  done < "$1"
+  return 0
+}
+
 # Deployment-specific values and secrets (admin password, DB password, OAuth secret) live here, not in the jar.
-if [ -f "$APP_HOME/config/superagent.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . "$APP_HOME/config/superagent.env"
-  set +a
-fi
+load_env "$APP_HOME/config/superagent.env"
 
 SERVER_PORT="${SERVER_PORT:-18080}"
+# The embedded Worker (runs go to it): the one in libs/ unless config/superagent.env names another.
+export SUPERAGENT_WORKER_BINARY="${SUPERAGENT_WORKER_BINARY:-$APP_HOME/libs/superagent-worker.jar}"
 STOP_TIMEOUT="${STOP_TIMEOUT:-180}"  # running task turns get up to 2 min (superagent.task.shutdown.timeout), requests 30s
 
 # PID of the running server, or empty. Trusts the pid file only if that pid is still our jar

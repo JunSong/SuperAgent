@@ -5,12 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.chat.AgentEventType;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentType;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,14 +37,12 @@ public class DeepSeekCliAgentRunner extends JsonLineCliRunner {
     }
 
     @Override
-    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<Path> cleanup) throws IOException {
+    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(command(), "--profile", "headless"));
         String patch = patch(request);
         if (patch != null) {
-            Path file = CliHomes.tempFile("superagent-dsh-", ".yml");
-            cleanup.add(file);
-            Files.writeString(file, patch);
-            cmd.addAll(List.of("--patch", file.toString()));
+            staged.add(StagedFile.text(Placeholders.run("patch.yml"), patch));
+            cmd.addAll(List.of("--patch", Placeholders.run("patch.yml")));
         }
         cmd.add("--json");
         if (resumeId != null) {

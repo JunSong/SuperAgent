@@ -2,114 +2,79 @@ package com.superagent.runtime.cli;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.core.process.Collect;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Optional;
-import java.util.stream.Stream;
 
 /**
- * Codex's {@code turn.completed} usage on {@code exec resume} is the thread's running total (checked against a real
- * run: a second one-word turn reported output 10 = 5 + 5). The thread's rollout file
- * ({@code <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl}) logs that total on each {@code token_count}
- * event, so the last one before a run is what the run's report is measured from, across restarts too.
+ * What a Codex run's rollout ({@code <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl}) tells that its
+ * {@code exec --json} stream doesn't: the context its last request read, and whether it compacted the thread. The
+ * rollout is on the machine that ran it: that machine brings back the lines asked for here when the run ends
+ * ({@link Collect}), so the control plane never reads its disk.
  */
 final class CodexRollouts {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String GLOB = "sessions/**/rollout-*.jsonl";
+
+    /** The last per-request figure, and the compactions (a thread compacts rarely: the last few are enough). */
+    static final List<Collect> COLLECT = List.of(
+            new Collect("CODEX_HOME", ".codex", GLOB, "\"type\":\"token_count\"", 1),
+            new Collect("CODEX_HOME", ".codex", GLOB, "\"type\":\"compacted\"", 20));
 
     private CodexRollouts() {
     }
 
-    static Path home() {
-        String env = System.getenv("CODEX_HOME");
-        return env != null && !env.isBlank() ? Path.of(env) : Path.of(System.getProperty("user.home"), ".codex");
-    }
-
-    /** The thread's total so far, as {@code turn.completed} reports usage; empty when its rollout can't be found. */
-    static Optional<JsonNode> lastTotal(Path home, String threadId) {
-        return rollout(home, threadId).flatMap(CodexRollouts::lastTotalIn);
-    }
-
-    /**
-     * The context the thread's last request read, cached part included ({@code last_token_usage}, the per-request
-     * figure next to the running total); empty when the rollout or that figure can't be found.
-     */
-    static Optional<Long> lastRequestInput(Path home, String threadId) {
-        return rollout(home, threadId).flatMap(CodexRollouts::lastRequestInputIn);
-    }
-
-    /** How many times the thread has been compacted so far (Codex logs a {@code compacted} item each time); 0 when unknown. */
-    static int compactions(Path home, String threadId) {
-        return rollout(home, threadId).map(CodexRollouts::compactionsIn).orElse(0);
-    }
-
-    private static int compactionsIn(Path rollout) {
-        int n = 0;
-        try (BufferedReader r = Files.newBufferedReader(rollout, StandardCharsets.UTF_8)) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (line.contains("\"type\":\"compacted\"")) {
-                    n++;
-                }
-            }
-        } catch (IOException e) {
-            return 0;
-        }
-        return n;
-    }
-
-    private static Optional<Path> rollout(Path home, String threadId) {
-        Path sessions = home.resolve("sessions");
-        if (threadId == null || !Files.isDirectory(sessions)) {
-            return Optional.empty();
-        }
-        String suffix = "-" + threadId + ".jsonl";
-        try (Stream<Path> found = Files.find(sessions, 4, (p, a) -> a.isRegularFile() && p.getFileName().toString().endsWith(suffix))) {
-            return found.findFirst();
-        } catch (IOException e) {
-            return Optional.empty();
-        }
-    }
-
-    private static Optional<Long> lastRequestInputIn(Path rollout) {
+    /** The context the thread's last request read, cached part included ({@code last_token_usage}); empty when unknown. */
+    static Optional<Long> lastRequestInput(List<Collect.Collected> found, String thread) {
         Long input = null;
-        try (BufferedReader r = Files.newBufferedReader(rollout, StandardCharsets.UTF_8)) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (!line.contains("\"token_count\"")) {
-                    continue;
-                }
-                JsonNode last = JSON.readTree(line).path("payload").path("info").path("last_token_usage");
-                if (last.path("input_tokens").canConvertToLong()) {
-                    input = Math.max(0, last.path("input_tokens").asLong());
-                }
+        for (String line : linesOf(found, thread)) {
+            if (!line.contains("\"token_count\"")) {
+                continue;
             }
-        } catch (IOException e) {
-            return Optional.empty();
+            JsonNode last = tree(line).path("payload").path("info").path("last_token_usage");
+            if (last.path("input_tokens").canConvertToLong()) {
+                input = Math.max(0, last.path("input_tokens").asLong());
+            }
         }
         return Optional.ofNullable(input);
     }
 
-    private static Optional<JsonNode> lastTotalIn(Path rollout) {
-        JsonNode total = null;
-        try (BufferedReader r = Files.newBufferedReader(rollout, StandardCharsets.UTF_8)) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (!line.contains("\"token_count\"")) {
-                    continue;
-                }
-                JsonNode t = JSON.readTree(line).path("payload").path("info").path("total_token_usage");
-                if (t.isObject()) {
-                    total = t;
-                }
+    /** How many times the thread was compacted since {@code since} (the run's start): its rollout logs each. */
+    static int compactionsSince(List<Collect.Collected> found, String thread, Instant since) {
+        int n = 0;
+        for (String line : linesOf(found, thread)) {
+            if (line.contains("\"type\":\"compacted\"") && !at(tree(line)).isBefore(since)) {
+                n++;
             }
-        } catch (IOException e) {
-            return Optional.empty();
         }
-        return Optional.ofNullable(total);
+        return n;
+    }
+
+    private static List<String> linesOf(List<Collect.Collected> found, String thread) {
+        if (thread == null) {
+            return List.of();
+        }
+        String suffix = "-" + thread + ".jsonl";
+        return found.stream().filter(c -> c.file().endsWith(suffix)).flatMap(c -> c.lines().stream()).toList();
+    }
+
+    private static Instant at(JsonNode line) {
+        try {
+            return Instant.parse(line.path("timestamp").asText(""));
+        } catch (DateTimeParseException e) {
+            return Instant.EPOCH; // undated: not counted as this run's
+        }
+    }
+
+    private static JsonNode tree(String line) {
+        try {
+            return JSON.readTree(line);
+        } catch (java.io.IOException e) {
+            return JSON.missingNode();
+        }
     }
 }

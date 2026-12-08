@@ -24,7 +24,7 @@ class GatewayCompanyRollbackTest {
     void adminClearForALeavesBManagedOnSharedStore() {
         TenantSettingStore store = new TenantSettingStore();
         GatewayPolicyService policy = new GatewayPolicyService(store, "deepseek,claude");
-        ModelRunGrants grants = new ModelRunGrants(policy::managed, "http://gw.example", Clock.systemUTC());
+        ModelRunGrants grants = new ModelRunGrants(policy::managed, Clock.systemUTC());
 
         TenantContext.run("co-a", () -> {
             assertThat(policy.managedClisInherited()).isTrue();
@@ -46,7 +46,7 @@ class GatewayCompanyRollbackTest {
             assertThat(policy.managedClisInherited()).isTrue();
             assertThat(grants.managed("deepseek")).isTrue();
             ModelRunLease lease = grants.issue("t", "run-b", "bob", "deepseek", "deepseek-chat", Duration.ofMinutes(5));
-            assertThat(lease.gatewayBaseUrl()).startsWith("http://gw.example/api/v1/gateway/model/");
+            assertThat(lease.gatewayBaseUrl()).startsWith("${model-gateway}/model/");
             assertThat(lease.token()).isNotBlank();
         });
 

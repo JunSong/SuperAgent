@@ -36,7 +36,7 @@ RUN groupadd --gid 10001 superagent \
  && mkdir -p /opt/cli && chown superagent:superagent /opt/cli
 
 USER superagent
-# The CLIs live in a prefix SuperAgent can write to, so "Upgrade" on the Models page works inside the container.
+# The CLIs the Workers in this image run (the embedded one, or one started with "worker"); a new image upgrades them.
 # CLI_REFRESH: pass a new value (the release passes the date) to pull the latest CLIs instead of a cached layer.
 ARG CLI_REFRESH=unset
 RUN echo "CLIs as of ${CLI_REFRESH}" \
@@ -93,8 +93,8 @@ COPY --chown=superagent:superagent --chmod=0755 docker/entrypoint.sh /app/bin/do
 
 ENV SERVER_PORT=18080 \
     JAVA_OPTS="-Xms512m -Xmx2g"
-# Agent workspaces, files, the private Node and the CLIs' own logins (their config under $HOME) survive upgrades;
-# so does the database's data and the generated password under /app/data/mysql*.
+# Agent workspaces, files, the Worker's credential, the private Node and the CLIs' own logins (their config under
+# $HOME) survive upgrades; so does the database's data and the generated password under /app/data/mysql*.
 VOLUME ["/app/data", "/app/logs", "/home/superagent"]
 EXPOSE 18080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

@@ -84,38 +84,72 @@ public class FileMcpTools implements McpToolProvider {
                                 opt("tags", "string", tags),
                                 opt("folder", "string", folder)),
                         "name", "content"),
-                tool("file_save", "把工作区里的一个文件（如生成的图片、视频、PPT、PDF）作为工作成果交给用户。",
-                        props(req("file", "string", "工作区内的文件路径（相对工作区，如 out/封面.png）"),
-                                opt("name", "string", "交付时的文件名，默认沿用原文件名"),
-                                opt("replace_id", "string", replace),
-                                opt("tags", "string", tags),
-                                opt("folder", "string", folder)),
-                        "file"),
-                tool("file_get", "把 Files 里用户能看到的一个文件取到你的工作区，用来阅读或处理（PPT、PDF、图片等都可以），返回它在工作区的路径。",
-                        props(req("file_id", "string", "文件 id（任务说明里给的，或用 file_find 查到的）")), "file_id"),
+                tool("file_read", FileManageMcpTools.READ_DESCRIPTION,
+                        props(req("file_id", "string", "文件 id（任务说明或消息里给的，或用 file_find 查到的）")), "file_id"),
                 tool("file_list", "列出你之前交付过的文件和用户发给你的文件（最新的在前），以及已在用的标签；用于找回资料、找到要修改的那一个、复用标签。",
                         props(), (String[]) null));
+    }
+
+    /** {@code file_pull} on a Worker (v0.4 §3): a file the run's user can see. */
+    public FileService.Content pull(McpGrants.Grant grant, String fileId) {
+        requireOffered(grant, "mcp__" + McpGrants.FILES_SERVER + "__file_pull");
+        FileService.Content content = files.content(fileId, owner(grant));
+        used(grant, fileId);
+        return content;
+    }
+
+    private com.superagent.core.file.FileUses uses; // null in tests: not kept
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setUses(com.superagent.core.file.FileUses uses) {
+        this.uses = uses;
+    }
+
+    /** A task run got at this file: its materials check goes by it. */
+    private void used(McpGrants.Grant grant, String fileId) {
+        if (uses != null && grant.taskId() != null) {
+            uses.fetched(grant.taskId(), fileId);
+        }
+    }
+
+    /** {@code file_push} on a Worker (v0.4 §3): a file of the run delivered; what to tell the agent. */
+    public String push(McpGrants.Grant grant, String name, java.io.InputStream content, String replaceId, List<String> tags,
+                       String folder) {
+        requireOffered(grant, "mcp__" + McpGrants.FILES_SERVER + "__file_push");
+        String owner = owner(grant);
+        return placed(grant, owner, files.saveStream(origin(grant, owner), name, content, replaceId, tags), folder);
+    }
+
+    private static String owner(McpGrants.Grant grant) {
+        if (grant.owner() == null || grant.owner().isBlank()) {
+            throw new com.superagent.core.error.ForbiddenException("文件需要登录用户，本次运行没有关联用户");
+        }
+        return grant.owner();
+    }
+
+    private static void requireOffered(McpGrants.Grant grant, String tool) {
+        if (!grant.offers(tool)) {
+            throw new com.superagent.core.error.ForbiddenException("这次运行不能存取文件");
+        }
+    }
+
+    private FileService.Origin origin(McpGrants.Grant grant, String owner) {
+        return files.forRun(grant, owner);
     }
 
     @Override
     public McpToolResult call(McpGrants.Grant grant, String name, JsonNode args) {
         String owner = requireOwner(grant, "文件");
-        FileService.Origin origin = grant.kind() == McpGrants.Kind.TASK
-                ? files.forTask(owner, grant.taskId())
-                : new FileService.Origin(owner, grant.agentId(), null, grant.sessionId(), grant.messageId(),
-                WorkFile.ORIGIN_CHAT);
+        FileService.Origin origin = origin(grant, owner);
         try {
             String text = switch (name) {
                 case "file_write" -> placed(grant, owner, files.writeText(origin, require(args, "name"),
                         args.path("content").asText(""), strOrNull(args, "replace_id"), tags(args)), strOrNull(args, "folder"))
                         + writingNotes(args.path("name").asText(""), args.path("content").asText(""));
-                case "file_save" -> placed(grant, owner, files.saveFrom(origin, grant.workspace(), grants.workspaceFile(grant, require(args, "file")),
-                        strOrNull(args, "name"), strOrNull(args, "replace_id"), tags(args)), strOrNull(args, "folder"));
-                case "file_get" -> {
-                    if (grant.workspace() == null) {
-                        throw new McpToolException("这次运行没有工作区");
-                    }
-                    yield "文件已取到工作区：" + files.copyToWorkspace(require(args, "file_id"), owner, grant.workspace()) + "（只是副本，改完要交付请用 file_write 或 file_save）。";
+                case "file_read" -> {
+                    String read = FileManageMcpTools.read(files, require(args, "file_id"), owner);
+                    used(grant, require(args, "file_id"));
+                    yield read;
                 }
                 case "file_list" -> {
                     List<WorkFile> list = files.producedBy(origin).stream().limit(50).toList();

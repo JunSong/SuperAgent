@@ -42,10 +42,20 @@ public class McpClient {
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private CliPaths cliPaths; // null in tests: the command runs from the process PATH
 
+    private com.superagent.core.worker.CliMachines machines; // null: this server (tests)
+
     @Autowired(required = false)
     void setCliPaths(CliPaths cliPaths) {
         this.cliPaths = cliPaths;
     }
+
+    @Autowired(required = false)
+    void setMachines(com.superagent.core.worker.CliMachines machines) {
+        this.machines = machines;
+    }
+
+    /** Programs a Worker reports having: a server started with one of them goes only to a Worker that has it. */
+    private static final java.util.Set<String> REPORTED = java.util.Set.of("npx", "node");
 
     /** The server's tools, each as it described itself (name, title, description, inputSchema, annotations). */
     public List<JsonNode> listTools(McpServerSpec spec, Duration timeout) throws IOException {
@@ -164,35 +174,59 @@ public class McpClient {
         List<String> cmd = new ArrayList<>();
         cmd.add(spec.command());
         cmd.addAll(spec.args() == null ? List.of() : spec.args());
-        // A connector's server is third-party code: it runs sandboxed like an agent, in a scratch dir of the company's.
+        // A connector's server is third-party code: it runs sandboxed like an agent, in a scratch directory of its own
+        // on the machine the company's runs go to (a Worker; this server only when the company's runs stay here).
         boolean inCompany = com.superagent.core.tenant.TenantContext.current().isPresent();
-        com.superagent.core.process.LaunchSpec launch = com.superagent.core.process.LaunchSpec
-                .of(cmd, inCompany ? com.superagent.runtime.cli.CliHomes.companyDir("mcp") : null)
-                .findCli(cliPaths != null).env(spec.env() == null ? java.util.Map.of() : spec.env())
-                .stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD);
-        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher()
-                .launch(inCompany ? launch.confined(List.of()) : launch);
+        if (!inCompany) {
+            return converse(stdio(com.superagent.core.process.LaunchSpec.of(cmd, null), spec, deadline), operation);
+        }
+        String program = java.nio.file.Path.of(spec.command()).getFileName().toString();
+        try (com.superagent.runtime.workspace.Scratch scratch = com.superagent.runtime.workspace.Scratch.open(machines,
+                REPORTED.contains(program) ? program : null, "mcp-")) {
+            com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.of(scratch.workspace());
+            return converse(stdio(com.superagent.core.process.LaunchSpec.in(ws, cmd).confined(List.of()), spec, deadline),
+                    operation);
+        }
+    }
+
+    /** A started server, as the wire its messages go over; it's ended when the conversation with it is. */
+    private interface Started extends Wire, AutoCloseable {
+        @Override
+        void close();
+    }
+
+    private <T> T converse(Started server, Operation<T> operation) throws IOException {
+        try (server) {
+            return converse((Wire) server, operation);
+        }
+    }
+
+    private Started stdio(com.superagent.core.process.LaunchSpec base, McpServerSpec spec, long deadline) throws IOException {
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(base
+                .findCli(true).env(spec.env() == null ? java.util.Map.of() : spec.env())
+                .stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD));
         BlockingQueue<JsonNode> incoming = new ArrayBlockingQueue<>(256);
         Thread reader = new Thread(() -> readLines(p.stdout(), incoming), "mcp-list-tools");
         reader.setDaemon(true);
         reader.start();
         OutputStream out = p.stdin();
-        try {
-            return converse(new Wire() {
-                @Override
-                public JsonNode request(int id, String method, JsonNode params) throws IOException {
-                    sendOrExplainExit(out, message(id, method, params), p);
-                    return awaitId(incoming, id, deadline, p);
-                }
+        return new Started() {
+            @Override
+            public JsonNode request(int id, String method, JsonNode params) throws IOException {
+                sendOrExplainExit(out, message(id, method, params), p);
+                return awaitId(incoming, id, deadline, p);
+            }
 
-                @Override
-                public void notify(String method) throws IOException {
-                    sendOrExplainExit(out, message(null, method, null), p);
-                }
-            }, operation);
-        } finally {
-            p.kill();
-        }
+            @Override
+            public void notify(String method) throws IOException {
+                sendOrExplainExit(out, message(null, method, null), p);
+            }
+
+            @Override
+            public void close() {
+                p.kill();
+            }
+        };
     }
 
     private void sendOrExplainExit(OutputStream out, JsonNode m, com.superagent.core.process.LaunchedProcess p) throws IOException {

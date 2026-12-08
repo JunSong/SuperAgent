@@ -24,6 +24,9 @@ Object.assign(api, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }).then(kbJson)
     : kbPost("/api/v1/projects/" + id + "/repos", body),
+  setMyRepoPath: (id, repoId, path) => fetch("/api/v1/projects/" + id + "/repos/" + repoId + "/my-path", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }),
+  }).then(kbJson),
   deleteProjectRepo: (id, repoId) => fetch("/api/v1/projects/" + id + "/repos/" + repoId, { method: "DELETE" }).then(kbJson),
   projectBrief: id => fetch("/api/v1/projects/" + id + "/brief").then(kbJson),
   saveProjectBrief: (id, body) => fetch("/api/v1/projects/" + id + "/brief", {
@@ -929,12 +932,17 @@ function projTabButtons(buttons) {
 // ---------- repositories ----------
 
 function projectRepoRow(r) {
-  const actions = projOpen.mine && !projArchived(projOpen) ? [
-    [L("common.edit"), () => editProjectRepo(r)],
-    [L("common.delete"), () => deleteProjectRepo(r), "link-btn--danger"],
-  ] : [];
+  const open = !projArchived(projOpen);
+  const actions = [
+    // Any member: where they keep it on their own computer, for coding tasks run there.
+    ...(open ? [[L("proj.myPathSet"), () => editMyRepoPath(r)]] : []),
+    ...(projOpen.mine && open ? [
+      [L("common.edit"), () => editProjectRepo(r)],
+      [L("common.delete"), () => deleteProjectRepo(r), "link-btn--danger"],
+    ] : []),
+  ];
   const meta = [r.defaultBranch || L("proj.repoDefaultBranch"), L(r.delivery === "pr" ? "proj.deliveryPr" : "proj.deliveryMerge"),
-    projUpdatedBy(r)].filter(Boolean).join(" · ");
+    r.myPath ? L("proj.myPath", { path: r.myPath }) : null, projUpdatedBy(r)].filter(Boolean).join(" · ");
   return projRow(r.name, [r.location, r.purpose].filter(Boolean).join(" — "), meta, actions);
 }
 
@@ -955,6 +963,12 @@ function editProjectRepo(r) {
       options: [["merge", L("proj.deliveryMerge")], ["pr", L("proj.deliveryPr")]] },
     { key: "purpose", label: L("proj.repoPurpose"), value: r && r.purpose, area: true, ph: L("proj.repoPurposePh") },
   ], body => api.saveProjectRepo(projOpen.id, r && r.id, body));
+}
+
+function editMyRepoPath(r) {
+  openProjectFields(L("proj.myPathTitle", { name: r.name }), [
+    { key: "path", label: L("proj.myPathLabel"), value: r.myPath, ph: L("proj.myPathPh") },
+  ], body => api.setMyRepoPath(projOpen.id, r.id, body.path || ""));
 }
 
 async function deleteProjectRepo(r) {

@@ -64,6 +64,12 @@ public class ProjectService implements ProjectAccess {
     private final WorkFileStore files;
     private final AgentStore agents;
     private final UserStore users;
+    private com.superagent.core.project.ProjectRepoPathStore repoPaths; // null in tests: members keep no paths
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRepoPaths(com.superagent.core.project.ProjectRepoPathStore repoPaths) {
+        this.repoPaths = repoPaths;
+    }
 
     // Lazy: the lead's maker (the agent module) itself reads projects.
     private org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads; // null in tests: no lead agent
@@ -168,7 +174,59 @@ public class ProjectService implements ProjectAccess {
 
     public List<ProjectRepoDto> repos(String id, String user) {
         requireMember(id, user);
-        return context.repos(id).stream().map(this::toDto).toList();
+        Map<String, String> mine = repoPaths == null ? Map.of() : repoPaths.paths(id, user);
+        return context.repos(id).stream().map(r -> withPath(toDto(r), mine.get(r.id()))).toList();
+    }
+
+    /**
+     * Where {@code user} keeps one of the project's repositories on their own computer (v0.4 §8): a coding task they set
+     * to run there works in that checkout. Any member, for themselves; a blank path forgets it.
+     */
+    public List<ProjectRepoDto> setMyRepoPath(String id, String user, String repoId, ProjectRequests.RepoPath r) {
+        requireWritable(requireMember(id, user));
+        if (repoPaths == null) {
+            throw new IllegalStateException("project repository paths are not stored here");
+        }
+        context.repos(id).stream().filter(x -> x.id().equals(repoId)).findFirst()
+                .orElseThrow(() -> new ProjectNotFoundException(repoId));
+        repoPaths.set(id, repoId, user, checkedPath(r == null ? null : r.path()));
+        return repos(id, user);
+    }
+
+    /** An absolute path on the member's computer (Unix or Windows), or null to forget it. */
+    static String checkedPath(String path) {
+        String p = blank(path) == null ? null : path.strip();
+        if (p == null) {
+            return null;
+        }
+        if (p.length() > 1024 || p.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("路径太长或含有控制字符");
+        }
+        if (!p.startsWith("/") && !p.matches("(?i)[a-z]:[\\\\/].*")) {
+            throw new IllegalArgumentException("请填你电脑上仓库的完整路径，如 /Users/you/code/app 或 C:\\code\\app");
+        }
+        return p;
+    }
+
+    @Override
+    public Optional<String> localRepoPath(String projectId, String repoLocation, String user) {
+        if (repoPaths == null || projectId == null || repoLocation == null || user == null) {
+            return Optional.empty();
+        }
+        return context.repos(projectId).stream().filter(r -> sameRepo(r.location(), repoLocation)).findFirst()
+                .map(r -> repoPaths.paths(projectId, user).get(r.id()));
+    }
+
+    /** {@code https://host/a/b.git}, {@code https://host/a/b/} and {@code https://HOST/a/b} are one repository. */
+    static boolean sameRepo(String a, String b) {
+        java.util.function.UnaryOperator<String> plain = x -> x.strip().replaceAll("/+$", "").replaceAll("(?i)\\.git$", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        return plain.apply(a).equals(plain.apply(b));
+    }
+
+    private static ProjectRepoDto withPath(ProjectRepoDto d, String path) {
+        return new ProjectRepoDto(d.id(), d.name(), d.location(), d.defaultBranch(), d.delivery(), d.purpose(), d.updatedBy(),
+                d.updatedByName(), d.updatedAt(), d.agentId(), d.agentName(), path);
     }
 
     /** Adds a repository ({@code repoId} null) or changes one. Owner only. */

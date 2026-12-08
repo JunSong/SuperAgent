@@ -91,6 +91,16 @@ class UserQuotaServiceTest {
     }
 
     @Test
+    void whatRanOnTheirOwnAccountIsNotTheCompanysToLimit() {
+        records.add(new UsageRecord("own", Instant.now(), "ada", "chat", null, null, null, "claude", "opus",
+                0, 0, 0, 0, 0, 0, 0, 500.0, null, null, null, null, 0, 0, 0, "ok", null, UsageRecord.LOCAL));
+        spend("ada", 10);
+        assertThat(quotas.status("ada").usedUsd()).isEqualTo(10.0);
+        assertThat(quotas.spentByUser()).containsEntry("ada", 10.0);
+        quotas.checkCanStart("ada");
+    }
+
+    @Test
     void noDefaultMeansNoLimit() {
         when(settings.userMonthlyQuotaUsd()).thenReturn(0.0);
         spend("ada", 10_000);

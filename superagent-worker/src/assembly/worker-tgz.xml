@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- mvn clean package -PreleaseTgz  →  superagent-worker/target/superagent-worker-<version>.tar.gz: a Worker for
+     another machine (bin/ config/ libs/ logs/ data/ and its systemd unit). -->
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+  <id>release</id>
+  <formats>
+    <format>tar.gz</format>
+  </formats>
+  <baseDirectory>superagent-worker-${project.version}</baseDirectory>
+  <fileSets>
+    <fileSet>
+      <directory>src/main/dist/bin</directory>
+      <outputDirectory>bin</outputDirectory>
+      <fileMode>0755</fileMode>
+      <lineEnding>unix</lineEnding>
+    </fileSet>
+    <!-- The registration token goes in here: readable by its owner only. -->
+    <fileSet>
+      <directory>src/main/dist/config</directory>
+      <outputDirectory>config</outputDirectory>
+      <fileMode>0600</fileMode>
+      <lineEnding>unix</lineEnding>
+    </fileSet>
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory/>
+      <includes>
+        <include>*.service</include>
+      </includes>
+      <fileMode>0644</fileMode>
+      <lineEnding>unix</lineEnding>
+    </fileSet>
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory>logs</outputDirectory>
+      <excludes>
+        <exclude>**/*</exclude>
+      </excludes>
+    </fileSet>
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory>data</outputDirectory>
+      <excludes>
+        <exclude>**/*</exclude>
+      </excludes>
+    </fileSet>
+  </fileSets>
+  <files>
+    <file>
+      <source>${project.build.directory}/${project.build.finalName}-exec.jar</source>
+      <outputDirectory>libs</outputDirectory>
+      <destName>superagent-worker.jar</destName>
+    </file>
+  </files>
+</assembly>

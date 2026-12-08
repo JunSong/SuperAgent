@@ -41,7 +41,44 @@ public record AgentRunRequest(
          * check) reports on what is there; thinking past a few thousand tokens is paid for in output tokens and
          * wall-clock without making the verdict better.
          */
-        Integer thinkingTokens) {
+        Integer thinkingTokens,
+        /**
+         * On an employee's own computer, on the account its CLI is signed in to there (v0.4 §7): no company key comes
+         * with it ({@code credential} is null) and none is wanted; the CLI uses its own login and config on that machine.
+         */
+        boolean localAccount,
+        /**
+         * Set for a task turn on a Worker: the id its process runs under there, so that a control plane that restarts
+         * while it runs can take that process back (its output replayed) instead of starting the turn again.
+         */
+        String runKey) {
+
+    public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
+                           List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
+                           List<ImageAttachment> images, String memory, RunCredential credential, String effort,
+                           List<String> addDirs, Integer thinkingTokens, boolean localAccount) {
+        this(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions, mcpConfig,
+                systemPrompt, images, memory, credential, effort, addDirs, thinkingTokens, localAccount, null);
+    }
+
+    public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
+                           List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
+                           List<ImageAttachment> images, String memory, RunCredential credential, String effort,
+                           List<String> addDirs, Integer thinkingTokens) {
+        this(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions, mcpConfig,
+                systemPrompt, images, memory, credential, effort, addDirs, thinkingTokens, false);
+    }
+
+    /** This turn on the employee's own sign-in: no company key, no company model (the CLI's own default runs). */
+    public AgentRunRequest onLocalAccount() {
+        return onLocalAccount(null);
+    }
+
+    /** {@link #onLocalAccount()}, on {@code ownModel}: one the account signed in there may use (null: its default). */
+    public AgentRunRequest onLocalAccount(String ownModel) {
+        return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, ownModel, allowedTools, skipPermissions,
+                mcpConfig, systemPrompt, images, memory, null, effort, addDirs, thinkingTokens, true, runKey);
+    }
 
     public AgentRunRequest(String sessionId, String agentSessionId, String workspaceDir, String prompt, String model,
                            List<String> allowedTools, boolean skipPermissions, String mcpConfig, String systemPrompt,
@@ -73,29 +110,35 @@ public record AgentRunRequest(
     /** The same run continuing (or, with null, starting fresh) another CLI conversation; nothing else changes. */
     public AgentRunRequest withAgentSessionId(String other) {
         return new AgentRunRequest(sessionId, other, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, thinkingTokens);
+                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, thinkingTokens, localAccount, runKey);
     }
 
     /** The same run on another endpoint/key (used to retry after the first one failed). */
     public AgentRunRequest withCredential(RunCredential other) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, other, effort, addDirs, thinkingTokens);
+                mcpConfig, systemPrompt, images, memory, other, effort, addDirs, thinkingTokens, localAccount, runKey);
     }
 
     public AgentRunRequest withEffort(String level) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, level, addDirs, thinkingTokens);
+                mcpConfig, systemPrompt, images, memory, credential, level, addDirs, thinkingTokens, localAccount, runKey);
     }
 
     /** The same turn with a cap on how much the model may think; null leaves the CLI's own default. */
     public AgentRunRequest withThinkingTokens(Integer tokens) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, tokens);
+                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, tokens, localAccount, runKey);
+    }
+
+    /** The same turn, its process run under {@code key} on its Worker (see {@link #runKey}). */
+    public AgentRunRequest withRunKey(String key) {
+        return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
+                mcpConfig, systemPrompt, images, memory, credential, effort, addDirs, thinkingTokens, localAccount, key);
     }
 
     public AgentRunRequest withAddDirs(List<String> dirs) {
         return new AgentRunRequest(sessionId, agentSessionId, workspaceDir, prompt, model, allowedTools, skipPermissions,
-                mcpConfig, systemPrompt, images, memory, credential, effort, dirs, thinkingTokens);
+                mcpConfig, systemPrompt, images, memory, credential, effort, dirs, thinkingTokens, localAccount, runKey);
     }
 
     /** A turn without long-term memory. */

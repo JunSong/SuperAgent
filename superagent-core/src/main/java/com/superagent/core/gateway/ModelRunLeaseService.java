@@ -27,4 +27,11 @@ public interface ModelRunLeaseService {
 
     /** Revokes every token issued for this run id. */
     void revokeRun(String runId);
+
+    /**
+     * A CLI taken back after a restart still holds the token it started with (stored only as {@code standingHash}):
+     * it stands for {@code token}, this turn's, and is good on {@code worker}, where that CLI runs.
+     */
+    default void standIn(String standingHash, String token, String worker) {
+    }
 }

@@ -77,6 +77,8 @@ class CodingHarnessTest {
         String spec; // the spec it answers with (a test may replace it)
         TaskStatus status;
         String output;
+        String error;
+        boolean noLocalMachine; // as the shared Workers: no machine holds a local repository
         Boolean escalated; // what the last settle said about moving to a stronger model
         String developText; // what the first develop turn answers (a small change's plan opens it)
         int developTurns;
@@ -124,6 +126,14 @@ class CodingHarnessTest {
 
         /** The cheaper model the platform offers for the spec; null: none (the task's own model). */
         HarnessHost.Model planner;
+        /** The agent hands its spec and delivery note in with the tools, replying only that it did. */
+        boolean submits;
+        final Map<String, String> handedIn = new java.util.HashMap<>();
+
+        @Override
+        public Map<String, String> notes(Task task) {
+            return Map.copyOf(handedIn);
+        }
 
         @Override
         public HarnessHost.Model plannerModel(Task task) {
@@ -174,6 +184,10 @@ class CodingHarnessTest {
                             unusableSpecs--;
                             return new Turn("## 目标\n先把这件事做了。", BigDecimal.ZERO, false);
                         }
+                        if (submits) {
+                            handedIn.put(CodingSubmitMcpTools.SPEC_NOTE, spec);
+                            return new Turn("规格已交。", BigDecimal.ZERO, false);
+                        }
                         return new Turn(spec, BigDecimal.ZERO, false);
                     }
                     case CodingHarness.DEVELOP -> {
@@ -184,6 +198,10 @@ class CodingHarnessTest {
                         developTurns++;
                         if (developTurns == 1) {
                             Files.writeString(dir.resolve(file), "hello\n"); // wrong at first: the check must catch it
+                            if (submits) {
+                                handedIn.put(CodingSubmitMcpTools.DELIVERY_NOTE, "- " + file + " — 新建");
+                                return new Turn("交付说明已交。", BigDecimal.ZERO, false);
+                            }
                             return new Turn(developText != null ? developText : "新建了 " + file + "，自己跑过了，都通过。",
                                     BigDecimal.ZERO, false);
                         }
@@ -255,6 +273,7 @@ class CodingHarnessTest {
         @Override public void settle(Task task, TaskStatus s, int progress, String output, String error) {
             status = s;
             this.output = output;
+            this.error = error;
         }
         @Override public void settle(Task task, TaskStatus s, int progress, String output, String error, boolean repeated) {
             repeats.add(repeated);
@@ -271,7 +290,13 @@ class CodingHarnessTest {
         @Override public List<String> projectRepos(Task task) { return projectRepos; }
         String requirement; // what the linked requirement says, when the test gives one
         @Override public String requirement(Task task) { return requirement; }
-        @Override public List<Path> localRoots() { return roots.isEmpty() ? List.of(tmp.resolve("project")) : roots; }
+        /** A machine holding the test's repositories (the shared Workers hold none; an employee's own computer will). */
+        @Override public CodeMachine codeMachine(Task task, String localPath) {
+            if (noLocalMachine && localPath != null) {
+                throw new IllegalArgumentException("本机仓库要等「我的电脑」上线后才能用");
+            }
+            return new CodeMachine(null, workRoot().toString(), roots.isEmpty() ? List.of(tmp.resolve("project")) : roots);
+        }
         @Override public String setting(String kind, String key) {
             if (defaultSettings) {
                 return null;
@@ -376,6 +401,24 @@ class CodingHarnessTest {
     }
 
     @Test
+    void theSpecAndDeliveryNoteHandedInWithTheToolsAreWhatThePlatformKeeps() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0222-aaaa", repo, "加 w.txt");
+        Host host = new Host("w.txt");
+        host.submits = true;
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        assertThat(s.criteria).hasSize(2); // read from what was handed in, not the one-line reply
+        assertThat(s.verifyCommands).hasSize(2);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(s.handoff).startsWith("- w.txt — 新建");
+        assertThat(harness.taskTools()).containsExactly("mcp__superagent__spec_submit", "mcp__superagent__delivery_submit");
+        assertThat(host.calls(CodingHarness.SPEC).get(0).prompt()).contains("spec_submit");
+    }
+
+    @Test
     void theSpecIsWrittenByTheCheaperPlannerModelInAConversationOfItsOwn() throws Exception {
         Path repo = repo();
         CodingHarness harness = new CodingHarness(60);
@@ -459,6 +502,28 @@ class CodingHarnessTest {
         assertThat(git(repo, "log", "--format=%s")).isEqualTo("feat(repo): 加 b.txt\nfeat(repo): 加 a.txt\ninit");
         assertThat(repo.resolve("a.txt")).exists();
         assertThat(repo.resolve("b.txt")).exists();
+    }
+
+    /** Where no machine holds a local repository (the shared Workers): refused up front, and a task begun on one ends. */
+    @Test
+    void aLocalRepositoryNeedsAMachineHoldingItAndATaskBegunOnOneEndsWithoutIt() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Host host = new Host("y.txt");
+        host.noLocalMachine = true;
+        assertThatThrownBy(() -> harness.precheck(new TaskParams(repo.toString(), null, null, null), "tester", host))
+                .hasMessageContaining("我的电脑");
+
+        host.noLocalMachine = false;
+        Task task = task("t-0090-cccc", repo, "加 y.txt");
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        assertThat(host.status).as("waits on its spec").isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+
+        host.noLocalMachine = true; // and then the Workers came
+        harness.drive(new HarnessRun(host, task, s, "确认", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.ERROR);
+        assertThat(host.error).contains("本机仓库现在用不了", "本机仓库要等「我的电脑」上线后才能用"); // why, as the machine said
     }
 
     @Test

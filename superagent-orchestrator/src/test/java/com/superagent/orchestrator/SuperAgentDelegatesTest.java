@@ -12,8 +12,9 @@ class SuperAgentDelegatesTest {
     void theChatCanDelegateAndManageFilesButNotProduceThem() {
         assertThat(SuperAgentService.CHAT_TOOLS).contains("mcp__superagent__start_task", "mcp__superagent__assign_task", "mcp__superagent__hire_member",
                 "mcp__superagent__file_find", "mcp__superagent__file_read", "mcp__superagent__file_delete");
-        assertThat(SuperAgentService.CHAT_TOOLS).doesNotContain("mcp__superagent__file_write", "mcp__superagent__file_save");
-        assertThat(McpGrants.WORK_TOOLS).contains("mcp__superagent__file_write", "mcp__superagent__file_get")
+        assertThat(SuperAgentService.CHAT_TOOLS).doesNotContain("mcp__superagent__file_write",
+                "mcp__" + McpGrants.FILES_SERVER + "__file_push");
+        assertThat(McpGrants.WORK_TOOLS).contains("mcp__superagent__file_write", "mcp__" + McpGrants.FILES_SERVER + "__file_pull")
                 .doesNotContain("mcp__superagent__file_delete");
     }
 

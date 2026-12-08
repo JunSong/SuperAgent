@@ -25,7 +25,7 @@ Also: tasks as plugins (coding with verification, review and PR; complex tasks s
 
 ## Architecture
 
-A trusted **control plane** (interface, business logic, scheduling, data, secrets) and agents that run apart from it. Today everything runs on one server, each run confined with bubblewrap on Linux. Next: **Workers** that register with the control plane and take runs, on cloud machines or on employees' own computers; then per-employee sandboxes and a model gateway.
+A trusted **control plane** (interface, business logic, scheduling, data, secrets) and agents that run apart from it. The control plane runs nothing itself: every run goes to a **Worker**, on the same machine by default, on other machines the platform registers, or on an employee's own computer. Each run is confined (bubblewrap on Linux, or a Docker container per run). For the CLIs a company puts behind the model gateway, its model keys stay in the Worker's memory for one call at a time and never reach the CLI.
 
 <p align="center">
   <img src="docs/images/architecture-layers-en.jpg" alt="OryxWork layered architecture" width="100%" />
@@ -50,7 +50,7 @@ Or with compose (the same, plus an optional external database): `cp docker/.env.
 password are created on the first start under `/app/data/mysql`; set `SUPERAGENT_STORAGE_MYSQL_URL` to use a MySQL
 of your own instead.
 
-**Tarball** (Java 21+ and MySQL 8; ffmpeg and the agent CLIs can be installed later from the **Models** page):
+**Tarball** (Java 21+ and MySQL 8; install ffmpeg and the agent CLIs on each machine that runs a Worker, this one included: the **Workers** page shows what each has):
 
 ```bash
 tar -xzf superagent-<version>.tar.gz && cd superagent-<version>
@@ -59,6 +59,41 @@ bin/superagent-start.sh          # "force" restarts; bin/superagent-stop.sh stop
 ```
 
 Open `http://<host>:18080` and choose **Register an organization**. Each organization has its own data and model keys (added on the **Models** page). `config/application.yml` overrides the built-in defaults on restart.
+
+### Workers: where the agents run
+
+Every chat turn and task step runs on a **Worker**, a separate program that connects to the control plane (outbound only: a Worker opens no port) and runs the agent CLIs.
+
+- **One machine:** nothing to set up. The server starts its own Worker (`libs/superagent-worker.jar`) as a child process, on 127.0.0.1 with a credential made at each start, restarts it if it exits, and stops it with the server. Install the agent CLIs (and ffmpeg) on this machine. `SUPERAGENT_WORKER_EMBEDDED=false` turns it off when only other machines should run agents.
+- **Who manages Workers:** the platform operator, organization `superagent` (nobody can register that name). Its admin is made on the first start: sign in with organization `superagent`, username `superagent`, and the password in `data/operator-admin-password` (`SUPERAGENT_OPERATOR_PASSWORD_FILE`); change it, then delete the file.
+- **More machines:** on the **Workers** page create a registration token, then on each machine (Java 21+, the agent CLIs, git, ideally bubblewrap):
+
+  ```bash
+  tar -xzf superagent-worker-<version>.tar.gz && cd superagent-worker-<version>
+  vi config/worker.env        # SUPERAGENT_CONTROL_URL=https://<control plane>, SUPERAGENT_WORKER_TOKEN=<the token>
+  bin/superagent-worker.sh start   # or "run" in the foreground; superagent-worker.service runs it under systemd
+  ```
+
+  The token is used once: the Worker then keeps its own credential in `data/credential` (readable by its user only). Revoke a Worker on the Workers page. With Docker: `docker run -d -e SUPERAGENT_CONTROL_URL=… -e SUPERAGENT_WORKER_TOKEN=… -v sw-data:/app/data --no-healthcheck <image> worker`. Workers on other machines reach the control plane's MCP tools through its public address (Settings → Basic). `SUPERAGENT_WORKER_MIN_VERSION` on the control plane refuses older Workers; the Workers page says to upgrade them. If the control plane restarts, a Worker keeps its runs going and the control plane picks them up again when it is back.
+- **Employees' own computers:** when an organization allows it (Settings), an employee connects their computer from the **My computer** page with a one-time binding code and a one-line command (on Windows, `--autostart on` connects it at every sign-in). For each agent they choose whether it runs in the cloud or on their computer. Runs there use that computer's own CLI sign-ins, stay within the directories the employee allows (`SUPERAGENT_ALLOWED_DIRS`), and count tokens but no company spend.
+- **CLI logins:** a Worker gives each company its own CLI configuration, and runs use the model keys that company added on its Models page. The logins on the Worker's machine (`claude auth login`, `codex login`, as the user the Worker runs as) are used by every company only with `SUPERAGENT_CLI_LOGIN_ALL_COMPANIES=true`, for a machine one person uses alone; the built-in Worker follows the server's setting of the same name.
+
+### Upgrading from a version without Workers
+
+From this version on, files reach the agents only through **Files**: a Worker's workspace is scratch that may be cleared at any time, and the server no longer reads or writes any workspace. What happens to what the old version left:
+
+| What | After the upgrade |
+|---|---|
+| Files (everything delivered into Files) | Kept, unchanged |
+| Conversations | Go on in a new workspace on a Worker, in a new CLI session given the agent's memory and the recent conversation; the first reply may lose details that were only in the old CLI session |
+| Finished tasks | Kept, with their results and files |
+| Tasks that had started (running, or paused for a reply) | Stop and ask to be started again. Tasks still queued run as usual |
+| Old workspaces (`superagent.agent.workspace-dir`, default `data/workspaces/<organization>/…`) | No longer used, but not deleted. A file an agent made there and never delivered is not in Files: copy it out by hand if it's needed |
+| CLI session files in the old workspaces | No longer used: CLI session ids are kept in the database (`cli_session`) |
+| Coding tasks on a repository on the server's own disk | Use a git repository URL, or run the task on the employee's own computer, where local repositories work |
+| Installing CLIs, Node.js and ffmpeg from the Models page | Gone: install them on each Worker's machine |
+
+Before going live, tell everyone once that agents only see what is in **Files** after the upgrade, so anything they still need from an agent's old workspace should be delivered into Files (or downloaded) first, and that tasks already started will need to be started again. Keep the old workspace directory until people have had time to ask for something from it.
 
 ## Develop
 

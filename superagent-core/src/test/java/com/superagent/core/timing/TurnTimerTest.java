@@ -61,8 +61,30 @@ class TurnTimerTest {
         assertThat(t.saveMs()).isEqualTo(300);
         assertThat(t.attempts()).isEqualTo(2);
         assertThat(t.tools()).containsExactly(new TurnTiming.ToolTime("Bash", 2, 4_000));
-        assertThat(t.prepMs() + t.retryMs() + t.startupMs() + t.modelMs() + t.toolsMs() + t.outputMs() + t.saveMs())
-                .isEqualTo(t.totalMs());
+        assertThat(t.prepMs() + t.retryMs() + t.dispatchMs() + t.startupMs() + t.modelMs() + t.toolsMs() + t.outputMs()
+                + t.saveMs()).isEqualTo(t.totalMs());
+    }
+
+    /** v0.4 §13: handing the start to its machine is told apart from the rest of the CLI's startup. */
+    @Test
+    void handingTheStartToItsMachineIsItsOwnStage() {
+        TurnTimer timer = new TurnTimer(now::get);
+        AgentEventSink sink = timer.tapTools(e -> { });
+        at(1_200);
+        timer.attemptStarted();
+        Dispatch.took(80);                           // the start reached its Worker and was answered
+        at(3_000);
+        sink.emit(ev(AgentEventType.SYSTEM, "id"));
+        at(4_000);
+        sink.emit(ev(AgentEventType.RESULT, "done"));
+        timer.attemptEnded();
+        Dispatch.took(500);                          // after the attempt: not this turn's
+        TurnTiming t = timer.finish("s", "m", null);
+
+        assertThat(t.dispatchMs()).isEqualTo(80);
+        assertThat(t.startupMs()).isEqualTo(1_720);
+        assertThat(t.prepMs() + t.retryMs() + t.dispatchMs() + t.startupMs() + t.modelMs() + t.toolsMs() + t.outputMs()
+                + t.saveMs()).isEqualTo(t.totalMs());
     }
 
     @Test

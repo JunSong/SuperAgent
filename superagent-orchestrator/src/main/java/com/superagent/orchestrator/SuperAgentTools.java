@@ -123,7 +123,8 @@ public class SuperAgentTools implements McpToolProvider {
                 props(field("member_id", "string", "成员 id"), field("title", "string", "任务标题"),
                         field("brief", "string", "任务说明：目标、范围、交付物与验收标准"),
                         field("kind", "string", kinds.description()),
-                        field("after", "string", com.superagent.task.TaskWaits.DESCRIPTION)),
+                        field("after", "string", com.superagent.task.TaskWaits.DESCRIPTION),
+                        field("run_on", "string", "在哪跑：cloud（云端）或 my_computer（用户自己的电脑）；用户没提就省略，按用户对这个成员的设置")),
                 "member_id", "title", "brief", "kind"));
         tools.add(tool("list_assigned_tasks", "列出你派出的、仍在跟进的任务及其状态。", props()));
         tools.add(tool("list_tasks", "列出用户的全部任务（不只是你派出的）：状态、进度、代码仓库，以及在等哪些任务完成。建任务前用它查有没有改同一处的任务。", props()));

@@ -21,10 +21,11 @@ class ProcessBoundaryTest {
 
     private static final Path ROOT = Path.of("").toAbsolutePath().getParent();
     private static final Pattern STARTS_A_PROCESS = Pattern.compile("new ProcessBuilder\\(|Runtime\\.getRuntime\\(\\)\\.exec\\(");
-    /** The launcher itself, and the sandbox's check of whether it can run here at all. */
+    /** The launcher itself, the sandbox (its checks, its containers, a run's relay inside one), and the embedded Worker. */
     private static final java.util.regex.Pattern MODULE_SOURCE =
             java.util.regex.Pattern.compile("^superagent-[^/]+/([^/]+/)?src/main/java/");
-    private static final List<String> ALLOWED = List.of("com/superagent/runtime/process/", "com/superagent/runtime/sandbox/RunSandbox.java");
+    private static final List<String> ALLOWED = List.of("com/superagent/runtime/process/", "com/superagent/runtime/sandbox/",
+            "com/superagent/worker/hub/EmbeddedWorker.java");
 
     @Test
     void onlyTheLauncherStartsProcesses() throws IOException {
@@ -50,5 +51,54 @@ class ProcessBoundaryTest {
             }
         }
         assertThat(found).as("processes started outside the launcher").isEmpty();
+    }
+
+    /**
+     * The control plane runs nothing and touches no workspace on its own machine (v0.4 §2): this machine's launcher
+     * and workspace files are the Worker's, so outside it (and the runtime layer that defines them) nothing reaches
+     * them, and every call goes through the routing to a Worker.
+     */
+    @Test
+    void onlyTheWorkerUsesThisMachinesLauncherAndWorkspaces() throws IOException {
+        Pattern local = Pattern.compile("Processes\\.local\\(|Workspaces\\.local\\(|new LocalProcessLauncher\\(|new LocalWorkspaceFiles\\(");
+        List<String> found = new ArrayList<>();
+        try (Stream<Path> all = Files.walk(ROOT)) {
+            for (Path f : all.filter(p -> p.toString().endsWith(".java")).toList()) {
+                String rel = ROOT.relativize(f).toString().replace('\\', '/');
+                if (!MODULE_SOURCE.matcher(rel).find() || rel.startsWith("superagent-worker/")
+                        || rel.startsWith("superagent-runtime/")) {
+                    continue;
+                }
+                List<String> lines = Files.readAllLines(f);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (local.matcher(lines.get(i)).find()) {
+                        found.add(rel + ":" + (i + 1));
+                    }
+                }
+            }
+        }
+        assertThat(found).as("this machine's launcher or workspaces used outside the Worker").isEmpty();
+    }
+
+    /**
+     * A runner says what a run needs (its argv, env, the files it stages, by placeholder) and reads back through
+     * WorkspaceFiles; it never touches this machine's disk itself, since the run may be on another.
+     */
+    @Test
+    void runnersLeaveTheirMachineToTheLauncher() throws IOException {
+        Pattern direct = Pattern.compile("\\bFiles\\.[a-zA-Z]+\\(|CliHomes\\.(tempFile|companyConfig|companyDir|session)\\(");
+        Path cli = ROOT.resolve("superagent-runtime/src/main/java/com/superagent/runtime/cli");
+        List<String> found = new ArrayList<>();
+        try (Stream<Path> files = Files.list(cli)) {
+            for (Path f : files.filter(p -> p.getFileName().toString().matches(".*(Runner|WarmSessions|Rollouts)\\.java")).toList()) {
+                List<String> lines = Files.readAllLines(f);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (direct.matcher(lines.get(i)).find()) {
+                        found.add(ROOT.relativize(f) + ":" + (i + 1));
+                    }
+                }
+            }
+        }
+        assertThat(found).as("a runner touching its machine's disk").isEmpty();
     }
 }

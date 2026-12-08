@@ -1,0 +1,18 @@
+# systemd unit for a SuperAgent Worker. Copy to /etc/systemd/system/, set User and the install path, then:
+#   systemctl daemon-reload && systemctl enable --now superagent-worker
+# Run it as an ordinary user (the agent CLIs refuse some modes as root), the one whose CLIs and logins it uses.
+[Unit]
+Description=SuperAgent Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=superagent
+ExecStart=/opt/superagent-worker/bin/superagent-worker.sh run
+Restart=always
+RestartSec=5
+# A run still going gets the time the control plane gives it to resume elsewhere.
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target

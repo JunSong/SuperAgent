@@ -5,7 +5,6 @@ import com.superagent.core.chat.RunCredential;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,18 +25,11 @@ class Pr20RegressionTest {
 
     @Test
     void codebuddyEmptyAllowlistMustNotSkipPermissions() throws Exception {
-        var clean = new ArrayList<Path>();
-        try {
-            List<String> cmd = new CodeBuddyCliAgentRunner("codebuddy", 5).buildCommand(req(), null, clean);
-            assertThat(cmd).doesNotContain("-y", "--dangerously-skip-permissions");
-            assertThat(cmd).containsSequence("--tools", "")
-                    .containsSequence("--permission-mode", "dontAsk")
-                    .containsSequence("--setting-sources", "");
-        } finally {
-            for (var p : clean) {
-                Files.deleteIfExists(p);
-            }
-        }
+        List<String> cmd = new CodeBuddyCliAgentRunner("codebuddy", 5).buildCommand(req(), null, new ArrayList<>());
+        assertThat(cmd).doesNotContain("-y", "--dangerously-skip-permissions");
+        assertThat(cmd).containsSequence("--tools", "")
+                .containsSequence("--permission-mode", "dontAsk")
+                .containsSequence("--setting-sources", "");
     }
 
     @Test
@@ -88,12 +80,16 @@ class Pr20RegressionTest {
     @Test
     void geminiSettingsMustBeWrittenUnderHomeDotGemini() throws Exception {
         var r = new GeminiCliAgentRunner("gemini", 5);
-        r.buildCommand(req(), null, new ArrayList<>());
-        Path home = Path.of(r.environment(req()).get("HOME"));
-        assertThat(r.environment(req())).containsEntry("GEMINI_CLI_HOME", home.toString())
+        List<com.superagent.core.process.StagedFile> staged = new ArrayList<>();
+        r.buildCommand(req(), null, staged);
+        String home = r.environment(req()).get("HOME");
+        assertThat(r.environment(req())).containsEntry("GEMINI_CLI_HOME", home)
                 .doesNotContainKey("GEMINI_CONFIG_DIR");
-        assertThat(Files.exists(home.resolve(".gemini/settings.json"))).isTrue();
-        assertThat(Files.readString(home.resolve(".gemini/settings.json"))).contains("httpUrl");
+        // Under its home's .gemini, where the machine that runs it puts that home.
+        assertThat(staged).singleElement().satisfies(f -> {
+            assertThat(f.path()).isEqualTo(home + "/.gemini/settings.json");
+            assertThat(new String(f.content(), java.nio.charset.StandardCharsets.UTF_8)).contains("httpUrl");
+        });
     }
 
     @Test

@@ -110,7 +110,6 @@ public class ProviderStatusChecker {
                 continue;
             }
             try {
-                service.refreshLatest(p);
                 service.refreshLocal(p);
                 service.refreshModels(p);
             } catch (RuntimeException e) {

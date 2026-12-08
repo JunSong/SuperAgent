@@ -807,6 +807,9 @@ function renderDetail(d) {
     tel.stream.appendChild(empty);
   }
 
+  // Where a task really works when that isn't its pooled workspace: a coding task's worktree, perhaps on a Worker.
+  const w = d.harness && d.harness.extra && d.harness.extra.workspace;
+  task.workplace = w && w.dir ? { taskId: t.id, dir: w.dir, machine: w.machine || null } : null;
   updateStatusUi(t);
   renderWait(t);
   renderFacts(t);
@@ -1538,12 +1541,18 @@ function factsOf(t) {
   return facts;
 }
 
+function workplaceText(t) {
+  const w = task.workplace && task.workplace.taskId === t.id ? task.workplace : null;
+  if (!w) return t.workspaceDir || "—";
+  return w.dir + " (" + (w.machine ? L("hn.onWorker", { name: w.machine }) : L("hn.thisServer")) + ")";
+}
+
 function renderSessionInfo(t) {
   const state = t.sessionState ? L("tasks.sessionState." + t.sessionState) : "—";
   fillFacts(tel.sessionInfo, [
     [L("tasks.sessionId"), t.sessionId || L("tasks.sessionNone")],
     [L("tasks.sessionState"), state],
-    [L("tasks.workspace"), t.workspaceDir || "—"],
+    [L("tasks.workspace"), workplaceText(t)],
     [L("tasks.agentType"), t.agentType ? agentLabel(t.agentType) + " (" + t.agentType + ")" : "—"],
     [L("tasks.model"), taskModelLabel(t)],
     [L("tasks.effort"), L("tasks.effortDefault"), L("tasks.effortHint")],
@@ -1953,6 +1962,8 @@ const tflEl = {
   name: document.getElementById("taskFollowName"),
   brief: document.getElementById("taskFollowBrief"),
   complex: document.getElementById("taskFollowComplex"),
+  runOnWrap: document.getElementById("taskFollowRunOnWrap"),
+  runOn: document.getElementById("taskFollowRunOn"),
   error: document.getElementById("taskFollowError"),
   submit: document.getElementById("taskFollowSubmit"),
 };
@@ -1969,6 +1980,10 @@ tel.followBtn.addEventListener("click", () => {
   tflEl.complex.closest("label").hidden = !split;
   if (split) tflEl.complex.closest("label").querySelector("span").textContent = L("tasks.followUpSplit", { name: split.label });
   tflEl.error.hidden = true;
+  // Where it runs: offered once the company lets employees connect their own computers.
+  tflEl.runOn.value = "";
+  tflEl.runOnWrap.hidden = true;
+  fetch("/api/v1/my-computers").then(kbJson).then(d => { tflEl.runOnWrap.hidden = !(d && d.allowed); }).catch(() => {});
   tflEl.modal.hidden = false;
   tflEl.brief.focus();
 });
@@ -1981,7 +1996,8 @@ tflEl.form.addEventListener("submit", async e => {
   tflEl.error.hidden = true;
   try {
     const created = await api.createTask({ title: tflEl.name.value.trim(), brief: tflEl.brief.value.trim(),
-      kind: tflEl.complex.checked ? (pluginKinds.find(p => p.splits) || {}).kind || "general" : "general", continuesFrom: from.id });
+      kind: tflEl.complex.checked ? (pluginKinds.find(p => p.splits) || {}).kind || "general" : "general", continuesFrom: from.id,
+      runOn: tflEl.runOn.value || null });
     tflEl.modal.hidden = true;
     openTask(created.id);
   } catch (err) {

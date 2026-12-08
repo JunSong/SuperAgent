@@ -52,7 +52,7 @@ public final class GeneralPrompts {
 
     static String execute(HarnessState s) {
         return "\n\n---\n清单定好了，现在按它完成任务：\n\n" + checklist(s)
-                + "\n产出的文件用 file_write（文本）或 file_save（工作区里生成的文件）交付，文件类型要和交付物一致。"
+                + "\n产出的文件用 file_write（文本）或 file_push（工作区里生成的文件）交付，文件类型要和交付物一致。"
                 + "\n做完在结尾写一段简短的交付总结（产出了什么、怎么做的、要注意什么）。平台会按清单独立检查，不用你自己宣布通过。";
     }
 

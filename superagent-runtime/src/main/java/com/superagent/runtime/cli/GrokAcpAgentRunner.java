@@ -10,6 +10,7 @@ import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentRunner;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
+import com.superagent.core.workspace.WorkspaceRef;
 import com.superagent.runtime.acp.AcpClient;
 import com.superagent.runtime.acp.AcpEventMapper;
 import org.slf4j.Logger;
@@ -19,8 +20,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -47,7 +46,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * invisible — and so {@code session/load} can find the previous turn's session file.
  */
 @Component
-public class GrokAcpAgentRunner implements AgentRunner {
+public class GrokAcpAgentRunner implements AgentRunner, com.superagent.core.process.IdleProcesses {
 
     private static final Logger log = LoggerFactory.getLogger(GrokAcpAgentRunner.class);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -80,6 +79,12 @@ public class GrokAcpAgentRunner implements AgentRunner {
                 Duration.ofMinutes(idleMinutes), max) : null;
     }
 
+    @Override
+    public int closeIdle(String worker) {
+        AcpKeptSessions k = kept;
+        return k == null ? 0 : k.closeIdleOn(worker);
+    }
+
     @jakarta.annotation.PreDestroy
     void closeKept() {
         if (kept != null) {
@@ -105,9 +110,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
         }
         AcpClient client = null;
         try {
-            Path home = grokHome(request);
-            Files.createDirectories(home);
-            com.superagent.core.process.LaunchedProcess process = start(request, home);
+            com.superagent.core.process.LaunchedProcess process = start(request, grokHome(request));
             client = new AcpClient(process, Duration.ofSeconds(timeoutSeconds));
             AcpClient toClose = client;
             cancellation.onCancel(() -> {
@@ -129,7 +132,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
     }
 
     /** Starts {@code grok agent stdio} in the run's workspace, with its own home. */
-    private com.superagent.core.process.LaunchedProcess start(AgentRunRequest request, Path home) throws IOException {
+    private com.superagent.core.process.LaunchedProcess start(AgentRunRequest request, String home) throws IOException {
         List<String> cmd = new ArrayList<>();
         cmd.add(command);
         cmd.add("agent");
@@ -150,13 +153,16 @@ public class GrokAcpAgentRunner implements AgentRunner {
         Map<String, String> env = new java.util.LinkedHashMap<>();
         // Its own home: the machine's own Grok config, MCP servers and skills stay invisible.
         // Kept under the workspace so session/load finds the previous turn's session file.
-        env.put("HOME", home.toString());
-        env.put("GROK_HOME", home.resolve(".grok").toString());
+        env.put("HOME", home);
+        env.put("GROK_HOME", home + "/.grok");
         applyCredential(env, request.credential());
+        // Grok is told its MCP servers over ACP, on its stdin: naming the file MCP here has its Worker open one for
+        // this run and fill it in there too (protocol 1.13).
+        env.put("SUPERAGENT_FILES_MCP", com.superagent.core.process.Placeholders.FILES_MCP);
         log.info("session {} running: grok agent stdio (cwd={})", request.sessionId(), request.workspaceDir());
         return com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
-                .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null).env(env)
-                .confined(request.addDirs()));
+                .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null).env(env)
+                .confined(request.addDirs()).companyKey(request.credential() != null));
     }
 
     /**
@@ -204,7 +210,8 @@ public class GrokAcpAgentRunner implements AgentRunner {
     private String openSession(AgentRunRequest request, AgentEventSink sink, AtomicLong seq, AcpClient client) {
         List<AcpClient.McpServer> servers = mcpServers(request);
         ObjectNode params = AcpClient.mcpServers(servers);
-        params.put("cwd", request.workspaceDir());
+        WorkspaceRef ws = WorkspaceRef.of(request.workspaceDir());
+        params.put("cwd", ws == null ? request.workspaceDir() : ws.root()); // the path where it runs
         boolean loading = !request.isFirstTurn() && request.agentSessionId() != null;
         if (loading) {
             params.put("sessionId", request.agentSessionId());
@@ -266,10 +273,8 @@ public class GrokAcpAgentRunner implements AgentRunner {
                 String method = message.method();
                 if ("session/request_permission".equals(method)) {
                     answerPermission(request, sink, seq, client, message);
-                } else if ("fs/read_text_file".equals(method)) {
-                    answerRead(request, client, message);
-                } else if ("fs/write_text_file".equals(method)) {
-                    answerWrite(request, client, message);
+                } else if (method != null && method.startsWith("fs/")) {
+                    client.respondError(message.id(), -32601, "not offered: " + method);
                 }
                 // session/update and _x.ai/* replay notifications: discard
             }
@@ -365,12 +370,8 @@ public class GrokAcpAgentRunner implements AgentRunner {
             answerPermission(request, sink, seq, client, message);
             return;
         }
-        if ("fs/read_text_file".equals(method)) {
-            answerRead(request, client, message);
-            return;
-        }
-        if ("fs/write_text_file".equals(method)) {
-            answerWrite(request, client, message);
+        if (method != null && method.startsWith("fs/")) {
+            client.respondError(message.id(), -32601, "not offered: " + method); // never advertised: answered, not hung
             return;
         }
         if ("_x.ai/session_notification".equals(method)) {
@@ -381,138 +382,6 @@ public class GrokAcpAgentRunner implements AgentRunner {
         }
     }
 
-    /**
-     * Serves {@code fs/read_text_file}: we advertised the capability on initialize, so the agent
-     * will ask — and hang forever if we don't answer. Honours the run allowlist (Read/Edit/Write)
-     * and stays inside the workspace (symlink-safe); Grok's own home under {@code .superagent}
-     * is off-limits so a turn can't read another session's keys.
-     */
-    private void answerRead(AgentRunRequest request, AcpClient client, AcpClient.Message message) {
-        if (!fsAllowed(request, false)) {
-            client.respondError(message.id(), -32602, "read not permitted by this run's tool allowlist");
-            return;
-        }
-        String path = message.params().path("path").asText("");
-        Path file = resolveInWorkspace(request, path, true);
-        if (file == null) {
-            client.respondError(message.id(), -32602, "path outside workspace: " + path);
-            return;
-        }
-        try {
-            String content = Files.readString(file);
-            Integer line = message.params().path("line").isNumber() ? message.params().path("line").asInt() : null;
-            Integer limit = message.params().path("limit").isNumber() ? message.params().path("limit").asInt() : null;
-            if (line != null || limit != null) {
-                content = sliceLines(content, line == null ? 1 : line, limit);
-            }
-            client.respond(message.id(), JSON.createObjectNode().put("content", content));
-        } catch (IOException e) {
-            client.respondError(message.id(), -32000, "could not read: " + e.getMessage());
-        }
-    }
-
-    /** Serves {@code fs/write_text_file}; ACP's success result is JSON null. */
-    private void answerWrite(AgentRunRequest request, AcpClient client, AcpClient.Message message) {
-        if (!fsAllowed(request, true)) {
-            client.respondError(message.id(), -32602, "write not permitted by this run's tool allowlist");
-            return;
-        }
-        String path = message.params().path("path").asText("");
-        Path file = resolveInWorkspace(request, path, false);
-        if (file == null) {
-            client.respondError(message.id(), -32602, "path outside workspace: " + path);
-            return;
-        }
-        try {
-            Path parent = file.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.writeString(file, message.params().path("content").asText(""));
-            client.respond(message.id(), null);
-        } catch (IOException e) {
-            client.respondError(message.id(), -32000, "could not write: " + e.getMessage());
-        }
-    }
-
-    /** Whether ACP filesystem access is allowed for this run (Claude-compatible tool names). */
-    private boolean fsAllowed(AgentRunRequest request, boolean write) {
-        if (request.skipPermissions()) {
-            return true;
-        }
-        if (write) {
-            return permitted(request, "Edit") || permitted(request, "Write");
-        }
-        return permitted(request, "Read") || permitted(request, "Edit") || permitted(request, "Write");
-    }
-
-    /**
-     * Absolute path under the workspace, or null when the agent tried to leave it / touch Grok's
-     * home. Compared by real path when the file exists, so a workspace symlink can't escape.
-     */
-    static Path resolveInWorkspace(AgentRunRequest request, String path, boolean mustExist) {
-        if (path == null || path.isBlank()) {
-            return null;
-        }
-        try {
-            Path workspace = Path.of(request.workspaceDir()).toAbsolutePath().normalize();
-            if (Files.exists(workspace)) {
-                workspace = workspace.toRealPath();
-            }
-            Path grokHomeRoot = workspace.resolve(".superagent").resolve("grok-home").normalize();
-            Path candidate = Path.of(path).isAbsolute()
-                    ? Path.of(path).normalize()
-                    : workspace.resolve(path).normalize();
-            if (mustExist) {
-                if (!Files.isRegularFile(candidate)) {
-                    return null;
-                }
-                Path real = candidate.toRealPath();
-                if (!real.startsWith(workspace) || real.startsWith(grokHomeRoot)) {
-                    return null;
-                }
-                return real;
-            }
-            if (candidate.startsWith(grokHomeRoot)) {
-                return null;
-            }
-            if (Files.exists(candidate)) {
-                Path real = candidate.toRealPath();
-                if (!real.startsWith(workspace) || real.startsWith(grokHomeRoot)) {
-                    return null;
-                }
-                return real;
-            }
-            // New file: every existing ancestor must stay inside the workspace.
-            Path probe = candidate.getParent();
-            while (probe != null && !Files.exists(probe)) {
-                probe = probe.getParent();
-            }
-            if (probe == null) {
-                return null;
-            }
-            Path realParent = probe.toRealPath();
-            if (!realParent.startsWith(workspace) || realParent.startsWith(grokHomeRoot)) {
-                return null;
-            }
-            if (!candidate.startsWith(workspace)) {
-                return null;
-            }
-            return candidate;
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    private static String sliceLines(String content, int startLine, Integer limit) {
-        String[] lines = content.split("\n", -1);
-        int from = Math.max(0, startLine - 1);
-        if (from >= lines.length) {
-            return "";
-        }
-        int to = limit == null ? lines.length : Math.min(lines.length, from + Math.max(0, limit));
-        return String.join("\n", java.util.Arrays.copyOfRange(lines, from, to));
-    }
 
     /** Reports the turn's tokens and cost once — Grok may emit both turn_completed and prompt _meta. */
     private void reportUsage(AgentRunRequest request, AgentEventSink sink, AtomicLong seq, JsonNode params,
@@ -583,6 +452,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
                 String name = entry.getKey();
                 if ("http".equals(type) || "sse".equals(type)) {
                     String url = server.path("url").asText("");
+                    // The file MCP's placeholder is filled in by its Worker on the way to Grok's stdin (protocol 1.13).
                     if (url.isBlank()) {
                         return;
                     }
@@ -603,7 +473,7 @@ public class GrokAcpAgentRunner implements AgentRunner {
         return out;
     }
 
-    /** How the pool speaks to {@code grok agent stdio}: home, env, rules and approval mode. */
+    /** How the pool speaks to {@code grok agent stdio}: started as a turn is, with its rules and approval mode. */
     static final class GrokProfile implements AcpKeptSessions.Profile {
         private final GrokAcpAgentRunner runner;
 
@@ -617,43 +487,8 @@ public class GrokAcpAgentRunner implements AgentRunner {
         }
 
         @Override
-        public String homeName() {
-            return "grok-home";
-        }
-
-        @Override
-        public List<String> command(AgentRunRequest request) {
-            List<String> cmd = new ArrayList<>();
-            cmd.add(runner.command);
-            cmd.add("agent");
-            if (request.skipPermissions()) {
-                cmd.add("--always-approve");
-            }
-            if (request.model() != null && !request.model().isBlank()) {
-                cmd.add("--model");
-                cmd.add(request.model());
-            }
-            cmd.add("stdio");
-            return cmd;
-        }
-
-        @Override
-        public Path home(AgentRunRequest request) {
-            return grokHome(request);
-        }
-
-        @Override
-        public boolean findsCli() {
-            return runner.cliPaths != null;
-        }
-
-        @Override
-        public Map<String, String> prepare(AgentRunRequest request, Path home) {
-            Map<String, String> env = new java.util.LinkedHashMap<>();
-            env.put("HOME", home.toString());
-            env.put("GROK_HOME", home.resolve(".grok").toString());
-            applyCredential(env, request.credential());
-            return env;
+        public com.superagent.core.process.LaunchedProcess start(AgentRunRequest request) throws IOException {
+            return runner.start(request, grokHome(request));
         }
 
         @Override
@@ -677,16 +512,17 @@ public class GrokAcpAgentRunner implements AgentRunner {
     }
 
     /** Persistent per-conversation home so {@code session/load} finds the previous turn. */
-    static Path grokHome(AgentRunRequest request) {
-        return CliHomes.session(request, "grok-home");
+    static String grokHome(AgentRunRequest request) {
+        return com.superagent.core.process.Placeholders.cliSession("grok-home", request.sessionId());
     }
 
-    /** The client's capabilities: SuperAgent lets the agent read and write the workspace itself. */
+    /** The client's capabilities. */
     private ObjectNode initializeParams() {
         ObjectNode params = JSON.createObjectNode();
         params.put("protocolVersion", AcpClient.PROTOCOL_VERSION);
         ObjectNode capabilities = params.putObject("clientCapabilities");
-        capabilities.putObject("fs").put("readTextFile", true).put("writeTextFile", true);
+        // Grok works on the workspace with its own tools, where it runs: this server reads or writes none (v0.4 §3).
+        capabilities.putObject("fs").put("readTextFile", false).put("writeTextFile", false);
         capabilities.put("terminal", false);
         params.putObject("clientInfo").put("name", "superagent").put("version", "1.0");
         return params;

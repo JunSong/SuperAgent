@@ -1,6 +1,7 @@
 package com.superagent.web.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.api.ApiPaths;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.user.AccountService;
@@ -63,7 +64,7 @@ public class SecurityConfig {
                 .headers(h -> h.frameOptions(f -> f.sameOrigin()))
                 .authorizeHttpRequests(auth -> auth
                         // sendError() ERROR-dispatches to /error; without this, Security redirects that to /login (302),
-                        // which breaks CLI clients on the model gateway (they expect the real 4xx).
+                        // which breaks clients that expect the real 4xx.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/login", "/login.html", "/login.css", "/login.js", "/app.css", "/js/**",
                                 "/fonts/**", "/superagent-logo.png", "/favicon.ico", "/error").permitAll()
@@ -75,8 +76,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/orgs/registration").permitAll()
                         .requestMatchers("/oauth2/**", "/login/oauth2/**", "/api/v1/auth/wechat/**").permitAll()
                         .requestMatchers("/mcp").permitAll() // gated by X-MCP-Token in McpController
-                        // Model data plane: gated by per-run opaque token in GatewayController (not session).
-                        .requestMatchers("/api/v1/gateway/model/**").permitAll()
+                        .requestMatchers(ApiPaths.WORKER_CONNECT).permitAll() // a Worker's token, checked at the handshake
+                        .requestMatchers(ApiPaths.WORKER_TRANSFER + "/**").permitAll() // a Worker's token, checked per request
+                        .requestMatchers("/worker-api/**").permitAll() // a run's own token, checked per request
+                        .requestMatchers(ApiPaths.WORKERS, ApiPaths.WORKERS + "/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/wecom/callback/**").permitAll() // signature-checked per company
                         // External callers: gated by the automation's own X-Automation-Token in AutomationService.
                         .requestMatchers(HttpMethod.POST, "/api/v1/automations/*/trigger").permitAll()

@@ -55,6 +55,13 @@ public class ManagedRunFactory {
         return ManagedRun.ofLease(lease);
     }
 
+    /** A CLI taken back after a restart holds the token stored as {@code standingHash}: it stands for {@code run}'s. */
+    public void standIn(String standingHash, ManagedRun run, String worker) {
+        if (leases != null && run != null && run.managed()) {
+            leases.standIn(standingHash, run.revokeToken(), worker);
+        }
+    }
+
     /** Whether this CLI is on the managed list (tests / callers that skip open). */
     public boolean managed(String cli) {
         return leases != null && leases.managed(cli);

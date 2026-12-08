@@ -9,21 +9,8 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <a class="brand__home" href="#todo" id="brandHome" data-i18n-title="brand.home" aria-label="OryxWork">
-        <!-- TEMP: OryxWork brand preview, revert or make permanent after review -->
-        <svg class="brand__mark" viewBox="22 12 84 106" aria-hidden="true">
-<path d="M30 62 C24 56 22 48 26 42 C34 46 40 54 42 62 Z" fill="#0b1020"/>
-<path d="M98 62 C104 56 106 48 102 42 C94 46 88 54 86 62 Z" fill="#0b1020"/>
-<path d="M48.5 50 C48.5 28 39 40 42 12 C45 40 59.5 28 59.5 50 Z" fill="#2563eb"/>
-<path d="M68.5 50 C68.5 28 83 40 86 12 C89 40 79.5 28 79.5 50 Z" fill="#2563eb"/>
-<path d="M64 38 C92 38 106 56 106 80 C106 104 88 118 64 118 C40 118 22 104 22 80 C22 56 36 38 64 38 Z" fill="#0b1020"/>
-<ellipse cx="64" cy="100" rx="21" ry="13" fill="#ffffff"/>
-<ellipse cx="64" cy="93" rx="5.5" ry="4" fill="#2563eb"/>
-<circle cx="51" cy="78" r="6.5" fill="#ffffff"/><circle cx="51" cy="78" r="3" fill="#0b1020"/>
-<circle cx="77" cy="78" r="6.5" fill="#ffffff"/><circle cx="77" cy="78" r="3" fill="#0b1020"/>
-</svg>
-        <span class="brand__word">Oryx<b>Work</b></span>
-        <img class="brand__logo" id="brandLogo" src="/api/v1/branding/logo" alt="Logo" style="display:none" />
+      <a class="brand__home" href="#todo" id="brandHome" data-i18n-title="brand.home" aria-label="Home">
+        <img class="brand__logo" id="brandLogo" src="/api/v1/branding/logo" alt="Logo" />
       </a>
     </div>
     <!-- Main menu: the everyday areas, the workspace tools in a dropdown, and administration for admins. -->
@@ -75,6 +62,7 @@
             </a>
           </div>
           <a class="user-menu__item" id="myUsageLink" href="#usage" data-i18n="nav.usage">My usage</a>
+          <a class="user-menu__item" id="myComputersLink" href="#computers" data-i18n="nav.computers">My computer</a>
           <button class="user-menu__item" id="accountBtn" type="button" data-i18n="account.open">Account settings</button>
           <div class="nav__sep"></div>
           <div class="user-menu__label" data-i18n="nav.language">Language</div>
@@ -127,6 +115,8 @@
           <button class="attach-btn" type="button" id="chatAttachBtn" data-i18n-title="img.attach" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
           <input type="file" id="chatImageInput" multiple hidden />
           <div class="composer__actions">
+            <!-- Where this person runs this agent: the cloud or their own computer (only once the company allows it). -->
+            <button type="button" class="mpick__btn" id="runOnBtn" data-i18n-title="runon.title" hidden><span id="runOnLabel"></span></button>
             <!-- Which model this reply runs on: the default, or one the sender picks (remembered per agent on this browser). -->
             <div class="mpick" id="modelPick">
               <button type="button" class="mpick__btn" id="statusHint" aria-haspopup="listbox" aria-expanded="false"
@@ -553,9 +543,9 @@
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Basic</span></a>
             <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login</span></a>
             <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement</span></a>
-            <a class="nav__item nav__item--sub" href="#environment-software" data-view="environment-software"><span data-i18n="environment.nav">Software</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
+            <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.settingsWorkers">Workers</span></a>
           </div>
         </div>
       </nav>
@@ -846,6 +836,100 @@
       </div>
     </section>
 
+    <section class="admin" data-pane="models" aria-label="Models" hidden>
+      <div class="task-list-view" id="modelListView">
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="models.title">Models</h2>
+            <p class="admin__sub" data-i18n="models.sub">The model-vendor CLIs the runtime calls on this machine.</p>
+            <p class="admin__sub model-disable-note" data-i18n="models.disableHint">Disable hides a CLI's models and stops checks while keeping it installed. Remove takes it out of this list; it does not uninstall the CLI.</p>
+          </div>
+          <button class="btn btn--primary" id="modelAddBtn" type="button" data-i18n="models.add">+ Add</button>
+        </div>
+        <div class="admin__body">
+          <div class="model-list__bar">
+            <div class="auto-tabs model-region-tabs" id="modelRegionTabs" role="tablist">
+              <button type="button" class="auto-tab is-active" data-region="domestic" data-i18n="models.tabDomestic">Domestic</button>
+              <button type="button" class="auto-tab" data-region="intl" data-i18n="models.tabIntl">International</button>
+              <button type="button" class="auto-tab" data-region="oss" data-i18n="models.tabOss">Open source</button>
+            </div>
+          </div>
+          <table class="ctable">
+            <thead>
+              <tr>
+                <th data-i18n="models.colName">CLI</th><th data-i18n="models.colInstalled">Installed</th>
+                <th data-i18n="models.colVersion">Version</th>
+                <th data-i18n="models.colCount">Models</th>
+                <th data-i18n="models.colStatus">Status</th>
+                <th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="modelRows"></tbody>
+          </table>
+          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No CLI in this tab.</p>
+        </div>
+      </div>
+
+      <div class="task-detail-view" id="modelDetailView" hidden>
+        <div class="task-detail__head">
+          <button class="task-back" id="modelBackBtn" type="button" aria-label="Back">←</button>
+          <div class="task-detail__title-wrap">
+            <h2 class="task-detail__title" id="modelDetailTitle">Model</h2>
+            <div class="task-detail__meta" id="modelDetailMeta"></div>
+          </div>
+          <span class="status-badge" id="modelDetailStatus">—</span>
+        </div>
+        <div class="model-tabs" id="modelTabs">
+          <button type="button" class="model-tab is-active" data-tab="info" data-i18n="models.tabInfo">Basic info</button>
+          <button type="button" class="model-tab" data-tab="models" data-i18n="models.tabModels">Models</button>
+        </div>
+        <div class="admin__body">
+          <dl class="task-facts model-facts" id="modelInfo" data-panel="info"></dl>
+          <!-- Claude Code / Codex: endpoints + keys in priority order; runs use the best healthy one. -->
+          <div class="model-panel" id="modelKeysPanel" data-panel="info" hidden>
+            <div class="model-panel__head model-panel__head--end">
+              <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
+              <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
+            </div>
+            <table class="ctable cred-table">
+              <thead>
+                <tr>
+                  <th class="cred-col-order" data-i18n="cred.colOrder">Priority</th><th data-i18n="cred.colLabel">Name</th>
+                  <th data-i18n="cred.colUrl">Endpoint</th><th data-i18n="cred.colKey">Key</th>
+                  <th data-i18n="cred.colStatus">Status</th><th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="credRows"></tbody>
+            </table>
+          </div>
+          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
+            <div class="model-panel__head">
+              <span class="model-panel__meta" id="modelModelsMeta"></span>
+              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
+            </div>
+            <p class="model-error" id="modelModelsError" hidden></p>
+            <div class="model-status-bar">
+              <span class="model-status-summary" id="modelStatusSummary"></span>
+              <div class="auto-tabs" id="modelStatusTabs">
+                <button type="button" class="auto-tab is-active" data-ms="ok" data-i18n="models.tabHealthy">Healthy</button>
+                <button type="button" class="auto-tab" data-ms="fail" data-i18n="models.tabFailing">Failing</button>
+              </div>
+            </div>
+            <table class="ctable model-table">
+              <thead>
+                <tr>
+                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
+                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
+                  <th data-i18n="models.colInference">Inference</th>
+                </tr>
+              </thead>
+              <tbody id="modelModels"></tbody>
+            </table>
+            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Add a model CLI: pick one from the catalogue in a dialog, then add it. -->
     <div class="modal" id="modelPickModal" hidden>
@@ -929,6 +1013,84 @@
       </div>
     </section>
 
+    <section class="admin" data-pane="workers" aria-label="Workers" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="wk.title">Workers</h2>
+          <p class="admin__sub" data-i18n="wk.sub">The platform's machines agents run on. Any company's runs may go to one, each in its own directories. A Worker connects out to here, so one on an office network works too.</p>
+        </div>
+        <button class="btn btn--primary" id="wkAdd" type="button" data-i18n="wk.add" hidden>New registration token</button>
+      </div>
+      <div class="admin__body wk-body">
+        <p class="wk-hint" id="wkOperatorOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
+        <div id="wkManage" hidden>
+          <p class="wk-hint" id="wkToken"></p>
+          <p class="wk-hint" data-i18n="wk.publicHint">A Worker on another machine reaches this server at the public address in Settings → Basic (e.g. https://superagent.example.com): fill it in first, or its agents can't use the platform's tools.</p>
+          <div class="wk-created" id="wkCreated" hidden>
+            <b data-i18n="wk.createdTitle">Start a Worker on its machine with this command</b>
+            <p data-i18n="wk.createdSub">The registration token in it is shown this once (only a fingerprint of it is kept). Register as many Workers as you like with it: each is given a credential of its own on first connecting and keeps it in its data directory, so the token is needed only once. A new token replaces this one; Workers already registered are not affected.</p>
+            <pre class="wk-cmd" id="wkCmd"></pre>
+            <div class="wk-created__actions">
+              <button type="button" class="btn" id="wkCopy" data-i18n="wk.copy">Copy</button>
+              <button type="button" class="btn btn--primary" id="wkCreatedDone" data-i18n="wk.done">Saved it</button>
+            </div>
+          </div>
+          <table class="ctable">
+            <thead>
+              <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
+                <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
+            </thead>
+            <tbody id="wkRows"></tbody>
+          </table>
+          <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- My computer: the employee's own computers as personal Workers (v0.4 §7). A binding code is shown once, inside the
+         lines that go into the Worker's config; only its hash is kept. -->
+    <section class="admin" data-pane="computers" aria-label="My computer" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="mc.title">My computer</h2>
+          <p class="admin__sub" data-i18n="mc.sub">Connect your own computer and your agents can work on it: with its repositories, its network and the CLIs you are signed in to there. Only your own work goes to it.</p>
+        </div>
+        <button class="btn btn--primary" id="mcAdd" type="button" data-i18n="mc.add" hidden>Connect a computer</button>
+      </div>
+      <div class="admin__body wk-body">
+        <p class="wk-hint" id="mcOff" data-i18n="mc.off" hidden>Your company hasn't turned on personal computers yet: ask an admin (System settings → Company).</p>
+        <div class="wk-created mc-connect" id="mcCreated" hidden>
+          <b data-i18n="mc.createdTitle">Connect this computer</b>
+          <ol class="mc-steps">
+            <li data-i18n="mc.stepJava">It needs Java 21 or later: run java -version to check.</li>
+            <li><span data-i18n="mc.stepDownload">Download the Worker program into your Downloads folder:</span>
+              <a class="btn" id="mcDownload" href="/api/v1/my-computers/worker.jar" download data-i18n="mc.download">Download superagent-worker.jar</a>
+              <span class="wk-hint" id="mcNoProgram" data-i18n="mc.noProgram" hidden>This server has no Worker program to download: ask an admin.</span></li>
+            <li><span data-i18n="mc.stepDirs">Folders your agents may use on it (your code), optional:</span>
+              <div class="field-row"><input type="text" id="mcDirs" placeholder="/Users/you/code" />
+                <select id="mcOs"><option value="unix">macOS / Linux</option><option value="windows">Windows (PowerShell)</option></select></div>
+              <label class="check-field" id="mcAutoRow" hidden><input type="checkbox" id="mcAuto" checked />
+                <span data-i18n="mc.autostart">Connect by itself when I sign in to Windows, in the background (no window to keep open)</span></label></li>
+            <li><span data-i18n="mc.stepRun">In a terminal, run this line (keep the window open: closing it takes the computer offline):</span>
+              <pre class="wk-cmd" id="mcCmd"></pre>
+              <p id="mcExpires"></p></li>
+          </ol>
+          <p class="wk-hint" data-i18n="mc.later">Next time, the same line without SUPERAGENT_WORKER_TOKEN: the computer keeps its own credential.</p>
+          <div class="wk-created__actions">
+            <button type="button" class="btn" id="mcCopy" data-i18n="wk.copy">Copy</button>
+            <button type="button" class="btn btn--primary" id="mcDone" data-i18n="mc.connected">Done</button>
+          </div>
+        </div>
+        <div class="mc-list" id="mcTable"><div class="mc-list__items" id="mcRows"></div></div>
+        <p class="kb-empty" id="mcEmpty" data-i18n="mc.empty" hidden>No computer connected yet.</p>
+        <div class="field mc-wait" id="mcWaitRow" hidden>
+          <span data-i18n="mc.wait">When my computer is offline, my tasks wait this many minutes, then run in the cloud (0: wait for it; empty: the company's)</span>
+          <div class="field-row"><input type="number" id="mcWait" min="0" max="10080" step="10" />
+            <button type="button" class="btn" id="mcWaitSave" data-i18n="common.save">Save</button></div>
+        </div>
+      </div>
+    </section>
+
     <section class="admin" data-pane="login-config" aria-label="Login configuration" hidden>
       <div class="admin__head">
         <div>
@@ -1007,118 +1169,6 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="environment-software" aria-label="Software" hidden>
-      <div class="admin__head"><div><h2 class="admin__title" data-i18n="environment.title">Software</h2>
-        <p class="admin__sub" data-i18n="environment.sub">Software used by the execution environment.</p></div>
-        <button class="btn btn--sm" id="environmentRefresh" type="button" data-i18n="environment.refresh">Refresh</button></div>
-      <div class="admin__body">
-        <div class="auto-tabs software-tabs" id="softwareTabs" role="tablist">
-          <button type="button" class="auto-tab is-active" data-sw="cli" data-i18n="environment.tabCli">CLI</button>
-          <button type="button" class="auto-tab" data-sw="base" data-i18n="environment.tabBase">Base software</button>
-        </div>
-        <div id="softwareCli">
-      <div class="task-list-view" id="modelListView">
-        <div class="admin__body">
-          <div class="model-list__bar">
-            <div class="auto-tabs model-region-tabs" id="modelRegionTabs" role="tablist">
-              <button type="button" class="auto-tab is-active" data-region="domestic" data-i18n="models.tabDomestic">Domestic</button>
-              <button type="button" class="auto-tab" data-region="intl" data-i18n="models.tabIntl">International</button>
-              <button type="button" class="auto-tab" data-region="oss" data-i18n="models.tabOss">Open source</button>
-            </div>
-            <div class="cli-bulk">
-              <button type="button" class="btn btn--sm" id="cliInstallMissing" data-i18n="models.installMissing">Install missing</button>
-              <button type="button" class="btn btn--sm" id="cliUpgradeOutdated" data-i18n="models.upgradeOutdated">Update all</button>
-            </div>
-          </div>
-          <table class="ctable">
-            <thead>
-              <tr>
-                <th data-i18n="models.colName">CLI</th><th data-i18n="models.colInstalled">Installed</th>
-                <th data-i18n="models.colVersion">Version</th>
-                <th data-i18n="models.colLatest">Latest</th>
-                <th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="modelRows"></tbody>
-          </table>
-          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No CLI in this tab.</p>
-        </div>
-      </div>
-
-      <div class="task-detail-view" id="modelDetailView" hidden>
-        <div class="task-detail__head">
-          <button class="task-back" id="modelBackBtn" type="button" aria-label="Back">←</button>
-          <div class="task-detail__title-wrap">
-            <h2 class="task-detail__title" id="modelDetailTitle">Model</h2>
-            <div class="task-detail__meta" id="modelDetailMeta"></div>
-          </div>
-          <span class="status-badge" id="modelDetailStatus">—</span>
-        </div>
-        <div class="model-tabs" id="modelTabs">
-          <button type="button" class="model-tab is-active" data-tab="info" data-i18n="models.tabInfo">Basic info</button>
-          <button type="button" class="model-tab" data-tab="models" data-i18n="models.tabModels">Models</button>
-        </div>
-        <div class="admin__body">
-          <dl class="task-facts model-facts" id="modelInfo" data-panel="info"></dl>
-          <!-- Claude Code / Codex: endpoints + keys in priority order; runs use the best healthy one. -->
-          <div class="model-panel" id="modelKeysPanel" data-panel="info" hidden>
-            <div class="model-panel__head model-panel__head--end">
-              <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
-              <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
-            </div>
-            <table class="ctable cred-table">
-              <thead>
-                <tr>
-                  <th class="cred-col-order" data-i18n="cred.colOrder">Priority</th><th data-i18n="cred.colLabel">Name</th>
-                  <th data-i18n="cred.colUrl">Endpoint</th><th data-i18n="cred.colKey">Key</th>
-                  <th data-i18n="cred.colStatus">Status</th><th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="credRows"></tbody>
-            </table>
-          </div>
-          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
-            <div class="model-panel__head">
-              <span class="model-panel__meta" id="modelModelsMeta"></span>
-              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
-            </div>
-            <p class="model-error" id="modelModelsError" hidden></p>
-            <div class="model-status-bar">
-              <span class="model-status-summary" id="modelStatusSummary"></span>
-              <div class="auto-tabs" id="modelStatusTabs">
-                <button type="button" class="auto-tab is-active" data-ms="ok" data-i18n="models.tabHealthy">Healthy</button>
-                <button type="button" class="auto-tab" data-ms="fail" data-i18n="models.tabFailing">Failing</button>
-              </div>
-            </div>
-            <table class="ctable model-table">
-              <thead>
-                <tr>
-                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
-                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
-                  <th data-i18n="models.colInference">Inference</th>
-                </tr>
-              </thead>
-              <tbody id="modelModels"></tbody>
-            </table>
-            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
-          </div>
-        </div>
-      </div>
-        </div>
-        <div id="softwareBase" hidden>
-<p id="environmentIdentity" class="environment-identity"></p>
-        <p id="environmentMessage" role="status" class="environment-message"></p>
-        <div id="environmentFilters" class="environment-filters" role="group" aria-label="Software filters">
-          <button type="button" data-filter="all" class="is-active" aria-pressed="true"><span data-i18n="environment.filterAll">All</span> <span class="environment-filter__count">0</span></button>
-          <button type="button" data-filter="missing" aria-pressed="false"><span data-i18n="environment.filterMissing">Not installed</span> <span class="environment-filter__count">0</span></button>
-          <button type="button" data-filter="updates" aria-pressed="false"><span data-i18n="environment.filterUpdates">Updates available</span> <span class="environment-filter__count">0</span></button>
-          <button type="button" data-filter="installed" aria-pressed="false"><span data-i18n="environment.filterInstalled">Installed</span> <span class="environment-filter__count">0</span></button>
-        </div>
-        <p id="environmentEmpty" class="environment-empty" hidden></p>
-        <div id="environmentRows" class="environment-list" aria-live="polite"></div>
-              </div>
-      </div>
-    </section>
     <section class="admin" data-pane="settings" aria-label="System Settings" hidden>
       <div class="admin__head">
         <div>
@@ -1156,6 +1206,18 @@
               </div>
               <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
                 <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
+            </section>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="settings.sectionPersonal">Employees' own computers</h3>
+              <label class="check-field"><input type="checkbox" id="sfPersonalWorkers" /><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span></label>
+              <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
+                <input type="number" id="sfPersonalWait" min="0" max="10080" step="10" /></label>
+              <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
+                <select id="sfPersonalDefault">
+                  <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
+                  <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
+                </select></label>
+              <p class="wk-hint" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</p>
             </section>
           </div>
           <div class="settings-panel" data-settings-panel="quota" hidden>
@@ -1208,11 +1270,6 @@
             </section>
           </div>
           <div class="settings-panel" data-settings-panel="tasks" hidden>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionCodeRoots">Local code directories</h3>
-              <label class="field"><span class="field__label"><span data-i18n="settings.codeRoots">Local code directories</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.codeRootsHint">One full path per line. Tasks may work on a git repository on this server only if it sits under one of these. Leave empty to allow remote repositories only.</span></span></span>
-                <textarea id="sfCodeRoots" rows="3" spellcheck="false" placeholder="/data/projects"></textarea></label>
-            </section>
             <!-- Each plugin's own settings (coding, complex tasks, …), drawn from what it declares. -->
             <div id="sfPlugins"></div>
           </div>
@@ -1448,23 +1505,6 @@
   </div>
 
   <!-- What an install / upgrade of a CLI (or of Node.js) is doing and has printed; refreshes while it runs. -->
-  <div class="drawer" id="instDrawer" hidden>
-    <div class="drawer__backdrop" data-close></div>
-    <div class="drawer__panel drawer__panel--wide">
-      <div class="drawer__head">
-        <button type="button" class="drawer__close" data-close aria-label="Close">×</button>
-        <div class="inst-head">
-          <h3 class="drawer__title" id="instTitle"></h3>
-          <p class="inst-meta" id="instMeta"></p>
-        </div>
-      </div>
-      <div class="drawer__body">
-        <p class="inst-error" id="instError" hidden></p>
-        <pre class="inst-log" id="instLog"></pre>
-      </div>
-    </div>
-  </div>
-
   <!-- A work file, previewed: from the Files page, a chat card or an agent's panel. -->
   <div class="drawer" id="flDrawer" hidden>
     <div class="drawer__backdrop" data-close></div>
@@ -1634,6 +1674,12 @@
       <p class="field-hint" id="taskFollowHint"></p>
       <label class="field"><span data-i18n="tasks.followUpName">Title</span><input type="text" id="taskFollowName" maxlength="200" required /></label>
       <label class="field"><span data-i18n="tasks.followUpBrief">What to do next</span><textarea id="taskFollowBrief" rows="6" required data-i18n-ph="tasks.followUpBriefPh"></textarea></label>
+      <label class="field" id="taskFollowRunOnWrap" hidden><span data-i18n="runon.where">Where it runs</span>
+        <select id="taskFollowRunOn">
+          <option value="" data-i18n="runon.same">Where the task it carries on ran</option>
+          <option value="cloud" data-i18n="runon.cloud">Cloud</option>
+          <option value="my_computer" data-i18n="runon.mine">My computer</option>
+        </select></label>
       <label class="check-field"><input type="checkbox" id="taskFollowComplex" /><span data-i18n="tasks.followUpComplex">Complex: split it into subtasks that run side by side</span></label>
       <p class="field-hint kb-modal__error" id="taskFollowError" hidden></p>
       <div class="modal__actions">
@@ -2319,6 +2365,7 @@
   <script src="/js/api-keys.js"></script>
   <script src="/js/integrations.js"></script>
   <script src="/js/file-storage.js"></script>
+  <script src="/js/workers.js"></script>
   <script src="/js/analytics.js"></script>
   <script src="/js/usage.js"></script>
   <script src="/js/todo.js"></script>

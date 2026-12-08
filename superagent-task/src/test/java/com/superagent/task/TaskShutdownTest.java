@@ -143,6 +143,173 @@ class TaskShutdownTest {
         assertThat(ran).hasSize(1);
     }
 
+    /** Every Worker reconnects after the restart: the task waits for its own rather than failing before it's back. */
+    @Test
+    void afterARestartATaskWaitsForItsWorkerToReconnect() {
+        TaskService service = service(new ScriptedRunner((req, c) -> { }));
+        service.beginShutdown();
+        String id = service.create(brief()).id();
+        await().atMost(Duration.ofSeconds(5)).until(() -> stores.runStates.find(id).map(TaskRunState::interruptedByRestart).orElse(false));
+        stores.tasks.save(stores.tasks.findTask(id).orElseThrow().withWorkspaceDir("worker:w1:/data/workspaces/acme/tasks/" + id));
+
+        java.util.concurrent.atomic.AtomicBoolean connected = new java.util.concurrent.atomic.AtomicBoolean();
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.usable(org.mockito.ArgumentMatchers.anyString())).thenAnswer(a -> connected.get());
+        List<AgentRunRequest> resumed = Collections.synchronizedList(new ArrayList<>());
+        TaskService restarted = service(new ScriptedRunner((req, c) -> resumed.add(req)));
+        restarted.setPlacement(placement);
+        restarted.setWorkerReconnect(Duration.ofSeconds(30));
+        restarted.restoreSessions();
+        restarted.recover(id);
+
+        await().during(Duration.ofMillis(700)).atMost(Duration.ofSeconds(2)).until(resumed::isEmpty);
+        connected.set(true);
+        await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.DONE);
+        assertThat(resumed).hasSize(1);
+        assertThat(stores.runStates.find(id).orElseThrow().failureCount()).isZero();
+    }
+
+    /** After a crash nothing marked the task: still, right after the start, it waits for its Worker to reconnect. */
+    @Test
+    void afterACrashATaskAlsoWaitsForItsWorkerToReconnect() {
+        java.util.concurrent.CountDownLatch crashed = new java.util.concurrent.CountDownLatch(1);
+        TaskService service = service(new ScriptedRunner((req, c) -> {
+            try {
+                crashed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        String id = service.create(brief()).id();
+        await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.RUNNING);
+        stores.tasks.save(stores.tasks.findTask(id).orElseThrow().withWorkspaceDir("worker:w1:/data/workspaces/acme/tasks/" + id));
+
+        java.util.concurrent.atomic.AtomicBoolean connected = new java.util.concurrent.atomic.AtomicBoolean();
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.usable(org.mockito.ArgumentMatchers.anyString())).thenAnswer(a -> connected.get());
+        List<AgentRunRequest> resumed = Collections.synchronizedList(new ArrayList<>());
+        TaskService restarted = service(new ScriptedRunner((req, c) -> resumed.add(req)));
+        restarted.setPlacement(placement);
+        restarted.setWorkerReconnect(Duration.ofSeconds(30));
+        restarted.restoreSessions();
+        try {
+            restarted.recover(id);
+            await().during(Duration.ofMillis(700)).atMost(Duration.ofSeconds(2)).until(resumed::isEmpty);
+            connected.set(true);
+            await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.DONE);
+            assertThat(resumed).hasSize(1);
+            assertThat(stores.runStates.find(id).orElseThrow().failureCount()).isZero();
+        } finally {
+            crashed.countDown();
+        }
+    }
+
+    /** v0.4 §5: its Worker doesn't come back: the task carries on in a new workspace on another, in a new conversation. */
+    @Test
+    void aTaskWhoseWorkerNeverComesBackCarriesOnElsewhereInANewConversation() {
+        TaskService service = service(new ScriptedRunner((req, c) -> { }));
+        service.beginShutdown();
+        String id = service.create(brief()).id();
+        await().atMost(Duration.ofSeconds(5)).until(() -> stores.runStates.find(id).map(TaskRunState::interruptedByRestart).orElse(false));
+        stores.tasks.save(stores.tasks.findTask(id).orElseThrow().withWorkspaceDir("worker:gone:/data/workspaces/acme/tasks/" + id));
+
+        String elsewhere = "worker:w2:/data/workspaces/acme/tester/tasks/" + UUID.randomUUID();
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.usable(org.mockito.ArgumentMatchers.anyString())).thenAnswer(a -> !((String) a.getArgument(0)).startsWith("worker:gone:"));
+        org.mockito.Mockito.when(placement.fits(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(placement.place(org.mockito.ArgumentMatchers.eq("tasks"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(elsewhere);
+        List<AgentRunRequest> resumed = Collections.synchronizedList(new ArrayList<>());
+        TaskService restarted = service(new ScriptedRunner((req, c) -> resumed.add(req)));
+        restarted.setPlacement(placement);
+        restarted.setWorkerReconnect(Duration.ofMillis(300));
+        restarted.restoreSessions();
+        // The Workers' files, in a test: nothing to make there (this class runs alone, so it may swap them).
+        com.superagent.runtime.workspace.Workspaces.use(org.mockito.Mockito.mock(com.superagent.core.workspace.WorkspaceFiles.class));
+        try {
+            restarted.recover(id);
+            await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.DONE);
+        } finally {
+            com.superagent.runtime.workspace.Workspaces.use(com.superagent.runtime.workspace.Workspaces.local());
+        }
+        assertThat(stores.tasks.findTask(id).orElseThrow().workspaceDir()).isEqualTo(elsewhere);
+        assertThat(resumed).singleElement().satisfies(r -> {
+            assertThat(r.workspaceDir()).isEqualTo(elsewhere);
+            assertThat(r.isFirstTurn()).as("nothing to resume there").isTrue();
+            assertThat(r.prompt()).contains("换了一台", "Do the thing.");
+        });
+        assertThat(stores.runStore.listEvents(id)).anySatisfy(e -> assertThat(e.payload()).contains("原来的执行机器不在了"));
+    }
+
+    /**
+     * v0.4 §5: a run that failed because its Worker went away failed for the machine, not the model: the retry goes on
+     * another Worker on the same model, not one up.
+     */
+    @Test
+    void aRunLostWithItsWorkerIsRetriedElsewhereOnTheSameModel() {
+        java.util.concurrent.atomic.AtomicBoolean gone = new java.util.concurrent.atomic.AtomicBoolean();
+        String first = "worker:w1:/data/workspaces/acme/tester/tasks/" + UUID.randomUUID();
+        String elsewhere = "worker:w2:/data/workspaces/acme/tester/tasks/" + UUID.randomUUID();
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.usable(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(a -> !(gone.get() && ((String) a.getArgument(0)).startsWith("worker:w1:")));
+        org.mockito.Mockito.when(placement.fits(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(placement.place(org.mockito.ArgumentMatchers.eq("tasks"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenAnswer(a -> gone.get() ? elsewhere : first);
+        List<AgentRunRequest> runs = Collections.synchronizedList(new ArrayList<>());
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                runs.add(req);
+                boolean lost = runs.size() == 1;
+                if (lost) {
+                    gone.set(true); // its Worker went away mid-run
+                }
+                sink.emit(new AgentEvent(req.sessionId(), null, 0, lost ? AgentEventType.ERROR : AgentEventType.RESULT,
+                        lost ? "claude exited with code -1" : "done", Instant.now()));
+            }
+        };
+        List<com.superagent.core.task.TaskModelChoice> kept = Collections.synchronizedList(new ArrayList<>());
+        TaskService service = service(runner);
+        service.setPlacement(placement);
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) {
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "judge", "easy", "fast", "cheap",
+                        "claude", "judge-model", "- cheap\n- strong", "easy one", Instant.now()));
+            }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String failure) {
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "escalation", null, "strong",
+                        "strong", "claude", null, null, failure, Instant.now()));
+            }
+        }, new com.superagent.core.task.TaskModelChoiceStore() {
+            @Override public void save(com.superagent.core.task.TaskModelChoice c) { kept.add(c); }
+            @Override public List<com.superagent.core.task.TaskModelChoice> list(String id) {
+                return kept.stream().filter(c -> c.taskId().equals(id)).toList();
+            }
+        });
+        com.superagent.runtime.workspace.Workspaces.use(org.mockito.Mockito.mock(com.superagent.core.workspace.WorkspaceFiles.class));
+        try {
+            String id = service.create(brief()).id();
+            // Choosing its model first: slow to start under a full parallel build.
+            await().atMost(Duration.ofSeconds(30)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.ERROR
+                    && !service.activeTaskIds().contains(id)); // its run has let go: the retry may start
+            assertThat(stores.tasks.findTask(id).orElseThrow().model()).as("not moved up a tier").isEqualTo("cheap");
+
+            service.recover(id); // the watchdog's retry
+            await().atMost(Duration.ofSeconds(30)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.DONE);
+            assertThat(runs).extracting(AgentRunRequest::model).containsExactly("cheap", "cheap");
+            assertThat(runs.get(1).workspaceDir()).isEqualTo(elsewhere);
+            assertThat(runs.get(1).prompt()).contains("换了一台");
+            assertThat(kept).noneMatch(c -> c.by().equals("escalation"));
+            assertThat(stores.runStore.listEvents(id)).anySatisfy(e -> assertThat(e.payload()).contains("模型不变"));
+        } finally {
+            com.superagent.runtime.workspace.Workspaces.use(com.superagent.runtime.workspace.Workspaces.local());
+        }
+    }
+
     @Test
     void aFirstTurnThatNeverStartedBeforeTheShutdownStartsItsConversationAfterTheRestart() {
         TaskService service = service(new ScriptedRunner((req, c) -> { }));
@@ -188,6 +355,219 @@ class TaskShutdownTest {
     private TaskService service(AgentRunner runner) {
         return new TaskService(stores.tasks, stores.phases, stores.runStates, stores.runStore, List.of(runner), IMAGES,
                 root, "", "", false, 5, "tester", null, null, null, null, null);
+    }
+
+    /**
+     * v0.4 §7: a task set to run on its owner's computer while that is offline waits (saying so once, retried on every
+     * pass), and once it has waited as long as they wait, runs in the cloud. One on a repository on their computer
+     * never moves.
+     */
+    @Test
+    void aTaskWaitsForItsOwnersComputerThenRunsInTheCloud() {
+        java.util.concurrent.atomic.AtomicReference<String> runOn = new java.util.concurrent.atomic.AtomicReference<>("my_computer");
+        String cloud = "worker:w2:/data/workspaces/acme/tester/tasks/" + UUID.randomUUID();
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.usable(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        org.mockito.Mockito.when(placement.fits(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(placement.place(org.mockito.ArgumentMatchers.eq("tasks"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenAnswer(a -> {
+                    if ("my_computer".equals(a.getArgument(4))) {
+                        throw new com.superagent.worker.hub.MyComputerOfflineException("你的电脑不在线");
+                    }
+                    return cloud;
+                });
+        com.superagent.worker.hub.RunLocations locations = org.mockito.Mockito.mock(com.superagent.worker.hub.RunLocations.class);
+        org.mockito.Mockito.when(locations.forTask(org.mockito.ArgumentMatchers.anyString())).thenAnswer(a -> runOn.get());
+        org.mockito.Mockito.when(locations.offlineWait(org.mockito.ArgumentMatchers.any())).thenReturn(Duration.ofMillis(300));
+        org.mockito.Mockito.doAnswer(a -> { runOn.set("cloud"); return null; }).when(locations)
+                .moveTaskToCloud(org.mockito.ArgumentMatchers.anyString());
+        TaskService service = service(new ScriptedRunner((req, c) -> { }));
+        service.setPlacement(placement);
+        service.setRunLocations(locations);
+        com.superagent.runtime.workspace.Workspaces.use(org.mockito.Mockito.mock(com.superagent.core.workspace.WorkspaceFiles.class));
+        try {
+            String id = service.create(brief()).id();
+            Task waiting = stores.tasks.findTask(id).orElseThrow();
+            assertThat(waiting.status()).isEqualTo(TaskStatus.PENDING);
+            assertThat(stores.runStore.listEvents(id)).anySatisfy(e -> assertThat(e.payload()).contains("你的电脑不在线", "电脑上线后自动开始"));
+            service.admit(waiting); // the next pass, still offline: said once only
+            assertThat(stores.runStore.listEvents(id).stream().filter(e -> e.payload().contains("你的电脑不在线"))).hasSize(1);
+
+            sleep(400);
+            service.admit(waiting); // waited long enough: the cloud
+            assertThat(runOn.get()).isEqualTo("cloud");
+            assertThat(stores.runStore.listEvents(id)).anySatisfy(e -> assertThat(e.payload()).contains("改到云端跑"));
+            service.admit(waiting);
+            await().atMost(Duration.ofSeconds(10)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.DONE);
+            assertThat(stores.tasks.findTask(id).orElseThrow().workspaceDir()).isEqualTo(cloud);
+        } finally {
+            com.superagent.runtime.workspace.Workspaces.use(com.superagent.runtime.workspace.Workspaces.local());
+        }
+        assertThat(TaskService.onTheirOwnRepository(new Task("t", "T", null, null, "/home/ada/shop", null, null, TaskStatus.PENDING,
+                0, java.math.BigDecimal.ZERO, null, AgentType.CLAUDE, null, "ada", null, Instant.now(), null, null, Instant.now())))
+                .as("a path on their computer: stays").isTrue();
+        assertThat(TaskService.onTheirOwnRepository(new Task("t", "T", null, null, "https://git.example.com/shop.git", null, null,
+                TaskStatus.PENDING, 0, java.math.BigDecimal.ZERO, null, AgentType.CLAUDE, null, "ada", null, Instant.now(), null,
+                null, Instant.now()))).isFalse();
+    }
+
+    /**
+     * v0.4 §11: at shutdown a turn running on a Worker is left running there (not waited for, not ended, no retry
+     * spent); the next start takes that same process back under the same message, and what it said before isn't kept
+     * twice. A kept turn whose process is no longer held is ended there and runs again as a new one.
+     */
+    @Test
+    void aTurnOnAWorkerIsLeftRunningAtShutdownAndTakenBackAfterTheRestart() throws Exception {
+        String dir = "worker:w1:/data/workspaces/acme/tester/tasks/" + UUID.randomUUID();
+        com.superagent.worker.hub.WorkspacePlacement placement = org.mockito.Mockito.mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        org.mockito.Mockito.when(placement.usable(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        org.mockito.Mockito.when(placement.fits(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(placement.place(org.mockito.ArgumentMatchers.eq("tasks"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(dir);
+        TurnRuns kept = new TurnRuns();
+        FakeLauncher worker = new FakeLauncher();
+        java.util.concurrent.CountDownLatch letGo = new java.util.concurrent.CountDownLatch(1);
+        worker.onRelease = letGo::countDown;
+        List<AgentRunRequest> first = Collections.synchronizedList(new ArrayList<>());
+        TaskService service = service((req, sink, c) -> {
+            first.add(req);
+            sink.emit(new AgentEvent(req.sessionId(), null, 1, AgentEventType.TEXT, "before the restart", Instant.now()));
+            letGo.await(10, TimeUnit.SECONDS); // its process is let go: the runner here sees it end
+            sink.emit(new AgentEvent(req.sessionId(), null, 2, AgentEventType.TEXT, "not kept: it runs on there", Instant.now()));
+        });
+        service.setPlacement(placement);
+        service.setTurnRuns(kept);
+        service.setLauncher(worker);
+        com.superagent.runtime.workspace.Workspaces.use(org.mockito.Mockito.mock(com.superagent.core.workspace.WorkspaceFiles.class));
+        try {
+            String id = service.create(brief()).id();
+            await().atMost(Duration.ofSeconds(5)).until(() -> !first.isEmpty() && kept.find(id).isPresent());
+            String key = kept.find(id).orElseThrow().runKey();
+            assertThat(first.get(0).runKey()).isEqualTo(key);
+            int attempts = attempts(id);
+
+            long start = System.nanoTime();
+            new TaskShutdown(service, null, Duration.ofSeconds(30), List.of()).stop();
+
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).as("not waited for").isLessThan(Duration.ofSeconds(5));
+            assertThat(worker.released).containsExactly(key);
+            assertThat(stores.tasks.findTask(id).orElseThrow().status()).isEqualTo(TaskStatus.RUNNING);
+            assertThat(stores.runStates.find(id).orElseThrow().interruptedByRestart()).isTrue();
+            assertThat(kept.find(id)).as("kept for the next start").isPresent();
+            String message = kept.find(id).orElseThrow().messageId();
+
+            // The next start: the Worker still holds it. Its output comes again from the start, then on.
+            FakeLauncher back = new FakeLauncher();
+            back.held.add(key);
+            List<AgentRunRequest> second = Collections.synchronizedList(new ArrayList<>());
+            TaskService restarted = service((req, sink, c) -> {
+                second.add(req);
+                sink.emit(new AgentEvent(req.sessionId(), null, 1, AgentEventType.TEXT, "before the restart", Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, 2, AgentEventType.TEXT, "after the restart", Instant.now()));
+            });
+            restarted.setPlacement(placement);
+            restarted.setTurnRuns(kept);
+            restarted.setLauncher(back);
+            assertThat(restarted.wanted(key)).isTrue();
+            assertThat(restarted.wanted("someone-elses")).isFalse();
+            restarted.restoreSessions();
+            restarted.recover(id);
+
+            await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(id).orElseThrow().status() == TaskStatus.DONE);
+            assertThat(second).singleElement().satisfies(r -> assertThat(r.runKey()).isEqualTo(key));
+            List<String> said = stores.runStore.listEvents(id).stream()
+                    .filter(e -> message.equals(e.messageId()) && e.type() == AgentEventType.TEXT).map(AgentEvent::payload).toList();
+            assertThat(said).containsExactly("before the restart", "after the restart");
+            assertThat(back.discarded).isEmpty();
+            assertThat(kept.find(id)).as("over").isEmpty();
+            assertThat(stores.runStates.find(id).orElseThrow().attemptCount()).isEqualTo(attempts);
+
+            // A kept turn whose process the Worker no longer holds: ended there, and the turn runs anew.
+            String other = restarted.create(brief()).id();
+            await().atMost(Duration.ofSeconds(5)).until(() -> stores.tasks.findTask(other).orElseThrow().status() == TaskStatus.DONE);
+            Task done = stores.tasks.findTask(other).orElseThrow();
+            stores.tasks.save(done.withStatus(TaskStatus.RUNNING));
+            kept.save(new com.superagent.core.task.TaskTurnRun(other, "gone", "gone.1", "w1", null,
+                    stores.runStates.find(other).map(TaskRunState::agentSessionId).orElse(null), null, null, Instant.now()));
+            List<AgentRunRequest> third = Collections.synchronizedList(new ArrayList<>());
+            FakeLauncher none = new FakeLauncher();
+            TaskService again = service((req, sink, c) -> third.add(req));
+            again.setPlacement(placement);
+            again.setTurnRuns(kept);
+            again.setLauncher(none);
+            again.restoreSessions();
+            again.recover(other);
+            await().atMost(Duration.ofSeconds(5)).until(() -> !third.isEmpty());
+            assertThat(none.discarded).containsExactly("gone.1");
+            assertThat(third.get(0).runKey()).isNotEqualTo("gone.1").endsWith(".1");
+        } finally {
+            letGo.countDown();
+            com.superagent.runtime.workspace.Workspaces.use(com.superagent.runtime.workspace.Workspaces.local());
+        }
+    }
+
+    interface SinkTurn {
+        void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) throws Exception;
+    }
+
+    private TaskService service(SinkTurn turn) {
+        return service(new AgentRunner() {
+            @Override
+            public AgentType type() {
+                return AgentType.CLAUDE;
+            }
+
+            @Override
+            public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                try {
+                    turn.run(req, sink, c);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                sink.emit(new AgentEvent(req.sessionId(), null, 99, AgentEventType.RESULT, "done", Instant.now()));
+            }
+        });
+    }
+
+    /** The Worker side as the task sees it: which runs it holds, which it was told to end or let run on. */
+    private static final class FakeLauncher implements com.superagent.core.process.ProcessLauncher {
+        final List<String> held = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<String> discarded = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<String> released = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Runnable onRelease = () -> { };
+
+        @Override
+        public com.superagent.core.process.LaunchedProcess launch(com.superagent.core.process.LaunchSpec spec) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean holds(String worker, String key) {
+            return held.contains(key);
+        }
+
+        @Override
+        public void discard(String worker, String key) {
+            discarded.add(key);
+        }
+
+        @Override
+        public void release(String worker, String key) {
+            released.add(key);
+            onRelease.run();
+        }
+    }
+
+    private static final class TurnRuns implements com.superagent.core.task.TaskTurnRunStore {
+        private final Map<String, com.superagent.core.task.TaskTurnRun> rows = new java.util.concurrent.ConcurrentHashMap<>();
+        @Override public void save(com.superagent.core.task.TaskTurnRun r) { rows.put(r.taskId(), r); }
+        @Override public Optional<com.superagent.core.task.TaskTurnRun> find(String taskId) { return Optional.ofNullable(rows.get(taskId)); }
+        @Override public Optional<com.superagent.core.task.TaskTurnRun> findByKey(String key) {
+            return rows.values().stream().filter(r -> r.runKey().equals(key)).findFirst();
+        }
+        @Override public void delete(String taskId) { rows.remove(taskId); }
     }
 
     private static CreateTaskRequest brief() {

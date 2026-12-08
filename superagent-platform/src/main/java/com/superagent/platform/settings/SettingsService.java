@@ -11,7 +11,6 @@ import java.util.Map;
 @Service
 public class SettingsService {
 
-    static final String CODE_ROOTS = "task.local-roots";
     static final String AGENT_DEFAULT_MODEL = "agent.default-model";
     static final String COMPANY_NAME = "company.name";
     static final String COMPANY_SHORT_NAME = "company.short-name";
@@ -74,7 +73,7 @@ public class SettingsService {
                 trimToNull(all.get(CODEBUDDY_INTERNET_ENV)) == null ? "internal" : all.get(CODEBUDDY_INTERNET_ENV).strip(),
                 !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
                 number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA),
-                lines(all, CODE_ROOTS), currency(all), cnyRate(all));
+                currency(all), cnyRate(all));
     }
 
     /** The currency usage amounts are shown in: USD (the default) or CNY. */
@@ -153,7 +152,6 @@ public class SettingsService {
         String url = request.publicUrl() == null ? null : publicUrl(request.publicUrl());
         Integer toolCalls = request.chatTurnMaxToolCalls() == null ? null
                 : request.chatTurnMaxToolCalls() == 0 ? 0 : bounded(request.chatTurnMaxToolCalls(), 10, 2000, "单轮对话的工具调用上限");
-        String roots = request.codeRoots() == null ? null : codeRoots(request.codeRoots());
         String companyName = name(request.companyName(), 100);
         String shortName = name(request.companyShortName(), 20);
         String currency = request.displayCurrency() == null ? null : requireCurrency(request.displayCurrency());
@@ -181,9 +179,6 @@ public class SettingsService {
             }
             store.put(USER_MONTHLY_QUOTA, String.valueOf(usd)); // "0" kept: no limit, not "back to the default"
         }
-        if (request.codeRoots() != null) {
-            store.put(CODE_ROOTS, roots);
-        }
         if (toolCalls != null) {
             store.put(CHAT_TURN_MAX_TOOL_CALLS, String.valueOf(toolCalls));
         }
@@ -203,7 +198,7 @@ public class SettingsService {
             store.put(CODEBUDDY_INTERNET_ENV, requireCodebuddyInternetEnvironment(request.codebuddyInternetEnvironment()));
         }
         diff(actor, "company", before, AGENT_DEFAULT_MODEL, COMPANY_NAME, COMPANY_SHORT_NAME, BACKUP_MODELS,
-                TASK_FIXED_MODELS, TASK_FIXED_ON, PUBLIC_URL, USER_MONTHLY_QUOTA, CODE_ROOTS, CHAT_TURN_MAX_TOOL_CALLS,
+                TASK_FIXED_MODELS, TASK_FIXED_ON, PUBLIC_URL, USER_MONTHLY_QUOTA, CHAT_TURN_MAX_TOOL_CALLS,
                 DOC_STYLE_ON, DOC_STYLE_SKILL, DISPLAY_CURRENCY, CNY_RATE, CODEBUDDY_INTERNET_ENV);
         return get();
     }
@@ -349,45 +344,6 @@ public class SettingsService {
                 .filter(x -> !x.isEmpty()).toList();
     }
 
-    /** Directories tasks may use a local repository under; empty = local repositories are off. */
-    public java.util.List<String> codeRoots() {
-        return lines(store.all(), CODE_ROOTS);
-    }
-
-    // One per line: a path may hold a comma.
-    private static java.util.List<String> lines(Map<String, String> all, String key) {
-        String v = trimToNull(all.get(key));
-        return v == null ? java.util.List.of() : v.lines().map(String::strip).filter(x -> !x.isEmpty()).toList();
-    }
-
-    /** Each an existing directory, saved as its real path (no links, no ..), so a check against it can't be walked around. */
-    private static String codeRoots(java.util.List<String> requested) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        for (String r : requested) {
-            String v = trimToNull(r);
-            if (v == null) {
-                continue;
-            }
-            java.nio.file.Path p = java.nio.file.Path.of(v);
-            if (!p.isAbsolute()) {
-                throw new IllegalArgumentException("代码目录要写完整路径：" + v);
-            }
-            String real;
-            try {
-                real = p.toRealPath().toString();
-            } catch (java.io.IOException e) {
-                throw new IllegalArgumentException("这台服务器上没有目录 " + v);
-            }
-            if (!java.nio.file.Files.isDirectory(p) || real.equals(p.getRoot().toString())) {
-                throw new IllegalArgumentException("代码目录要是一个具体的目录（不能是根目录）：" + v);
-            }
-            if (!out.contains(real)) {
-                out.add(real);
-            }
-        }
-        return out.isEmpty() ? null : String.join("\n", out);
-    }
-
     /** How people reach this server from outside, set by the admin; null when it should follow the request. */
     public String publicUrl() {
         return trimToNull(store.all().get(PUBLIC_URL));
@@ -427,4 +383,5 @@ public class SettingsService {
     private static String trimToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }
+
 }

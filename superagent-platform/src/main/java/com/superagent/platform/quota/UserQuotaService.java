@@ -77,7 +77,7 @@ public class UserQuotaService {
         YearMonth month = YearMonth.now(zone);
         Map<String, Double> out = new java.util.HashMap<>();
         usage.between(null, month.atDay(1).atStartOfDay(zone).toInstant(), Instant.now()).stream()
-                .filter(r -> r.user() != null && r.costUsd() != null)
+                .filter(r -> r.user() != null && r.costUsd() != null && !r.localAccount())
                 .forEach(r -> out.merge(r.user(), r.costUsd(), Double::sum));
         return out;
     }
@@ -136,6 +136,7 @@ public class UserQuotaService {
         Spent s = spent.get(key);
         if (fresh || s == null || !s.month().equals(month) || s.at().plus(FRESH).isBefore(now)) {
             double usd = usage.between(user, month.atDay(1).atStartOfDay(zone).toInstant(), now).stream()
+                    .filter(r -> !r.localAccount()) // on their own sign-in, on their own computer: not the company's money
                     .map(UsageRecord::costUsd).filter(Objects::nonNull).mapToDouble(Double::doubleValue).sum();
             s = new Spent(month, usd, now);
             spent.put(key, s);

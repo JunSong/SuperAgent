@@ -174,9 +174,10 @@ class ClaudeUsageLedgerTest {
                 Tokens.parse(e.payload()).forEach(t -> billed.add(t.input() + "/" + t.output()));
             }
         };
-        runner.run(new AgentRunRequest("s1", null, dir.toString(), "hi", "sonnet", List.of(), false, null, null),
+        String session = java.util.UUID.randomUUID().toString(); // warm sessions are kept by id, JVM-wide
+        runner.run(new AgentRunRequest(session, null, dir.toString(), "hi", "sonnet", List.of(), false, null, null),
                 sink::accept, new Cancellation());
-        AgentRunRequest resume = new AgentRunRequest("s1", "s1", dir.toString(), "more", "sonnet", List.of(), false, null, null);
+        AgentRunRequest resume = new AgentRunRequest(session, session, dir.toString(), "more", "sonnet", List.of(), false, null, null);
         runner.run(resume, sink::accept, new Cancellation());
         runner.run(resume, sink::accept, new Cancellation());
         // After a restart nothing is known of the totals: the turn's own call, and no cost.

@@ -89,6 +89,13 @@ public class ProjectController {
         return ApiResponse.ok(projects.saveRepo(id, auth.getName(), repoId, request));
     }
 
+    /** Where the caller keeps this repository on their own computer. */
+    @PutMapping(ApiPaths.PROJECTS + "/{id}/repos/{repoId}/my-path")
+    public ApiResponse<List<ProjectRepoDto>> setMyRepoPath(@PathVariable String id, @PathVariable String repoId,
+                                                           @RequestBody ProjectRequests.RepoPath request, Authentication auth) {
+        return ApiResponse.ok(projects.setMyRepoPath(id, auth.getName(), repoId, request));
+    }
+
     @DeleteMapping(ApiPaths.PROJECTS + "/{id}/repos/{repoId}")
     public ApiResponse<List<ProjectRepoDto>> deleteRepo(@PathVariable String id, @PathVariable String repoId, Authentication auth) {
         return ApiResponse.ok(projects.deleteRepo(id, auth.getName(), repoId));

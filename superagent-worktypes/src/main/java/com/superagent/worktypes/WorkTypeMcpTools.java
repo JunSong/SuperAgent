@@ -47,7 +47,7 @@ public class WorkTypeMcpTools implements McpToolProvider {
                 done: 怎么算做完（一句话）
                 sections: [概述, [背景, 现状]]  # 只有 write 步骤能写：文档必须有的小节，[甲, 乙] 表示标题含其中之一即可
                 checks: [links]            # 只有 write 步骤能写：平台对文档做的检查，可选的见下面「可用的检查」
-                evidence: true             # 只有 work 步骤能写：这一步记证据日志（notes/证据.md），后面核对数字和证据编号用
+                evidence: true             # 只有 work 步骤能写：这一步交证据日志（notes_submit 交「证据」笔记），后面核对数字和证据编号用
                 reviewers: [editor]        # 只有 review 步骤能写：从哪几个角度评审，各开一个新会话；可选的见下面「可用的评审角度」
             ---
             ## 这类工作是什么

@@ -398,7 +398,7 @@ function paintSuperStatus() {
 async function loadSuperStatus() {
   try {
     const res = await fetch("/api/v1/chat-models").then(kbJson);
-    superModelStatus = !!(res && res.models && res.models.length);
+    superModelStatus = companyModels(res).length > 0;
   } catch (e) { superModelStatus = false; }
   paintSuperStatus();
 }
@@ -415,13 +415,14 @@ function superThread(a) {
   const stage = document.createElement("span");
   stage.className = "super-robot-stage";
   stage.setAttribute("aria-hidden", "true");
+  const language = window.I18N.getLang() === "zh" ? "zh" : "en";
   const picture = document.createElement("picture");
   const still = document.createElement("source");
   still.media = "(prefers-reduced-motion: reduce)";
-  still.srcset = "/oryxwork-mascot-still.png";
+  still.srcset = "/super-robot-" + language + "-still.png";
   const robot = document.createElement("img");
   robot.className = "super-robot";
-  robot.src = "/oryxwork-mascot.gif";
+  robot.src = "/super-robot-" + language + ".gif";
   robot.alt = "";
   picture.append(still, robot);
   stage.appendChild(picture);
@@ -544,6 +545,7 @@ async function selectAgent(agent) {
   activeAgent = agent;
   rememberAgent(agent.id);
   renderAgentPanel(agent);
+  loadRunOn(agent.id);
   markActiveThread();
   setSuperMode(agent.kind === "super");
   if (!agent.sessionId) {
@@ -644,7 +646,9 @@ const mpickEl = {
   effort: document.getElementById("modelEffort"),
   effortSeg: document.getElementById("modelEffortSeg"),
 };
-const MPICK_TIERS = ["basic", "standard", "advanced"];
+// own_computer: the CLIs on the sender's own computer (id local:<cli>), on its own sign-in; only for chats run there.
+const MPICK_TIERS = ["basic", "standard", "advanced", "own_computer"];
+const companyModels = res => ((res && res.models) || []).filter(m => m.tier !== "own_computer");
 const MPICK_VENDORS = { anthropic: "Anthropic", openai: "OpenAI", zhipu: "智谱 GLM", moonshot: "Kimi", alibaba: "Qwen",
   deepseek: "DeepSeek", google: "Gemini", xai: "xAI", minimax: "MiniMax" };
 let chatModelChoices = { defaultModel: null, models: [] };
@@ -709,7 +713,7 @@ async function renderComposerModel(agent) {
   try { const res = await fetch("/api/v1/chat-models").then(kbJson); chatModelChoices = res || chatModelChoices; }
   catch (e) { failed = true; }
   if (activeAgent !== agent) return; // switched agents while loading
-  setNoChatModel(!failed && !chatModelChoices.models.length);
+  setNoChatModel(!failed && !companyModels(chatModelChoices).length);
   paintModelPick(agent);
 }
 

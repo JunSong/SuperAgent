@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- mvn clean package -PreleaseTgz  →  superagent-server/target/superagent-<version>-windows.zip -->
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+  <id>windows</id>
+  <formats>
+    <format>zip</format>
+  </formats>
+  <baseDirectory>superagent-${project.version}</baseDirectory>
+
+  <fileSets>
+    <fileSet>
+      <directory>src/main/dist/bin</directory>
+      <outputDirectory>bin</outputDirectory>
+      <includes>
+        <include>*.cmd</include>
+        <include>*.ps1</include>
+      </includes>
+      <lineEnding>dos</lineEnding>
+    </fileSet>
+    <!-- The user guide, at the top of the package. -->
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory/>
+      <includes>
+        <include>*.md</include>
+      </includes>
+      <fileMode>0644</fileMode>
+    </fileSet>
+    <fileSet>
+      <directory>src/main/dist/config</directory>
+      <outputDirectory>config</outputDirectory>
+      <lineEnding>dos</lineEnding>
+    </fileSet>
+    <!-- The built (filtered) application.yml, editable without repackaging. -->
+    <fileSet>
+      <directory>${project.build.outputDirectory}</directory>
+      <outputDirectory>config</outputDirectory>
+      <includes>
+        <include>application.yml</include>
+      </includes>
+      <fileMode>0644</fileMode>
+    </fileSet>
+    <!-- Empty runtime dirs. -->
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory>logs</outputDirectory>
+      <excludes>
+        <exclude>**/*</exclude>
+      </excludes>
+    </fileSet>
+    <fileSet>
+      <directory>src/main/dist</directory>
+      <outputDirectory>data</outputDirectory>
+      <excludes>
+        <exclude>**/*</exclude>
+      </excludes>
+    </fileSet>
+  </fileSets>
+
+  <files>
+    <file>
+      <source>${project.build.directory}/${project.build.finalName}.jar</source>
+      <outputDirectory>libs</outputDirectory>
+      <destName>superagent.jar</destName>
+    </file>
+  </files>
+  <dependencySets>
+    <!-- The embedded Worker's program (bin scripts point superagent.worker.binary at it). -->
+    <dependencySet>
+      <outputDirectory>libs</outputDirectory>
+      <useProjectArtifact>false</useProjectArtifact>
+      <useTransitiveDependencies>false</useTransitiveDependencies>
+      <scope>test</scope>
+      <includes>
+        <include>com.superagent:superagent-worker:jar:exec</include>
+      </includes>
+      <outputFileNameMapping>superagent-worker.jar</outputFileNameMapping>
+    </dependencySet>
+  </dependencySets>
+</assembly>

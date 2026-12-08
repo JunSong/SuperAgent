@@ -4,8 +4,6 @@ import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.RunCredential;
 import org.junit.jupiter.api.Test;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -41,11 +39,11 @@ class ManagedCliNoRealKeyTest {
         assertThat(pb.command()).noneMatch(a -> a.contains(COMPANY_KEY) || a.contains(RUN_TOKEN));
 
         AgentRunRequest req = request(managed);
-        Path settings = ClaudeCliAgentRunner.writeRunSettings(req);
+        com.superagent.core.process.StagedFile settings = ClaudeCliAgentRunner.runSettings(req);
         assertThat(settings).isNotNull();
-        String text = Files.readString(settings);
+        String text = new String(settings.content(), java.nio.charset.StandardCharsets.UTF_8);
         assertThat(text).contains(RUN_TOKEN).doesNotContain(COMPANY_KEY);
-        List<String> cmd = new ClaudeCliAgentRunner("claude", 600).buildCommand(req, null, settings);
+        List<String> cmd = new ClaudeCliAgentRunner("claude", 600).buildCommand(req, null, settings.path());
         assertThat(String.join(" ", cmd)).doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
     }
 
@@ -62,20 +60,15 @@ class ManagedCliNoRealKeyTest {
                 .containsEntry("DEEPSEEK_BASE_URL", GATEWAY);
         assertThat(env.values()).noneMatch(v -> v != null && v.contains(COMPANY_KEY));
 
-        List<Path> cleanup = new ArrayList<>();
-        try {
-            List<String> cmd = runner.buildCommand(req, null, cleanup);
-            assertThat(String.join(" ", cmd)).doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
-            String patch = DeepSeekCliAgentRunner.patch(req);
-            assertThat(patch).isNotBlank().doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
-            assertThat(patch).contains("deepseek-chat");
-            for (Path file : cleanup) {
-                assertThat(Files.readString(file)).doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
-            }
-        } finally {
-            for (Path file : cleanup) {
-                Files.deleteIfExists(file);
-            }
+        List<com.superagent.core.process.StagedFile> staged = new ArrayList<>();
+        List<String> cmd = runner.buildCommand(req, null, staged);
+        assertThat(String.join(" ", cmd)).doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
+        String patch = DeepSeekCliAgentRunner.patch(req);
+        assertThat(patch).isNotBlank().doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
+        assertThat(patch).contains("deepseek-chat");
+        for (var file : staged) {
+            assertThat(new String(file.content(), java.nio.charset.StandardCharsets.UTF_8))
+                    .doesNotContain(COMPANY_KEY).doesNotContain(RUN_TOKEN);
         }
     }
 

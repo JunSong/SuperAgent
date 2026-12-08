@@ -40,6 +40,7 @@ function renderHarnessEnv(h) {
   kv(L("hn.branch"), w.branch, true, w.branch);
   // The task's own copy lives deep under the server's data directory: what tells it apart is its last folder.
   kv(L("hn.dir"), w.dir ? "…/" + w.dir.split("/").filter(Boolean).slice(-2).join("/") : "", true, w.dir);
+  kv(L("hn.machine"), w.machine ? L("hn.onWorker", { name: w.machine }) : L("hn.thisServer"));
   kv(L("hn.delivery"), L(w.delivery === "pr" ? "hn.deliveryPr" : "hn.deliveryMerge", { base: w.baseBranch || "" }));
   kv(L("hn.verifyCmds"), cmds.length ? L("hn.cmdCount", { n: cmds.length }) + " · " + cmds[0] : L("hn.fromSpec"),
     cmds.length > 0, cmds.length ? cmds.join("\n") : null);

@@ -74,6 +74,25 @@ class ProjectStoreTest {
     }
 
     @Test
+    void eachMemberKeepsTheirOwnPathForARepository() {
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:repopath-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        JdbcProjectRepoPathStore paths = new JdbcProjectRepoPathStore(jdbc);
+        TenantContext.run("acme", () -> {
+            paths.set("p1", "r1", "ada", " /home/ada/api ");
+            paths.set("p1", "r2", "ada", "/home/ada/web");
+            paths.set("p1", "r1", "bob", "/Users/bob/code/api");
+            assertThat(paths.paths("p1", "ada")).containsExactly(java.util.Map.entry("r1", "/home/ada/api"),
+                    java.util.Map.entry("r2", "/home/ada/web"));
+            paths.set("p1", "r1", "ada", "/srv/api"); // replaced
+            paths.set("p1", "r2", "ada", ""); // forgotten
+            assertThat(paths.paths("p1", "ada")).containsExactly(java.util.Map.entry("r1", "/srv/api"));
+            assertThat(paths.paths("p1", "bob")).containsEntry("r1", "/Users/bob/code/api");
+        });
+        TenantContext.run("beta", () -> assertThat(paths.paths("p1", "ada")).isEmpty());
+    }
+
+    @Test
     void contextAndSharedFoldersStayInTheirCompany() {
         JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:projctx-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));

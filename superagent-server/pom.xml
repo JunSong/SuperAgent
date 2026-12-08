@@ -112,9 +112,21 @@
   </build>
 
   <profiles>
-    <!-- Release tarball (bin/ config/ libs/ logs/ data/): mvn clean package -PreleaseTgz -->
+    <!-- Release packages (bin/ config/ libs/ logs/ data/ + the user guide): mvn clean package -PreleaseTgz
+         → superagent-<version>.tar.gz (Linux / macOS) and superagent-<version>-windows.zip (Windows) -->
     <profile>
       <id>releaseTgz</id>
+      <dependencies>
+        <!-- The Worker the server starts as its embedded one, packed into libs/. Only to be built first and found by
+             the assembly: test scope keeps it out of the server's own executable jar. -->
+        <dependency>
+          <groupId>com.superagent</groupId>
+          <artifactId>superagent-worker</artifactId>
+          <version>${project.version}</version>
+          <classifier>exec</classifier>
+          <scope>test</scope>
+        </dependency>
+      </dependencies>
       <build>
         <plugins>
           <plugin>
@@ -135,6 +147,20 @@
                   <finalName>superagent-${project.version}</finalName>
                   <appendAssemblyId>false</appendAssemblyId>
                   <tarLongFileMode>posix</tarLongFileMode>
+                </configuration>
+              </execution>
+              <execution>
+                <id>release-zip</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>single</goal>
+                </goals>
+                <configuration>
+                  <descriptors>
+                    <descriptor>src/assembly/release-zip.xml</descriptor>
+                  </descriptors>
+                  <finalName>superagent-${project.version}-windows</finalName>
+                  <appendAssemblyId>false</appendAssemblyId>
                 </configuration>
               </execution>
             </executions>

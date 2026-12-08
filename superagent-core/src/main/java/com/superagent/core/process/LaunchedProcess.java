@@ -31,6 +31,11 @@ public interface LaunchedProcess {
     /** Ends it now, together with every process it started. */
     void kill();
 
+    /** Once it has ended: what its spec's {@link LaunchSpec#collect()} found; empty when it asked for nothing. */
+    default java.util.List<Collect.Collected> collected() {
+        return java.util.List.of();
+    }
+
     /** For logs only; -1 when not known. */
     long pid();
 }

@@ -68,14 +68,42 @@ public interface HarnessHost {
     /** The owner's token for a connector they authorized (GitHub, GitLab), if any. */
     java.util.Optional<String> connectorToken(String connectorId, String owner);
 
-    /** Directories (real paths) a local repository must sit under, as the company's admin set them; empty = none. */
-    java.util.List<java.nio.file.Path> localRoots();
-
     /** The site the owner's authorization of a connector is bound to (GitLab: the address its token was made on). */
     java.util.Optional<String> connectorSite(String connectorId, String owner);
 
     /** Where a company's task clones and worktrees live. */
     java.nio.file.Path workRoot();
+
+    /**
+     * Where a coding task's repository and worktree are. {@code worker}: the Worker (null: this server);
+     * {@code workRoot}: where its worktrees go, as text naming that machine; {@code codeRoots}: the code directories
+     * allowed there (paths on that machine).
+     */
+    record CodeMachine(String worker, String workRoot, java.util.List<java.nio.file.Path> codeRoots, String name) {
+        /** {@code name}: the Worker's, as people know it (null: this server, or not known). */
+        public CodeMachine(String worker, String workRoot, java.util.List<java.nio.file.Path> codeRoots) {
+            this(worker, workRoot, codeRoots, null);
+        }
+    }
+
+    /**
+     * The machine for a task's code, by the company's setting: {@code localPath}, a repository path the user gave (it
+     * must be on that machine), else null for one to clone. {@code task} is null when checking one not yet made.
+     * Without Workers: this server.
+     */
+    default CodeMachine codeMachine(Task task, String localPath) {
+        return new CodeMachine(null, workRoot().toString(), java.util.List.of());
+    }
+
+    /** {@link #codeMachine} for a task {@code owner} is about to make (its precheck): their computer for a local path. */
+    default CodeMachine codeMachineFor(String owner, String localPath) {
+        return codeMachine(null, localPath);
+    }
+
+    /** Whether the machine {@code path} is on can take runs now (not gone, revoked or draining). */
+    default boolean machineUp(String path) {
+        return true;
+    }
 
     record Turn(String text, BigDecimal cost, boolean cancelled, boolean hitBudget) {
         public Turn(String text, BigDecimal cost, boolean cancelled) {
@@ -184,7 +212,7 @@ public interface HarnessHost {
         return false;
     }
 
-    /** The files the task handed over (file_write / file_save), with the text of the ones that have text. */
+    /** The files the task handed over (file_write / file_push), with the text of the ones that have text. */
     default java.util.List<Produced> produced(Task task) {
         return java.util.List.of();
     }
@@ -194,16 +222,9 @@ public interface HarnessHost {
         return new Materials(java.util.List.of(), java.util.List.of(), java.util.List.of());
     }
 
-    // --- what flows that work on files need ---
-
-    /** Copies a file of the task's owner from Files into {@code dir} (under uploads/); returns where it landed. */
-    default Path fetch(Task task, String fileId, Path dir) {
-        throw new UnsupportedOperationException("no files here");
-    }
-
-    /** Hands a file over to the owner's Files ({@code replaceId}: the earlier one it replaces); returns its id. */
-    default String deliver(Task task, Path file, String name, String replaceId, java.util.List<String> tags) {
-        throw new UnsupportedOperationException("no files here");
+    /** What the task's agent noted along the way and handed in with notes_submit, name → content (v0.4 §3). */
+    default java.util.Map<String, String> notes(Task task) {
+        return java.util.Map.of();
     }
 
     /** The project the task was made in. */

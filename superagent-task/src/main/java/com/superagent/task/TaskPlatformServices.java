@@ -23,18 +23,6 @@ public class TaskPlatformServices implements PlatformServices {
     private final TaskStore tasks;
     private ConnectorService connectors; // null in tests: nobody authorized anything
     private ProjectAccess projects;      // null in tests: no projects
-    private com.superagent.platform.settings.SettingsService system; // null in tests: no local directories
-
-    @Autowired(required = false)
-    void setSystem(com.superagent.platform.settings.SettingsService system) {
-        this.system = system;
-    }
-
-    @Override
-    public List<java.nio.file.Path> localRoots() {
-        return system == null ? List.of() : system.codeRoots().stream().map(java.nio.file.Path::of).toList();
-    }
-
     public TaskPlatformServices(PluginSettings settings, TaskStore tasks) {
         this.settings = settings;
         this.tasks = tasks;

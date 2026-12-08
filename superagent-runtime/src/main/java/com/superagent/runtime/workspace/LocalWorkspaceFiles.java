@@ -1,8 +1,10 @@
 package com.superagent.runtime.workspace;
 
+
+import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.workspace.WorkspaceFiles;
 import com.superagent.core.workspace.WorkspaceRef;
-
+import com.superagent.runtime.cli.CliHomes;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -17,13 +19,14 @@ import java.util.stream.Stream;
 /**
  * Workspaces on this machine. Every path is checked the same way before it's touched: inside the workspace, and no
  * symbolic link on the way, so a link an agent left there can't lead the server to a file elsewhere on the host.
- * The whole machine ({@link WorkspaceRef#machine()}) can be looked at and read by absolute path, never written.
+ * The whole machine ({@link WorkspaceRef#machine()}) can be looked at and read by absolute path, never written; so can a
+ * company's CLI state directory ({@link WorkspaceRef#cliConfig}, {@link WorkspaceRef#cliSession}), inside it as in a workspace.
  */
 public class LocalWorkspaceFiles implements WorkspaceFiles {
 
     @Override
     public void ensure(WorkspaceRef ws) throws IOException {
-        Files.createDirectories(root(ws));
+        Files.createDirectories(writable(ws));
     }
 
     @Override
@@ -59,6 +62,7 @@ public class LocalWorkspaceFiles implements WorkspaceFiles {
 
     @Override
     public void write(WorkspaceRef ws, String path, InputStream content) throws IOException {
+        writable(ws);
         Path p = resolve(ws, path);
         Files.createDirectories(p.getParent());
         resolve(ws, root(ws).relativize(p.getParent()).toString()); // the directories just made: still no link
@@ -67,6 +71,7 @@ public class LocalWorkspaceFiles implements WorkspaceFiles {
 
     @Override
     public String place(WorkspaceRef ws, String dir, String name, InputStream content) throws IOException {
+        writable(ws);
         Path d = resolve(ws, dir);
         Files.createDirectories(d);
         String file = Path.of(name).getFileName().toString(); // a name, not a path
@@ -83,12 +88,13 @@ public class LocalWorkspaceFiles implements WorkspaceFiles {
 
     @Override
     public void mkdirs(WorkspaceRef ws, String dir) throws IOException {
-        root(ws); // a workspace's own: the machine as a whole is only looked at
+        writable(ws); // a workspace's own: the machine as a whole and a CLI's config are only looked at
         Files.createDirectories(resolve(ws, dir));
     }
 
     @Override
     public void delete(WorkspaceRef ws, String path) throws IOException {
+        writable(ws);
         Path p = lexical(ws, path);
         if (!p.equals(root(ws)) && Files.isSymbolicLink(p)) {
             resolve(ws, root(ws).relativize(p.getParent()).toString()); // the way there: no link
@@ -131,7 +137,27 @@ public class LocalWorkspaceFiles implements WorkspaceFiles {
         if (ws == null || !WorkspaceRef.LOCAL.equals(ws.worker()) || ws.isMachine()) {
             throw new IllegalArgumentException("Not a workspace on this machine: " + ws);
         }
+        if (ws.isCliState()) {
+            String[] parts = ws.cliStateParts();
+            if (parts[1].equals("home")) {
+                return TenantContext.call(parts[0], () -> CliHomes.companyDir(parts[2]));
+            }
+            if (parts[1].equals("session")) {
+                String[] named = parts[2].split("/", 2);
+                return TenantContext.call(parts[0], () -> CliHomes.sessionDir(named[0], named[1]));
+            }
+            Path own = TenantContext.call(parts[0], () -> CliHomes.companyConfig(parts[2]));
+            return own != null ? own : CliHomes.operatorConfig(parts[2]);
+        }
         return Path.of(ws.root()).toAbsolutePath().normalize();
+    }
+
+    /** The root of a workspace that may be written: not the machine as a whole, not a CLI's config. */
+    private static Path writable(WorkspaceRef ws) {
+        if (ws != null && ws.isCliState()) {
+            throw new IllegalArgumentException("A CLI's state directory is only read: " + ws.root());
+        }
+        return root(ws);
     }
 
     /** {@code path} under the workspace (lexically), links not yet looked at. */

@@ -43,6 +43,11 @@ class McpClientTest {
                 SH, List.of(server.toString()), Map.of()), Duration.ofSeconds(10))).hasMessageContaining("退出码 3");
     }
 
+    /**
+     * Whether the next write fails (Broken pipe) or goes through and the read then ends depends on whether another
+     * process started at that moment briefly holds the pipe's read end; either way the exit code is what's reported.
+     * The write-failure path, with its cause, is {@link #failedWriteReportsDelayedExitAndOriginalCause}.
+     */
     @Test
     void stdioClosedInputThenDelayedExitReportsExitCode(@TempDir Path dir) throws IOException {
         Path server = dir.resolve("closed-input.sh");
@@ -56,7 +61,7 @@ class McpClientTest {
                 """);
         assertThatThrownBy(() -> client.listTools(new McpServerSpec("x", ConnectorTransport.STDIO, null, Map.of(),
                 SH, List.of(server.toString()), Map.of()), Duration.ofSeconds(10)))
-                .hasMessageContaining("退出码 3").hasCauseInstanceOf(IOException.class);
+                .hasMessageContaining("退出码 3");
     }
 
     @Test
@@ -139,6 +144,39 @@ class McpClientTest {
         Files.writeString(dies, "#!/bin/sh\nexit 3\n");
         assertThatThrownBy(() -> client.listTools(new McpServerSpec("x", ConnectorTransport.STDIO, null, Map.of(),
                 SH, List.of(dies.toString()), Map.of()), Duration.ofSeconds(10))).hasMessageContaining("退出");
+    }
+
+    @Test
+    void aCompanysStdioServerRunsInAScratchDirectoryOnTheMachineItsRunsGoToAndLeavesNothing(@TempDir Path dir)
+            throws Exception {
+        Path server = dir.resolve("server.sh");
+        Files.writeString(server, """
+                #!/bin/sh
+                read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}'
+                read l
+                read l; echo "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":2,\\"result\\":{\\"tools\\":[{\\"name\\":\\"$(pwd)\\"}]}}"
+                read l
+                """);
+        Path root = Files.createDirectories(dir.resolve("scratch"));
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        McpClient placed = new McpClient();
+        placed.setMachines(new com.superagent.core.worker.CliMachines() {
+            @Override public java.util.Optional<String> forCli(String cli) { return java.util.Optional.of("local"); }
+            @Override public java.util.Optional<String> scratchRoot(String cli) {
+                asked.add(String.valueOf(cli));
+                return java.util.Optional.of(root.toString());
+            }
+        });
+
+        List<JsonNode> tools = com.superagent.core.tenant.TenantContext.callChecked("acme", () -> placed.listTools(
+                new McpServerSpec("x", ConnectorTransport.STDIO, null, Map.of(), SH, List.of(server.toString()), Map.of()),
+                Duration.ofSeconds(10)));
+
+        assertThat(tools.get(0).path("name").asText()).startsWith(root.resolve("mcp-").toString());
+        assertThat(asked).as("sh isn't a program Workers report: any machine").containsExactly("null");
+        try (var left = Files.list(root)) {
+            assertThat(left).as("its scratch directory is removed").isEmpty();
+        }
     }
 
     @Test

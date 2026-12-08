@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.boot.web.context.WebServerInitializedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -29,15 +28,13 @@ import java.util.function.Predicate;
 
 /**
  * In-memory {@link ModelRunLeaseService}: model-run tokens (same lifecycle idea as MCP grants) issued per CLI process,
- * revoked when the run ends, never shared across companies. Single control-plane JVM only; a signed-token or
- * database-backed implementation of the interface can replace this map for sandboxed agents that cannot reach this JVM.
- * The base URL handed to the CLI is {@code superagent.gateway.self-url} when set; otherwise it falls back to
- * {@code http://127.0.0.1:<port>} (the bound server port), which only works for CLIs on the same host.
- * Managed-CLI membership comes from company {@link GatewayPolicyService} (or the process env default).
- * Expired / revoked entries are swept on a timer so the map cannot grow without bound.
+ * revoked when the run ends, never shared across companies. The address a CLI is given is its Worker's own gateway
+ * ({@code ${model-gateway}}, 12-06: the gateway is in the Worker), and a token is good only on the Worker its run was
+ * sent to ({@link #bind}). Managed-CLI membership comes from company {@link GatewayPolicyService} (or the process env
+ * default). Expired / revoked entries are swept on a timer so the map cannot grow without bound.
  */
 @Component
-public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess {
+public class ModelRunGrants implements ModelRunLeaseService {
 
     private static final Logger log = LoggerFactory.getLogger(ModelRunGrants.class);
 
@@ -45,10 +42,13 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
     public static final String PROTOCOL_OPENAI = "openai";
 
     private final Map<String, ModelRunGrant> byToken = new ConcurrentHashMap<>();
+    /** The Worker each token's run was sent to: the only one that may use it. */
+    private final Map<String, String> boundTo = new ConcurrentHashMap<>();
+    /** The hash of a token a CLI taken back after a restart holds → the token it stands for now. */
+    private final Map<String, String> standIns = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final Clock clock;
     private final Predicate<String> managedCheck;
-    private final boolean configuredSelfUrl;
     private final boolean sweepEnabled;
     private final long sweepIntervalSeconds;
     private final ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -56,51 +56,31 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
         t.setDaemon(true);
         return t;
     });
-    private volatile String selfBase;
 
     @Autowired
     public ModelRunGrants(
             GatewayPolicyService policy,
-            @Value("${superagent.gateway.self-url:}") String selfUrl,
-            @Value("${server.port:18080}") int port,
             Clock clock,
             @Value("${superagent.gateway.token-sweep.enabled:true}") boolean sweepEnabled,
             @Value("${superagent.gateway.token-sweep.interval-seconds:60}") long sweepIntervalSeconds) {
-        this(policy::managed, selfUrl, port, clock, selfUrl != null && !selfUrl.isBlank(),
-                sweepEnabled, sweepIntervalSeconds);
+        this(policy::managed, clock, sweepEnabled, sweepIntervalSeconds);
     }
 
     /** Test / explicit wiring with a fixed managed set (no scheduled sweep). */
-    public ModelRunGrants(Set<String> managedClis, String selfBase, Clock clock) {
-        Set<String> fixed = Set.copyOf(managedClis);
-        this.clock = clock;
-        this.managedCheck = cli -> cli != null && fixed.contains(cli.toLowerCase(Locale.ROOT));
-        this.configuredSelfUrl = true;
-        this.selfBase = trimSlash(selfBase);
-        this.sweepEnabled = false;
-        this.sweepIntervalSeconds = 60;
+    public ModelRunGrants(Set<String> managedClis, Clock clock) {
+        this(cli -> cli != null && Set.copyOf(managedClis).contains(cli.toLowerCase(Locale.ROOT)), clock, false, 60);
     }
 
-    /** Tests: policy-driven managed check with a fixed self URL (no scheduled sweep). */
-    ModelRunGrants(Predicate<String> managedCheck, String selfBase, Clock clock) {
-        this(managedCheck, selfBase, 18080, clock, true, false, 60);
+    /** Tests: policy-driven managed check (no scheduled sweep). */
+    ModelRunGrants(Predicate<String> managedCheck, Clock clock) {
+        this(managedCheck, clock, false, 60);
     }
 
-    private ModelRunGrants(Predicate<String> managedCheck, String selfUrl, int port, Clock clock,
-                           boolean configuredSelfUrl, boolean sweepEnabled, long sweepIntervalSeconds) {
+    private ModelRunGrants(Predicate<String> managedCheck, Clock clock, boolean sweepEnabled, long sweepIntervalSeconds) {
         this.clock = clock;
         this.managedCheck = managedCheck;
-        this.configuredSelfUrl = configuredSelfUrl;
-        this.selfBase = configuredSelfUrl ? trimSlash(selfUrl.trim()) : "http://127.0.0.1:" + port;
         this.sweepEnabled = sweepEnabled;
         this.sweepIntervalSeconds = Math.max(5, sweepIntervalSeconds);
-    }
-
-    @EventListener
-    public void onWebServer(WebServerInitializedEvent event) {
-        if (!configuredSelfUrl && event.getWebServer().getPort() > 0) {
-            selfBase = "http://127.0.0.1:" + event.getWebServer().getPort();
-        }
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -128,6 +108,7 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
                 return false;
             }
             removed[0]++;
+            boundTo.remove(e.getKey());
             return true;
         });
         return removed[0];
@@ -173,6 +154,26 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
             return;
         }
         byToken.computeIfPresent(token, (k, g) -> g.revoke());
+        standIns.values().remove(token);
+    }
+
+    @Override
+    public void standIn(String standingHash, String token, String worker) {
+        if (standingHash != null && byToken.containsKey(token)) {
+            standIns.put(standingHash, token);
+            if (worker != null) {
+                boundTo.put(token, worker);
+            }
+        }
+    }
+
+    /** {@code token} itself, or the one it stands for when a CLI taken back after a restart presents it. */
+    private String current(String token) {
+        if (byToken.containsKey(token) || standIns.isEmpty()) {
+            return token;
+        }
+        String now = standIns.get(com.superagent.core.process.RunAdoption.hash(token));
+        return now != null ? now : token;
     }
 
     @Override
@@ -183,34 +184,40 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
         byToken.replaceAll((k, g) -> runId.equals(g.runId()) ? g.revoke() : g);
     }
 
-    @Override
+    /** Resolves a Bearer (or raw) token; throws if missing / expired / revoked. */
     public ModelRunGrant require(String authorizationHeader) {
         String token = extractToken(authorizationHeader);
         if (token == null) {
             throw new UnauthorizedGatewayException("missing run token");
         }
-        ModelRunGrant grant = byToken.get(token);
+        ModelRunGrant grant = byToken.get(current(token));
         if (grant == null || !grant.usable(clock.instant())) {
             throw new UnauthorizedGatewayException("invalid or revoked run token");
         }
         return grant;
     }
 
-    @Override
     public Optional<ModelRunGrant> find(String token) {
-        return Optional.ofNullable(byToken.get(token));
+        return token == null ? Optional.empty() : Optional.ofNullable(byToken.get(current(token)));
     }
 
-    @Override
-    public void requireUsable(ModelRunGrant grant) {
-        if (grant == null) {
-            throw new UnauthorizedGatewayException("invalid or revoked run token");
+    /** The live tokens of {@code company}'s runs not yet sent anywhere. */
+    java.util.List<String> unsent(String company) {
+        Instant now = clock.instant();
+        return byToken.values().stream().filter(g -> g.usable(now) && company.equals(g.companyId())
+                && !boundTo.containsKey(g.token())).map(ModelRunGrant::token).toList();
+    }
+
+    /** {@code token}'s run went to {@code worker}: good there from now on, and only there (the first one it went to). */
+    void bind(String token, String worker) {
+        if (byToken.containsKey(token)) {
+            boundTo.putIfAbsent(token, worker);
         }
-        // Re-read the map entry: revoke() replaces the record; the caller's copy stays stale.
-        var live = find(grant.token()).filter(g -> g.usable(clock.instant()));
-        if (live.isEmpty()) {
-            throw new UnauthorizedGatewayException("invalid or revoked run token");
-        }
+    }
+
+    /** The Worker {@code token}'s run was sent to, if it was. */
+    Optional<String> boundTo(String token) {
+        return token == null ? Optional.empty() : Optional.ofNullable(boundTo.get(current(token)));
     }
 
     /** How many upstream-facing grants are currently open (tests). */
@@ -219,9 +226,9 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
         return (int) byToken.values().stream().filter(g -> g.usable(now)).count();
     }
 
-    String gatewayBaseUrlFor(String cli) {
-        String protocol = protocolFor(cli);
-        return selfBase + "/api/v1/gateway/model/" + protocol;
+    /** The run's own Worker's gateway: that Worker puts its address in. */
+    static String gatewayBaseUrlFor(String cli) {
+        return com.superagent.core.process.Placeholders.MODEL_GATEWAY + "/model/" + protocolFor(cli);
     }
 
     public static String protocolFor(String cli) {
@@ -253,11 +260,7 @@ public class ModelRunGrants implements ModelRunLeaseService, ModelRunGrantAccess
         return sb.toString();
     }
 
-    private static String trimSlash(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-    }
-
-    /** Token missing, expired or revoked — controller maps to HTTP 401. */
+    /** Token missing, expired or revoked. */
     public static class UnauthorizedGatewayException extends RuntimeException {
         public UnauthorizedGatewayException(String message) {
             super(message);

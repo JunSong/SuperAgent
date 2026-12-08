@@ -52,9 +52,18 @@ superagent:
       # Allow companies without a Claude key to use the server user's `claude login` subscription (shared across those
       # companies). Off by default: a personal Claude subscription is meant for one person, not a shared server.
       use-cli-login: ${SUPERAGENT_CLAUDE_USE_CLI_LOGIN:false}
+    # The CLI logins above, the machine's ~/.claude / ~/.codex and the keys in its environment are the operator's:
+    # only the built-in company uses them. Turn this on only for a server one person uses alone (the single-machine
+    # install), so the organization they register uses them too, and the machine's ~/.m2 (Maven repository, mirrors)
+    # in sandboxed runs. Every company then shares those logins, transcripts and the Maven repository.
+    cli-login-all-companies: ${SUPERAGENT_CLI_LOGIN_ALL_COMPANIES:false}
   registration:
     # Whether the sign-in page lets anyone register an organization. Turn it off once the organizations you want exist.
     enabled: ${SUPERAGENT_REGISTRATION_ENABLED:true}
+  operator:
+    # The platform operator (organization "superagent", which manages Workers) gets its admin on the first start; the
+    # password is written here, readable by the server's user only. Sign in, change it, delete the file.
+    password-file: ${SUPERAGENT_OPERATOR_PASSWORD_FILE:./data/operator-admin-password}
   version: @project.version@
   # Each company's default limits; 0 = unlimited. A company's own limits (company table) override these.
   tenant:
@@ -67,11 +76,7 @@ superagent:
   # Eligible keys (admin may enable): deepseek,claude,kimi. See docs/prd/model-gateway-integration-acceptance.md.
   gateway:
     managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}
-    # self-url: ${SUPERAGENT_GATEWAY_SELF_URL:}   # address CLIs reach the gateway at; defaults to http://127.0.0.1:<server.port> (same host only)
-    connect-timeout-seconds: ${SUPERAGENT_GATEWAY_CONNECT_TIMEOUT:5}
-    first-byte-timeout-seconds: ${SUPERAGENT_GATEWAY_FIRST_BYTE_TIMEOUT:30}
-    idle-timeout-seconds: ${SUPERAGENT_GATEWAY_IDLE_TIMEOUT:120}
-    request-timeout-seconds: ${SUPERAGENT_GATEWAY_REQUEST_TIMEOUT:600}
+    # The calls themselves go through each Worker's own gateway (its timeouts are the Worker's: SUPERAGENT_GATEWAY_*).
     token-sweep:
       enabled: ${SUPERAGENT_GATEWAY_TOKEN_SWEEP_ENABLED:true}
       interval-seconds: ${SUPERAGENT_GATEWAY_TOKEN_SWEEP_INTERVAL:60}
@@ -108,12 +113,26 @@ superagent:
     qwen:
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
   runtime:
-    # Agent runs (and coding tasks' builds) in a bubblewrap sandbox: each sees only its workspace and its company's
-    # CLI state. auto = when bubblewrap works here (Linux), bwrap = required, off = never.
-    sandbox:
-      mode: ${SUPERAGENT_SANDBOX_MODE:auto}
     # The CLIs' own state (sessions, per-company config, temp files with keys), outside every workspace.
     cli-home-dir: ${SUPERAGENT_CLI_HOME_DIR:./data/cli-home}
+  worker:
+    # The Worker this machine runs on (single-machine installs): a child process started with the server, a shared
+    # Worker connecting over 127.0.0.1 with a credential made on each start. Off when every run goes to other machines.
+    embedded: ${SUPERAGENT_WORKER_EMBEDDED:true}
+    # The Worker program: the release package's; scripts/run-local.sh passes superagent-worker/target's. Unset: none.
+    binary: ${SUPERAGENT_WORKER_BINARY:}
+    # Its data: CLI logins and config (cli-home), the workspaces. The server's own, so logins carry over.
+    data-dir: ${SUPERAGENT_WORKER_DATA_DIR:./data}
+    # How its runs are kept apart: auto = bubblewrap when it works there (Linux), bwrap = required, docker = a
+    # container per run (Docker required; its image is built there from scratch, nothing pulled), off = never.
+    # A company Worker's runs go out through its egress proxy. It lets them anywhere until SUPERAGENT_EGRESS_ALLOW (in
+    # the Worker's environment) lists hosts, "git.acme.com,*.acme.com": then only those, the model vendors, package
+    # registries, GitHub and this server. Under docker that is enforced (a container has no network of its own);
+    # under bwrap the runs are only pointed at it.
+    sandbox: ${SUPERAGENT_SANDBOX_MODE:auto}
+    # The lowest Worker program version that may register (e.g. 0.2.0); one below it is refused and the Workers page
+    # says to upgrade it. Unset: any version.
+    min-version: ${SUPERAGENT_WORKER_MIN_VERSION:}
   attachments:
     dir: ./data/attachments
   files:

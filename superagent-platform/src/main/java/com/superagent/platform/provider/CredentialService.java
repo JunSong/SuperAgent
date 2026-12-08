@@ -113,8 +113,9 @@ public class CredentialService {
      * Into an empty pool they go first, so runs keep using what they used before; otherwise last.
      */
     public MachineImport importMachine(String providerKey) {
-        // The server's env and CLI config hold the operator's own keys: never hand them to a self-registered company.
-        if (!com.superagent.core.tenant.Company.DEFAULT_ID.equals(com.superagent.core.tenant.TenantContext.require())) {
+        // The server's env and CLI config hold the operator's own keys: only a company running as the operator gets them.
+        com.superagent.core.tenant.TenantContext.require();
+        if (!com.superagent.runtime.cli.CliHomes.runsAsOperator()) {
             throw new MachineImportForbiddenException();
         }
         backfillHashes(providerKey);
@@ -229,8 +230,8 @@ public class CredentialService {
     }
 
     boolean allowsCliLogin(String providerKey) {
-        // A CLI login on this machine is the operator's account: only the built-in company may run on it.
-        if (!com.superagent.core.tenant.Company.DEFAULT_ID.equals(com.superagent.core.tenant.TenantContext.current().orElse(null))) {
+        // A CLI login on this machine is the operator's account: only a company running as the operator may use it.
+        if (!com.superagent.runtime.cli.CliHomes.runsAsOperator()) {
             return false;
         }
         return switch (providerKey) {

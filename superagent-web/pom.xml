@@ -54,6 +54,14 @@
       <groupId>com.superagent</groupId>
       <artifactId>superagent-gateway</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker-hub</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-websocket</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -80,6 +88,17 @@
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
 
+    <!-- The Worker contracts, run over the real endpoint with the Java Worker on the other end. -->
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-worker-tck</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.springframework.security</groupId>
       <artifactId>spring-security-test</artifactId>

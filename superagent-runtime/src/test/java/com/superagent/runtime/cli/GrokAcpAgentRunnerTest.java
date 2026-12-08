@@ -54,25 +54,20 @@ class GrokAcpAgentRunnerTest {
     }
 
     @Test
-    void grokHomeLivesUnderTheWorkspaceSoSessionLoadCanFindIt(@TempDir Path dir) {
+    void grokHomeIsTheConversationsOwnSoSessionLoadCanFindIt(@TempDir Path dir) {
         AgentRunRequest req = new AgentRunRequest("chat-9", null, dir.toString(), "hi", null, List.of(), false, null, null);
         assertThat(GrokAcpAgentRunner.grokHome(req))
-                .isEqualTo(dir.resolve(".superagent/grok-home/chat-9"));
+                .isEqualTo(com.superagent.core.process.Placeholders.cliSession("grok-home", "chat-9"));
     }
 
+    /** The Worker's file MCP goes to Grok over ACP as its placeholder, which the Worker fills in on its stdin. */
     @Test
-    void fsPathsMustStayInsideTheWorkspace(@TempDir Path dir) throws Exception {
-        Path file = dir.resolve("a.txt");
-        Files.writeString(file, "ok");
-        AgentRunRequest req = new AgentRunRequest("s1", null, dir.toString(), "hi", null, List.of(), false, null, null);
-        assertThat(GrokAcpAgentRunner.resolveInWorkspace(req, file.toString(), true))
-                .isEqualTo(file.toRealPath());
-        assertThat(GrokAcpAgentRunner.resolveInWorkspace(req, dir.resolve("../outside.txt").toString(), false)).isNull();
-        assertThat(GrokAcpAgentRunner.resolveInWorkspace(req, "/etc/passwd", false)).isNull();
-        Path secret = dir.resolve(".superagent/grok-home/s1/.grok/auth.json");
-        Files.createDirectories(secret.getParent());
-        Files.writeString(secret, "secret");
-        assertThat(GrokAcpAgentRunner.resolveInWorkspace(req, secret.toString(), true)).isNull();
+    void theFileMcpGoesOverAcpForTheWorkerToFillIn() {
+        String mcp = "{\"mcpServers\":{\"superagent_files\":{\"type\":\"http\",\"url\":\"${files-mcp}\"}}}";
+        AgentRunRequest req = new AgentRunRequest("s1", null, "/w", "hi", null, List.of(), false, mcp, null);
+
+        assertThat(GrokAcpAgentRunner.mcpServers(req)).singleElement()
+                .satisfies(s -> assertThat(s.url()).isEqualTo(com.superagent.core.process.Placeholders.FILES_MCP));
     }
 
     @Test

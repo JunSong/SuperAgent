@@ -11,6 +11,8 @@ import com.superagent.core.chat.AgentRunner;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ImageAttachment;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,7 +25,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -43,7 +44,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * same working directory.
  */
 @Component
-public class ClaudeCliAgentRunner implements AgentRunner {
+public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.process.IdleProcesses {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeCliAgentRunner.class);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -85,6 +86,12 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                 : null;
     }
 
+    @Override
+    public int closeIdle(String worker) {
+        ClaudeWarmSessions w = warm;
+        return w == null ? 0 : w.closeIdleOn(worker);
+    }
+
     /** Tests: keep the CLI running between turns. */
     ClaudeWarmSessions enableWarm(com.superagent.runtime.mcp.McpGrants grants, java.time.Duration idle, int max) {
         warm = new ClaudeWarmSessions(this, grants, idle, max);
@@ -110,12 +117,26 @@ public class ClaudeCliAgentRunner implements AgentRunner {
     }
 
     /** Where the CLI runs and with what: the search path and the run's endpoint and key. */
-    com.superagent.core.process.LaunchedProcess launch(List<String> cmd, AgentRunRequest request) throws IOException {
+    com.superagent.core.process.LaunchedProcess launch(List<String> cmd, AgentRunRequest request, StagedFile... staged)
+            throws IOException {
         java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
         applyEnvironment(env, request);
-        return com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
-                .of(cmd, java.nio.file.Path.of(request.workspaceDir())).findCli(cliPaths != null).env(env)
-                .confined(request.addDirs()));
+        com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
+                .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null).env(env)
+                .confined(request.addDirs()).key(request.runKey())
+                .companyKey(request.credential() != null);
+        for (StagedFile f : staged) {
+            if (f != null) {
+                spec = spec.stage(f);
+            }
+        }
+        return com.superagent.runtime.process.Processes.launcher().launch(spec);
+    }
+
+    /** Takes the platform's tools as a flag on each run, so the CLI's own login on the machine is enough. */
+    @Override
+    public boolean runsOnOwnSignIn() {
+        return true;
     }
 
     @Override
@@ -132,10 +153,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
         applyCredential(env, request.credential());
         pinHelperModelsToRun(env, request);
         // Another company's runs keep their own config dir (transcripts, settings, login), not the operator's ~/.claude.
-        java.nio.file.Path companyConfig = CliHomes.companyConfig("claude");
-        if (companyConfig != null) {
-            env.put("CLAUDE_CONFIG_DIR", companyConfig.toString());
-        }
+        env.put("CLAUDE_CONFIG_DIR", Placeholders.cliConfig("claude")); // left out where the company has none of its own
         // No update check, telemetry or error reporting on each run: measured 4.7s → 3.2s to the CLI's first event.
         env.put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         // Some platform tools take minutes (transcribing an hour of audio).
@@ -232,16 +250,17 @@ public class ClaudeCliAgentRunner implements AgentRunner {
             emitError(sink, request, seq.getAndIncrement(), "Cannot read attached image: " + e.getMessage());
             return Retry.NONE;
         }
-        Path settingsFile;
+        StagedFile settings;
         try {
-            settingsFile = writeRunSettings(request);
+            settings = runSettings(request);
         } catch (IOException e) {
             // Without it the machine's own config could send this key to another endpoint: don't run.
             emitError(sink, request, seq.getAndIncrement(), "Cannot prepare the run's settings: " + e.getMessage());
             return Retry.NONE;
         }
-        Path mcpConfigFile = writeMcpConfig(request);
-        List<String> cmd = buildCommand(request, mcpConfigFile, settingsFile);
+        StagedFile mcpConfig = mcpConfig(request);
+        List<String> cmd = buildCommand(request, mcpConfig == null ? null : mcpConfig.path(),
+                settings == null ? null : settings.path());
         // Never log the prompt: with images it's on stdin; otherwise it's the last argv entry.
         log.info("session {} running: {} (cwd={}, images={})", request.sessionId(),
                 String.join(" ", stdinMessage != null ? cmd : cmd.subList(0, cmd.size() - 1)),
@@ -249,7 +268,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
 
         com.superagent.core.process.LaunchedProcess process;
         try {
-            process = launch(cmd, request);
+            process = launch(cmd, request, settings, mcpConfig);
             if (stdinMessage != null) {
                 try (OutputStream stdin = process.stdin()) {
                     stdin.write(stdinMessage.getBytes(StandardCharsets.UTF_8));
@@ -257,8 +276,6 @@ public class ClaudeCliAgentRunner implements AgentRunner {
             }
         } catch (IOException e) {
             emitError(sink, request, seq.getAndIncrement(), "Failed to start agent: " + e.getMessage());
-            deleteQuietly(mcpConfigFile);
-            deleteQuietly(settingsFile);
             return Retry.NONE;
         }
 
@@ -337,8 +354,6 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                 emitError(sink, request, seq.getAndIncrement(), "Agent run interrupted");
             }
         } finally {
-            deleteQuietly(mcpConfigFile);
-            deleteQuietly(settingsFile);
             emitUnreported(request, sink, seq, parser, conversation);
         }
         return conversationMissing ? Retry.NEW_CONVERSATION : Retry.NONE;
@@ -373,14 +388,6 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                 u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.cliCostUsd())).toList();
     }
 
-    /**
-     * The hosts a sandboxed Claude command may reach: any under these top-level domains (no bare "*" there). Not this
-     * machine's own ports: the server, its database and the CLI's MCP calls (made by the CLI, not its commands).
-     */
-    static final List<String> OPEN_WEB = List.of("*.com", "*.org", "*.net", "*.io", "*.dev", "*.ai", "*.co", "*.cn",
-            "*.app", "*.edu", "*.gov", "*.me", "*.sh", "*.cloud", "*.tech", "*.info", "*.xyz", "*.us", "*.uk", "*.de",
-            "*.jp", "*.hk", "*.tw", "*.sg", "*.top", "github.com", "gitee.com", "npmjs.org", "pypi.org");
-
     /** Claude Code's own tools by name; an allowlist entry may narrow one, as in {@code Bash(git:*)}. */
     static final java.util.Set<String> BUILT_IN_TOOLS = java.util.Set.of("Bash", "Read", "Edit", "Write", "MultiEdit",
             "Glob", "Grep", "NotebookEdit", "WebFetch", "WebSearch", "TodoWrite", "Task", "Agent");
@@ -392,16 +399,16 @@ public class ClaudeCliAgentRunner implements AgentRunner {
     }
 
     // Package-private for unit testing of the argv assembly (persona injection, flag ordering).
-    List<String> buildCommand(AgentRunRequest request, Path mcpConfigFile) {
+    List<String> buildCommand(AgentRunRequest request, String mcpConfigFile) {
         return buildCommand(request, mcpConfigFile, null);
     }
 
-    List<String> buildCommand(AgentRunRequest request, Path mcpConfigFile, Path settingsFile) {
+    List<String> buildCommand(AgentRunRequest request, String mcpConfigFile, String settingsFile) {
         return buildCommand(request, mcpConfigFile, settingsFile, false);
     }
 
     /** {@code kept}: the CLI stays running and reads each turn's message from stdin. */
-    List<String> buildCommand(AgentRunRequest request, Path mcpConfigFile, Path settingsFile, boolean kept) {
+    List<String> buildCommand(AgentRunRequest request, String mcpConfigFile, String settingsFile, boolean kept) {
         List<String> cmd = new ArrayList<>();
         cmd.add(command);
         cmd.add("-p");
@@ -428,7 +435,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
 
         if (mcpConfigFile != null) {
             cmd.add("--mcp-config");
-            cmd.add(mcpConfigFile.toString());
+            cmd.add(mcpConfigFile);
         }
         for (String dir : request.addDirs()) {
             cmd.add("--add-dir"); // the configured code directories: its file tools may edit there, not only the workspace
@@ -462,7 +469,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
 
         if (settingsFile != null) {
             cmd.add("--settings");
-            cmd.add(settingsFile.toString());
+            cmd.add(settingsFile);
         }
         if (kept || !request.images().isEmpty()) {
             // Images can only travel as content blocks, so the whole message goes on stdin instead.
@@ -489,7 +496,7 @@ public class ClaudeCliAgentRunner implements AgentRunner {
             ObjectNode source = content.addObject().put("type", "image").putObject("source");
             source.put("type", "base64");
             source.put("media_type", image.mediaType());
-            source.put("data", Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of(image.path()))));
+            source.put("data", Base64.getEncoder().encodeToString(com.superagent.runtime.attachment.ImageAttachmentStore.bytes(image)));
         }
         if (request.prompt() != null && !request.prompt().isBlank()) {
             content.addObject().put("type", "text").put("text", request.prompt());
@@ -507,24 +514,12 @@ public class ClaudeCliAgentRunner implements AgentRunner {
      * as in the environment because a CLI's settings files outrank its environment: a relay in the machine's or the
      * workspace's settings would otherwise take the run, and the key with it. A file, since keys never go in argv.
      */
-    static Path writeRunSettings(AgentRunRequest request) throws IOException {
+    static StagedFile runSettings(AgentRunRequest request) throws IOException {
         var credential = request.credential();
-        boolean confine = com.superagent.runtime.sandbox.RunSandbox.current().claudeOwnSandbox();
-        if (credential == null && request.images().isEmpty() && !confine) {
+        if (credential == null && request.images().isEmpty()) {
             return null;
         }
         var root = JSON.createObjectNode();
-        if (confine) {
-            // Commands may write only the workspace and the --add-dir directories (the configured code directories).
-            // Its network allowlist takes hosts, not "everything": the common top-level domains keep the open web as
-            // reachable as before (no prompt to ask in -p mode, so an unlisted host is simply refused).
-            var sandbox = root.putObject("sandbox");
-            sandbox.put("enabled", true);
-            sandbox.put("autoAllowBashIfSandboxed", true);
-            sandbox.put("allowUnsandboxedCommands", false);
-            var hosts = sandbox.putObject("network").putArray("allowedDomains");
-            OPEN_WEB.forEach(hosts::add);
-        }
         if (!request.images().isEmpty()) {
             // The Claude gateway rejects image requests from a CLI with Artifacts on ("request is not
             // representable on this edge"); turn it off for this run only, not in the host's settings.
@@ -547,36 +542,16 @@ public class ClaudeCliAgentRunner implements AgentRunner {
                 env.put("ANTHROPIC_DEFAULT_OPUS_MODEL", model);
             }
         }
-        Path file = CliHomes.tempFile("superagent-settings-", ".json"); // owner-only: it can hold a key
-        Files.writeString(file, JSON.writeValueAsString(root), StandardCharsets.UTF_8);
-        return file;
+        // Holds the key (a listed exception to keys only in the environment): private to the run, removed with it.
+        return StagedFile.text(Placeholders.run("settings.json"), JSON.writeValueAsString(root));
     }
 
-    /** Writes the request's MCP config (if any) to a temp file the CLI reads via {@code --mcp-config}. */
-    Path writeMcpConfig(AgentRunRequest request) {
+    /** The request's MCP config (if any), for the CLI's {@code --mcp-config}. */
+    static StagedFile mcpConfig(AgentRunRequest request) {
         if (request.mcpConfig() == null || request.mcpConfig().isBlank()) {
             return null;
         }
-        try {
-            Path file = CliHomes.tempFile("superagent-mcp-", ".json");
-            Files.writeString(file, request.mcpConfig(), StandardCharsets.UTF_8);
-            return file;
-        } catch (IOException e) {
-            log.warn("session {} could not write mcp config, continuing without it: {}",
-                    request.sessionId(), e.getMessage());
-            return null;
-        }
-    }
-
-    void deleteQuietly(Path file) {
-        if (file == null) {
-            return;
-        }
-        try {
-            Files.deleteIfExists(file);
-        } catch (IOException e) {
-            log.debug("could not delete temp file {}: {}", file, e.getMessage());
-        }
+        return StagedFile.text(Placeholders.run("mcp.json"), request.mcpConfig());
     }
 
     /** Logs stderr and keeps its last ~2 KB, to explain a run that exits without a result. */

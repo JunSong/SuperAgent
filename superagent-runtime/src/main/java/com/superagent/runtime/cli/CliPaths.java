@@ -22,8 +22,11 @@ import java.util.Set;
 @Component
 public class CliPaths {
 
+    // Qoder CN's installer keeps the program in its own directory; on Linux it links it into ~/.local/bin, on Windows it
+    // puts nothing on PATH.
     private static final List<String> EXTRA_BIN_DIRS = List.of("/opt/homebrew/bin", "/usr/local/bin",
-            System.getProperty("user.home") + "/.npm-global/bin", System.getProperty("user.home") + "/.local/bin");
+            System.getProperty("user.home") + "/.npm-global/bin", System.getProperty("user.home") + "/.local/bin",
+            Path.of(System.getProperty("user.home"), ".qoder-cn", "bin", "qoderclicn").toString());
 
     private static final boolean WINDOWS =
             System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");

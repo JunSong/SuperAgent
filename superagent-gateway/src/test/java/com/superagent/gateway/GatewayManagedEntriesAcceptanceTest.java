@@ -102,6 +102,6 @@ class GatewayManagedEntriesAcceptanceTest {
     }
 
     private static ModelRunGrants grantsFor(Set<String> managed) {
-        return new ModelRunGrants(managed, "http://gw", Clock.systemUTC());
+        return new ModelRunGrants(managed, Clock.systemUTC());
     }
 }

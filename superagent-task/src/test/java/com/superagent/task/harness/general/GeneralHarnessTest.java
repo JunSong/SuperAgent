@@ -87,7 +87,6 @@ class GeneralHarnessTest {
         }
         @Override public Optional<String> connectorToken(String connectorId, String owner) { return Optional.empty(); }
         @Override public Optional<String> connectorSite(String connectorId, String owner) { return Optional.empty(); }
-        @Override public List<Path> localRoots() { return List.of(); }
         @Override public Path workRoot() { return Path.of("."); }
     }
 

@@ -193,6 +193,33 @@ public class SuperAgentService {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnComputers(com.superagent.worker.hub.PersonalRuns personalRuns,
+                         com.superagent.worker.hub.WorkspacePlacement placement) {
+        this.personalRuns = personalRuns;
+        this.placement = placement;
+    }
+
+    private com.superagent.worker.hub.PersonalRuns personalRuns; // null in tests: nothing runs on anyone's own computer
+    private com.superagent.worker.hub.WorkspacePlacement placement;
+
+    /**
+     * The runner for a round whose workspace is on {@code owner}'s own computer: {@code preferred} when it's there and
+     * runs on the CLI's own sign-in, else the first such one there. Null when the workspace isn't on their computer.
+     */
+    private AgentType onTheirComputer(String owner, String workspace, AgentType preferred) {
+        if (personalRuns == null || personalRuns.ownerOf(workspace).isEmpty()) {
+            return null;
+        }
+        List<String> there = placement == null ? List.of() : placement.runnersOnTheirComputer(owner);
+        java.util.function.Predicate<AgentType> fits = t -> runners.containsKey(t) && runners.get(t).runsOnOwnSignIn()
+                && (there.isEmpty() || there.contains(t.cliName()));
+        if (preferred != null && fits.test(preferred)) {
+            return preferred;
+        }
+        return runners.keySet().stream().filter(fits).findFirst().orElse(preferred); // none there: it fails as not found
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setManagedRuns(com.superagent.platform.provider.ManagedRunFactory managedRuns) {
         this.managedRuns = managedRuns;
     }
@@ -402,6 +429,13 @@ public class SuperAgentService {
                                       String context, String replyId) {
         AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
                 .orElse(session.agentType());
+        // Its workspace on the owner's own computer: the round runs there on their CLI's own sign-in and default model.
+        AgentType mine = onTheirComputer(owner, session.workspaceDir(), type);
+        boolean own = mine != null;
+        if (own) {
+            type = mine;
+            model = null;
+        }
         AgentRunner runner = runners.get(type);
         StringBuilder text = new StringBuilder();
         AtomicReference<String> result = new AtomicReference<>();
@@ -437,20 +471,23 @@ public class SuperAgentService {
             }
             String cli = type.cliName();
             com.superagent.core.chat.RunCredential runCredential =
-                    credentials == null ? null : credentials.current(cli).credential();
-            if (managedRuns != null) {
+                    own || credentials == null ? null : credentials.current(cli).credential();
+            if (managedRuns != null && !own) {
                 // #34: SuperAgent background round — payer is the owner who owns this SuperAgent.
                 managed = managedRuns.open(cli, session.id(), owner, model);
                 runCredential = managed.credential();
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
-            runner.run(new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), roundPrompt(owner, batch),
-                    model, external ? EXTERNAL_ROUND_TOOLS : BACKGROUND_TOOLS, false, grant == null ? null : grants.mcpConfig(grant),
-                    SuperAgentPrompts.background(teamLimit), List.of(), context, runCredential),
-                    com.superagent.core.usage.UsageRecorder.tap(usage, new com.superagent.core.usage.UsageContext(owner,
-                            com.superagent.core.usage.UsageContext.SOURCE_BACKGROUND, sa.id(), null, session.id(), type.cliName(),
-                            null, null, managedRunId),
-                            sink), new Cancellation());
+            AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(),
+                    roundPrompt(owner, batch), model, external ? EXTERNAL_ROUND_TOOLS : BACKGROUND_TOOLS, false,
+                    grant == null ? null : grants.mcpConfig(grant), SuperAgentPrompts.background(teamLimit), List.of(),
+                    context, runCredential);
+            com.superagent.core.usage.UsageContext used = new com.superagent.core.usage.UsageContext(owner,
+                    com.superagent.core.usage.UsageContext.SOURCE_BACKGROUND, sa.id(), null, session.id(), type.cliName(),
+                    null, null, managedRunId);
+            runner.run(own ? request.onLocalAccount() : request,
+                    com.superagent.core.usage.UsageRecorder.tap(usage, own ? used.onLocalAccount() : used, sink),
+                    new Cancellation());
         } catch (RuntimeException e) {
             log.warn("superagent round attempt failed for {}: {}", owner, e.getMessage());
             error.set(e.getMessage() != null ? e.getMessage() : "round failed");
@@ -781,7 +818,8 @@ public class SuperAgentService {
         String memberSession = m == null ? null : chatService.currentSessionId(m.id());
         String noteId = memberSession == null ? null : UUID.randomUUID().toString();
         String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", code.repo(), code.branch(), null,
-                model, providers.cliFor(model).orElse(null), kind, null, null, code.delivery(), after, workType), owner, m == null ? null : m.id(),
+                model, providers.cliFor(model).orElse(null), kind, null, null, code.delivery(), after, workType, null, null, null,
+                code.runOn()), owner, m == null ? null : m.id(),
                 memberSession, noteId).id();
         if (noteId != null) {
             chats.appendMessage(new ChatMessage(noteId, memberSession, MessageRole.ASSISTANT,

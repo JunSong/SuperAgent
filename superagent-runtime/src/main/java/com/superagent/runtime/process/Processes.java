@@ -12,14 +12,32 @@ import org.springframework.stereotype.Component;
 @Component
 public class Processes {
 
-    private static volatile ProcessLauncher launcher = new LocalProcessLauncher(null);
+    private static volatile ProcessLauncher local = new LocalProcessLauncher(null);
+    private static volatile ProcessLauncher launcher = local;
+    /** Routing was put in front: it stays there whichever bean Spring makes first. */
+    private static volatile boolean routed;
 
     @Autowired
     Processes(CliPaths cliPaths) {
-        launcher = new LocalProcessLauncher(cliPaths);
+        local = new LocalProcessLauncher(cliPaths);
+        if (!routed) {
+            launcher = local;
+        }
     }
 
+    /** Where every process goes: this machine's launcher, or one that sends a Worker's runs there. */
     public static ProcessLauncher launcher() {
         return launcher;
+    }
+
+    /** This machine's own launcher. */
+    public static ProcessLauncher local() {
+        return local;
+    }
+
+    /** Puts {@code routing} in front (it sends this machine's runs to {@link #local()}); {@code local()} itself takes it out. */
+    public static void use(ProcessLauncher routing) {
+        launcher = routing;
+        routed = routing != local;
     }
 }

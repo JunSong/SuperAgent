@@ -13,6 +13,24 @@ public interface AgentRunner {
     /** The agent type this runner handles. */
     AgentType type();
 
+    /** Whether {@code cli} (a catalog key) has a runner here that can run on the account its CLI is signed in to. */
+    static boolean onOwnSignIn(java.util.Map<AgentType, ? extends AgentRunner> runners, String cli) {
+        for (java.util.Map.Entry<AgentType, ? extends AgentRunner> e : runners.entrySet()) {
+            if (e.getKey().cliName().equals(cli)) {
+                return e.getValue().runsOnOwnSignIn();
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether it can run on an employee's own computer on the account its CLI is signed in to there (v0.4 §7): no key
+     * from the company, and the platform's tools handed to the CLI with each run, not written into its own config.
+     */
+    default boolean runsOnOwnSignIn() {
+        return false;
+    }
+
     /**
      * Runs one turn, blocking until the agent finishes, and emits events to
      * {@code sink} as they arrive. The agent's session id, once known, is

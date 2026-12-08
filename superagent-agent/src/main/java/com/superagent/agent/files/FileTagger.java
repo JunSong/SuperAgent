@@ -25,12 +25,9 @@ import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,7 +37,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Stream;
 
 /**
  * Tags the files no agent tagged — a finished task's delivery, what people upload, files from before tags — with
@@ -241,20 +237,36 @@ public class FileTagger {
         }
     }
 
+    private com.superagent.core.worker.CliMachines machines; // null: runs with no workspace use this server's temp directory
+
+    /** Which machine a run with no workspace of its own goes to (absent: this server, as always). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMachines(com.superagent.core.worker.CliMachines machines) {
+        this.machines = machines;
+    }
+
     /** One no-tools run in a scratch directory, on the cheapest model that answers (else the system default). */
     String ask(String owner, String prompt) {
         String model = cheapModel();
         AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
                 .orElse(AgentType.CLAUDE);
-        AgentRunner runner = runners.get(type);
-        if (runner == null) {
-            throw new IllegalStateException("No runner for " + type);
-        }
-        Path scratch;
+        com.superagent.runtime.workspace.Scratch scratch;
         try {
-            scratch = Files.createTempDirectory("sa-tagger-");
+            // Where the owner's runs go: on their own computer it's their CLI's own sign-in and default model.
+            scratch = com.superagent.runtime.workspace.Scratch.openFor(machines, owner, null, type.cliName(), "tagger-",
+                    cli -> AgentRunner.onOwnSignIn(runners, cli));
         } catch (IOException e) {
             throw new IllegalStateException(e);
+        }
+        boolean own = scratch.ownComputer();
+        if (own) {
+            type = AgentType.fromString(scratch.cli());
+            model = null;
+        }
+        AgentRunner runner = runners.get(type);
+        if (runner == null) {
+            scratch.close();
+            throw new IllegalStateException("No runner for " + type);
         }
         StringBuilder text = new StringBuilder();
         AtomicReference<String> result = new AtomicReference<>();
@@ -270,27 +282,25 @@ public class FileTagger {
         com.superagent.core.gateway.ManagedRun managed = null;
         try {
             String cli = type.cliName();
-            if (managedRuns != null) {
+            if (managedRuns != null && !own) {
                 managed = managedRuns.open(cli, "file-tags-" + UUID.randomUUID(), owner, model);
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
-            runner.run(new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.toString(), prompt, model,
-                    List.of(), false, null, null, List.of(), null,
-                    managed != null ? managed.credential()
-                            : (credentials == null ? null : credentials.current(cli).credential())),
-                    // Tagging and filing someone's files is on them.
-                    com.superagent.core.usage.UsageRecorder.tap(usage, new com.superagent.core.usage.UsageContext(owner,
-                            com.superagent.core.usage.UsageContext.SOURCE_FILE_TAGS, null, null, null, cli, managedRunId), sink),
+            AgentRunRequest request = new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.workspace(), prompt,
+                    model, List.of(), false, null, null, List.of(), null,
+                    own ? null : managed != null ? managed.credential()
+                            : (credentials == null ? null : credentials.current(cli).credential()));
+            // Tagging and filing someone's files is on them.
+            com.superagent.core.usage.UsageContext context = new com.superagent.core.usage.UsageContext(owner,
+                    com.superagent.core.usage.UsageContext.SOURCE_FILE_TAGS, null, null, null, cli, managedRunId);
+            runner.run(own ? request.onLocalAccount() : request,
+                    com.superagent.core.usage.UsageRecorder.tap(usage, own ? context.onLocalAccount() : context, sink),
                     new Cancellation());
         } finally {
             if (managed != null) {
                 managed.close(modelRunLeases);
             }
-            try (Stream<Path> walk = Files.walk(scratch)) {
-                walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-            } catch (IOException ignored) {
-                // a leftover scratch dir is harmless
-            }
+            scratch.close();
         }
         String out = result.get() != null ? result.get() : text.toString();
         if (out.isBlank() && error.get() != null) {

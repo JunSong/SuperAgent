@@ -171,7 +171,12 @@ async function loadUsage() {
     card(usCost(s.taskTotal), L("us.kindTasks"), L("us.cardTaskSub", { n: usNum(m.tasks || 0), avg: money(m.costPerTask) })),
     card(Math.round(100 * (m.cacheHitRate || 0)) + "%", L("us.cardCache"), null, L("us.cardCacheSub")),
     card(Math.round(100 * (m.advancedShare || 0)) + "%", L("us.cardAdvanced"), null, L("us.cardAdvancedSub")),
-    ...(company ? [card(usCost(s.systemTotal), L("us.kindSystem"), L("us.runs", { n: usNum(s.systemTotal.runs) }))] : []));
+    ...(company ? [card(usCost(s.systemTotal), L("us.kindSystem"), L("us.runs", { n: usNum(s.systemTotal.runs) }))] : []),
+    // Run on employees' own computers, on their own CLI sign-ins: in the totals, not against any quota.
+    ...(s.localAccountTotal && s.localAccountTotal.runs
+      // Their own account's plan prices it (Qoder: its own credits): tokens only, no estimate in money.
+      ? [card(usShort(s.localAccountTotal.total) + " tokens", L("us.localAccount"), L("us.runs", { n: usNum(s.localAccountTotal.runs) }), L("us.localAccountSub"))]
+      : []));
   usRenderWhere();
   usRenderTop(a.top || []);
   usEl.chartBox.hidden = !s.byDay.length; // nothing to draw: no empty chart

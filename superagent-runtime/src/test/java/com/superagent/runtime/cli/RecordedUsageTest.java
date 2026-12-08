@@ -133,9 +133,10 @@ class RecordedUsageTest {
             }
         };
         String conversation = "c7b19a0e-a963-402d-8019-8807714352b9";
-        runner.run(new AgentRunRequest("s1", null, dir.toString(), "one", "sonnet", List.of(), false, null, null),
+        String session = java.util.UUID.randomUUID().toString(); // warm sessions are kept by id, JVM-wide
+        runner.run(new AgentRunRequest(session, null, dir.toString(), "one", "sonnet", List.of(), false, null, null),
                 sink::accept, new Cancellation());
-        runner.run(new AgentRunRequest("s1", conversation, dir.toString(), "two", "sonnet", List.of(), false, null, null),
+        runner.run(new AgentRunRequest(session, conversation, dir.toString(), "two", "sonnet", List.of(), false, null, null),
                 sink::accept, new Cancellation());
 
         assertThat(billed).extracting(TokenUsage::output).containsExactly(3L, 77L);
@@ -144,19 +145,13 @@ class RecordedUsageTest {
     }
 
     @Test
-    void aResumedCodexTurnIsBilledWhatItAddedToTheThread(@TempDir Path home) throws Exception {
-        String thread = "01a1f45e-5b40-7250-a4f1-0376d248f39c";
-        Path day = Files.createDirectories(home.resolve("sessions/2026/11/19"));
-        // The rollout as it stood before the second turn: the first turn's token_count only.
-        Files.writeString(day.resolve("rollout-2026-11-19T23-13-08-" + thread + ".jsonl"),
-                lines("codex-rollout-token-counts.jsonl").get(0) + "\n");
-
+    void aResumedCodexTurnIsBilledWhatItAddedToTheThread() throws Exception {
         CodexStreamParser first = new CodexStreamParser();
         lines("codex-turn1-new.jsonl").forEach(first::parse);
         CodexStreamParser second = new CodexStreamParser();
         lines("codex-turn2-resume.jsonl").forEach(second::parse);
         TokenUsage t1 = first.tokens("gpt").get(0);
-        TokenUsage t2 = second.tokens("gpt", CodexRollouts.lastTotal(home, thread).orElseThrow()).get(0);
+        TokenUsage t2 = second.tokens("gpt", first.total()).get(0); // what the first turn reported, as kept
 
         assertThat(second.tokens("gpt").get(0).output()).isEqualTo(10);     // as reported: the thread's total
         assertThat(t1.output() + t2.output()).isEqualTo(10);                  // 5 + 5

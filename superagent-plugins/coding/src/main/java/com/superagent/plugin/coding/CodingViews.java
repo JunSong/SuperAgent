@@ -15,7 +15,8 @@ final class CodingViews {
         Map<String, Object> out = new LinkedHashMap<>();
         if (s.repo != null) {
             out.put("workspace", new HarnessDto.Workspace(s.mode, "local".equals(s.mode) && s.repoRoot != null ? s.repoRoot : s.repo,
-                    s.baseBranch, s.baseSha, s.branch, s.dir, s.delivery));
+                    s.baseBranch, s.baseSha, s.branch, onItsMachine(s.dir), s.delivery,
+                    s.machine == null ? null : s.machineName != null ? s.machineName : s.machine));
         }
         out.put("spec", s.spec);
         out.put("specApproved", s.specApproved);
@@ -31,6 +32,12 @@ final class CodingViews {
                 c.files(), c.summary(), c.checks().stream().map(p -> new HarnessDto.PlatformCheck(p.name(), p.passed(), p.detail(),
                 p.warning())).toList(), c.verdict(), c.passed(), c.reason())).toList());
         return out;
+    }
+
+    /** A place as a path on its own machine: the page names the machine apart (its text also names a Worker by id). */
+    private static String onItsMachine(String place) {
+        com.superagent.core.workspace.WorkspaceRef ref = place == null ? null : com.superagent.core.workspace.WorkspaceRef.of(place);
+        return ref == null ? place : ref.root();
     }
 
     /** One changed file's diff, for the page (empty when there is none). */

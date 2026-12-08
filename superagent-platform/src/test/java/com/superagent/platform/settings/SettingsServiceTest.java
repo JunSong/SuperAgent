@@ -24,7 +24,7 @@ class SettingsServiceTest {
     /** Provider double: only the given models passed the inference check, under codex if prefixed "gpt". */
     private static final class FakeProviders extends ProviderService {
         private final Set<String> healthy;
-        FakeProviders(String... healthy) { super(null, null, null, null, null, null); this.healthy = Set.of(healthy); }
+        FakeProviders(String... healthy) { super(null, null, null, null, null); this.healthy = Set.of(healthy); }
         @Override public Optional<String> cliFor(String modelId) {
             return healthy.contains(modelId)
                     ? Optional.of(modelId.startsWith("gpt") ? "codex" : "claude") : Optional.empty();
@@ -97,16 +97,16 @@ class SettingsServiceTest {
 
     @Test
     void fixedTaskModelsNeedAtLeastOneAndOnlyCountWhileOn() {
-        SystemSettingsDto none = new SystemSettingsDto(null, "OKG", null, null, null, true, java.util.List.of(), null, null, null, null, null, null);
+        SystemSettingsDto none = new SystemSettingsDto(null, "OKG", null, null, null, true, java.util.List.of(), null, null, null, null, null);
         assertThatThrownBy(() -> service.update("admin", none)).hasMessageContaining("至少要选一个模型");
         assertThat(service.get().companyName()).isNull(); // refused before anything was written
 
         service.update("admin", new SystemSettingsDto(null, null, null, null, null, true,
-                java.util.List.of(" gpt-5.5 ", "claude-opus-5-5", "gpt-5.5"), null, null, null, null, null, null));
+                java.util.List.of(" gpt-5.5 ", "claude-opus-5-5", "gpt-5.5"), null, null, null, null, null));
         assertThat(service.taskFixedModels()).containsExactly("gpt-5.5", "claude-opus-5-5");
 
         // Off: tasks pick freely again, but the list is kept for turning it back on.
-        SystemSettingsDto off = service.update("admin", new SystemSettingsDto(null, null, null, null, null, false, null, null, null, null, null, null, null));
+        SystemSettingsDto off = service.update("admin", new SystemSettingsDto(null, null, null, null, null, false, null, null, null, null, null, null));
         assertThat(service.taskFixedModels()).isEmpty();
         assertThat(off.taskFixedModelsOn()).isFalse();
         assertThat(off.taskFixedModels()).containsExactly("gpt-5.5", "claude-opus-5-5");
@@ -115,21 +115,21 @@ class SettingsServiceTest {
     @Test
     void theMonthlyQuotaAndTheToolCallLimitKeepZeroAsNoLimit() {
         assertThat(service.userMonthlyQuotaUsd()).isEqualTo(500); // until an admin sets another; 0 is kept as "no limit"
-        service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, 0.0, null));
+        service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, 0.0));
         assertThat(service.userMonthlyQuotaUsd()).isZero();
 
         assertThat(service.chatTurnMaxToolCalls()).isEqualTo(60);
-        service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, 0, null, null));
+        service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, 0, null));
         assertThat(service.get().chatTurnMaxToolCalls()).isZero(); // no limit
         assertThatThrownBy(() -> service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,
-                null, 3, null, null))).hasMessageContaining("工具调用上限");
+                null, 3, null))).hasMessageContaining("工具调用上限");
     }
 
     @Test
     void theDocumentStandardIsOnByDefaultAndCanBeSwitchedOffOrPointedAtAnotherSkill() {
         assertThat(service.get().docStyleOn()).isTrue();
         assertThat(service.get().docStyleSkill()).isNull();
-        service.update("admin", new SystemSettingsDto(null, null, null, null, null, null, null, null, false, "另一套规范", null, null, null));
+        service.update("admin", new SystemSettingsDto(null, null, null, null, null, null, null, null, false, "另一套规范", null, null));
         assertThat(service.get().docStyleOn()).isFalse();
         assertThat(service.get().docStyleSkill()).isEqualTo("另一套规范");
         service.update("admin", new SystemSettingsDto("claude-opus-5-5", null, null)); // a save without the fields keeps them
@@ -150,6 +150,6 @@ class SettingsServiceTest {
     }
 
     private static SystemSettingsDto currency(String code, java.math.BigDecimal rate) {
-        return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null, code, rate);
+        return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, code, rate);
     }
 }

@@ -12,9 +12,21 @@ package com.superagent.core.usage;
  * @param messageId the chat reply (or the task turn) the run produced, so a record leads back to it; null when none
  * @param step      a task's step the run was for (a coding phase: develop, review…), or null
  * @param runId     managed model-run id when the CLI went through the company gateway; null otherwise
+ * @param localAccount the run was on an employee's own computer, on the account its CLI is signed in to there (v0.4
+ *                     §7): shown as theirs, not counted against the company's quotas
  */
 public record UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
-                           String messageId, String step, String runId) {
+                           String messageId, String step, String runId, boolean localAccount) {
+
+    public UsageContext(String user, String source, String agentId, String taskId, String sessionId, String cli,
+                        String messageId, String step, String runId) {
+        this(user, source, agentId, taskId, sessionId, cli, messageId, step, runId, false);
+    }
+
+    /** The same, run on the employee's own account on their computer. */
+    public UsageContext onLocalAccount() {
+        return new UsageContext(user, source, agentId, taskId, sessionId, cli, messageId, step, runId, true);
+    }
 
     public static final String SOURCE_TASK = "task";
     public static final String SOURCE_CHAT = "chat";

@@ -9,7 +9,7 @@ import java.util.List;
  */
 public record TurnTimingDto(String messageId, String label, Instant startedAt, Instant finishedAt, long totalMs,
                             long prepMs, long startupMs, long modelMs, long toolsMs, long outputMs, long retryMs,
-                            long saveMs, int attempts, List<Tool> tools) {
+                            long saveMs, int attempts, List<Tool> tools, long dispatchMs) {
 
     public record Tool(String name, int count, long ms) {
     }
@@ -17,6 +17,6 @@ public record TurnTimingDto(String messageId, String label, Instant startedAt, I
     public static TurnTimingDto of(com.superagent.core.timing.TurnTiming t) {
         return new TurnTimingDto(t.messageId(), t.label(), t.startedAt(), t.finishedAt(), t.totalMs(), t.prepMs(),
                 t.startupMs(), t.modelMs(), t.toolsMs(), t.outputMs(), t.retryMs(), t.saveMs(), t.attempts(),
-                t.tools().stream().map(x -> new Tool(x.name(), x.count(), x.ms())).toList());
+                t.tools().stream().map(x -> new Tool(x.name(), x.count(), x.ms())).toList(), t.dispatchMs());
     }
 }

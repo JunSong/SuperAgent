@@ -12,6 +12,10 @@ public final class ProjectRequests {
     }
 
     /** A repository; {@code delivery} merge or pr (blank = merge). */
+    /** Where the member keeps a repository on their own computer; blank forgets it. */
+    public record RepoPath(String path) {
+    }
+
     public record Repo(String name, String location, String defaultBranch, String delivery, String purpose) {
     }
 

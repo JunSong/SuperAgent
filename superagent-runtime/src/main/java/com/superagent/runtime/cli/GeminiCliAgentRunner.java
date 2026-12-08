@@ -5,12 +5,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.RunCredential;
+import com.superagent.core.process.StagedFile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -38,9 +37,10 @@ public class GeminiCliAgentRunner extends JsonLineCliRunner {
     }
 
     @Override
-    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<Path> cleanup) throws IOException {
-        Path home = configDir(request);
-        writeSettings(home, request);
+    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException {
+        // Every turn, so the MCP bearer token is this turn's; removed with the run.
+        staged.add(StagedFile.text(configDir(request) + "/.gemini/settings.json",
+                settingsJson(CodexCliAgentRunner.mcpServers(request))));
         List<String> cmd = new ArrayList<>(List.of(command(), "-p", prompt(request, resumeId),
                 "--output-format", "stream-json", "--skip-trust",
                 "--approval-mode", approvalMode(request)));
@@ -83,24 +83,16 @@ public class GeminiCliAgentRunner extends JsonLineCliRunner {
         return root.toString();
     }
 
-    /** Writes {@code <home>/.gemini/settings.json}; rewrites every turn so MCP bearer tokens stay current. */
-    private void writeSettings(Path home, AgentRunRequest request) throws IOException {
-        Path geminiDir = home.resolve(".gemini");
-        Files.createDirectories(geminiDir);
-        Files.writeString(geminiDir.resolve("settings.json"),
-                settingsJson(CodexCliAgentRunner.mcpServers(request)));
-    }
-
     /** Per SuperAgent session (outside the workspace), so {@code --resume <uuid>} finds the same store. */
-    static Path configDir(AgentRunRequest request) {
-        return CliHomes.session(request, "gemini-home");
+    static String configDir(AgentRunRequest request) {
+        return sessionState(request, "gemini-home");
     }
 
     /**
      * Env for a Gemini process: key, optional base URL, and isolated home via {@code GEMINI_CLI_HOME}
      * (settings live at {@code $GEMINI_CLI_HOME/.gemini/settings.json}).
      */
-    static Map<String, String> environment(RunCredential credential, Path home) {
+    static Map<String, String> environment(RunCredential credential, String home) {
         Map<String, String> env = new HashMap<>();
         if (credential != null) {
             env.put("GEMINI_API_KEY", credential.apiKey());
@@ -108,9 +100,9 @@ public class GeminiCliAgentRunner extends JsonLineCliRunner {
                 env.put("GOOGLE_GEMINI_BASE_URL", credential.baseUrl().strip());
             }
         }
-        env.put("GEMINI_CLI_HOME", home.toString());
+        env.put("GEMINI_CLI_HOME", home);
         // Keep projects.json / session files out of the operator's real home.
-        env.put("HOME", home.toString());
+        env.put("HOME", home);
         return env;
     }
 
@@ -124,30 +116,11 @@ public class GeminiCliAgentRunner extends JsonLineCliRunner {
         return new GeminiStreamParser();
     }
 
-    private AcpKeptSessions kept; // null when kept sessions are off
-
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setKeptSessions(@org.springframework.beans.factory.annotation.Value("${superagent.agent.gemini.keep.enabled:true}") boolean enabled,
                          @org.springframework.beans.factory.annotation.Value("${superagent.agent.gemini.keep.idle-minutes:10}") long idleMinutes,
                          @org.springframework.beans.factory.annotation.Value("${superagent.agent.gemini.keep.max:20}") int max,
                          org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
-        this.kept = enabled ? new AcpKeptSessions(new GeminiAcpProfile(this), grants.getIfAvailable(),
-                java.time.Duration.ofMinutes(idleMinutes), max) : null;
-    }
-
-    @jakarta.annotation.PreDestroy
-    void closeKept() {
-        if (kept != null) {
-            kept.closeAll();
-        }
-    }
-
-    @Override
-    public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
-                    com.superagent.core.chat.Cancellation cancellation) {
-        if (kept != null && kept.run(request, sink, cancellation)) {
-            return; // answered on the CLI kept from earlier turns; nothing was started for this one
-        }
-        super.run(request, sink, cancellation);
+        keepOverAcp(enabled, new GeminiAcpProfile(this), grants.getIfAvailable(), idleMinutes, max);
     }
 }

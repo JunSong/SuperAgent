@@ -6,7 +6,6 @@ import com.superagent.api.provider.ProviderModelDto;
 import com.superagent.runtime.cli.QoderCliAgentRunner;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -15,7 +14,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -122,21 +120,21 @@ public class ProviderModelFetcher {
         if (credential == null) {
             throw new IOException("请先在 API Key 页配置 Key");
         }
-        Path bin = probe.findBinary("gemini").orElseThrow(() -> new IOException("gemini is not installed"));
-        Path home = java.nio.file.Files.createTempDirectory("sa-gemini-models-");
-        try {
-            java.nio.file.Files.createDirectories(home.resolve(".gemini"));
-            java.nio.file.Files.writeString(home.resolve(".gemini").resolve("settings.json"), "{\"mcpServers\":{}}");
+        ProviderProbe.Cli bin = probe.require("gemini");
+        {
+            // A home of its own in the run's directory on the machine that runs it, gone when the listing ends.
+            String home = com.superagent.core.process.Placeholders.run("home");
             java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
-            env.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
-            env.put("HOME", home.toString());
-            env.put("GEMINI_CLI_HOME", home.toString());
+            env.put("HOME", home);
+            env.put("GEMINI_CLI_HOME", home);
             env.put("GEMINI_API_KEY", credential.apiKey());
             if (credential.baseUrl() != null && !credential.baseUrl().isBlank()) {
                 env.put("GOOGLE_GEMINI_BASE_URL", credential.baseUrl().strip());
             }
-            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(List.of(bin.toString(), "--list-models", "-o", "json"), null)
-                    .inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD).env(env));
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(
+                    probe.spec(bin, List.of("--list-models", "-o", "json")).stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD)
+                            .env(env).stage(new com.superagent.core.process.StagedFile(home + "/.gemini/settings.json",
+                                    "{\"mcpServers\":{}}".getBytes(StandardCharsets.UTF_8))));
             CompletableFuture<byte[]> stdout = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
             if (!p.waitFor(java.time.Duration.ofSeconds(60))) {
                 p.kill();
@@ -168,12 +166,6 @@ public class ProviderModelFetcher {
             }
             models.sort(Comparator.comparing(ProviderModelDto::id));
             return new Result(models, "gemini --list-models");
-        } finally {
-            try (var paths = java.nio.file.Files.walk(home)) {
-                paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-            } catch (IOException ignored) {
-                // temp cleaner
-            }
         }
     }
 
@@ -209,11 +201,11 @@ public class ProviderModelFetcher {
         if (credential == null) {
             throw new IOException("请先在 API Key 页配置 Key");
         }
-        Path bin = probe.findBinary("qoderclicn").orElseThrow(() -> new IOException("qoderclicn is not installed"));
+        ProviderProbe.Cli bin = probe.require("qoderclicn");
         java.util.Map<String, String> env = qoderEnv(credential);
         String out;
         try {
-            out = run(List.of(bin.toString(), "--list-models"), 60, env);
+            out = run(bin, List.of("--list-models"), 60, env, false);
         } catch (IOException e) {
             throw qoderFailure(e);
         }
@@ -399,13 +391,13 @@ public class ProviderModelFetcher {
     }
 
     private Result fetchCodexCatalogue(com.superagent.core.chat.RunCredential credential) throws IOException, InterruptedException {
-        Path codex = probe.findBinary("codex").orElseThrow(() -> new IOException("codex is not installed"));
-        List<String> argv = new ArrayList<>(List.of(codex.toString(), "debug", "models"));
+        ProviderProbe.Cli codex = probe.require("codex");
+        List<String> argv = new ArrayList<>(List.of("debug", "models"));
         if (credential != null) {
             // Like a run: a hand-set provider in the machine's config.toml (or a broken one) mustn't decide the list.
             argv.addAll(List.of("-c", "model_provider=\"openai\""));
         }
-        JsonNode root = mapper.readTree(run(argv, 60, credential == null));
+        JsonNode root = mapper.readTree(run(codex, argv, 60, java.util.Map.of(), credential == null));
         List<ProviderModelDto> out = new ArrayList<>();
         for (JsonNode m : root.path("models")) {
             if ("hide".equals(m.path("visibility").asText())) {
@@ -540,11 +532,11 @@ public class ProviderModelFetcher {
     /** Effort levels the installed Claude Code accepts, parsed from its own --help (empty if unavailable). */
     private List<String> claudeCliEfforts() {
         try {
-            Path claude = probe.findBinary("claude").orElse(null);
+            ProviderProbe.Cli claude = probe.find("claude").orElse(null);
             if (claude == null) {
                 return List.of();
             }
-            Matcher m = CLI_EFFORT_HELP.matcher(run(List.of(claude.toString(), "--help"), 15));
+            Matcher m = CLI_EFFORT_HELP.matcher(run(claude, List.of("--help"), 15, java.util.Map.of(), false));
             if (!m.find()) {
                 return List.of();
             }
@@ -560,40 +552,23 @@ public class ProviderModelFetcher {
     // --- helpers ---
 
     /**
-     * Runs argv (no shell) and returns stdout. stdout is drained concurrently with the wait,
-     * because a large output (codex's catalogue is ~600KB) would otherwise fill the pipe and hang.
+     * Runs {@code cli} (no shell) on its machine and returns stdout. stdout is drained concurrently with the wait,
+     * because a large output (codex's catalogue is ~600KB) would otherwise fill the pipe and hang. {@code env}: what
+     * the CLI authenticates with, such as Qoder's personal access token.
      */
-    private String run(List<String> argv, int timeoutSeconds) throws IOException, InterruptedException {
-        return run(argv, timeoutSeconds, java.util.Map.of(), false);
-    }
-
-    private String run(List<String> argv, int timeoutSeconds, boolean codexLogin)
-            throws IOException, InterruptedException {
-        return run(argv, timeoutSeconds, java.util.Map.of(), codexLogin);
-    }
-
-    /** Child environment supports CLIs such as Qoder that authenticate through their personal access token. */
-    private String run(List<String> argv, int timeoutSeconds, java.util.Map<String, String> env)
-            throws IOException, InterruptedException {
-        return run(argv, timeoutSeconds, env, false);
-    }
-
-    private String run(List<String> argv, int timeoutSeconds, java.util.Map<String, String> env, boolean codexLogin)
-            throws IOException, InterruptedException {
-        java.util.Map<String, String> runEnv = new java.util.LinkedHashMap<>();
-        runEnv.put("PATH", String.join(File.pathSeparator, probe.searchPath()));
-        runEnv.putAll(env);
-        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(argv, null).inheritEnv(true).tracked(false).env(runEnv)
+    private String run(ProviderProbe.Cli cli, List<String> args, int timeoutSeconds, java.util.Map<String, String> env,
+                       boolean codexLogin) throws IOException, InterruptedException {
+        com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(probe.spec(cli, args).env(env)
                 .unsetEnv(codexLogin ? List.of("CODEX_API_KEY", "OPENAI_API_KEY") : List.of()));
         CompletableFuture<byte[]> stdout = CompletableFuture.supplyAsync(() -> readAll(p.stdout()));
         CompletableFuture<byte[]> stderr = CompletableFuture.supplyAsync(() -> readAll(p.stderr()));
         if (!p.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
             p.kill();
-            throw new IOException(argv.get(0) + " timed out after " + timeoutSeconds + "s");
+            throw new IOException(cli.command() + " timed out after " + timeoutSeconds + "s");
         }
         if (p.exitCode() != 0) {
             String why = new String(stderr.join(), StandardCharsets.UTF_8).strip();
-            throw new IOException(String.join(" ", argv.subList(1, argv.size())) + " exited with " + p.exitCode()
+            throw new IOException(String.join(" ", args) + " exited with " + p.exitCode()
                     + (why.isEmpty() ? "" : ": " + (why.length() > 300 ? why.substring(0, 300) : why)));
         }
         return new String(stdout.join(), StandardCharsets.UTF_8);

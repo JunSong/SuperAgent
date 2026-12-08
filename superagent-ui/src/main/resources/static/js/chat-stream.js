@@ -47,6 +47,7 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
       userMsg.remove();
       handles.text.closest(".msg").remove();
       el.input.value = text;
+      if (err && err.code === "my_computer_offline") { offerCloud(err.message); return; }
       showToast((err && err.message) || L("co.busy"), true);
       return;
     }

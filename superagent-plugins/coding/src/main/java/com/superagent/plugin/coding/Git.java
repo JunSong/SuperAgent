@@ -85,7 +85,7 @@ final class Git {
     static boolean isWorktree(Path dir) {
         try {
             return com.superagent.runtime.workspace.Workspaces.files()
-                    .stat(com.superagent.core.workspace.WorkspaceRef.local(dir.toString()), ".git").map(e -> !e.directory()).orElse(false);
+                    .stat(com.superagent.core.workspace.WorkspaceRef.of(dir.toString()), ".git").map(e -> !e.directory()).orElse(false);
         } catch (java.io.IOException | IllegalArgumentException e) {
             return false; // a .git that is a link isn't a worktree's
         }
@@ -111,7 +111,15 @@ final class Git {
             "-c", "sequence.editor=true",
             "-c", "core.editor=true");
 
+    /** Whether {@code dir} is on a Worker (its text names one): then git, its shell and its search path are that machine's. */
+    static boolean remote(Path dir) {
+        return dir != null && !com.superagent.core.workspace.WorkspaceRef.of(dir.toString()).isLocal();
+    }
+
     private String program(Path dir) {
+        if (remote(dir)) {
+            return "git"; // found on the Worker's own search path
+        }
         String path = env.getOrDefault("PATH", System.getenv("PATH"));
         return PROGRAM.computeIfAbsent(path == null ? "" : path, p -> {
             Result r = run(List.of("git", "--exec-path"), dir, 30, Map.of(), false, false);
@@ -127,8 +135,10 @@ final class Git {
 
     /** A check, through the shell, as a person would type it. */
     Result shell(Path dir, String command, int timeoutSeconds) {
-        java.util.Optional<Path> bash = WINDOWS ? GIT_BASH.computeIfAbsent(searchPath(), Git::gitBash) : java.util.Optional.empty();
-        return run(shellCommand(command, WINDOWS, bash), dir, timeoutSeconds, Map.of(), true, true);
+        // A Worker's shell is taken as POSIX (Linux, macOS): Windows Workers aren't supported yet.
+        boolean windows = WINDOWS && !remote(dir);
+        java.util.Optional<Path> bash = windows ? GIT_BASH.computeIfAbsent(searchPath(), Git::gitBash) : java.util.Optional.empty();
+        return run(shellCommand(command, windows, bash), dir, timeoutSeconds, Map.of(), true, true);
     }
 
     private static final boolean WINDOWS = WINDOWS_OS;
@@ -176,11 +186,16 @@ final class Git {
                        boolean confined) {
         long start = System.currentTimeMillis();
         Map<String, String> runEnv = new java.util.LinkedHashMap<>(env);
+        boolean remote = remote(dir);
+        if (remote) {
+            runEnv.remove("PATH"); // this server's search path isn't the Worker's: it uses its own (findCli)
+        }
         runEnv.putAll(extraEnv);
         runEnv.put("GIT_TERMINAL_PROMPT", "0"); // never hang on a password prompt
         runEnv.put("GIT_CONFIG_NOSYSTEM", "1"); // the machine's system config isn't the task's
         // Checks run the repository's own build, i.e. code an agent wrote: none of the server's secrets for it.
-        com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec.of(cmd, dir)
+        com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
+                .in(com.superagent.core.workspace.WorkspaceRef.of(dir.toString()), cmd).findCli(remote)
                 .keepEnv(List.of(BUILD_ENV)).env(runEnv).unsetEnv(List.of("GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF"))
                 .tracked(killedOnShutdown);
         if (confined) { // code the agent wrote, or git reading config the agent wrote: only inside the sandbox

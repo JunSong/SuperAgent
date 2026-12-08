@@ -26,21 +26,22 @@ final class WorkTypePrompts {
     static final String WORK_END = """
 
 
-            只做这一步的事，做完就停：用几句话说明做了什么、得到了什么、存在了哪里（后面的步骤会用到）。\
+            只做这一步的事，做完就停：用几句话说明做了什么、得到了什么；后面的步骤要用的东西用 notes_submit 交成笔记（工作区随时可能被清空）。\
             缺了只有用户能给的东西（资料、权限、关键决定）时，输出一行以 NEEDS_CONFIRMATION: 开头的问题，然后停下等用户答复。""";
 
     static final String EVIDENCE = """
 
 
-            这一步要记证据日志：把每个发现记成一条证据，写进工作区的 notes/证据.md（后面平台用它核对数字和证据编号）。每条以\
+            这一步要记证据日志：把每个发现记成一条证据，用 notes_submit 交一份名为「证据」的笔记（后面平台用它核对数字和证据编号；\
+            再交会整份替换，所以每次交全部条目）。每条以\
             `### E编号 | 类型 | 要点` 开头，类型是 代码、命令、数字、文档 之一，下面写看到了什么；编号从 E1 起。例如：
             ### E1 | 代码 | src/main/java/demo/TaskService.java:120-131
             看到什么：建任务时按是否给了仓库选任务类型。
             ### E2 | 命令 | grep -rn "TenantContext.require" src/main | wc -l
             输出：14""";
 
-    static final String EVIDENCE_AGAIN = "notes/证据.md 里没有找到证据条目。请按 `### E1 | 类型 | 要点` 的格式把这一步的发现写进 notes/证据.md，"
-            + "每条下面写看到了什么，然后用一句话说明记了几条。";
+    static final String EVIDENCE_AGAIN = "还没有收到证据日志。请按 `### E1 | 类型 | 要点` 的格式把这一步的发现用 notes_submit 交成「证据」笔记，"
+            + "每条下面写看到了什么，然后用一句话说明交了几条。";
 
     /** The perspective a reviewer takes (null: none in particular), with what it may look at. */
     static String role(com.superagent.plugin.api.Reviewer role, String repoRoot, String notes) {
@@ -110,7 +111,7 @@ final class WorkTypePrompts {
         if (w.deliverable() != null) {
             sb.append("交付物：").append(w.deliverable()).append("。");
         }
-        sb.append("用 file_write（文档）和 file_save（图片等文件）交付；改稿时改同一个文件（填 replace_id），不要另存一份。"
+        sb.append("用 file_write（文档）和 file_push（图片等文件）交付；改稿时改同一个文件（填 replace_id），不要另存一份。"
                 + "交付后用几句话说明交付了什么。缺了只有用户能给的东西时，输出一行以 NEEDS_CONFIRMATION: 开头的问题再停下。");
         return sb.toString();
     }

@@ -37,7 +37,17 @@ public record CreateTaskRequest(
          */
         String size,
         /** Null uses the task's project (or the pool for a task without one); "pool" or "" selects the company pool. */
-        String requirementScope) {
+        String requirementScope,
+        /** Where it runs: {@code cloud} or {@code my_computer} (its owner's own); null: where its owner runs that agent. */
+        String runOn) {
+
+    public CreateTaskRequest(String title, String brief, String source, String repo, String branch, String flow,
+                             String model, String agentType, String kind, String tier, String continuesFrom, String delivery,
+                             java.util.List<String> after, String genre, String requirement, String size,
+                             String requirementScope) {
+        this(title, brief, source, repo, branch, flow, model, agentType, kind, tier, continuesFrom, delivery, after, genre,
+                requirement, size, requirementScope, null);
+    }
 
     public CreateTaskRequest(String title, String brief, String source, String repo, String branch, String flow,
                              String model, String agentType, String kind, String tier, String continuesFrom, String delivery,

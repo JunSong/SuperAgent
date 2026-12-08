@@ -5,12 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.chat.AgentRunRequest;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.RunCredential;
+import com.superagent.core.process.Placeholders;
+import com.superagent.core.process.StagedFile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -69,13 +69,19 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         super(command, timeoutSeconds);
     }
 
+    /** Takes the platform's tools as a flag on each run, so the CLI's own login on the machine is enough. */
+    @Override
+    public boolean runsOnOwnSignIn() {
+        return true;
+    }
+
     @Override
     public AgentType type() {
         return AgentType.QODER;
     }
 
     @Override
-    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<Path> cleanup) throws IOException {
+    protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(command(), "-p", "--output-format", "stream-json",
                 "--include-partial-messages"));
         if (request.model() != null && !request.model().isBlank()) {
@@ -84,7 +90,7 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         if (resumeId != null) {
             cmd.addAll(List.of("--resume", resumeId));
         } else if (request.systemPromptWithMemory() != null && !request.systemPromptWithMemory().isBlank()) {
-            cmd.addAll(List.of("--append-system-prompt", request.systemPromptWithMemory()));
+            cmd.addAll(List.of("--append-system-prompt", notAnOption(request.systemPromptWithMemory())));
         }
         // The CLI's own permission model: full pass only when asked for, otherwise the allowlist it was given
         // (the CN CLI takes the allowlist comma-separated).
@@ -97,32 +103,37 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         }
         String mcp = request.mcpConfig();
         if (mcp != null && !mcp.isBlank()) {
-            Path file = CliHomes.tempFile("superagent-qoder-mcp-", ".json");
-            cleanup.add(file);
-            Files.writeString(file, mcp);
-            cmd.addAll(List.of("--mcp-config", file.toString(), "--strict-mcp-config"));
+            staged.add(StagedFile.text(Placeholders.run("mcp.json"), mcp));
+            cmd.addAll(List.of("--mcp-config", Placeholders.run("mcp.json"), "--strict-mcp-config"));
         }
-        cmd.addAll(List.of(request.prompt()));   // -p takes the prompt as its argument
-        return cmd;
+        return cmd; // the prompt goes on stdin: in argv one starting with "-" is taken for an unknown option
+    }
+
+    /**
+     * The CLI reads any argument starting with "-" as an option, even an option's value and even after "--": such a
+     * value (memory opening with "---") goes with a leading newline.
+     */
+    static String notAnOption(String value) {
+        return value.startsWith("-") ? "\n" + value : value;
     }
 
     @Override
     protected String stdin(AgentRunRequest request, String resumeId) {
-        return null;   // the prompt is in argv
+        return request.prompt(); // the system prompt travels in --append-system-prompt
     }
 
     @Override
-    protected Map<String, String> environment(AgentRunRequest request) throws IOException {
+    protected Map<String, String> environment(AgentRunRequest request) {
         Map<String, String> env = credentialEnv(request.credential());
-        Path config = configDir(request);
-        Files.createDirectories(config);
-        env.put(CONFIG_DIR_ENV, config.toString());
+        if (!request.localAccount()) {
+            env.put(CONFIG_DIR_ENV, configDir(request)); // on their own computer: their own ~/.qoder-cn and its login
+        }
         return env;
     }
 
     /** The CLI's own config, isolated per session so the operator's {@code ~/.qoder-cn} stays untouched. */
-    static Path configDir(AgentRunRequest request) {
-        return CliHomes.session(request, "qoder-home");
+    static String configDir(AgentRunRequest request) {
+        return sessionState(request, "qoder-home");
     }
 
     @Override

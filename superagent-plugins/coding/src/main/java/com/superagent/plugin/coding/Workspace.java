@@ -13,6 +13,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -55,19 +56,20 @@ final class Workspace {
                 throw new IllegalArgumentException("这家公司还没开放本地代码目录：请管理员在「系统设置 → 编码任务」里加上允许的目录，"
                         + "或者改用远程仓库地址");
             }
-            Path given = Path.of(s.repo);
-            if (!given.isAbsolute() || !machineDirectory(given)) {
-                throw new IllegalArgumentException("找不到代码目录 " + s.repo + "：请写这台服务器上的完整路径");
+            String where = s.machine == null ? "这台服务器" : "Worker";
+            Path given = Machines.on(s.machine, s.repo);
+            if (!Path.of(s.repo).isAbsolute() || !machineDirectory(given)) {
+                throw new IllegalArgumentException("找不到代码目录 " + s.repo + "：请写" + where + "上的完整路径");
             }
             Path path = real(given);
             Git.Result top = git.git(path, "rev-parse", "--show-toplevel");
             if (!top.ok()) {
-                throw new IllegalArgumentException(path + " 不是 git 仓库：编码任务需要在 git 仓库里做（可以先 git init）");
+                throw new IllegalArgumentException(s.repo + " 不是 git 仓库：编码任务需要在 git 仓库里做（可以先 git init）");
             }
-            Path repoRoot = real(Path.of(top.out().strip()));
+            Path repoRoot = real(Machines.there(path, top.out()));
             // Both the path and the repository it belongs to: a subdirectory of an allowed root can't sit in a repo above it.
             if (!under(path, roots) || !under(repoRoot, roots)) {
-                throw new IllegalArgumentException(repoRoot + " 不在允许的代码目录里（" + roots.stream().map(Path::toString)
+                throw new IllegalArgumentException(Machines.abs(repoRoot) + " 不在允许的代码目录里（" + roots.stream().map(Path::toString)
                         .collect(java.util.stream.Collectors.joining("、")) + "）：请管理员在「系统设置 → 编码任务」里加上");
             }
             s.repoRoot = repoRoot.toString();
@@ -87,20 +89,22 @@ final class Workspace {
         }
     }
 
+    /** {@code p} as it really is on its machine (links followed), still naming that machine. */
     private static Path real(Path p) {
         try {
-            return Path.of(files().realPath(WorkspaceRef.machine(), p.toString())
-                    .orElseThrow(() -> new IllegalArgumentException("找不到代码目录 " + p)));
+            return Machines.there(p, files().realPath(Machines.machineOf(p), Machines.abs(p))
+                    .orElseThrow(() -> new IllegalArgumentException("找不到代码目录 " + Machines.abs(p))));
         } catch (IOException e) {
-            throw new IllegalArgumentException("找不到代码目录 " + p);
+            throw new IllegalArgumentException("找不到代码目录 " + Machines.abs(p));
         }
     }
 
-    /** {@code p} (a real path) lies in one of {@code roots}, each taken as it really is. */
+    /** {@code p} (a real path) lies in one of {@code roots} (paths on its machine), each taken as it really is. */
     private static boolean under(Path p, List<Path> roots) {
+        Path mine = Path.of(Machines.abs(p));
         return roots.stream().anyMatch(r -> {
             try {
-                return files().realPath(WorkspaceRef.machine(), r.toString()).map(real -> p.startsWith(Path.of(real)))
+                return files().realPath(Machines.machineOf(p), r.toString()).map(real -> mine.startsWith(Path.of(real)))
                         .orElse(false); // a root that no longer exists allows nothing
             } catch (IOException | IllegalArgumentException e) {
                 return false;
@@ -114,7 +118,7 @@ final class Workspace {
 
     private static boolean machineDirectory(Path p) {
         try {
-            return files().stat(WorkspaceRef.machine(), p.toString()).map(WorkspaceFiles.Entry::directory).orElse(false);
+            return files().stat(Machines.machineOf(p), Machines.abs(p)).map(WorkspaceFiles.Entry::directory).orElse(false);
         } catch (IOException | IllegalArgumentException e) {
             return false;
         }
@@ -123,7 +127,7 @@ final class Workspace {
     /** A path inside {@code dir} (a workspace the agent writes) that is a directory; links lead nowhere. */
     private static boolean directoryIn(Path dir, String path) {
         try {
-            return files().stat(WorkspaceRef.local(dir.toString()), path).map(WorkspaceFiles.Entry::directory).orElse(false);
+            return files().stat(WorkspaceRef.of(dir.toString()), path).map(WorkspaceFiles.Entry::directory).orElse(false);
         } catch (IOException | IllegalArgumentException e) {
             return false;
         }
@@ -158,12 +162,12 @@ final class Workspace {
     /** Makes the task's own working copy on its own branch, and returns where it is. */
     Path provision(CodingState s, Path workRoot, String taskId, Map<String, String> auth) throws IOException {
         Path dir = workRoot.resolve("code").resolve(taskId);
-        files().mkdirs(WorkspaceRef.local(workRoot.toString()), "code");
+        files().mkdirs(WorkspaceRef.of(workRoot.toString()), "code");
         s.branch = "agent/" + taskId.substring(0, Math.min(8, taskId.length()));
         if (s.mode.equals("local")) {
             Path root = Path.of(s.repoRoot);
             if (!directoryIn(workRoot, "code/" + taskId)) {
-                Git.Result add = git.git(root, "worktree", "add", "-B", s.branch, dir.toString(), s.baseSha);
+                Git.Result add = git.git(root, "worktree", "add", "-B", s.branch, Machines.abs(dir), s.baseSha);
                 if (!add.ok()) {
                     throw new Git.GitException("worktree add", add.output());
                 }
@@ -174,18 +178,65 @@ final class Workspace {
                 if (s.baseBranch != null) {
                     args.addAll(List.of("--branch", s.baseBranch));
                 }
-                args.addAll(List.of(s.repo, dir.toString()));
+                args.addAll(List.of(s.repo, Machines.abs(dir)));
                 Git.Result clone = git.git(dir.getParent(), 1800, auth, args.toArray(String[]::new));
                 if (!clone.ok()) {
                     throw new Git.GitException("clone", clone.output());
                 }
             }
             s.baseBranch = s.baseBranch != null ? s.baseBranch : git.text(dir, "rev-parse", "--abbrev-ref", "HEAD");
-            s.baseSha = git.text(dir, "rev-parse", "HEAD");
-            git.text(dir, "checkout", "-B", s.branch);
+            if (s.pushed && s.baseSha != null) {
+                // On another machine now (v0.4 §8): carry on from the branch as last pushed, on the base it started from.
+                Git.Result fetch = git.git(dir, 600, auth, "fetch", "origin",
+                        "+refs/heads/" + s.branch + ":refs/remotes/origin/" + s.branch);
+                if (!fetch.ok()) {
+                    throw new Git.GitException("fetch", fetch.output());
+                }
+                git.text(dir, "checkout", "-B", s.branch, "refs/remotes/origin/" + s.branch);
+            } else {
+                s.baseSha = git.text(dir, "rev-parse", "HEAD");
+                git.text(dir, "checkout", "-B", s.branch);
+            }
         }
         s.dir = dir.toString();
         return dir;
+    }
+
+    // --- what the checks leave behind ---
+
+    /** The untracked files git doesn't ignore, each by its path. */
+    Set<String> untracked(CodingState s) {
+        Git.Result r = git.git(Path.of(s.dir), "ls-files", "--others", "--exclude-standard");
+        return r.ok() ? new java.util.HashSet<>(r.out().lines().filter(l -> !l.isBlank()).toList()) : Set.of();
+    }
+
+    /**
+     * Records what appeared since {@code before} (the untracked files when the checks started) as their output: a
+     * directory that's entirely new as one entry ({@code __pycache__/}), else each new file in it.
+     */
+    void noteGenerated(CodingState s, Set<String> before) {
+        Path dir = Path.of(s.dir);
+        Git.Result r = git.git(dir, "ls-files", "--others", "--exclude-standard", "--directory");
+        if (!r.ok()) {
+            return;
+        }
+        java.util.LinkedHashSet<String> found = new java.util.LinkedHashSet<>(s.generated);
+        for (String entry : r.out().lines().filter(l -> !l.isBlank()).toList()) {
+            if (entry.startsWith(PLATFORM_DIR + "/") || entry.equals(PLATFORM_DIR + "/")) {
+                continue;
+            }
+            if (!entry.endsWith("/")) {
+                if (!before.contains(entry)) {
+                    found.add(entry);
+                }
+            } else if (before.stream().noneMatch(b -> b.startsWith(entry))) {
+                found.add(entry);
+            } else { // a directory the work already had untracked files in: only the new ones
+                git.git(dir, "ls-files", "--others", "--exclude-standard", "--", entry).out().lines()
+                        .filter(f -> !f.isBlank() && !before.contains(f)).forEach(found::add);
+            }
+        }
+        s.generated = new ArrayList<>(found);
     }
 
     // --- recording the work ---
@@ -196,8 +247,10 @@ final class Workspace {
      */
     boolean commitAll(CodingState s, String message) {
         Path dir = Path.of(s.dir);
-        stageAll(dir);
+        stageAll(dir, s.generated);
         keepPlatformFolderAsBase(dir, s.baseSha);
+        // Against the task's start, not HEAD: also takes back caches the agent committed itself.
+        unstageCaches(dir, s.baseSha);
         if (git.git(dir, "diff", "--cached", "--quiet").ok()) {
             return false;
         }
@@ -220,11 +273,34 @@ final class Workspace {
      * install deletes them every turn, and {@code git rebase --continue} refuses while the worktree has anything
      * unstaged (with a message about merge conflicts, which is misleading).
      */
-    private void stageAll(Path dir) {
+    private void stageAll(Path dir, List<String> generated) {
         git.text(dir, "add", "-A");
+        // What the checks produced stays in the worktree (the next run may use it) but out of the commit.
+        for (int i = 0; i < generated.size(); i += 100) {
+            List<String> args = new ArrayList<>(List.of("reset", "-q", "HEAD", "--"));
+            args.addAll(generated.subList(i, Math.min(generated.size(), i + 100)));
+            git.git(dir, args.toArray(String[]::new)); // a path that's gone since matches nothing: fine
+        }
         git.text(dir, "reset", "-q", "HEAD", "--", PLATFORM_DIR);
         if (!git.text(dir, "ls-files", "--", PLATFORM_DIR).isEmpty()) {
             git.text(dir, "checkout", "--", PLATFORM_DIR);
+        }
+    }
+
+    /**
+     * Takes out of the index the cache files ({@link CacheFiles}) added since {@code since}; they stay on disk. Only
+     * added ones: a file the repository already tracked is the user's business.
+     */
+    private void unstageCaches(Path dir, String since) {
+        Git.Result r = git.git(dir, "diff", "--cached", "--name-only", "--diff-filter=A", "-z", since);
+        if (!r.ok()) {
+            return;
+        }
+        List<String> caches = java.util.Arrays.stream(r.out().split("\0")).filter(p -> !p.isBlank() && CacheFiles.is(p)).toList();
+        for (int i = 0; i < caches.size(); i += 100) {
+            List<String> args = new ArrayList<>(List.of("rm", "-q", "--cached", "--ignore-unmatch", "--"));
+            args.addAll(caches.subList(i, Math.min(caches.size(), i + 100)));
+            git.text(dir, args.toArray(String[]::new));
         }
     }
 
@@ -317,7 +393,7 @@ final class Workspace {
             if (line.startsWith("? ") && !before.status().contains(line)) {
                 String added = entryPath(line);
                 try {
-                    files().delete(WorkspaceRef.local(dir.toString()), added);
+                    files().delete(WorkspaceRef.of(dir.toString()), added);
                 } catch (IllegalArgumentException e) {
                     // outside the worktree, or through a link: not the reviewer's file to remove
                 } catch (IOException e) {
@@ -410,7 +486,7 @@ final class Workspace {
         Path dir = Path.of(s.dir);
         synchronized (repoLock(s.repoRoot)) {
             if (s.deliveryResult != null) { // merged before a restart; only the clean-up may be left
-                git.git(root, "worktree", "remove", "--force", s.dir);
+                git.git(root, "worktree", "remove", "--force", Machines.abs(Path.of(s.dir)));
                 git.git(root, "branch", "-D", s.branch);
                 return new Merge(s.deliveryResult, null, false);
             }
@@ -463,7 +539,7 @@ final class Workspace {
             }
             String sha = git.text(root, "rev-parse", "HEAD");
             committed.accept(sha);
-            git.git(root, "worktree", "remove", "--force", s.dir);
+            git.git(root, "worktree", "remove", "--force", Machines.abs(Path.of(s.dir)));
             git.git(root, "branch", "-D", s.branch);
             return new Merge(sha, null, rebased);
         }
@@ -485,8 +561,7 @@ final class Workspace {
     boolean rebasing(CodingState s) {
         Path dir = Path.of(s.dir);
         for (String what : List.of("rebase-merge", "rebase-apply")) {
-            Path p = Path.of(git.text(dir, "rev-parse", "--git-path", what));
-            if (machineDirectory((p.isAbsolute() ? p : dir.resolve(p)).toAbsolutePath())) {
+            if (machineDirectory(Machines.there(dir, git.text(dir, "rev-parse", "--git-path", what)))) {
                 return true;
             }
         }
@@ -585,7 +660,7 @@ final class Workspace {
     }
 
     private static List<String> lines(Path dir, String file) throws IOException {
-        return new String(files().read(WorkspaceRef.local(dir.toString()), file), java.nio.charset.StandardCharsets.UTF_8)
+        return new String(files().read(WorkspaceRef.of(dir.toString()), file), java.nio.charset.StandardCharsets.UTF_8)
                 .lines().toList();
     }
 
@@ -626,7 +701,8 @@ final class Workspace {
         if (!rebasing(s)) {
             return finished(s); // the agent ran it itself
         }
-        stageAll(dir);
+        stageAll(dir, s.generated);
+        unstageCaches(dir, "HEAD");
         boolean empty = git.git(dir, "diff", "--cached", "--quiet").ok();
         Git.Result r = git.git(dir, 600, Map.of("GIT_EDITOR", "true"), "-c", "user.name=" + AGENT_NAME, "-c",
                 "user.email=" + AGENT_EMAIL, "rebase", empty ? "--skip" : "--continue");
@@ -644,7 +720,7 @@ final class Workspace {
         Path dir = Path.of(s.dir);
         ignorePlatformFolder(dir); // the folder is the platform's own: a repository needn't ignore it
         String diff = git.text(dir, "diff", from + "..HEAD");
-        files().write(WorkspaceRef.local(dir.toString()), REVIEW_DIFF, diff.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        files().write(WorkspaceRef.of(dir.toString()), REVIEW_DIFF, diff.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return (int) diff.lines().count();
     }
 
@@ -657,15 +733,11 @@ final class Workspace {
         if (!p.ok()) {
             return;
         }
-        Path file = Path.of(p.out().strip());
-        if (!file.isAbsolute()) {
-            file = dir.resolve(file);
-        }
+        Path file = Machines.there(dir, p.out());
         try {
             // git's own file: in the worktree's repository, which may sit outside the worktree itself
-            Path repo = Path.of(git.text(dir, "rev-parse", "--git-common-dir"));
-            Path base = (repo.isAbsolute() ? repo : dir.resolve(repo)).normalize().getParent();
-            WorkspaceRef ws = WorkspaceRef.local(base.toString());
+            Path base = Machines.there(dir, git.text(dir, "rev-parse", "--git-common-dir")).normalize().getParent();
+            WorkspaceRef ws = WorkspaceRef.of(base.toString());
             String rel = base.relativize(file.normalize()).toString();
             String text = files().stat(ws, rel).isPresent()
                     ? new String(files().read(ws, rel), java.nio.charset.StandardCharsets.UTF_8) : "";
@@ -693,7 +765,7 @@ final class Workspace {
 
     /** Whether the flow can write in the workspace at all (a sandbox may refuse): tried with a temp file. */
     boolean writable(String dir) {
-        WorkspaceRef ws = WorkspaceRef.local(dir);
+        WorkspaceRef ws = WorkspaceRef.of(dir);
         String probe = ".sa-write-" + java.util.UUID.randomUUID() + ".tmp";
         try {
             files().write(ws, probe, new byte[0]);
@@ -758,9 +830,16 @@ final class Workspace {
         return git.git(dir, "diff", "--name-only", "--diff-filter=U").out().lines().filter(l -> !l.isBlank()).toList();
     }
 
-    /** Pushes the task's branch; the problem when it couldn't (null when it went). */
+    /**
+     * Pushes the task's branch; the problem when it couldn't (null when it went). The branch is the task's own and is
+     * pushed as it goes, so a squash or rebase since replaces it, unless someone else pushed to it meanwhile.
+     */
     String push(CodingState s, Map<String, String> auth) {
-        Git.Result r = git.git(Path.of(s.dir), 600, auth, "push", "-u", "origin", "HEAD:refs/heads/" + s.branch);
+        Git.Result r = git.git(Path.of(s.dir), 600, auth, "push", "--force-with-lease=refs/heads/" + s.branch, "-u", "origin",
+                "HEAD:refs/heads/" + s.branch);
+        if (r.ok()) {
+            s.pushed = true;
+        }
         return r.ok() ? null : "推送分支失败：" + Git.tail(r.output(), 600);
     }
 
@@ -770,7 +849,7 @@ final class Workspace {
             return;
         }
         if ("local".equals(s.mode) && s.repoRoot != null) {
-            git.git(Path.of(s.repoRoot), "worktree", "remove", "--force", s.dir);
+            git.git(Path.of(s.repoRoot), "worktree", "remove", "--force", Machines.abs(Path.of(s.dir)));
             git.git(Path.of(s.repoRoot), "branch", "-D", s.branch);
         }
     }
