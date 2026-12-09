@@ -102,17 +102,6 @@ public class CodexCliAgentRunner implements AgentRunner {
         run(request, sink, cancellation, instructions);
     }
 
-    static Path textInstructionsFile() throws IOException {
-        Path file = CliHomes.tempFile("codex-text-instructions-", ".txt");
-        try {
-            Files.writeString(file, TEXT_INSTRUCTIONS, StandardCharsets.UTF_8);
-            return file;
-        } catch (IOException e) {
-            Files.deleteIfExists(file);
-            throw e;
-        }
-    }
-
     private void run(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation, Path instructions) {
         // Another company's runs keep their own Codex home (transcripts, rollouts, login), not the operator's ~/.codex.
         // The built-in company used to run on the operator's own home too; its accumulated state (a long list of
@@ -453,58 +442,7 @@ public class CodexCliAgentRunner implements AgentRunner {
     static void disableHostMcp(List<String> cmd, Path home, AgentRunRequest request) {
         Set<String> supplied = mcpServers(request).stream().map(McpServer::name)
                 .collect(java.util.stream.Collectors.toSet());
-        disableHostMcp(cmd, home, supplied);
-    }
-
-    /** Runs on the execution machine, after its CODEX_HOME and staged-file placeholders are resolved. */
-    public static void configureLeanProcess(ProcessBuilder process) {
-        if (!"1".equals(process.environment().remove("SUPERAGENT_CODEX_LEAN"))) return;
-        String instructions = process.environment().remove("SUPERAGENT_CODEX_TEXT_INSTRUCTIONS");
-        if (instructions != null) {
-            // Quote after resolving ${run}, so Windows backslashes cannot become TOML escape sequences.
-            for (int i = 0; i < process.command().size(); i++) {
-                if (process.command().get(i).startsWith("model_instructions_file=")) {
-                    process.command().set(i, "model_instructions_file=" + jsonString(instructions));
-                }
-            }
-        }
-        String home = process.environment().get("CODEX_HOME");
-        if (home == null || home.isBlank()) {
-            String user = process.environment().getOrDefault("HOME",
-                    process.environment().getOrDefault("USERPROFILE", System.getProperty("user.home")));
-            home = Path.of(user, ".codex").toString();
-        }
-        Set<String> supplied = new java.util.HashSet<>();
-        Pattern explicit = Pattern.compile("mcp_servers\\.([A-Za-z0-9_-]+)\\.url=.*");
-        for (String arg : process.command()) {
-            var match = explicit.matcher(arg);
-            if (match.matches()) supplied.add(match.group(1));
-        }
-        disableHostMcp(process.command(), Path.of(home), supplied);
-    }
-
-    private static void disableHostMcp(List<String> cmd, Path home, Set<String> supplied) {
-        if (home == null || !Files.isRegularFile(home.resolve("config.toml"))) return;
-        Pattern table = Pattern.compile("^\\s*\\[\\s*mcp_servers\\.(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'|[A-Za-z0-9_-]+)\\s*[.\\]]");
-        Set<String> disabled = new java.util.HashSet<>();
-        try {
-            for (String line : Files.readAllLines(home.resolve("config.toml"), StandardCharsets.UTF_8)) {
-                var match = table.matcher(line);
-                if (!match.find()) continue;
-                String key = match.group(1);
-                String name = key.startsWith("\"") ? JSON.readTree(key).asText()
-                        : key.startsWith("'") ? key.substring(1, key.length() - 1) : key;
-                // Codex splits -c paths on dots without TOML-unquoting the components. Quoting even a
-                // simple name creates a NEW server named \"name\" with no transport and breaks startup.
-                // Leave unusual names untouched rather than generating an ambiguous override path.
-                if (SERVER_NAME.matcher(name).matches() && !supplied.contains(name) && disabled.add(name)) {
-                    cmd.add("-c");
-                    cmd.add("mcp_servers." + name + ".enabled=false");
-                }
-            }
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException("Cannot read chat MCP configuration", e);
-        }
+        CodexLeanProcess.disableHostMcp(cmd, home, supplied);
     }
 
     /**

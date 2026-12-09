@@ -91,7 +91,11 @@ class CodexCliAgentRunnerTest {
         var request = new AgentRunRequest("s", null, home.toString(), "hi", null,
                 List.of("mcp__superagent__internal"), false, null, null);
         if (textOnly) request = request.asTextOnly();
-        Path instructions = textOnly ? CodexCliAgentRunner.textInstructionsFile() : null;
+        Path instructions = null;
+        if (textOnly) { // what the machine running it stages as ${run}/text-instructions.txt
+            instructions = home.resolve("text-instructions.txt");
+            Files.writeString(instructions, CodexCliAgentRunner.TEXT_INSTRUCTIONS);
+        }
         Files.writeString(home.resolve("config.toml"), "developer_instructions='KEEP_BACKGROUND_POLICY_MARKER'\n");
         var rendered = new java.util.ArrayList<String>(List.of(cli));
         List<String> run = new CodexCliAgentRunner(cli, 30).buildCommand(request, null, instructions);
@@ -100,20 +104,27 @@ class CodexCliAgentRunnerTest {
             if (run.get(i).equals("-c")) rendered.addAll(List.of("-c", run.get(++i)));
         }
         rendered.addAll(List.of("debug", "prompt-input", "hi"));
-        var builder = new ProcessBuilder(rendered).directory(home.toFile()).redirectErrorStream(true);
+        // stdout is the JSON; a warning the CLI prints (on stderr) mustn't land in it.
+        var builder = new ProcessBuilder(rendered).directory(home.toFile());
         builder.environment().put("CODEX_HOME", home.toString());
         var process = builder.start();
         // Consume while running: tool definitions can exceed the pipe buffer.
         var output = new java.io.ByteArrayOutputStream();
+        var errors = new java.io.ByteArrayOutputStream();
         Thread reader = Thread.ofPlatform().start(() -> {
             try { process.getInputStream().transferTo(output); }
+            catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        });
+        Thread errReader = Thread.ofPlatform().start(() -> {
+            try { process.getErrorStream().transferTo(errors); }
             catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
         });
         try {
             assertThat(process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
             reader.join(2000);
+            errReader.join(2000);
             String text = output.toString(java.nio.charset.StandardCharsets.UTF_8);
-            assertThat(process.exitValue()).as(text).isZero();
+            assertThat(process.exitValue()).as(errors.toString(java.nio.charset.StandardCharsets.UTF_8)).isZero();
             var input = new com.fasterxml.jackson.databind.ObjectMapper().readTree(text);
             var names = new java.util.ArrayList<String>();
             for (var item : input) for (var tool : item.path("tools")) names.add(tool.path("name").asText());
