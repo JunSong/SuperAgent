@@ -366,6 +366,11 @@ class RequirementProposalTest {
         }
 
         @Override
+        public boolean owns(String projectId, String user) {
+            return project.id().equals(projectId) && project.owner().equals(user);
+        }
+
+        @Override
         public boolean projectArchived(String projectId) {
             return false;
         }

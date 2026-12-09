@@ -1083,7 +1083,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         String continuesFrom = blankToNull(request.continuesFrom());
         if (continuesFrom != null) {
-            Task before = require(continuesFrom, who);
+            Task before = requireCollaborator(continuesFrom, who);
             if (agentId == null && taskAgents != null) {
                 agentId = taskAgents.agentOf(before.id()).orElse(null); // the same agent carries on its own work
             }
@@ -1249,7 +1249,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      * the scheduler starts it on its next pass. One that is only waiting starts by itself and is refused.
      */
     public TaskDto runNow(String id, String owner) {
-        Task task = require(id, owner);
+        Task task = requireCollaborator(id, owner);
         if (dependencies == null || task.status() != TaskStatus.PENDING || task.workspaceDir() != null
                 || TaskDependencies.wait(dependencies.of(id), d -> tasks.findTask(d).orElse(null), this::finished).blocker() == null) {
             throw new TaskNotBlockedException(id);
@@ -1963,7 +1963,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      */
     public void reply(String id, String owner, String questionId, String text, List<ImageUploadDto> uploads, List<String> fileIds) {
         synchronized (schedulerLock) { // checking the question and moving the task on is one step
-            Task task = require(id, owner);
+            Task task = requireCollaborator(id, owner);
             if (questionId != null) {
                 com.superagent.api.task.TaskCardDto.Question q = questionOf(task);
                 if (q == null || !q.id().equals(questionId)) {
@@ -2203,7 +2203,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      * from the step it stopped on, with a fresh retry budget. Nothing done so far is redone.
      */
     public TaskDto resume(String id, String owner) {
-        Task task = require(id, owner);
+        Task task = requireCollaborator(id, owner);
         if (task.status() != TaskStatus.ERROR && task.status() != TaskStatus.STOPPED) {
             throw new IllegalArgumentException("只有失败或已停止的任务能继续");
         }
@@ -2292,7 +2292,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     }
 
     public void stop(String id, String owner) {
-        Task waiting = require(id, owner);
+        Task waiting = requireStopper(id, owner);
         if (splits(waiting)) {
             children(id).stream().filter(k -> !finished(k)).forEach(k -> stop(k.id(), owner));
             if (waiting.status() == TaskStatus.WAITING) {
@@ -2346,7 +2346,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
     /** Soft delete: marks the task DELETED so it drops out of the list; the row is kept. */
     public void delete(String id, String owner) {
-        Task task = require(id, owner);
+        Task task = requireStopper(id, owner);
         children(id).forEach(k -> delete(k.id(), owner));
         Cancellation cancellation = activeRuns.get(id);
         if (cancellation != null) {
@@ -3953,8 +3953,8 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     }
 
     /**
-     * As {@link #require}, but also for members of the project the task was made in: they can see every task in it,
-     * while acting on one (steering, stopping, deleting) stays with whoever started it.
+     * As {@link #require}, but also for members of the project the task was made in: they can see every task in it.
+     * What they may do to one: {@link #requireCollaborator} (carry it on) and {@link #requireStopper} (stop, delete).
      */
     private Task requireVisible(String id, String user) {
         return visible(id, user).orElseThrow(() -> new TaskNotFoundException(id));
@@ -3965,6 +3965,55 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 .filter(t -> t.status() != TaskStatus.DELETED)
                 .filter(t -> (t.createdBy() != null && t.createdBy().equals(user))
                         || (projects != null && projects.visibleThroughProject(com.superagent.core.project.ProjectItemKind.TASK, id, user)));
+    }
+
+    /**
+     * The task {@code user} may move on (reply to, resume, run now, carry on from): its creator's, or one in a project
+     * the user is a member of while that project isn't archived. The run stays its creator's (computer, spend).
+     */
+    private Task requireCollaborator(String id, String user) {
+        Task task = live(id);
+        if (user != null && user.equals(task.createdBy())) {
+            return task;
+        }
+        String project = projectOf(task);
+        if (project == null || !projects.member(project, user)) {
+            throw new TaskNotFoundException(id);
+        }
+        if (projects.projectArchived(project)) {
+            throw new TaskForbiddenException("项目已归档，里面的任务只能查看");
+        }
+        return task;
+    }
+
+    /** The task {@code user} may stop or delete, which can't be taken back: its creator's, or one in a project they own. */
+    private Task requireStopper(String id, String user) {
+        Task task = live(id);
+        if (user != null && user.equals(task.createdBy())) {
+            return task;
+        }
+        String project = projectOf(task);
+        if (project == null || !projects.member(project, user)) {
+            throw new TaskNotFoundException(id);
+        }
+        if (!projects.owns(project, user)) {
+            throw new TaskForbiddenException("只有任务的创建人和项目负责人能停止或删除它");
+        }
+        return task;
+    }
+
+    private Task live(String id) {
+        return tasks.findTask(id).filter(t -> t.status() != TaskStatus.DELETED).orElseThrow(() -> new TaskNotFoundException(id));
+    }
+
+    /** The project the task was made in; a subtask belongs to its complex task's. Null outside any project. */
+    private String projectOf(Task task) {
+        if (projects == null) {
+            return null;
+        }
+        String parent = links == null ? null : links.find(task.id()).map(com.superagent.core.task.TaskLink::parentId).orElse(null);
+        String top = parent != null ? parent : task.id();
+        return projects.projectOfTask(top).orElse(null);
     }
 
     /** The live task if it belongs to {@code owner}; anything else — missing or someone else's — is "not found". */
