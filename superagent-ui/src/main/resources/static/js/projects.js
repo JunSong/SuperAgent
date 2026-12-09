@@ -261,8 +261,9 @@ async function openProject(p) {
   }
   renderProjectHead(p);
   renderProjectSide();
-  pjBindChat(p);
+  const chatReady = pjBindChat(p); // its conversation, once loaded (undefined: no chat here)
   const page = await api.projectTasks(p.id).catch(() => null);
+  await chatReady;
   if (!pjCurrent || pjCurrent.id !== p.id) return;
   const all = (page && page.items) || [];
   pjTasks = all.filter(t => t.source !== "automation"); // an automation's tasks are in its runs, not in the project's work
@@ -319,7 +320,7 @@ function pjBindChat(p) {
   }
   pjel.headAgent.value = agent.id;
   el.composer.hidden = false;
-  selectAgent(agent).then(() => {
+  return selectAgent(agent).then(() => {
     if (!agent.sessionId && activeAgentId === agent.id) {
       el.messages.replaceChildren(pjNote(L("proj.chatStart", { name: agent.name })));
       el.messages.firstChild.className = "empty-state pj-empty";
