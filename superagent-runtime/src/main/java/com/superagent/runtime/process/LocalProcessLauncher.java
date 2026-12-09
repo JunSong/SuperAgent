@@ -127,6 +127,8 @@ public class LocalProcessLauncher implements ProcessLauncher {
         };
     }
 
+    private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
+
     /** The process builder as it will start, before the sandbox wraps it; package-visible for tests. */
     ProcessBuilder build(LaunchSpec spec) {
         ProcessBuilder pb = new ProcessBuilder(new java.util.ArrayList<>(spec.argv())); // CliPaths rewrites argv[0]
@@ -138,6 +140,9 @@ public class LocalProcessLauncher implements ProcessLauncher {
         }
         if (spec.findCli() && cliPaths != null) {
             cliPaths.apply(pb);
+        }
+        if (WINDOWS) {
+            pb.command(WindowsArgs.quote(pb.command())); // the program as it will start: after CliPaths
         }
         pb.environment().putAll(spec.env());
         spec.unsetEnv().forEach(pb.environment()::remove);
