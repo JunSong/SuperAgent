@@ -124,9 +124,10 @@ public final class WorkerConnection implements Channel.Receiver {
         WorkerLink l = registry.linkFor(workerId());
         l.attach(channel);
         link = l; // before answering: what it sends once registered goes to the link
+        // Online before answering: whatever follows the answer (work for it, drain / resume) finds it connected.
+        registry.attach(this);
         channel.send(new Message.Registered(Wire.MAJOR, Wire.MINOR, WorkerRegistry.HEARTBEAT_SECONDS,
                 WorkerRegistry.GRACE_SECONDS, workerId(), credential));
-        registry.attach(this);
         if (seenBefore != null) {
             registry.returned(l, seenBefore);
         }
