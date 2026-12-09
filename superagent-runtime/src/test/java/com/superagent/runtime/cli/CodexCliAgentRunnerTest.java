@@ -91,7 +91,11 @@ class CodexCliAgentRunnerTest {
         var request = new AgentRunRequest("s", null, home.toString(), "hi", null,
                 List.of("mcp__superagent__internal"), false, null, null);
         if (textOnly) request = request.asTextOnly();
-        Path instructions = textOnly ? CodexCliAgentRunner.textInstructionsFile() : null;
+        Path instructions = null;
+        if (textOnly) { // what the machine running it stages as ${run}/text-instructions.txt
+            instructions = home.resolve("text-instructions.txt");
+            Files.writeString(instructions, CodexCliAgentRunner.TEXT_INSTRUCTIONS);
+        }
         Files.writeString(home.resolve("config.toml"), "developer_instructions='KEEP_BACKGROUND_POLICY_MARKER'\n");
         var rendered = new java.util.ArrayList<String>(List.of(cli));
         List<String> run = new CodexCliAgentRunner(cli, 30).buildCommand(request, null, instructions);

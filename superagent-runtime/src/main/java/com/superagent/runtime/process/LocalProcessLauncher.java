@@ -141,7 +141,7 @@ public class LocalProcessLauncher implements ProcessLauncher {
         }
         pb.environment().putAll(spec.env());
         spec.unsetEnv().forEach(pb.environment()::remove);
-        com.superagent.runtime.cli.CodexCliAgentRunner.configureLeanProcess(pb);
+        com.superagent.runtime.cli.CodexLeanProcess.configureLeanProcess(pb);
         switch (spec.stderr()) {
             case MERGE -> pb.redirectErrorStream(true);
             case DISCARD -> pb.redirectError(ProcessBuilder.Redirect.DISCARD);
