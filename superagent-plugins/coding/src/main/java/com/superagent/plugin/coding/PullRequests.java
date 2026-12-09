@@ -72,6 +72,64 @@ final class PullRequests {
         return r.path("web_url").asText();
     }
 
+    /**
+     * The repository is there, readable with the owner's token, and has {@code branch} when one is named. Asked of its
+     * host's API, the one merge requests are opened on: the control plane runs no git of its own.
+     */
+    void reachable(String connector, String repo, String token, String branch) {
+        String path = Workspace.path(repo);
+        String project, branchUrl;
+        if (GITHUB.equals(connector)) {
+            project = "https://api.github.com/repos/" + path;
+            branchUrl = project + "/branches/";
+        } else {
+            project = siteOf(repo) + "/api/v4/projects/" + URLEncoder.encode(path, StandardCharsets.UTF_8);
+            branchUrl = project + "/repository/branches/";
+        }
+        int found = status(project, connector, token);
+        Integer hasBranch = found == 200 && branch != null
+                ? status(branchUrl + URLEncoder.encode(branch, StandardCharsets.UTF_8), connector, token) : null;
+        String problem = problem(repo, branch, found, hasBranch);
+        if (problem != null) {
+            throw new IllegalArgumentException(problem);
+        }
+    }
+
+    /** What is wrong, in the owner's words, from the two answers (-1: no answer at all); null when nothing is. */
+    static String problem(String repo, String branch, int project, Integer branchStatus) {
+        if (project == -1) {
+            return "连不上 " + siteOf(repo) + "：请确认这台服务器能访问它";
+        }
+        if (project == 401) {
+            return "你授权的令牌在 " + siteOf(repo) + " 上不能用了：请到「连接」页更换（要带 api 和 write_repository 权限）";
+        }
+        if (project == 403 || project == 404) {
+            return "读不到仓库 " + repo + "：请确认地址对、仓库存在，并且你授权的账号有权限访问";
+        }
+        if (project != 200) {
+            return "检查仓库 " + repo + " 时出错（HTTP " + project + "），请稍后再试";
+        }
+        if (branchStatus != null && branchStatus == 404) {
+            return "仓库 " + repo + " 里没有分支 " + branch;
+        }
+        return null;
+    }
+
+    private int status(String url, String connector, String token) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).GET();
+        b = GITHUB.equals(connector) ? b.header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json")
+                : b.header("PRIVATE-TOKEN", token);
+        try {
+            return http.send(b.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+        } catch (IOException e) {
+            org.slf4j.LoggerFactory.getLogger(PullRequests.class).info("checking {} failed: {}", url, e.toString());
+            return -1;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return -1;
+        }
+    }
+
     private JsonNode send(HttpRequest request) throws IOException {
         try {
             HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());

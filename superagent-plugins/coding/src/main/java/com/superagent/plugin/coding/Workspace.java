@@ -144,20 +144,6 @@ final class Workspace {
                 : List.of();
     }
 
-    /** A remote is there and readable with these credentials (and has {@code branch}, when one is named). */
-    void reachable(String repo, String branch, Map<String, String> auth) {
-        Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
-        Git.Result r = git.git(tmp, 30, auth, "ls-remote", "--heads", repo);
-        if (!r.ok()) {
-            // git's own words stay in the log: they can describe whatever the server reached.
-            org.slf4j.LoggerFactory.getLogger(Workspace.class).info("ls-remote {} failed: {}", repo, Git.tail(r.output(), 500));
-            throw new IllegalArgumentException("读不到仓库 " + repo + "：请确认地址对、仓库存在，并且你授权的账号有权限访问");
-        }
-        if (branch != null && r.out().lines().noneMatch(l -> l.endsWith("refs/heads/" + branch))) {
-            throw new IllegalArgumentException("仓库 " + repo + " 里没有分支 " + branch);
-        }
-    }
-
     // --- provisioning ---
 
     /** Makes the task's own working copy on its own branch, and returns where it is. */
