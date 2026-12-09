@@ -227,6 +227,11 @@ function typeCell(c) {
   return td;
 }
 
+/** A token each person enters themselves (their own GitLab, Jira or Confluence token), not one the company sets. */
+function ownToken(c) {
+  return c.needsAuthorization && (c.authMethod === "personal_token" || c.authMethod === "shared_and_personal");
+}
+
 /** A person's own state, in a word: connected, not yet, or waiting for an administrator. */
 function employeeState(c) {
   // What a person authorizes on a merged row is its own part (Feishu docs are theirs; messages are linked by phone).
@@ -249,6 +254,11 @@ function employeeState(c) {
   }
   if (part !== c) { // the merged row's own authorization (Feishu docs)
     if (!part.oauthConfigured) { say(L("conn.notSetUp"), true); return td; }
+    say(part.authorized ? L("conn.status.connected") : L("conn.status.notConnected"), !part.authorized);
+    return td;
+  }
+  if (ownToken(part)) {
+    if (part.setUp === false) { say(L("conn.notSetUp"), true); return td; } // e.g. no Confluence site yet
     say(part.authorized ? L("conn.status.connected") : L("conn.status.notConnected"), !part.authorized);
     return td;
   }
@@ -290,6 +300,15 @@ function employeeAction(c) {
     } else {
       add("conn.connect", () => part.oauthConfigured ? oauthConnect(part) : notReady());
     }
+    td.appendChild(cell);
+    return td;
+  }
+  if (ownToken(part)) {
+    if (part.setUp === false) add("conn.connect", notReady);
+    else if (part.authorized) {
+      add("conn.changeToken", () => openTokenModal(part), true);
+      disconnect();
+    } else add("conn.enterToken", () => openTokenModal(part));
     td.appendChild(cell);
     return td;
   }
