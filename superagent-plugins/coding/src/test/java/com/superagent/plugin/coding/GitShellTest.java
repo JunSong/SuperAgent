@@ -34,7 +34,7 @@ class GitShellTest {
         assertThat(Git.gitBash(path)).isEmpty();
         assertThat(Git.shellCommand("mvn test", true, Optional.empty())).containsExactly("cmd.exe", "/c", "mvn test");
         assertThat(Git.shellCommand("mvn test", true, Optional.of(Path.of("C:/Git/bin/bash.exe"))))
-                .containsExactly(Path.of("C:/Git/bin/bash.exe").toString(), "-c", "mvn test");
+                .containsExactly(Path.of("C:/Git/bin/bash.exe").toString(), "-c", Git.GIT_BASH_PATH + "mvn test");
         assertThat(Git.shellCommand("mvn test", false, Optional.empty())).containsExactly("/bin/sh", "-c", "mvn test");
     }
 

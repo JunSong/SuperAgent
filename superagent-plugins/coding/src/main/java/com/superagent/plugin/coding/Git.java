@@ -186,8 +186,15 @@ final class Git {
         if (!windows) {
             return List.of("/bin/sh", "-c", command);
         }
-        return gitBash.map(b -> List.of(b.toString(), "-c", command)).orElseGet(() -> List.of("cmd.exe", "/c", command));
+        return gitBash.map(b -> List.of(b.toString(), "-c", GIT_BASH_PATH + command))
+                .orElseGet(() -> List.of("cmd.exe", "/c", command));
     }
+
+    /**
+     * Git Bash's own tools ahead, as its terminal has them: started as a program (not its terminal, not a login shell)
+     * its PATH is the machine's, where Git for Windows puts only {@code cmd}, and even {@code cat} isn't found.
+     */
+    static final String GIT_BASH_PATH = "export PATH=\"/mingw64/bin:/usr/bin:$PATH\"; ";
 
     /** Git for Windows' bash, as {@link com.superagent.runtime.process.Programs#gitBash} finds it. */
     static java.util.Optional<Path> gitBash(String path) {
