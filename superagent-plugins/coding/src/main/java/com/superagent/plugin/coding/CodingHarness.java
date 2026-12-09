@@ -385,8 +385,9 @@ public class CodingHarness implements TaskHarness {
             ws.resolve(s, blank(branch), m.codeRoots());
             return;
         }
-        Map<String, String> auth = remoteAuth(host, owner, s);
-        ws.reachable(s.repo, blank(branch), auth);
+        remoteAuth(host, owner, s); // https, and a token this remote may have
+        Auth a = remoteToken(host, owner, s);
+        pullRequests.reachable(a.connector(), s.repo, a.token(), blank(branch));
     }
 
     @Override

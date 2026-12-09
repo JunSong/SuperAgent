@@ -556,6 +556,15 @@ class CodingHarnessTest {
         assertThat(PullRequests.connectorFor("https://evil.example.net/team/app.git", site)).isNull();
         assertThat(PullRequests.connectorFor("http://gitlab.example.com/team/app.git", site)).isNull();
         assertThat(PullRequests.connectorFor("https://github.com/o/r.git", null)).isEqualTo(PullRequests.GITHUB);
+
+        // A remote is checked on its host's API (the control plane runs no git): what each answer tells the owner.
+        String app = "https://gitlab.example.com/team/app.git";
+        assertThat(PullRequests.problem(app, "main", 200, 200)).isNull();
+        assertThat(PullRequests.problem(app, null, 200, null)).isNull();
+        assertThat(PullRequests.problem(app, "dev", 200, 404)).contains("没有分支 dev");
+        assertThat(PullRequests.problem(app, null, 404, null)).contains("读不到仓库");
+        assertThat(PullRequests.problem(app, null, 401, null)).contains("更换");
+        assertThat(PullRequests.problem(app, null, -1, null)).contains("连不上 https://gitlab.example.com");
     }
 
 
