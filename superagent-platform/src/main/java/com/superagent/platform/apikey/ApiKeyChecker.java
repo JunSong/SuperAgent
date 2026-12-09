@@ -43,6 +43,8 @@ public class ApiKeyChecker {
         if (!enabled) {
             return;
         }
+        scheduler.execute(() -> companies.forEach(() -> keys.list().stream().filter(k -> k.enabled())
+                .forEach(k -> keys.refreshModelsNow(k.id()))));
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(keys::checkAll), 60, seconds, TimeUnit.SECONDS);
         log.info("api key checker started (every {}s)", seconds);
     }

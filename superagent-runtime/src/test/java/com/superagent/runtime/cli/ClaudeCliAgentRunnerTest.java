@@ -21,6 +21,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Verifies the persona is injected as {@code --append-system-prompt} before the {@code --} separator. */
 class ClaudeCliAgentRunnerTest {
 
+    @Test
+    void backgroundTextDisablesToolsAndSkillsAcrossRequestCopies() {
+        var request = new AgentRunRequest("s", null, "/tmp/ws", "summarize", "sonnet",
+                List.of("Bash"), true, "{\"mcpServers\":{}}", null).asTextOnly()
+                .withAgentSessionId(null).withEffort("low").withThinkingTokens(1000)
+                .withCredential(null).withAddDirs(List.of("/tmp/code"))
+                .onLocalAccount("personal-model").withRunKey("worker-run");
+        assertThat(request.textOnly()).isTrue();
+        assertThat(request.localAccount()).isTrue();
+        assertThat(request.runKey()).isEqualTo("worker-run");
+        assertThat(request.allowedTools()).isEmpty();
+        assertThat(request.mcpConfig()).isNull();
+        assertThat(request.addDirs()).isEmpty();
+        assertThat(request.skipPermissions()).isFalse();
+        assertThat(new ClaudeCliAgentRunner("claude", 30).buildCommand(request, null))
+                .containsSubsequence("--tools", "")
+                .contains("--disable-slash-commands", "--strict-mcp-config")
+                .doesNotContain("--dangerously-skip-permissions");
+    }
+
     private final ClaudeCliAgentRunner runner = new ClaudeCliAgentRunner("claude", 600);
 
     private static AgentRunRequest request(String systemPrompt) {

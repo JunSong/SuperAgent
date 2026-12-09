@@ -36,7 +36,8 @@ public record ApiKeyDto(String id, String name, String openaiBaseUrl, String ant
 
     /**
      * One model a key can reach, the CLI that should run it (its vendor's own, or a protocol-compatible one), and its
-     * last inference status through that CLI ({@code ok} / {@code error}; null = not checked yet).
+     * last inference status through that CLI ({@code ok} / {@code error}). A model that has not completed an
+     * inference check is reported as {@code error}, so callers only have to handle healthy and failing models.
      */
     public record Discovered(String id, String cli, String source, String status, String keyName, String error) {
     }

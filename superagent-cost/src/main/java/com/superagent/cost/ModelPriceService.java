@@ -114,15 +114,37 @@ public class ModelPriceService implements ModelRouter {
 
     private final ProviderService providers;
     private final SystemSettingStore store;
+    private com.superagent.platform.apikey.ApiKeyService apiKeys;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setApiKeys(com.superagent.platform.apikey.ApiKeyService apiKeys) { this.apiKeys = apiKeys; }
+
+    /** Keep the catalogue and saved list in sync after a Key or its completed check changes. */
+    @org.springframework.context.event.EventListener
+    public void onKeyModelsChanged(com.superagent.platform.apikey.ApiKeyService.ModelsChanged event) {
+        if (apiKeys == null) return;
+        java.util.Map<String, String> clis = new java.util.HashMap<>();
+        java.util.Map<String, java.util.List<String>> keys = new java.util.HashMap<>();
+        apiKeys.discover().forEach(m -> {
+            clis.putIfAbsent(m.id(), m.cli());
+            keys.computeIfAbsent(m.id(), ignored -> new java.util.ArrayList<>()).add(m.keyName());
+        });
+        if (providers.localLogins().stream().anyMatch(l -> "codex".equals(l.cli()) && l.loggedIn())) {
+            providers.localLoginModels().stream().filter(m -> "ok".equals(m.status()))
+                    .forEach(m -> clis.putIfAbsent(m.id(), "codex"));
+        }
+        setDiscovered(clis, keys);
+        for (String id : event.removed()) {
+            if (!clis.containsKey(id) && onList(store.all().get(OPEN + id))) {
+                store.put(OPEN + id, null);
+            }
+        }
+    }
     private com.superagent.platform.settings.SettingsService settings; // null in tests: no default model
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
     // Keyed by company + "/" + model: one company's failing key or relay says nothing about another's.
     /** Models the company's keys can reach, mapped to the CLI their vendor owns; set by the Models page's refresh. */
-    private volatile java.util.Map<String, String> discoveredCli = java.util.Map.of();
-    /** Which shared keys list each model; for the model detail page. */
-    private volatile java.util.Map<String, java.util.List<String>> discoveredKeys = java.util.Map.of();
-    /** A Models-page refresh produced an authoritative key/login catalogue; old CLI caches must not leak into it. */
-    private volatile boolean discoveredCurrent;
+    private record DiscoveredCatalog(java.util.Map<String, String> clis, java.util.Map<String, java.util.List<String>> keys) { }
+    private final java.util.Map<String, DiscoveredCatalog> discoveredByCompany = new java.util.concurrent.ConcurrentHashMap<>();
 
     private final java.util.Map<String, Instant> failedUntil = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, String> failedWhy = new java.util.concurrent.ConcurrentHashMap<>();
@@ -219,7 +241,8 @@ public class ModelPriceService implements ModelRouter {
         Map<String, String> saved = store.all();
         Map<String, String> clis = new LinkedHashMap<>();
         Map<String, Boolean> available = new LinkedHashMap<>();
-        if (!discoveredCurrent) {
+        DiscoveredCatalog catalog = discoveredByCompany.get(TenantContext.require());
+        if (catalog == null) {
             for (ProviderCatalog.Entry e : ProviderCatalog.all()) {
                 if (!providers.enabled(e.key())) {
                     continue;
@@ -243,7 +266,7 @@ public class ModelPriceService implements ModelRouter {
                     clis.putIfAbsent(id, null);
                     available.putIfAbsent(id, false);
                 });
-        discoveredCli.forEach((id, cli) -> {
+        (catalog == null ? java.util.Map.<String, String>of() : catalog.clis()).forEach((id, cli) -> {
             clis.putIfAbsent(id, cli);
             // The explicit refresh just listed this from a healthy key (or checked local Codex login).
             available.put(id, true);
@@ -491,9 +514,7 @@ public class ModelPriceService implements ModelRouter {
      */
     /** What the keys discovered this time; the Models page shows these alongside the CLIs' own catalogs. */
     public void setDiscovered(java.util.Map<String, String> cliById, java.util.Map<String, java.util.List<String>> keysById) {
-        this.discoveredCli = java.util.Map.copyOf(cliById);
-        this.discoveredKeys = java.util.Map.copyOf(keysById);
-        this.discoveredCurrent = true;
+        discoveredByCompany.put(TenantContext.require(), new DiscoveredCatalog(java.util.Map.copyOf(cliById), java.util.Map.copyOf(keysById)));
     }
 
     public ModelPricesDto overview() {
@@ -541,7 +562,8 @@ public class ModelPriceService implements ModelRouter {
                 c.released(), c.source(), c.manual(), c.forTasks(), l.available(), c.tier(), l.autoTier(), l.tierManual(),
                 l.enabled(), manualCli != null && !manualCli.isBlank(), providers.installed(c.cli()),
                 cliOptions(), recommended, recommendedManual,
-                discoveredKeys.getOrDefault(c.id(), List.of()));
+                java.util.Optional.ofNullable(discoveredByCompany.get(TenantContext.require()))
+                        .map(catalog -> catalog.keys().getOrDefault(c.id(), List.of())).orElse(List.of()));
     }
 
     /**

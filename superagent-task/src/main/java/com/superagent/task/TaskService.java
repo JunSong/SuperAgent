@@ -2801,7 +2801,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             throw new IllegalArgumentException(notHere);
         }
         CredentialService.Choice choice = credentials == null || computerOf.isPresent() ? new CredentialService.Choice(null)
-                : credentials.current(cli);
+                : credentials.current(cli, model);
         boolean managed = computerOf.isEmpty() && managedRuns != null && managedRuns.managed(cli);
         // #34: turnId = task.id(); payer = task creator. Managed path injects a run token, never the company Key.
         // Open before UsageContext so CLI TOKENS share the managed runId with gateway settlements.
@@ -2970,7 +2970,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             boolean nothingSaid = text.isEmpty() && result.get() == null;
             if (!managed && computerOf.isEmpty() && credentials != null && nothingSaid && error.get() != null
                     && !cancellation.isCancelled() && !detached.contains(task.id())) {
-                java.util.Optional<CredentialService.Choice> next = credentials.failover(cli, choice, error.get());
+                java.util.Optional<CredentialService.Choice> next = credentials.failover(cli, model, choice, error.get());
                 if (next.isPresent()) {
                     redactor.add(next.get().credential());
                     log.info("task {}: retrying the turn on endpoint {}", task.id(), next.get().id());

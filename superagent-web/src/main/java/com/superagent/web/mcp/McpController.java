@@ -36,10 +36,24 @@ public class McpController {
 
     private static final Logger log = LoggerFactory.getLogger(McpController.class);
     private static final String PROTOCOL_VERSION = "2024-11-05";
+    // A reproducible estimate for the actual serialized MCP tool definitions. The target model may use a different
+    // tokenizer, and CLI-provided tools / prompts are not included in this count.
+    private static final com.knuddels.jtokkit.api.Encoding TOOL_ENCODING =
+            com.knuddels.jtokkit.Encodings.newLazyEncodingRegistry()
+                    .getEncoding(com.knuddels.jtokkit.api.EncodingType.CL100K_BASE);
 
     private final McpGrants grants;
     private final List<McpToolProvider> providers;
     private final ObjectMapper mapper = new ObjectMapper();
+    private boolean compactChat;
+
+    @org.springframework.beans.factory.annotation.Value("${superagent.mcp.compact-chat:true}")
+    void setCompactChat(boolean enabled) { compactChat = enabled; }
+
+    private boolean compact(McpGrants.Grant grant) {
+        return compactChat && (grant.kind() == McpGrants.Kind.CHAT
+                || grant.kind() == McpGrants.Kind.SUPER && grant.sessionId() != null);
+    }
 
     public McpController(McpGrants grants, List<McpToolProvider> providers) {
         this.grants = grants;
@@ -95,13 +109,51 @@ public class McpController {
                 tools.add(t);
             }
         }));
+        if (grant.kind() == McpGrants.Kind.CHAT || (grant.kind() == McpGrants.Kind.SUPER && grant.sessionId() != null)) {
+            String serialized = tools.toString();
+            log.info("chat MCP tool baseline: count={}, bytes={}, cl100k_tokens={} (platform MCP only)",
+                    tools.size(), serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+                    TOOL_ENCODING.countTokens(serialized));
+        }
         ObjectNode result = mapper.createObjectNode();
+        if (compact(grant)) {
+            StringBuilder catalog = new StringBuilder("平台内部操作。op 使用下面的操作名；args 为对象。先用 op=describe,args={name:操作名} 获取参数定义，再执行。操作目录：");
+            tools.forEach(t -> catalog.append('\n').append(t.path("name").asText()).append(": ")
+                    .append(t.path("description").asText().split("[。\\n]", 2)[0]));
+            var entry = com.superagent.runtime.mcp.McpTools.tool("internal", catalog.toString(),
+                    com.superagent.runtime.mcp.McpTools.props(
+                            com.superagent.runtime.mcp.McpTools.req("op", "string", "操作名或 describe"),
+                            com.superagent.runtime.mcp.McpTools.req("args", "object", "操作参数")), "op", "args");
+            ArrayNode compact = mapper.createArrayNode().add(entry);
+            log.info("chat MCP compact baseline: count=1, cl100k_tokens={}", TOOL_ENCODING.countTokens(compact.toString()));
+            result.set("tools", compact);
+            return result;
+        }
         result.set("tools", tools);
         return result;
     }
 
     private ObjectNode callTool(McpGrants.Grant grant, JsonNode params) {
         String name = params.path("name").asText("");
+        if (compact(grant) && "internal".equals(name)) {
+            JsonNode input = params.path("arguments");
+            String op = input.path("op").asText("");
+            JsonNode args = input.path("args");
+            if (!args.isObject()) throw new McpToolException("args 必须是对象");
+            if ("describe".equals(op)) {
+                String target = args.path("name").asText("");
+                if (!grant.offers(target)) throw new McpToolException("此操作没有授权：" + target);
+                JsonNode definition = providersFor(grant).stream().flatMap(p -> p.tools().stream())
+                        .filter(t -> target.equals(t.path("name").asText())).findFirst()
+                        .orElseThrow(() -> new McpToolException("Unknown operation: " + target));
+                return textContent(definition.toString(), false);
+            }
+            ObjectNode forwarded = mapper.createObjectNode().put("name", op);
+            forwarded.set("arguments", args);
+            // Resolve through the original grant and provider checks; the wrapper grants no additional authority.
+            if ("internal".equals(op)) throw new McpToolException("不允许递归调用入口");
+            return callTool(grant, forwarded);
+        }
         if (!grant.offers(name)) {
             throw new McpToolException("这个工具这次没有带过来：" + name); // not listed for this turn
         }

@@ -453,7 +453,11 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
             cmd.add(request.agentSessionId());
         }
 
-        if (request.skipPermissions()) {
+        if (request.textOnly()) {
+            cmd.add("--tools");
+            cmd.add("");
+            cmd.add("--disable-slash-commands");
+        } else if (request.skipPermissions()) {
             log.warn("session {} starting with --dangerously-skip-permissions: the agent may run any tool "
                     + "without approval. Enable superagent.agent.skip-permissions only in an isolated sandbox.",
                     request.sessionId());

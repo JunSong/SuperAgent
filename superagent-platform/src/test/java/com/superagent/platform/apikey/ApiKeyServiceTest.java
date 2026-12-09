@@ -18,15 +18,62 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ApiKeyServiceTest {
 
+    @org.junit.jupiter.api.BeforeEach void company() { com.superagent.core.tenant.TenantContext.set("test-company"); }
+    @org.junit.jupiter.api.AfterEach void clearCompany() { com.superagent.core.tenant.TenantContext.clear(); }
+
     @TempDir
     Path tmp;
 
     private static final class Store implements ApiKeyStore {
-        final List<ApiKey> rows = new ArrayList<>();
+        final List<ApiKey> rows = new java.util.concurrent.CopyOnWriteArrayList<>();
         @Override public List<ApiKey> list() { return rows; }
         @Override public Optional<ApiKey> find(String id) { return rows.stream().filter(k -> k.id().equals(id)).findFirst(); }
         @Override public ApiKey save(ApiKey k) { rows.removeIf(x -> x.id().equals(k.id())); rows.add(k); return k; }
         @Override public void delete(String id) { rows.removeIf(x -> x.id().equals(id)); }
+    }
+
+    @Test
+    void checksModelsWithTheSpecificKeyInBackgroundAndRechecksWhenReenabled() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[{\"id\":\"model-good\"},{\"id\":\"model-bad\"}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.createContext("/v1/chat/completions", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            boolean good = body.contains("model-good") && "Bearer sk-test".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] response = (good ? "{\"choices\":[{\"message\":{\"content\":\"1\"}}]}" : "{}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(good ? 200 : 403, response.length);
+            try (var out = exchange.getResponseBody()) { out.write(response); }
+        });
+        server.start();
+        try {
+            ApiKeyService keys = new ApiKeyService(new Store(), new SecretCipher(null, tmp.resolve("async.key").toString()));
+            keys.useGuard(new EgressGuard(List.of("127.0.0.1")));
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+            var saved = keys.create(new ApiKeyDto.Save("key", base, null, "sk-test", false, true));
+            for (int i = 0; i < 200 && keys.modelsChecking(saved.id()); i++) Thread.sleep(10);
+            assertThat(keys.modelsChecking(saved.id())).isFalse();
+            assertThat(keys.discover()).extracting(ApiKeyDto.Discovered::id).containsExactly("model-good");
+            assertThat(keys.modelCounts().get(saved.id())).isEqualTo(1);
+            assertThat(keys.poolCredential("codex", "model-good")).isPresent();
+            assertThat(keys.poolCredential("codex", "model-bad")).isEmpty();
+            assertThat(keys.poolCredential("codex", "gpt-6.1-terra")).isEmpty();
+            assertThat(keys.models(saved.id())).anySatisfy(m -> {
+                assertThat(m.id()).isEqualTo("model-bad");
+                assertThat(m.status()).isEqualTo("error");
+                assertThat(m.error()).contains("403");
+            });
+            keys.setEnabled(saved.id(), false);
+            assertThat(keys.discover()).isEmpty();
+            assertThat(keys.poolCredential("codex", "model-good")).isEmpty();
+            keys.setEnabled(saved.id(), true);
+            for (int i = 0; i < 200 && keys.modelsChecking(saved.id()); i++) Thread.sleep(10);
+            assertThat(keys.discover()).extracting(ApiKeyDto.Discovered::id).containsExactly("model-good");
+            keys.delete(saved.id());
+            assertThat(keys.discover()).isEmpty();
+        } finally { server.stop(0); }
     }
 
     @Test
@@ -76,6 +123,8 @@ class ApiKeyServiceTest {
             var failed = keys.checkNow(bad.id());
             assertThat(failed.status()).isEqualTo("error");
             assertThat(failed.lastError()).contains("401");
+            // A healthy Key only proves its catalogue endpoint works; an unverified model must not be selectable yet.
+            assertThat(keys.discover()).isEmpty();
         } finally {
             server.stop(0);
         }
@@ -106,6 +155,17 @@ class ApiKeyServiceTest {
             ApiKeyService keys = new ApiKeyService(new Store(),
                     new SecretCipher(null, tmp.resolve("status.key").toString()));
             keys.useGuard(new EgressGuard(List.of("127.0.0.1")));
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+            var saved = keys.create(new ApiKeyDto.Save("relay", base, null, "sk-a", false, true));
+
+            // The detail API is deliberately two-state: before an inference probe can prove this model works,
+            // it is failing rather than a third, ambiguous "not checked" state.
+            var unchecked = keys.models(saved.id());
+            assertThat(unchecked).singleElement().satisfies(m -> {
+                assertThat(m.status()).isEqualTo("error");
+                assertThat(m.error()).contains("尚未完成");
+            });
+
             // The stored model carries an Instant, which plain Jackson cannot deserialize: reading the status
             // field directly must still work.
             String modelsJson = "[{\"id\":\"claude-haiku-4-5\",\"inferStatus\":\"ok\","
@@ -122,14 +182,8 @@ class ApiKeyServiceTest {
                         com.superagent.core.provider.ModelProvider provider) { return provider; }
                 @Override public void delete(String id) { }
             });
-            String base = "http://127.0.0.1:" + server.getAddress().getPort();
-            var saved = keys.create(new ApiKeyDto.Save("relay", base, null, "sk-a", false, true));
-
-            var models = keys.models(saved.id());
-            assertThat(models).anySatisfy(m -> {
-                assertThat(m.id()).isEqualTo("claude-haiku-4-5");
-                assertThat(m.status()).isEqualTo("ok");
-            });
+            // A provider's result does not prove this specific Key can run the model.
+            assertThat(keys.models(saved.id())).allMatch(m -> !"ok".equals(m.status()));
         } finally {
             server.stop(0);
         }

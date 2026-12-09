@@ -40,7 +40,7 @@ Object.assign(api, {
   stopTask: id => fetch("/api/v1/tasks/" + id + "/stop", { method: "POST" }),
   resumeTask: id => fetch("/api/v1/tasks/" + id + "/resume", { method: "POST" }).then(kbJson),
   runTaskNow: id => fetch("/api/v1/tasks/" + id + "/run-now", { method: "POST" }).then(kbJson),
-  deleteTask: id => fetch("/api/v1/tasks/" + id, { method: "DELETE" }),
+  deleteTask: id => fetch("/api/v1/tasks/" + id, { method: "DELETE" }).then(kbJson),
 });
 
 /** fetch with a deadline, so a slow endpoint shows an error instead of leaving the page blank. */
@@ -698,10 +698,49 @@ function listStatusBadge(t) {
 }
 
 async function deleteTask(t) {
-  if (!window.confirm(L("tasks.deleteConfirm", { name: t.title }))) return;
-  try { await api.deleteTask(t.id); } catch (e) { /* ignore */ }
+  if (!await confirmTaskAction(t, "delete")) return;
+  try {
+    await api.deleteTask(t.id);
+    showToast(L("tasks.deleteSuccess"), false);
+  } catch (e) {
+    showToast(L("tasks.deleteFailed", { reason: e.message }), true);
+    return;
+  }
   if (task.id === t.id) showTaskList();
   await loadTasks();
+}
+
+/** A deliberate task action always gets the same application confirmation, not a browser-native prompt. */
+async function confirmTaskAction(t, action) {
+  const note = action === "stop"
+    ? (t.status === "needs_confirmation" ? L("tasks.stopWaitingConfirm") : L("tasks.stopConfirm", { title: t.title || "" }))
+    : action === "resume" ? L("tasks.resumeConfirm")
+      : action === "export" ? L("tasks.exportConfirm")
+        : L("tasks.deleteConfirm", { name: t.title || "" });
+  return uiConfirm({
+    tone: action === "delete" || action === "stop" ? "danger" : "warn",
+    title: L("tasks." + action), name: t.title || "", label: L("tasks.actionTask"), note,
+    confirmText: L("tasks." + action),
+  });
+}
+
+async function exportTask(t) {
+  if (!await confirmTaskAction(t, "export")) return;
+  try {
+    const response = await fetch("/api/v1/tasks/" + encodeURIComponent(t.id) + "/export?scope=summary");
+    if (!response.ok) throw new Error(L("tasks.exportHttpFailed", { status: response.status }));
+    const blob = await response.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 0);
+    showToast(L("tasks.exportSuccess"), false);
+  } catch (e) {
+    showToast(L("tasks.exportFailed", { reason: e.message }), true);
+  }
 }
 
 // Where the back button goes: the task (and tab) shown before this one, or the page the task was opened from.
@@ -1751,36 +1790,38 @@ tel.pagerPrev.addEventListener("click", () => { taskPage = Math.max(1, taskPage 
 tel.pagerNext.addEventListener("click", () => { taskPage += 1; loadTasks(); });
 tel.resumeBtn.addEventListener("click", async () => {
   if (!task.id) return;
+  if (!await confirmTaskAction(task, "resume")) return;
   tel.resumeBtn.disabled = true;
   try {
     await api.resumeTask(task.id);
     await openTask(task.id);
-  } catch (e) { showToast(e.message, true); }
+    showToast(L("tasks.resumeSuccess"), false);
+  } catch (e) { showToast(L("tasks.resumeFailed", { reason: e.message }), true); }
   tel.resumeBtn.disabled = false;
 });
 tel.exportBtn.addEventListener("click", () => {
   if (!task.id) return;
-  // The run's time and cost breakdown (timing, usage, flow, model choices); ?scope=full adds the raw stream.
-  const a = document.createElement("a");
-  a.href = "/api/v1/tasks/" + encodeURIComponent(task.id) + "/export?scope=summary";
-  a.download = "";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  exportTask(task);
 });
 tel.stopBtn.addEventListener("click", async () => {
   if (!task.id) return;
-  // Waiting on a question, stopping throws the question away: say so, not just "stop?".
-  const ask = task.status === "needs_confirmation"
-    ? L("tasks.stopWaitingConfirm")
-    : L("tasks.stopConfirm", { title: task.title || "" });
-  if (!window.confirm(ask)) return;
-  try { await api.stopTask(task.id); } catch (e) { showToast(e.message, true); }
+  if (!await confirmTaskAction(task, "stop")) return;
+  try {
+    await api.stopTask(task.id).then(kbJson);
+    showToast(L("tasks.stopSuccess"), false);
+    await openTask(task.id);
+  } catch (e) { showToast(L("tasks.stopFailed", { reason: e.message }), true); }
 });
 tel.deleteBtn.addEventListener("click", async () => {
-  if (!task.id || !window.confirm(L("tasks.deleteConfirm2"))) return;
+  if (!task.id || !await confirmTaskAction(task, "delete")) return;
   const id = task.id;
-  try { await api.deleteTask(id); } catch (e) { /* ignore */ }
+  try {
+    await api.deleteTask(id);
+    showToast(L("tasks.deleteSuccess"), false);
+  } catch (e) {
+    showToast(L("tasks.deleteFailed", { reason: e.message }), true);
+    return;
+  }
   showTaskList();
   await loadTasks();
 });

@@ -114,6 +114,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private final FileService files;
     private final String defaultModel;
     private List<String> allowedTools;
+    @org.springframework.beans.factory.annotation.Value("${superagent.mcp.compact-chat:true}")
+    private boolean compactChat;
     /** The kinds of task the plugins bring: their confirm tables join the guide, their chat tools the allowlist. */
     private List<com.superagent.plugin.api.TaskKindPlugin> taskKinds = List.of();
 
@@ -757,11 +759,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                     worksInTasks(agent) ? ChatTaskResults.guide(taskKinds) : null);
         }
 
-        // The style guide follows this message (a technical question gets the technical one), so it rides on the
-        // turn's prompt: in the system prompt it made the "instructions" change on every such message, and they were
-        // sent again (and the CLI's context grew by another copy of them).
+        // Document standards belong to document/task execution, not every conversational message.
+        // A chat can obtain relevant standards on demand through its scoped skill tools.
         final String systemPrompt = basePrompt;
-        final String styleForTurn = styleGuidePrompt(agent, content);
 
         // Images are stored under the user message's id before it's appended, so a bad upload stores nothing.
         List<ImageAttachment> attached = new ArrayList<>(images.save(sessionId, userMessageId, uploads));
@@ -778,9 +778,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String prompt = text.isBlank() && !attached.isEmpty() ? ImageAttachmentStore.IMAGE_ONLY_PROMPT : text;
         if (delivered != null) {
             prompt = (text.isBlank() && attached.isEmpty() ? "" : prompt + "\n\n") + delivered.note();
-        }
-        if (styleForTurn != null && !styleForTurn.isBlank()) {
-            prompt = styleForTurn.strip() + "\n\n" + prompt;
         }
         // In a shared agent the model must know who is asking, so it can tell the members' requests apart.
         if (agent != null && !members.members(agent.id()).isEmpty()) {
@@ -812,7 +809,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         // A session's first turn starts from memory plus the latest messages; later turns resume their history
         // (the memory alone still rides along, for when the CLI has to start over on its own).
         String agentMemory = agent == null ? null
-                : session.agentSessionId() == null ? memory.context(agent, Set.of(userMessageId), user) : memory.read(agent);
+                : session.agentSessionId() == null ? chatMemoryContext(agent, userMessageId, user)
+                : compactChat ? memory.chatMemory(agent) : memory.read(agent);
         String turnPrompt = prompt;
         executor.execute(TenantContext.wrap(() -> {
             try {
@@ -852,26 +850,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         String project = projects == null ? null : projects.context(agent.id(), null).orElse(null);
         return joinPrompt(AgentCharacters.systemPrompt(agent), project);
-    }
-
-    private com.superagent.core.writing.StyleGuideSource styleGuide; // null in tests: no document standard
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setStyleGuide(com.superagent.core.writing.StyleGuideSource styleGuide) {
-        this.styleGuide = styleGuide;
-    }
-
-    /** The company's document standard, in every conversation (not only where an agent has the skill). */
-    String styleGuidePrompt(Agent agent, String message) {
-        return styleGuide(styleGuide, agent == null ? "" : agent.name() + " " + (agent.persona() == null ? "" : agent.persona()), message);
-    }
-
-    static String styleGuide(com.superagent.core.writing.StyleGuideSource source, String agentText, String message) {
-        if (source == null) {
-            return null;
-        }
-        boolean technical = com.superagent.core.writing.StyleGuideSource.looksTechnical(agentText + " " + (message == null ? "" : message));
-        return source.compactGuide(technical).orElse(null);
     }
 
     private static String joinPrompt(String a, String b) {
@@ -1065,7 +1043,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 runner = runners.get(nextType);
                 // Keep the same turnId (userMessageId); attempt() issues a fresh run token for the new CLI.
                 ChatSession moved = sessionForTurn(agent, next, true, user);
-                attempt = attempt(moved, agentType, runner, model, systemPrompt, memory.context(agent, Set.of(userMessageId), user),
+                attempt = attempt(moved, agentType, runner, model, systemPrompt, chatMemoryContext(agent, userMessageId, user),
                         prompt, attached, user, userMessageId, assistantMessageId, emitter, cancellation);
             }
             if (agent != null && !cancellation.isCancelled()) {
@@ -1075,7 +1053,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                     retried = true;
                     ChatSession fresh = overflowed(attempt) ? rotateForOverflow(agent, attempt.error()) : rotateSession(agent);
                     attempt = attempt(fresh, agentType, runner, model, systemPrompt,
-                            memory.context(agent, Set.of(userMessageId), user), prompt, attached, user, userMessageId,
+                            chatMemoryContext(agent, userMessageId, user), prompt, attached, user, userMessageId,
                             assistantMessageId, emitter, cancellation);
                     if (attempt.failed()) {
                         memory.recordFailure(agent, attempt.error());
@@ -1150,7 +1128,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             throw new IllegalArgumentException(notHere);
         }
         CredentialService.Choice choice = credentials == null || computerOf.isPresent() ? new CredentialService.Choice(null)
-                : credentials.current(cli);
+                : credentials.current(cli, model);
         boolean managed = computerOf.isEmpty() && modelRunLeases != null && modelRunLeases.managed(cli);
         // Managed: ensure the company has a Key (gateway will decrypt it), but inject only a run token into the CLI.
         // Issue the lease before UsageContext so CLI TOKENS share the same runId as gateway settlements.
@@ -1232,8 +1210,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             tools = new ArrayList<>(tools);
             tools.addAll(com.superagent.platform.connector.ConnectorService.toolPatterns(connected));
         }
+        if (compactChat && grant != null) {
+            tools = new ArrayList<>(tools.stream().filter(t -> !t.startsWith("mcp__superagent__")).toList());
+            tools.add("mcp__superagent__internal");
+        }
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
+        if (compactChat && grant != null) {
+            sent += "\n\n本轮平台内部工具统一通过 internal(op,args) 调用。操作名保持原工具名；先用 describe 获取具体参数定义，再用该操作名执行。以工具实际返回的数据为准。";
+        }
         if (special != null && turnTools != null) {
             sent = sent + "\n\n（文档、自动化、工作类型这些工具要在用户明确提到时才会带上；需要就请他说要做哪件事。）";
         }
@@ -1254,7 +1239,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             boolean nothingSaid = textAccumulator.isEmpty() && resultText.get() == null;
             if (!managed && computerOf.isEmpty() && credentials != null && nothingSaid && error.get() != null
                     && !cancellation.isCancelled()) {
-                Optional<CredentialService.Choice> next = credentials.failover(cli, choice, error.get());
+                Optional<CredentialService.Choice> next = credentials.failover(cli, model, choice, error.get());
                 if (next.isPresent()) {
                     redactor.add(next.get().credential());
                     log.info("session {}: retrying the turn on endpoint {}", session.id(), next.get().id());
@@ -1403,6 +1388,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** The timings of these sessions' replies, for showing under them. */
     public List<com.superagent.core.timing.TurnTiming> timings(java.util.Collection<String> sessionIds) {
         return timings == null ? List.of() : timings.forSessions(sessionIds);
+    }
+
+    private String chatMemoryContext(Agent agent, String messageId, String user) {
+        return compactChat ? memory.chatContext(agent, Set.of(messageId))
+                : memory.context(agent, Set.of(messageId), user);
     }
 
     /**

@@ -169,6 +169,24 @@ public class AgentMemoryService {
         return parts.isEmpty() ? null : String.join("\n\n", parts);
     }
 
+    /** Small startup context for interactive chats; full history/files remain available through scoped tools. */
+    public String chatContext(Agent agent, Collection<String> exclude) {
+        String remembered = chatMemory(agent);
+        List<ChatMessage> recent = messages(agent.id()).stream()
+                .filter(m -> exclude == null || !exclude.contains(m.id())).toList();
+        String transcript = AgentMemoryRules.chatCarryOver(recent, zone, Math.min(recentMessages, 2000));
+        if (transcript.isBlank()) return remembered;
+        String history = "## 最近对话（节选；完整内容用 chat_history_search / chat_history_read 查询）\n" + transcript;
+        return remembered == null ? history : remembered + "\n\n" + history;
+    }
+
+    public String chatMemory(Agent agent) {
+        String text = read(agent);
+        if (text == null || text.length() <= 3000) return text;
+        int end = Character.isHighSurrogate(text.charAt(2999)) ? 2999 : 3000;
+        return text.substring(0, end) + "\n（记忆节选；需要更多背景时通过记忆和历史查询工具读取。）";
+    }
+
     /** The agent's files, newest first, and the start of the newest text ones: where its earlier work ended up. */
     private String filesSection(Agent agent, String user) {
         if (files == null || user == null) {
@@ -546,7 +564,7 @@ public class AgentMemoryService {
             AgentRunRequest request = new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.workspace(), prompt,
                     model, List.of(), false, null, null, List.of(), null,
                     own ? null : managed != null ? managed.credential()
-                            : (credentials == null ? null : credentials.current(cli).credential()));
+                            : (credentials == null ? null : credentials.current(cli, model).credential())).asTextOnly();
             com.superagent.core.usage.UsageContext context = new com.superagent.core.usage.UsageContext(payerUserId,
                     source, agent.id(), null, null, type.cliName(), managedRunId);
             runner.run(own ? request.onLocalAccount() : request,

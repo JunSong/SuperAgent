@@ -13,6 +13,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class AgentMemoryRulesTest {
 
+    @Test
+    void chatCarryOverIsBoundedAndPointsToFullHistory() {
+        var history = List.of(new ChatMessage("long-message", "session", MessageRole.USER,
+                "start" + "x".repeat(20000) + "latest", Instant.now()));
+        assertThat(AgentMemoryRules.chatCarryOver(history, ZoneId.of("UTC"), 2000))
+                .hasSizeLessThanOrEqualTo(2000).contains("start", "latest", "chat_history_read", "long-message");
+        assertThat(AgentMemoryRules.chatCarryOver(history, ZoneId.of("UTC"), 0)).isEmpty();
+        assertThat(AgentMemoryRules.carryOver(history, ZoneId.of("UTC"), 2000).length()).isGreaterThan(4000);
+    }
+
     private static final Instant T0 = Instant.parse("2026-11-05T02:00:00Z");
     private static final Duration SETTLE = Duration.ofMinutes(2);
     private static final Duration IDLE = Duration.ofMinutes(30);

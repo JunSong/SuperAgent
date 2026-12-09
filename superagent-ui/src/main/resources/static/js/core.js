@@ -295,7 +295,7 @@ function uiConfirm({ tone, title, name, label, note, confirmText, confirmKey }) 
     cancel.textContent = L("common.cancel");
     const ok = document.createElement("button");
     ok.type = "button";
-    ok.className = "btn btn--danger";
+    ok.className = "btn " + (tone === "danger" ? "btn--danger" : "btn--primary");
     ok.textContent = confirmText || L(confirmKey || "common.delete");
     actions.append(cancel, ok);
     card.append(head, body, actions);

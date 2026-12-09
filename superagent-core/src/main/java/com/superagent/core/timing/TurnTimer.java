@@ -28,6 +28,7 @@ public final class TurnTimer {
     private long firstEvent = -1;
     private long firstOutput = -1;
     private long runEnd = -1;
+    private long resultAt = -1;
     private long dispatch;
     private long toolsTotal;
     private final Deque<Object[]> open = new ArrayDeque<>(); // {tool name, started at}
@@ -51,7 +52,7 @@ public final class TurnTimer {
             retry += now - attemptStart;
         }
         attemptStart = now;
-        firstEvent = firstOutput = runEnd = -1;
+        firstEvent = firstOutput = runEnd = resultAt = -1;
         dispatch = 0;
         toolsTotal = 0;
         open.clear();
@@ -69,9 +70,9 @@ public final class TurnTimer {
     public synchronized void attemptEnded() {
         Dispatch.unwatch(this);
         long now = clock.getAsLong();
-        runEnd = now;
+        runEnd = resultAt >= 0 ? resultAt : now;
         while (!open.isEmpty()) {
-            closeTool(now); // a tool that never reported back ran until the end
+            closeTool(runEnd); // a tool that never reported back ran until the terminal result
         }
     }
 
@@ -93,6 +94,7 @@ public final class TurnTimer {
         if (output && firstOutput < 0) {
             firstOutput = now;
         }
+        if (type == AgentEventType.RESULT) resultAt = now;
         if (type == AgentEventType.TOOL_RESULT && !open.isEmpty()) {
             closeTool(now);
         }

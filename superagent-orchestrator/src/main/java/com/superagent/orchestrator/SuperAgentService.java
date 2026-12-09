@@ -471,7 +471,7 @@ public class SuperAgentService {
             }
             String cli = type.cliName();
             com.superagent.core.chat.RunCredential runCredential =
-                    own || credentials == null ? null : credentials.current(cli).credential();
+                    own || credentials == null ? null : credentials.current(cli, model).credential();
             if (managedRuns != null && !own) {
                 // #34: SuperAgent background round — payer is the owner who owns this SuperAgent.
                 managed = managedRuns.open(cli, session.id(), owner, model);

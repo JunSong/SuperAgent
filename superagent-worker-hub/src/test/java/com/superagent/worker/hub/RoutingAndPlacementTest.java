@@ -95,7 +95,7 @@ class RoutingAndPlacementTest {
                 LaunchedProcess p = launcher.launch(LaunchSpec.in(remote, List.of("sh", "-c", "pwd; cat a.txt")).tracked(false));
                 String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
                 assertThat(p.waitFor(Duration.ofSeconds(10))).isTrue();
-                assertThat(out).isEqualTo(there + "\nfrom afar");
+                assertThat(out).isEqualTo(there.toRealPath() + "\nfrom afar");
                 assertThatThrownBy(() -> files.read(new WorkspaceRef("gone", there.toString()), "a.txt"))
                         .isInstanceOf(IOException.class).hasMessageContaining("isn't connected");
                 return null;

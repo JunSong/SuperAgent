@@ -29,6 +29,33 @@ public class ApiKeyService {
 
     private final ApiKeyStore store;
     private final SecretCipher cipher;
+    private com.superagent.platform.provider.ProviderInferenceProbe inference;
+    /** Model health belongs to the Key that was actually probed, not to a shared CLI cache. */
+    private final java.util.concurrent.ConcurrentMap<String, java.util.Map<String, ModelState>> modelHealth =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentMap<String, List<ApiKeyDto.Discovered>> checkedCatalog = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> checkingKeys = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.ConcurrentMap<String, Long> generations = new java.util.concurrent.ConcurrentHashMap<>();
+    private org.springframework.context.ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) { this.events = events; }
+    public record ModelsChanged(java.util.Set<String> removed) { }
+    private synchronized void invalidate(String id) {
+        String scope = cacheKey(id);
+        generations.merge(scope, 1L, Long::sum);
+        List<ApiKeyDto.Discovered> old = checkedCatalog.remove(scope);
+        if (events != null) events.publishEvent(new ModelsChanged(old == null ? java.util.Set.of() :
+                old.stream().filter(m -> ApiKey.OK.equals(m.status())).map(ApiKeyDto.Discovered::id).collect(java.util.stream.Collectors.toSet())));
+    }
+    private final java.util.concurrent.ExecutorService modelChecks = java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "api-key-model-check"); t.setDaemon(true); return t;
+    });
+    private String cacheKey(String id) { return com.superagent.core.tenant.TenantContext.require() + "/" + id; }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setInference(com.superagent.platform.provider.ProviderInferenceProbe inference) {
+        this.inference = inference;
+    }
     /** Tests only: an explicit guard, so a fake local server can answer. */
     private com.superagent.core.net.EgressGuard guardOverride;
     void useGuard(com.superagent.core.net.EgressGuard guard) {
@@ -87,6 +114,16 @@ public class ApiKeyService {
         return store.list().stream().map(this::toDto).toList();
     }
 
+    /** Per-key counts from completed checks; no inference or remote catalogue call on list rendering. */
+    public java.util.Map<String, Long> modelCounts() {
+        java.util.Map<String, Long> counts = new java.util.HashMap<>();
+        for (ApiKey k : store.list()) {
+            counts.put(k.id(), checkedCatalog.getOrDefault(cacheKey(k.id()), List.of()).stream()
+                    .filter(m -> ApiKey.OK.equals(m.status())).count());
+        }
+        return counts;
+    }
+
     /**
      * The models the enabled keys can reach: the OpenAI-compatible endpoint's list and the Anthropic one's, merged
      * by model id. Each is given the CLI its vendor owns, so the Models page can say where it would run.
@@ -94,27 +131,13 @@ public class ApiKeyService {
     public List<ApiKeyDto.Discovered> discover() {
         java.util.List<ApiKeyDto.Discovered> out = new java.util.ArrayList<>();
         for (ApiKey k : store.list()) {
-            // A key marked failing must not repopulate a catalogue it used to expose. Unknown keys are tried here:
-            // a successful /models response is itself the current discovery result.
-            if (!k.enabled() || ApiKey.ERROR.equals(k.status())) {
+            // The Add model dropdown is deliberately conservative: only a Key already checked healthy may offer
+            // models. Unknown and failing keys must not leak models into the company's selectable list.
+            if (!k.enabled() || !ApiKey.OK.equals(k.status())) {
                 continue;
             }
-            String key;
-            try {
-                key = cipher.decrypt(k.keyCipher());
-            } catch (RuntimeException e) {
-                continue;
-            }
-            if (k.openaiBaseUrl() != null) {
-                for (String id : fetchModels(openaiModelsUrl(k.openaiBaseUrl()), key, true)) {
-                    out.add(discovered(id, "openai", k));
-                }
-            }
-            if (k.anthropicBaseUrl() != null) {
-                for (String id : fetchModels(anthropicModelsUrl(k.anthropicBaseUrl()), key, k.anthropicBearer())) {
-                    out.add(discovered(id, "anthropic", k));
-                }
-            }
+            out.addAll(checkedCatalog.getOrDefault(cacheKey(k.id()), List.of()).stream()
+                    .filter(m -> ApiKey.OK.equals(m.status())).toList());
         }
         return out;
     }
@@ -235,11 +258,13 @@ public class ApiKeyService {
                 base(req.anthropicBaseUrl()), cipher.encrypt(key), Boolean.TRUE.equals(req.anthropicBearer()),
                 req.enabled() == null || req.enabled(), next, ApiKey.UNKNOWN, null, null, now, now));
         modelsMayHaveChanged(); // a new key: the CLIs' model lists are re-read
+        if (saved.enabled() && com.superagent.core.tenant.TenantContext.current().isPresent()) refreshModelsNow(saved.id());
         return toDto(saved);
     }
 
-    public ApiKeyDto update(String id, ApiKeyDto.Save req) {
+    public synchronized ApiKeyDto update(String id, ApiKeyDto.Save req) {
         ApiKey current = require(id);
+        if (com.superagent.core.tenant.TenantContext.current().isPresent()) invalidate(id);
         String keyCipher = current.keyCipher();
         String openai = base(req.openaiBaseUrl());
         String anthropic = base(req.anthropicBaseUrl());
@@ -258,19 +283,23 @@ public class ApiKeyService {
         if (newKey || moved || enabledChanged) {
             modelsMayHaveChanged(); // another key or endpoint: the CLIs' model lists are re-read
         }
+        if (saved.enabled() && com.superagent.core.tenant.TenantContext.current().isPresent()) refreshModelsNow(id);
         return toDto(saved);
     }
 
-    public void delete(String id) {
+    public synchronized void delete(String id) {
         require(id);
         store.delete(id);
+        invalidate(id);
         modelsMayHaveChanged(); // the models this key reached are gone from the CLIs' lists
     }
 
-    public ApiKeyDto setEnabled(String id, boolean enabled) {
+    public synchronized ApiKeyDto setEnabled(String id, boolean enabled) {
         ApiKey current = require(id);
         ApiKey saved = store.save(current.withEnabled(enabled));
         if (current.enabled() != enabled) {
+            if (!enabled) invalidate(id);
+            else refreshModelsNow(id);
             modelsMayHaveChanged();
         }
         return toDto(saved);
@@ -296,15 +325,24 @@ public class ApiKeyService {
 
     /** The best enabled key for {@code providerKey}'s protocol (ok first, then unknown, then failing; priority order). */
     public java.util.Optional<PoolCredential> poolCredential(String providerKey) {
-        return pool(providerKey, null);
+        return pool(providerKey, null, null);
+    }
+
+    /** Only a Key whose own completed model check succeeded may serve a model-specific run. */
+    public java.util.Optional<PoolCredential> poolCredential(String providerKey, String model) {
+        return pool(providerKey, null, model);
     }
 
     /** The next key after {@code afterId} that could run this CLI, for a retry after the first failed. */
     public java.util.Optional<PoolCredential> nextPoolCredential(String providerKey, String afterId) {
-        return pool(providerKey, afterId);
+        return pool(providerKey, afterId, null);
     }
 
-    private java.util.Optional<PoolCredential> pool(String providerKey, String afterId) {
+    public java.util.Optional<PoolCredential> nextPoolCredential(String providerKey, String afterId, String model) {
+        return pool(providerKey, afterId, model);
+    }
+
+    private java.util.Optional<PoolCredential> pool(String providerKey, String afterId, String model) {
         String protocol = com.superagent.core.provider.ProviderCatalog.find(providerKey)
                 .map(e -> e.access().protocol()).orElse(null);
         if (!"openai".equals(protocol) && !"anthropic".equals(protocol)) {
@@ -320,6 +358,11 @@ public class ApiKeyService {
                 if (k.id().equals(afterId) || ("pool:" + k.id()).equals(afterId)) {
                     afterSeen = true;
                 }
+                continue;
+            }
+            if (model != null && !model.isBlank() && (!ApiKey.OK.equals(k.status()) ||
+                    checkedCatalog.getOrDefault(cacheKey(k.id()), List.of()).stream().noneMatch(m ->
+                            model.equals(m.id()) && ApiKey.OK.equals(m.status()) && protocol.equals(m.source())))) {
                 continue;
             }
             String base = "openai".equals(protocol) ? openaiRoot(k.openaiBaseUrl()) : k.anthropicBaseUrl();
@@ -339,7 +382,7 @@ public class ApiKeyService {
     }
 
     public boolean hasPoolCredential(String providerKey) {
-        return pool(providerKey, null).isPresent();
+        return pool(providerKey, null, null).isPresent();
     }
 
     /** A run on this key failed at the endpoint: keep the reason, so the next attempt starts with a lower-priority key. */
@@ -532,6 +575,12 @@ public class ApiKeyService {
     /** The models this one key can reach from its endpoints (a fresh look, for the key's detail page). */
     public List<ApiKeyDto.Discovered> models(String id) {
         ApiKey k = require(id);
+        List<ApiKeyDto.Discovered> cached = checkedCatalog.get(cacheKey(id));
+        if (cached != null) return cached;
+        return fetchKeyModels(k);
+    }
+
+    private List<ApiKeyDto.Discovered> fetchKeyModels(ApiKey k) {
         String secret;
         try {
             secret = cipher.decrypt(k.keyCipher());
@@ -552,20 +601,90 @@ public class ApiKeyService {
         return new java.util.ArrayList<>(out.values());
     }
 
+    /** Re-read this Key's catalogue and probe every model through this exact Key, asynchronously-friendly callers wait/poll. */
+    public List<ApiKeyDto.Discovered> refreshModelsNow(String id) {
+        ApiKey key = require(id);
+        String scope = cacheKey(id);
+        if (checkingKeys.add(scope)) {
+            long generation = generations.getOrDefault(scope, 0L);
+            modelChecks.execute(com.superagent.core.tenant.TenantContext.wrap(() -> {
+                try {
+                    ApiKey checked = checkOne(key);
+                    List<ApiKeyDto.Discovered> listed = fetchKeyModels(key);
+                    List<ApiKeyDto.Discovered> results = new java.util.ArrayList<>();
+                    for (ApiKeyDto.Discovered m : listed) {
+                        String error = null;
+                        try { probeModel(key, m); } catch (Exception e) { error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+                        results.add(new ApiKeyDto.Discovered(m.id(), m.cli(), m.source(), error == null ? ApiKey.OK : ApiKey.ERROR, key.name(), error));
+                    }
+                    // A disabled, deleted or edited Key must never regain results from an older in-flight check.
+                    synchronized (this) { store.find(id).filter(ApiKey::enabled)
+                            .filter(current -> generations.getOrDefault(scope, 0L) == generation)
+                            .filter(current -> java.util.Objects.equals(current.keyCipher(), key.keyCipher())
+                                    && java.util.Objects.equals(current.openaiBaseUrl(), key.openaiBaseUrl())
+                                    && java.util.Objects.equals(current.anthropicBaseUrl(), key.anthropicBaseUrl())
+                                    && current.anthropicBearer() == key.anthropicBearer())
+                            .ifPresent(current -> { store.save(current.withStatus(checked.status(), checked.lastError(), checked.checkedAt()));
+                                checkedCatalog.put(scope, List.copyOf(results));
+                                if (events != null) events.publishEvent(new ModelsChanged(java.util.Set.of())); }); }
+                } finally {
+                    checkingKeys.remove(scope);
+                    if (generations.getOrDefault(scope, 0L) != generation) {
+                        store.find(id).filter(ApiKey::enabled).ifPresent(current -> refreshModelsNow(id));
+                    }
+                }
+            }));
+        }
+        return checkedCatalog.getOrDefault(scope, List.of());
+    }
 
-    /** A model's last inference result through its CLI: status null when unchecked, with the reason when it failed. */
+    public boolean modelsChecking(String id) {
+        require(id);
+        return checkingKeys.contains(cacheKey(id));
+    }
+
+    private void probeModel(ApiKey key, ApiKeyDto.Discovered model) throws Exception {
+        boolean anthropic = "anthropic".equals(model.source());
+        String base = anthropic ? key.anthropicBaseUrl().replaceAll("/+$", "") : openaiRoot(key.openaiBaseUrl());
+        String url = anthropic ? (base.endsWith("/v1") ? base : base + "/v1") + "/messages" : base + "/chat/completions";
+        guard().check(url);
+        var body = JSON.createObjectNode().put("model", model.id()).put("max_tokens", 8);
+        body.putArray("messages").addObject().put("role", "user").put("content", "1");
+        String secret = cipher.decrypt(key.keyCipher());
+        boolean bearer = !anthropic || key.anthropicBearer();
+        var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).timeout(java.time.Duration.ofSeconds(60))
+                .header("Content-Type", "application/json")
+                .header(bearer ? "Authorization" : "x-api-key", bearer ? "Bearer " + secret : secret);
+        if (anthropic) req.header("anthropic-version", "2023-06-01");
+        var res = HTTP.send(req.POST(java.net.http.HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() < 200 || res.statusCode() >= 300) throw new java.io.IOException("HTTP " + res.statusCode());
+        var json = JSON.readTree(res.body());
+        if (!(anthropic ? json.path("content").isArray() : json.path("choices").isArray())) throw new java.io.IOException("推理响应格式无效");
+    }
+
+    private com.superagent.core.chat.RunCredential credentialFor(ApiKey key, String cli) {
+        String protocol = com.superagent.core.provider.ProviderCatalog.find(cli)
+                .map(e -> e.access().protocol()).orElse("openai");
+        String base = "anthropic".equals(protocol) ? key.anthropicBaseUrl() : openaiRoot(key.openaiBaseUrl());
+        if (base == null || base.isBlank()) throw new IllegalArgumentException("这条 Key 没有 " + protocol + " 端点");
+        return new com.superagent.core.chat.RunCredential("pool:" + key.id(), base,
+                cipher.decrypt(key.keyCipher()), "openai".equals(protocol) || key.anthropicBearer());
+    }
+
+
+    /** A model's last inference result through its CLI. Anything not known to work is failing. */
     private ApiKeyDto.Discovered discovered(String id, String source, ApiKey k) {
-        ModelState st = stateOf(nativeCli(id), id);
+        ModelState st = modelHealth.getOrDefault(k.id(), java.util.Map.of()).getOrDefault(id, ModelState.UNCHECKED);
         return new ApiKeyDto.Discovered(id, cliOf(id), source, st.status(), k.name(), st.error());
     }
 
     private record ModelState(String status, String error) {
-        static final ModelState NONE = new ModelState(null, null);
+        static final ModelState UNCHECKED = new ModelState(ApiKey.ERROR, "尚未完成可用性检查");
     }
 
     private ModelState stateOf(String cli, String modelId) {
         if (providerModels == null || cli == null) {
-            return ModelState.NONE;
+            return ModelState.UNCHECKED;
         }
         return providerModels.findByKey(cli).map(p -> {
             try {
@@ -577,16 +696,16 @@ public class ApiKeyService {
                     if (modelId.equals(m.path("id").asText())) {
                         String status = m.path("inferStatus").asText(null);
                         String error = m.path("inferError").asText(null);
-                        return status == null || status.isBlank() ? ModelState.NONE
+                        return status == null || status.isBlank() ? ModelState.UNCHECKED
                                 : new ModelState(status, error == null || error.isBlank() ? null : error);
                     }
                 }
-                return ModelState.NONE;
+                return ModelState.UNCHECKED;
             } catch (Exception e) {
                 log.warn("cannot read model status for {} on {}: {}", modelId, cli, e.getMessage());
-                return ModelState.NONE;
+                return ModelState.UNCHECKED;
             }
-        }).orElse(ModelState.NONE);
+        }).orElse(ModelState.UNCHECKED);
     }
 
     private ApiKey require(String id) {

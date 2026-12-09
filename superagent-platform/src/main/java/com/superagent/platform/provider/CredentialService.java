@@ -78,6 +78,12 @@ public class CredentialService {
     private final Map<String, Consumer<String>> onSwitch = new ConcurrentHashMap<>();
     /** The company's shared key pool; null in tests, which then use the per-CLI pool alone. */
     private com.superagent.platform.apikey.ApiKeyService apiKeys;
+    private org.springframework.beans.factory.ObjectProvider<ProviderService> modelProviders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setModelProviders(org.springframework.beans.factory.ObjectProvider<ProviderService> providers) {
+        this.modelProviders = providers;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setApiKeys(com.superagent.platform.apikey.ApiKeyService apiKeys) {
@@ -185,6 +191,28 @@ public class CredentialService {
             }
         }
         return choose(providerKey, null);
+    }
+
+    /** Resolve Codex credentials for the requested model, never by protocol alone. */
+    public Choice current(String providerKey, String model) {
+        if (!"codex".equals(providerKey) || model == null || model.isBlank() || apiKeys == null) {
+            return current(providerKey);
+        }
+        var key = apiKeys.poolCredential(providerKey, model);
+        if (key.isPresent()) return new Choice(key.get().credential());
+        ProviderService provider = modelProviders == null ? null : modelProviders.getIfAvailable();
+        if (allowsCliLogin(providerKey) && provider != null && provider.localLogins().stream()
+                .anyMatch(login -> providerKey.equals(login.cli()) && login.loggedIn())) return new Choice(null);
+        throw new NoCompanyKeyException(providerKey);
+    }
+
+    public Optional<Choice> failover(String providerKey, String model, Choice used, String error) {
+        if (!"codex".equals(providerKey) || model == null || model.isBlank() || apiKeys == null) {
+            return failover(providerKey, used, error);
+        }
+        if (!used.id().startsWith("pool:") || !EndpointFailures.isEndpointFailure(error)) return Optional.empty();
+        apiKeys.markFailed(used.id(), error);
+        return apiKeys.nextPoolCredential(providerKey, used.id(), model).map(p -> new Choice(p.credential()));
     }
 
     /**

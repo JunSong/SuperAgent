@@ -23,6 +23,35 @@ import static org.mockito.Mockito.mock;
 /** An agent writes its memory by category; distilling folds new conversation in without wiping what it wrote. */
 class AgentMemoryWriteTest {
 
+    @Test
+    void summarizerUsesTextOnlyProfileWithLocalLoginAndKeepsItsResult() {
+        var providers = mock(com.superagent.platform.provider.ProviderService.class);
+        var settings = mock(com.superagent.platform.settings.SettingsService.class);
+        org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("memory-model");
+        org.mockito.Mockito.when(providers.cliFor("memory-model")).thenReturn(java.util.Optional.of("codex"));
+        var captured = new java.util.concurrent.atomic.AtomicReference<com.superagent.core.chat.AgentRunRequest>();
+        com.superagent.core.chat.AgentRunner runner = new com.superagent.core.chat.AgentRunner() {
+            public com.superagent.core.chat.AgentType type() { return com.superagent.core.chat.AgentType.CODEX; }
+            public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
+                            com.superagent.core.chat.Cancellation cancellation) {
+                captured.set(request);
+                sink.emit(new com.superagent.core.chat.AgentEvent(request.sessionId(), null, 0,
+                        com.superagent.core.chat.AgentEventType.RESULT, "NO_CHANGE", Instant.now()));
+            }
+        };
+        var service = new AgentMemoryService(null, null, states, providers, settings, List.of(runner),
+                10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
+        try {
+            assertThat(service.summarize(agent, "distill this conversation")).isEqualTo("NO_CHANGE");
+            assertThat(captured.get().textOnly()).isTrue();
+            assertThat(captured.get().credential()).isNull(); // preserve Codex login fallback
+            assertThat(captured.get().mcpConfig()).isNull();
+            assertThat(captured.get().allowedTools()).isEmpty();
+        } finally {
+            service.shutdown();
+        }
+    }
+
     private static final class InMemoryStates implements AgentMemoryStateStore {
         final Map<String, AgentMemoryState> rows = new HashMap<>();
         @Override public Optional<AgentMemoryState> find(String id) { return Optional.ofNullable(rows.get(id)); }

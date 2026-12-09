@@ -462,11 +462,12 @@ class ProviderServiceTest {
         assertThat(inference.calls).isEqualTo(calls);
         assertThat(service.canInfer("claude", "claude-a")).isTrue();
 
-        // A model that appears on the list is checked right away, the others are left alone.
+        // A manual Refresh means inspect the complete current list, including a model that was checked moments ago.
         fetcher.models = List.of(new ProviderModelDto("claude-a", null, List.of(), null, "none", null, true),
                 new ProviderModelDto("claude-b", null, List.of(), null, "none", null, true));
         service.refreshModelsNow(id);
         idle(service, id);
         assertThat(service.canInfer("claude", "claude-b")).isTrue();
-        assertThat(inference.calls).isEqualTo(calls + 1);
-    }}
+        assertThat(inference.calls).isEqualTo(calls + 2);
+    }
+}

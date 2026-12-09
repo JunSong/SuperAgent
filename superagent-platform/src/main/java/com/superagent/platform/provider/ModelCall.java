@@ -88,7 +88,7 @@ public class ModelCall {
     public String ask(String model, String prompt, long timeoutSeconds, com.superagent.core.usage.UsageContext paying) {
         AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
                 .orElseThrow(() -> new IllegalStateException("No CLI can run " + model));
-        com.superagent.core.chat.RunCredential credential = credentials.current(type.cliName()).credential();
+        com.superagent.core.chat.RunCredential credential = credentials.current(type.cliName(), model).credential();
         com.superagent.core.usage.UsageContext context = paying == null ? null : new com.superagent.core.usage.UsageContext(
                 paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(), type.cliName());
         if (ModelApi.reaches(type.cliName(), credential)) {
@@ -134,7 +134,7 @@ public class ModelCall {
         com.superagent.core.gateway.ManagedRun managed = null;
         try {
             String cli = type.cliName();
-            com.superagent.core.chat.RunCredential runCredential = own ? null : credentials.current(cli).credential();
+            com.superagent.core.chat.RunCredential runCredential = own ? null : credentials.current(cli, model).credential();
             if (managedRuns != null && !own) {
                 String payer = paying == null || paying.user() == null || paying.user().isBlank()
                         ? ProviderInferenceProbe.SYSTEM_USER : paying.user();

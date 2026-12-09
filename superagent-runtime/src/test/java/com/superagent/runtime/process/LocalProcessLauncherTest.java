@@ -23,6 +23,21 @@ class LocalProcessLauncherTest {
 
     private final LocalProcessLauncher launcher = new LocalProcessLauncher(null);
 
+    @Test
+    void leanCodexReadsTheExecutionMachinesConfigAndKeepsExplicitConnectors(@TempDir Path home) throws Exception {
+        Files.writeString(home.resolve("config.toml"), "[mcp_servers.host_only]\ncommand='unused'\n"
+                + "[mcp_servers.superagent]\nurl='http://old/mcp'\n");
+        var process = launcher.build(LaunchSpec.of(List.of("codex", "exec", "-c",
+                        "mcp_servers.superagent.url=\"http://scoped/mcp\"", "-c", "model_instructions_file=placeholder"), home)
+                .env(Map.of("CODEX_HOME", home.toString(), "SUPERAGENT_CODEX_LEAN", "1",
+                        "SUPERAGENT_CODEX_TEXT_INSTRUCTIONS", "C:\\Worker Temp\\text-instructions.txt")));
+        assertThat(process.command()).contains("mcp_servers.host_only.enabled=false")
+                .contains("model_instructions_file=\"C:\\\\Worker Temp\\\\text-instructions.txt\"")
+                .doesNotContain("mcp_servers.superagent.enabled=false");
+        assertThat(process.environment()).doesNotContainKeys("SUPERAGENT_CODEX_LEAN", "SUPERAGENT_CODEX_TEXT_INSTRUCTIONS");
+        assertThat(process.environment()).containsEntry("CODEX_HOME", home.toString());
+    }
+
     private static String run(LaunchSpec spec, LocalProcessLauncher launcher) throws Exception {
         LaunchedProcess p = launcher.launch(spec.tracked(false));
         String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);

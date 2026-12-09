@@ -7,8 +7,8 @@ Object.assign(api, {
   taskTiming: id => fetch("/api/v1/tasks/" + encodeURIComponent(id) + "/timing").then(kbJson),
 });
 
-// The stages of a turn, in the order they happen; they add up to the whole.
-const TM_STAGES = ["prep", "retry", "dispatch", "startup", "model", "tools", "output", "save"];
+// Visible stages; save time remains included in the total, but is not shown as a separate stage.
+const TM_STAGES = ["prep", "retry", "dispatch", "startup", "model", "tools", "output"];
 
 function tmDuration(ms) {
   if (ms < 1000) return L("tm.s", { n: (ms / 1000).toFixed(1) });

@@ -57,6 +57,14 @@ final class AgentMemoryRules {
      * so a budget goes much further than a fixed count of messages.
      */
     static String carryOver(List<ChatMessage> messages, ZoneId zone, int budget) {
+        return carryOver(messages, zone, budget, MIN_LONG_SHOWN);
+    }
+
+    static String chatCarryOver(List<ChatMessage> messages, ZoneId zone, int budget) {
+        return carryOver(messages, zone, budget, 0);
+    }
+
+    private static String carryOver(List<ChatMessage> messages, ZoneId zone, int budget, int minimum) {
         List<String> lines = new ArrayList<>();
         int left = budget;
         for (int i = messages.size() - 1; i >= 0 && left > 0; i--) {
@@ -67,7 +75,8 @@ final class AgentMemoryRules {
             }
             String head = "[" + STAMP.format(m.createdAt().atZone(zone)) + "] " + who(m) + "：";
             if (head.length() + body.length() > left) {
-                int room = Math.max(MIN_LONG_SHOWN, left - head.length() - 120);
+                if (minimum == 0 && left < head.length() + 120) break;
+                int room = Math.max(minimum, left - head.length() - 120);
                 if (room < body.length()) {
                     int end = room / 3;
                     body = body.substring(0, room - end) + "\n\n…（中间省略 " + (body.length() - room) + " 字；完整原文用 "

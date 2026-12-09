@@ -32,6 +32,11 @@ public class ApiKeyController {
         return ApiResponse.ok(keys.list());
     }
 
+    @GetMapping(ApiPaths.ADMIN_API_KEYS + "/model-counts")
+    public ApiResponse<java.util.Map<String, Long>> modelCounts() {
+        return ApiResponse.ok(keys.modelCounts());
+    }
+
     /** Read-only server-local CLI logins, which can be used only when explicitly enabled. */
     @GetMapping(ApiPaths.ADMIN_API_KEYS + "/local-logins")
     public ApiResponse<List<ApiKeyDto.LocalLogin>> localLogins() {
@@ -53,7 +58,10 @@ public class ApiKeyController {
 
     private List<ApiKeyDto.Discovered> localCodexModelsDto() {
         return providers.localLoginModels().stream()
-                .map(m -> new ApiKeyDto.Discovered(m.id(), "codex", "local Codex login", m.status(), null, m.error()))
+                .map(m -> new ApiKeyDto.Discovered(m.id(), "codex", "local Codex login",
+                        "ok".equals(m.status()) ? "ok" : "error", null,
+                        "ok".equals(m.status()) ? m.error()
+                                : (m.error() == null || m.error().isBlank() ? "尚未完成可用性检查" : m.error())))
                 .toList();
     }
 
@@ -101,6 +109,16 @@ public class ApiKeyController {
     @GetMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/models")
     public ApiResponse<List<ApiKeyDto.Discovered>> models(@PathVariable String id) {
         return ApiResponse.ok(keys.models(id));
+    }
+
+    @PostMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/models/refresh")
+    public ApiResponse<List<ApiKeyDto.Discovered>> refreshModels(@PathVariable String id) {
+        return ApiResponse.ok(keys.refreshModelsNow(id));
+    }
+
+    @GetMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/models/checking")
+    public ApiResponse<Boolean> modelsChecking(@PathVariable String id) {
+        return ApiResponse.ok(keys.modelsChecking(id));
     }
 
     /** One real call through the key's endpoint now; the result also updates its status. */

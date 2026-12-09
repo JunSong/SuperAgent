@@ -88,6 +88,20 @@ class TurnTimerTest {
     }
 
     @Test
+    void terminalResultEndsModelOutputTimingBeforeProcessCleanup() {
+        TurnTimer timer = new TurnTimer(now::get);
+        timer.attemptStarted();
+        AgentEventSink sink = timer.tapTools(e -> { });
+        at(2_000); sink.emit(ev(AgentEventType.TEXT, "answer"));
+        at(3_000); sink.emit(ev(AgentEventType.RESULT, "answer"));
+        at(7_000); timer.attemptEnded();
+        at(7_100);
+        TurnTiming t = timer.finish("s", "m", null);
+        assertThat(t.outputMs()).isEqualTo(1_000);
+        assertThat(t.saveMs()).isEqualTo(4_100);
+    }
+
+    @Test
     void aTurnThatNeverReachedTheCliIsAllPrep() {
         TurnTimer timer = new TurnTimer(now::get);
         at(1_800);

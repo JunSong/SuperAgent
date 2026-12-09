@@ -43,7 +43,7 @@ public class ManagedRunFactory {
     }
 
     public ManagedRun open(String cli, String turnId, String runId, String payerUserId, String model, Duration ttl) {
-        CredentialService.Choice choice = credentials.current(cli);
+        CredentialService.Choice choice = "codex".equals(cli) ? credentials.current(cli, model) : credentials.current(cli);
         if (leases == null || !leases.managed(cli)) {
             return ManagedRun.legacy(choice.credential());
         }

@@ -78,6 +78,29 @@ class CredentialServiceTest {
     Path tmp;
 
     @Test
+    void codexUsesOnlyAKeyCheckedForTheModelOrAnActuallySignedInLocalLogin() {
+        var svc = new CredentialService(new InMemoryPool(), mock(ModelProviderStore.class),
+                new SecretCipher("", tmp.resolve("routing.key").toString()), new FakeProbe(tmp), null);
+        var keys = mock(com.superagent.platform.apikey.ApiKeyService.class);
+        svc.setApiKeys(keys);
+        var providers = mock(ProviderService.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<ProviderService> lookup = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(lookup.getIfAvailable()).thenReturn(providers);
+        svc.setModelProviders(lookup);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "codexCliLogin", true);
+        when(providers.localLogins()).thenReturn(List.of(new ProviderService.LocalLogin("codex", false)));
+        assertThatThrownBy(() -> svc.current("codex", "gpt-6.1-terra"))
+                .isInstanceOf(CredentialService.NoCompanyKeyException.class);
+        when(providers.localLogins()).thenReturn(List.of(new ProviderService.LocalLogin("codex", true)));
+        assertThat(svc.current("codex", "gpt-6.1-terra").credential()).isNull();
+        var credential = new RunCredential("pool:verified", "https://relay.example/v1", "key", true);
+        when(keys.poolCredential("codex", "gpt-6.1-terra"))
+                .thenReturn(Optional.of(new com.superagent.platform.apikey.ApiKeyService.PoolCredential("verified", "openai", credential)));
+        assertThat(svc.current("codex", "gpt-6.1-terra").credential()).isEqualTo(credential);
+    }
+
+    @Test
     void machineLoginsAreOptInPerCliAndCompanyKeyTakesPriority() {
         InMemoryPool pool = new InMemoryPool();
         ModelProviderStore providers = mock(ModelProviderStore.class);

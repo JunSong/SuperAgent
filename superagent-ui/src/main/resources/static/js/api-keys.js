@@ -4,6 +4,7 @@
 
 Object.assign(api, {
   apiKeys: () => fetch("/api/v1/admin/api-keys").then(kbJson),
+  apiKeyModelCounts: () => fetch("/api/v1/admin/api-keys/model-counts").then(kbJson),
   apiKeyLocalLogins: () => fetch("/api/v1/admin/api-keys/local-logins").then(kbJson),
   createApiKey: body => kbPost("/api/v1/admin/api-keys", body),
   updateApiKey: (id, body) => fetch("/api/v1/admin/api-keys/" + id, {
@@ -15,6 +16,8 @@ Object.assign(api, {
   testSavedKey: (id, body) => kbPost("/api/v1/admin/api-keys/" + id + "/test", body),
   importApiKeys: () => fetch("/api/v1/admin/api-keys/import", { method: "POST" }).then(kbJson),
   apiKeyModels: id => fetch("/api/v1/admin/api-keys/" + id + "/models").then(kbJson),
+  refreshApiKeyModels: id => fetch("/api/v1/admin/api-keys/" + id + "/models/refresh", { method: "POST" }).then(kbJson),
+  apiKeyModelsChecking: id => fetch("/api/v1/admin/api-keys/" + id + "/models/checking").then(kbJson),
   localCodexModels: () => fetch("/api/v1/admin/api-keys/local-logins/codex/models").then(kbJson),
   refreshLocalCodexModels: () => fetch("/api/v1/admin/api-keys/local-logins/codex/models/refresh", { method: "POST" }).then(kbJson),
   deleteApiKey: id => fetch("/api/v1/admin/api-keys/" + id, { method: "DELETE" }).then(kbJson),
@@ -60,6 +63,7 @@ const ak = {
   testNote: document.getElementById("akTestNote"),
 };
 let akList = [];
+let akModelCounts = {};
 let akLocalLogins = [];
 let akProviders = [];
 let akDetailId = null;
@@ -69,10 +73,12 @@ let akModelView = "ok";
 let akEditing = null; // null = closed, "new", or an id
 let akChecking = new Set(); // keys being checked right now: the list says so until each answer is in
 let akOriginal = null; // the record as opened: what counts as a change to what the key reaches
+let akCountTimer = null;
 
 async function loadApiKeys() {
   try {
     akList = (await api.apiKeys()) || [];
+    akModelCounts = (await api.apiKeyModelCounts()) || {};
   } catch (e) {
     akList = [];
     showToast(e.message, true);
@@ -87,6 +93,13 @@ async function loadApiKeys() {
   }
   ak.importAll.hidden = !akProviders.some(p => p.machineImport); // the built-in company only
   renderApiKeys();
+  clearTimeout(akCountTimer);
+  if (currentView === "api-keys") {
+    try {
+      const checking = await Promise.all(akList.filter(k => k.enabled).map(k => api.apiKeyModelsChecking(k.id).catch(() => false)));
+      if (checking.some(Boolean)) akCountTimer = setTimeout(loadApiKeys, 2000);
+    } catch (e) { /* retain the last completed counts */ }
+  }
 }
 
 function renderApiKeys() {
@@ -115,7 +128,7 @@ function akLocalLoginRow(login) {
   wrap.append(linkBtn(L("apikeys.models"), () => openLocalCodexDetail(login), "link-btn--muted"));
   actions.appendChild(wrap);
   tr.append(cell("—", "cred-col-order"), cell(L("apikeys.localCodex"), "c-name"),
-    cell(L("apikeys.localCli"), "cred-url"), cell("—", "cred-url"), cell("—", "cred-key"), status, actions);
+    cell(L("apikeys.localCli"), "cred-url"), cell("—", "cred-url"), cell("—", "cred-key"), cell("—"), status, actions);
   return tr;
 }
 
@@ -203,7 +216,7 @@ function akRow(k, index) {
     more);
   actions.appendChild(wrap);
 
-  tr.append(priority, name, openai, anthropic, key, status, actions);
+  tr.append(priority, name, openai, anthropic, key, cell(String(akModelCounts[k.id] ?? 0)), status, actions);
   return tr;
 }
 
@@ -432,12 +445,11 @@ async function loadKeyModels() {
 
 function renderKeyModels(byKey) {
   const healthy = akModels.filter(m => m.status === "ok");
-  const failing = akModels.filter(m => m.status === "error");
-  const unchecked = akModels.filter(m => m.status !== "ok" && m.status !== "error");
+  const failing = akModels.filter(m => m.status !== "ok");
   const shown = akModelView === "ok" ? healthy : akModels.filter(m => m.status !== "ok");
   ak.modelsMeta.textContent = L("apikeys.modelsMeta", { n: akModels.length });
   ak.modelsSummary.textContent = L("apikeys.modelsSummary",
-    { ok: healthy.length, bad: failing.length, unknown: unchecked.length });
+    { ok: healthy.length, bad: failing.length });
   ak.modelTabs?.querySelectorAll(".auto-tab").forEach(t =>
     t.classList.toggle("is-active", t.dataset.ms === akModelView));
   ak.modelsRows.replaceChildren(...shown.map(m => {
@@ -450,9 +462,9 @@ function renderKeyModels(byKey) {
     source.textContent = m.source || "—";
     const status = document.createElement("td");
     const badge = document.createElement("span");
-    const st = m.status === "ok" ? "ok" : m.status === "error" ? "error" : "unknown";
+    const st = m.status === "ok" ? "ok" : "error";
     badge.className = "status-badge is-model-" + (st === "ok" ? "ok" : "unready");
-    badge.textContent = L("models." + (st === "ok" ? "tabHealthy" : st === "error" ? "tabFailing" : "tabUnchecked"));
+    badge.textContent = L("models." + (st === "ok" ? "tabHealthy" : "tabFailing"));
     if (st === "error" && m.error) {
       const tip = document.createElement("span");
       tip.className = "cred-tip";
@@ -497,28 +509,16 @@ async function refreshKeyDetail() {
       showToast(L("apikeys.refreshDone"), false);
       return;
     }
-    const checked = await api.checkApiKey(id);
-    if (akDetailId !== id) return;
-    paintKeyStatus(ak.detailStatus, checked || {});
-    renderKeyFacts(checked || {});
-    let models = (await api.apiKeyModels(id)) || [];
+    const models = (await api.refreshApiKeyModels(id)) || [];
     if (akDetailId !== id) return;
     akModels = models;
     renderKeyModels(providerMap());
-    // The statuses come from each CLI's own check; trigger the CLIs this key's models run on.
-    const providerIds = [...new Set(models
-      .map(m => (providerMap().get(m.cli) || {}).id)
-      .filter(Boolean))];
-    await Promise.all(providerIds.map(pid => api.refreshProviderModels(pid).catch(() => null)));
-    // Checks run in the background: poll a few times so the page fills in without another click.
-    for (let i = 0; i < 10 && akDetailId === id; i++) {
+    while (akDetailId === id && await api.apiKeyModelsChecking(id)) {
       await new Promise(r => setTimeout(r, 2000));
-      if (akDetailId !== id) return;
-      const fresh = (await api.apiKeyModels(id)) || [];
-      akModels = fresh;
-      renderKeyModels(providerMap());
-      if (fresh.every(m => m.status === "ok" || m.status === "error")) break;
     }
+    if (akDetailId !== id) return;
+    akModels = (await api.apiKeyModels(id)) || [];
+    renderKeyModels(providerMap());
     if (akDetailId === id) showToast(L("apikeys.refreshDone"), false);
   } catch (e) {
     showToast(e.message, true);

@@ -206,9 +206,11 @@ public class TaskController {
     }
 
     @PostMapping(ApiPaths.TASKS + "/{id}/stop")
-    public ApiResponse<Void> stop(@PathVariable String id, Authentication auth) {
+    public ApiResponse<TaskDto> stop(@PathVariable String id, Authentication auth) {
         taskService.stop(id, auth.getName());
-        return ApiResponse.empty();
+        // A task waiting for confirmation is settled immediately. Return that new state instead of an empty body:
+        // consumers otherwise cannot distinguish a successful stop from a no-op/failed request.
+        return ApiResponse.ok(taskService.status(id, auth.getName()));
     }
 
     /** A failed or stopped task goes on from where it stopped, as the same task. */

@@ -67,7 +67,7 @@ public class ModelPriceController {
                         }
                     }
                 });
-                if (providers != null) {
+                if (providers != null && providers.localLogins().stream().anyMatch(l -> "codex".equals(l.cli()) && l.loggedIn())) {
                     providers.localLoginModels().stream().filter(m -> "ok".equals(m.status())).forEach(m ->
                             cliById.putIfAbsent(m.id(), "codex"));
                 }

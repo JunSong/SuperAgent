@@ -150,13 +150,12 @@ function agentWorkStop(t) {
   stop.textContent = L("aw.stop");
   stop.addEventListener("click", async e => {
     e.stopPropagation();
-    // Waiting on a question, stopping throws the question away: say so, not just "stop?".
-    const ask = t.status === "needs_confirmation"
-      ? L("tasks.stopWaitingConfirm")
-      : L("aw.stopConfirm", { title: t.title });
-    if (!window.confirm(ask)) return;
+    if (!await confirmTaskAction(t, "stop")) return;
     stop.disabled = true;
-    try { await api.stopTask(t.id).then(kbJson); } catch (err) { showToast(err.message, true); }
+    try {
+      await api.stopTask(t.id).then(kbJson);
+      showToast(L("tasks.stopSuccess"), false);
+    } catch (err) { showToast(L("tasks.stopFailed", { reason: err.message }), true); }
     if (activeAgent) renderAgentWork(activeAgent);
   });
   return stop;

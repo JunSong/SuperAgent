@@ -22,6 +22,8 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
   const handles = addAssistantBubble();
   const me = { abort: new AbortController(), detached: false };
   sending = me;
+  let requestAccepted = false;
+  let showLocalError = false;
   setStreaming(true);
   markReplying(activeAgentId);
   try {
@@ -34,38 +36,42 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
     if (resp.status === 403) {
       // Refused before anything ran (this month's quota is used up, say): give the text back and say why.
       const err = await resp.json().catch(() => null);
-      userMsg.remove();
-      handles.text.closest(".msg").remove();
       el.input.value = text;
-      showToast((err && err.message) || "HTTP 403", true);
+      showLocalError = true;
+      handles.text.textContent = (err && err.message) || "HTTP 403";
+      handles.text.classList.add("is-error");
       if (typeof refreshQuota === "function") refreshQuota();
       return;
     }
     if (resp.status === 409) {
       // Another member's turn is running: nothing was sent, so give the text back.
       const err = await resp.json().catch(() => null);
-      userMsg.remove();
-      handles.text.closest(".msg").remove();
       el.input.value = text;
+      showLocalError = true;
+      handles.text.textContent = (err && err.message) || L("co.busy");
+      handles.text.classList.add("is-error");
       if (err && err.code === "my_computer_offline") { offerCloud(err.message); return; }
-      showToast((err && err.message) || L("co.busy"), true);
       return;
     }
     if (!resp.ok) {
       const err = await resp.json().catch(() => null);
       throw new Error((err && err.message) || "HTTP " + resp.status);
     }
+    requestAccepted = true;
     await consumeSse(resp, handles);
   } catch (e) {
     if (me.detached) return; // the user opened another agent: the reply carries on without this page
     handles.text.classList.remove("is-streaming");
     handles.text.textContent = L("chat.connFailed", { msg: e.message });
+    handles.text.classList.add("is-error");
+    showLocalError = true;
+    if (!requestAccepted) el.input.value = text;
   } finally {
     if (me.detached) { loadAgents(); return; } // the sidebar shows it's still at work
     if (sending === me) sending = null;
     handles.text.classList.remove("is-streaming");
     setStreaming(false);
-    if (handles.interrupted) return; // keep the notice: the server going down has nothing newer to show
+    if (handles.interrupted || showLocalError) { loadAgents(); scrollToBottomSoon(); return; }
     const pinned = atMessageBottom(240); // a reader who scrolled up stays where they were
     await selectSession(activeSessionId); // refresh with ids so messages become editable
     if (pinned) scrollToBottomSoon();

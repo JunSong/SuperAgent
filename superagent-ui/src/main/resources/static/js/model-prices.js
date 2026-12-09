@@ -69,7 +69,11 @@ async function mpLoad() {
       mpCliNames = Object.fromEntries(((res && res.data) || []).map(e => [e.key, e.name]));
     } catch (e) { mpCliNames = {}; }
   }
-  try { mpRender(await api.mpOverview()); } catch (e) { showToast(e.message, true); }
+  // Build the usable catalogue when this page opens. It reads only successful API Keys, but is deliberately outside
+  // the Add model click path: opening the picker must be immediate and never show its own loading spinner.
+  try { mpRender(await api.mpDiscover()); } catch (e) {
+    try { mpRender(await api.mpOverview()); } catch (fallback) { showToast(fallback.message || e.message, true); }
+  }
 }
 
 // Two decimals; a price that would round to nothing still shows it isn't free.
@@ -410,25 +414,16 @@ function mpAddPicked() {
     ...MP_TIERS.map(t => new Option(mpTierName(t), t)));
 }
 
-mtEl.add.addEventListener("click", async () => {
-  // Read the current API-key model lists only. Do not start a CLI model/inference refresh here.
-  mtEl.add.disabled = true;
-  mtEl.add.classList.add("is-loading");
-  try {
-    mpRender(await api.mpDiscover());
-    const list = (mpView && mpView.addable) || [];
-    mpAddChosen = list.length ? list[0].id : null;
-    mpAddEl.error.hidden = true;
-    mpAddEl.tier.replaceChildren();
-    mpAddList();
-    mpAddPicked();
-    mpAddEl.modal.hidden = false;
-  } catch (e) {
-    showToast(e.message, true);
-  } finally {
-    mtEl.add.classList.remove("is-loading");
-    mtEl.add.disabled = false;
-  }
+mtEl.add.addEventListener("click", () => {
+  // Adding is intentionally instant: use the already-loaded usable-model list. Discovery belongs to the API-key
+  // lifecycle, never to opening this picker (which must not probe a Key or wait on a remote /models endpoint).
+  const list = (mpView && mpView.addable) || [];
+  mpAddChosen = list.length ? list[0].id : null;
+  mpAddEl.error.hidden = true;
+  mpAddEl.tier.replaceChildren();
+  mpAddList();
+  mpAddPicked();
+  mpAddEl.modal.hidden = false;
 });
 mpAddEl.model.addEventListener("change", () => { mpAddChosen = mpAddEl.model.value || null; mpAddPicked(); });
 mpAddEl.form.addEventListener("submit", async e => {

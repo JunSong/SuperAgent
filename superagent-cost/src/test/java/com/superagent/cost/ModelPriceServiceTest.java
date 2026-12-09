@@ -144,6 +144,23 @@ class ModelPriceServiceTest {
     }
 
     @Test
+    void removingAKeyKeepsSharedModelsAndRemovesOnlyTheLastSource() {
+        var apiKeys = mock(com.superagent.platform.apikey.ApiKeyService.class);
+        prices.setApiKeys(apiKeys);
+        var shared = new com.superagent.api.apikey.ApiKeyDto.Discovered("shared", "codex", "openai", "ok", "second", null);
+        when(apiKeys.discover()).thenReturn(List.of(shared));
+        prices.setDiscovered(Map.of("shared", "codex", "exclusive", "codex"), Map.of());
+        prices.overview();
+        prices.setTier("exclusive", "advanced");
+        prices.onKeyModelsChanged(new com.superagent.platform.apikey.ApiKeyService.ModelsChanged(java.util.Set.of("shared", "exclusive")));
+        assertThat(prices.overview().models()).extracting(m -> m.id()).contains("shared").doesNotContain("exclusive");
+        assertThat(rows.get("cost.tier.exclusive")).isEqualTo("advanced");
+        when(apiKeys.discover()).thenReturn(List.of());
+        prices.onKeyModelsChanged(new com.superagent.platform.apikey.ApiKeyService.ModelsChanged(java.util.Set.of("shared")));
+        assertThat(prices.overview().models()).extracting(m -> m.id()).doesNotContain("shared");
+    }
+
+    @Test
     void conversationsLeaveABrokenDefaultForTheBackupThenTheStrongestAndComeBack() throws Exception {
         for (String id : List.of("strong", "mid", "fast")) {
             running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));

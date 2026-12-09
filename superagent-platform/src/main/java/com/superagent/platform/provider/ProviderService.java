@@ -392,11 +392,13 @@ public class ProviderService {
         })));
     }
 
-    /** Re-fetches the model list now (the detail page's Refresh button). Synchronous so the caller sees the result. */
-    /** The list now; whether each model answers follows in the background (one inference per model). */
+    /**
+     * Re-fetches a CLI's model list, then forces an inference check of every returned model in the background.
+     * Refresh remains responsive even for a large catalogue; the UI polls the two-state Healthy / Failing result.
+     */
     public ProviderDto refreshModelsNow(String id) {
-        ModelProvider refreshed = refreshModels(require(id));
-        lookup.execute(TenantContext.wrap(() -> store.findById(id).ifPresent(x -> refreshInference(x, MANUAL_RECHECK_AFTER))));
+        ModelProvider refreshed = refreshModels(require(id), false);
+        lookup.execute(TenantContext.wrap(() -> store.findById(id).ifPresent(x -> refreshInference(x, true))));
         return toDto(refreshed);
     }
 
@@ -447,6 +449,11 @@ public class ProviderService {
 
     /** Fetches the model list from the CLI / its credentials. A failure keeps the last good list and records why. */
     ModelProvider refreshModels(ModelProvider p) {
+        return refreshModels(p, true);
+    }
+
+    /** {@code checkNewModels}: normal background listing checks only newly found models; manual Refresh checks all. */
+    private ModelProvider refreshModels(ModelProvider p, boolean checkNewModels) {
         if (!p.enabled()) {
             return p;
         }
@@ -493,7 +500,7 @@ public class ProviderService {
                             : toJson(keepInference(newList, before)),
                     empty ? "端点没有返回模型列表，保留了上一次的列表" : newError);
         });
-        if (added.get()) {
+        if (checkNewModels && added.get()) {
             // A model that appeared is offered to routing only once checked: now, not at the next hourly sweep.
             // (An empty list before is a first listing, which the add / key-switch paths check in full.)
             lookup.execute(TenantContext.wrap(() -> store.findById(p.id()).ifPresent(this::refreshInference)));
