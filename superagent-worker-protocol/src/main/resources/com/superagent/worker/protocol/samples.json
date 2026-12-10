@@ -33,6 +33,7 @@
   {"type": "ws.call", "id": "c-23", "op": "write", "ws": {"worker": "build-01", "root": "/srv/ws/t-42"}, "path": "uploads/recording.mp4", "url": "/api/v1/workers/transfer/t-5c1e9a"},
   {"type": "ws.result", "id": "c-23"},
   {"type": "user.drop", "company": "acme", "user": "u-3f2a9c01d4e5b6a7"},
+  {"type": "update", "path": "/api/v1/workers/transfer/9f3c1a7e", "sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b", "size": 17924247},
   {"type": "gateway.key.ask", "id": "g-1", "token": "9f1c2e7a0b5d4c3e8a6f1b2d3c4e5f60718293a4b5c6d7e8"},
   {"type": "gateway.key", "id": "g-1", "key": "k-1", "cli": "claude", "protocol": "anthropic", "model": "claude-sonnet-4", "baseUrl": "https://api.anthropic.com", "apiKey": "sk-sample-not-a-key", "bearer": false},
   {"type": "gateway.key.ask", "id": "g-2", "token": "9f1c2e7a0b5d4c3e8a6f1b2d3c4e5f60718293a4b5c6d7e8", "failed": "k-1", "reason": "HTTP 429"},

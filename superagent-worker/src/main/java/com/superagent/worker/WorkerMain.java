@@ -43,10 +43,14 @@ public final class WorkerMain {
 
     record Options(String server, String name, List<String> labels, Path dataDir, String sandbox,
                    int capacity, boolean cliLoginAllCompanies, long exitWith, Duration workspaceKeep,
-                   String allowedDirs, Path logFile, String autostart) {
+                   String allowedDirs, Path logFile, String autostart, boolean autoUpdate) {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length >= 4 && SelfUpdate.FINISH.equals(args[0])) {
+            SelfUpdate.finishOrExit(args); // the new program, putting itself in place of the one that fetched it
+            return;
+        }
         Options o = options(args);
         if (o.logFile() != null) {
             Autostart.logTo(o.logFile());
@@ -83,6 +87,16 @@ public final class WorkerMain {
             info.put("allowedDirs", allowed.stream().map(Object::toString).toList());
             info.put("idleKnown", PersonalMachine.idle(idleAfter) != null);
         }
+        // Replaces itself with the program the control plane carries, if it runs from one; never the control plane's own
+        // embedded Worker (started with its credential), which comes and goes with that server.
+        java.nio.file.Path program = o.autoUpdate() && given == null && o.exitWith() == 0 ? SelfUpdate.runningJar().orElse(null) : null;
+        if (program != null) {
+            SelfUpdate.sweep(o.dataDir(), program);
+            String build = SelfUpdate.build(program);
+            if (build != null) {
+                info.put("build", build);
+            }
+        }
         java.util.concurrent.atomic.AtomicReference<WorkerSession> made = new java.util.concurrent.atomic.AtomicReference<>();
         // The model gateway (12-06): keys are asked for per call over whichever connection is up. Not on an employee's
         // own computer, whose runs use its own sign-ins (v0.4 §7).
@@ -111,6 +125,9 @@ public final class WorkerMain {
             made.set(session);
             return session;
         });
+        SelfUpdate update = new SelfUpdate(program, o.dataDir(), args, http,
+                () -> made.get() == null ? 0 : made.get().running(), client::close);
+        client.onUpdate(update::offer);
         sweepScratch(new ScratchSweeper(workspaces, o.workspaceKeep(), dir -> made.get() != null && made.get().inUse(dir)));
         CountDownLatch stop = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -184,6 +201,7 @@ public final class WorkerMain {
         boolean allCompanies = false;
         long exitWith = 0;
         String allowedDirs = System.getenv("SUPERAGENT_ALLOWED_DIRS"), autostart = null;
+        boolean autoUpdate = true;
         Path logFile = null;
         long keepDays = ScratchSweeper.EMPLOYEE_MIN.toDays();
         List<String> labels = List.of();
@@ -203,6 +221,7 @@ public final class WorkerMain {
                 case "--allowed-dirs" -> allowedDirs = v;
                 case "--log-file" -> logFile = Path.of(v).toAbsolutePath().normalize();
                 case "--autostart" -> autostart = v.strip().toLowerCase(java.util.Locale.ROOT);
+                case "--auto-update" -> autoUpdate = Boolean.parseBoolean(v);
                 default -> throw new IllegalArgumentException("unknown option " + args[i]);
             }
         }
@@ -213,6 +232,6 @@ public final class WorkerMain {
             throw new IllegalArgumentException("the control plane's address is required: --server or SUPERAGENT_CONTROL_URL");
         }
         return new Options(server, name, labels, data.toAbsolutePath().normalize(), sandbox, capacity,
-                allCompanies, exitWith, Duration.ofDays(keepDays), allowedDirs, logFile, autostart);
+                allCompanies, exitWith, Duration.ofDays(keepDays), allowedDirs, logFile, autostart, autoUpdate);
     }
 }

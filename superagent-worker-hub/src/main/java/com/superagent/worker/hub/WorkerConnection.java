@@ -25,6 +25,7 @@ public final class WorkerConnection implements Channel.Receiver {
     private final WorkerService.Caller caller;
     private final WorkerService service;
     private final WorkerRegistry registry;
+    private final WorkerUpdates updates;
     private volatile Worker worker;
     private volatile WorkerLink link;
     private volatile Channel channel;
@@ -33,9 +34,16 @@ public final class WorkerConnection implements Channel.Receiver {
     private volatile Message.Heartbeat lastBeat;
 
     public WorkerConnection(WorkerService.Caller caller, WorkerService service, WorkerRegistry registry) {
+        this(caller, service, registry, null);
+    }
+
+    /** {@code updates}: offers a Worker running another program this one; null offers none. */
+    public WorkerConnection(WorkerService.Caller caller, WorkerService service, WorkerRegistry registry,
+                            WorkerUpdates updates) {
         this.caller = caller;
         this.service = service;
         this.registry = registry;
+        this.updates = updates;
         this.worker = caller.known();
         this.seenBefore = caller.known() == null ? null : caller.known().lastSeenAt();
     }
@@ -129,6 +137,9 @@ public final class WorkerConnection implements Channel.Receiver {
         try {
             channel.send(new Message.Registered(Wire.MAJOR, Wire.MINOR, WorkerRegistry.HEARTBEAT_SECONDS,
                     WorkerRegistry.GRACE_SECONDS, workerId(), credential));
+            if (updates != null) {
+                updates.offerFor(workerId(), info).ifPresent(channel::send);
+            }
         } catch (RuntimeException closedMeanwhile) {
             // Revoked, replaced or turned away between going online and the answer: there's no one to answer.
             registry.detach(this);

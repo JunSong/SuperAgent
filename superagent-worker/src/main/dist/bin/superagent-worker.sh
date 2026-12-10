@@ -43,6 +43,13 @@ running_pid() {
   pid="$(cat "$PID_FILE" 2>/dev/null)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o command= 2>/dev/null | grep -q "$APP_JAR"; then
     echo "$pid"
+    return 0
+  fi
+  # It updates itself (a new release from the control plane) as a new process: found by its command line then.
+  pid="$(pgrep -f -- "-jar $APP_JAR" 2>/dev/null | head -n 1)"
+  if [ -n "$pid" ]; then
+    echo "$pid" > "$PID_FILE"
+    echo "$pid"
   fi
 }
 
@@ -63,6 +70,7 @@ command_line() {
   [ -n "${SUPERAGENT_WORKER_LABELS:-}" ] && cmd+=(--labels "$SUPERAGENT_WORKER_LABELS")
   [ -n "${SUPERAGENT_WORKER_CAPACITY:-}" ] && cmd+=(--capacity "$SUPERAGENT_WORKER_CAPACITY")
   [ -n "${SUPERAGENT_WORKSPACE_KEEP_DAYS:-}" ] && cmd+=(--workspace-keep-days "$SUPERAGENT_WORKSPACE_KEEP_DAYS")
+  [ -n "${SUPERAGENT_AUTO_UPDATE:-}" ] && cmd+=(--auto-update "$SUPERAGENT_AUTO_UPDATE")
   return 0
 }
 
@@ -77,6 +85,7 @@ case "${1:-}" in
       exit 1
     fi
     command_line
+    cmd+=(--log-file "$CONSOLE_LOG") # its own, so what it logs goes on there after it updates itself
     echo "==== $(date '+%Y-%m-%d %H:%M:%S') start ====" >> "$CONSOLE_LOG"
     if command -v setsid >/dev/null 2>&1; then
       setsid "${cmd[@]}" >> "$CONSOLE_LOG" 2>&1 < /dev/null &
