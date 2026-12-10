@@ -1938,6 +1938,9 @@ class TaskServiceTest {
         org.mockito.Mockito.when(projects.member("p1", "bob")).thenReturn(true);
         org.mockito.Mockito.when(projects.member("p1", "carol")).thenReturn(true);
         org.mockito.Mockito.when(projects.owns("p1", "carol")).thenReturn(true);
+        // Stubbed once: re-stubbing while a resumed task's thread calls the mock isn't safe.
+        var archived = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.when(projects.projectArchived("p1")).thenAnswer(i -> archived.get());
         for (String member : List.of("bob", "carol")) {
             org.mockito.Mockito.when(projects.visibleThroughProject(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(member))).thenReturn(true);
@@ -1958,7 +1961,7 @@ class TaskServiceTest {
         service.stop("t-asks", "carol");
         assertThat(tasks.findTask("t-asks").orElseThrow().status()).isEqualTo(com.superagent.core.task.TaskStatus.STOPPED);
 
-        org.mockito.Mockito.when(projects.projectArchived("p1")).thenReturn(true);
+        archived.set(true);
         save.accept("t-old", com.superagent.core.task.TaskStatus.STOPPED);
         assertThatThrownBy(() -> service.resume("t-old", "bob")).isInstanceOf(TaskForbiddenException.class);
     }
