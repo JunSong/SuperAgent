@@ -568,6 +568,8 @@ function rqRenderDetail(d) {
     del.className = "btn btn--sm btn--danger";
     del.textContent = L("rq.delete");
     del.addEventListener("click", () => rqDo(c, "delete"));
+    const start = rqStartDevButton(c);
+    if (start) rqel.dMore.append(start);
     rqel.dMore.append(del, rqMoreButton(d));
   }
   const body = [];
@@ -817,19 +819,38 @@ function rqMoreButton(d) {
       label: L("rq.priority." + p), checked: c.priority === p,
       onClick: () => rqUpdateDetail(c, { priority: p }),
     })) });
-    if (c.projectId) items.push({ sep: true }, { label: L("rq.discuss"), onClick: async () => {
-      rqClose();
-      setView("projects");
-      const project = (await refreshProjects()).find(p => p.id === c.projectId);
-      if (!project || currentView !== "projects") return;
-      await openProject(project);
-      if (currentView === "projects" && pjCurrent?.id === project.id) {
-        el.input.value = c.label + " ";
-        el.input.focus();
-      }
-    } });
+    if (c.projectId) items.push({ sep: true }, { label: L("rq.discuss"), onClick: () => rqToProjectChat(c, c.label + " ", false) });
     openMenu(b, items);
   });
+  return b;
+}
+
+/** Opens the requirement's project chat with {@code text} in the box; {@code send} sends it right away. */
+async function rqToProjectChat(c, text, send) {
+  rqClose();
+  setView("projects");
+  const project = (await refreshProjects()).find(p => p.id === c.projectId);
+  if (!project || currentView !== "projects") return;
+  await openProject(project);
+  if (currentView !== "projects" || pjCurrent?.id !== project.id) return;
+  el.input.value = text;
+  el.input.focus();
+  if (send && !el.composer.hidden) el.composer.requestSubmit(); // hidden: the project has no agent to ask
+}
+
+/**
+ * Start development: asks the project's SuperAgent for a coding task for this requirement. It still lays out the task's
+ * parameters for the person to confirm (repository, delivery, who runs it) before creating it, and links the requirement.
+ * Only for an approved requirement nobody has started: once it is being done the button is gone.
+ */
+function rqStartDevButton(c) {
+  if (!c.projectId || c.status !== "todo" || c.needsYou === "approve") return null;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn btn--sm btn--primary";
+  b.textContent = L("rq.startDev");
+  b.title = L("rq.startDevHint");
+  b.addEventListener("click", () => rqToProjectChat(c, L("rq.startDevMsg", { label: c.label, title: c.title }), true));
   return b;
 }
 
