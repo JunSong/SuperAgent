@@ -1930,6 +1930,43 @@ class TaskServiceTest {
     }
 
     @Test
+    void projectColleaguesCarryATaskOnButOnlyItsCreatorOrTheProjectOwnerStopsIt() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done."), tasks);
+        var projects = org.mockito.Mockito.mock(com.superagent.core.project.ProjectAccess.class);
+        org.mockito.Mockito.when(projects.projectOfTask(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.of("p1"));
+        org.mockito.Mockito.when(projects.member("p1", "bob")).thenReturn(true);
+        org.mockito.Mockito.when(projects.member("p1", "carol")).thenReturn(true);
+        org.mockito.Mockito.when(projects.owns("p1", "carol")).thenReturn(true);
+        // Stubbed once: re-stubbing while a resumed task's thread calls the mock isn't safe.
+        var archived = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.when(projects.projectArchived("p1")).thenAnswer(i -> archived.get());
+        for (String member : List.of("bob", "carol")) {
+            org.mockito.Mockito.when(projects.visibleThroughProject(org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(member))).thenReturn(true);
+        }
+        service.setProjects(projects);
+        Instant now = Instant.now();
+        java.util.function.BiConsumer<String, com.superagent.core.task.TaskStatus> save = (id, status) -> tasks.save(new Task(id,
+                "alice's", "brief", com.superagent.core.task.TaskSource.TASK_FORM, null, null, null, status, 50,
+                BigDecimal.ZERO, "m", AgentType.CLAUDE, null, "alice", null, now, now, now, null));
+        save.accept("t-asks", com.superagent.core.task.TaskStatus.NEEDS_CONFIRMATION);
+        save.accept("t-stopped", com.superagent.core.task.TaskStatus.STOPPED);
+
+        assertThatThrownBy(() -> service.stop("t-asks", "bob")).isInstanceOf(TaskForbiddenException.class);
+        assertThatThrownBy(() -> service.delete("t-asks", "bob")).isInstanceOf(TaskForbiddenException.class);
+        assertThatThrownBy(() -> service.resume("t-stopped", "dave")).isInstanceOf(TaskNotFoundException.class);
+        service.resume("t-stopped", "bob"); // a member carries it on, as alice's task
+        assertThat(tasks.findTask("t-stopped").orElseThrow().createdBy()).isEqualTo("alice");
+        service.stop("t-asks", "carol");
+        assertThat(tasks.findTask("t-asks").orElseThrow().status()).isEqualTo(com.superagent.core.task.TaskStatus.STOPPED);
+
+        archived.set(true);
+        save.accept("t-old", com.superagent.core.task.TaskStatus.STOPPED);
+        assertThatThrownBy(() -> service.resume("t-old", "bob")).isInstanceOf(TaskForbiddenException.class);
+    }
+
+    @Test
     void workListLeavesOutAutomationTasks() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         TaskService service = service(new FakeRunner(() -> "done."), tasks);

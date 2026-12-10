@@ -44,6 +44,9 @@ public interface ProjectAccess {
     /** Whether the user is an active member of the project. */
     boolean member(String projectId, String user);
 
+    /** Whether the user owns (is in charge of) the project. */
+    boolean owns(String projectId, String user);
+
     /** Whether the project is archived (then everything in it is read-only). */
     boolean projectArchived(String projectId);
 

@@ -518,6 +518,11 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public boolean owns(String projectId, String user) {
+        return projectId != null && user != null && store.find(projectId).map(p -> user.equals(p.owner())).orElse(false);
+    }
+
+    @Override
     public boolean projectArchived(String projectId) {
         return projectId != null && store.find(projectId).map(Project::archived).orElse(false);
     }
