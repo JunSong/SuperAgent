@@ -359,7 +359,9 @@ class ProviderServiceTest {
         probe.claudeAuthed = true;
         CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
         org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
-        ProviderService before = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
+        // add() lists models on a background thread; unstubbed, the mock's null Choice threw there.
+        org.mockito.Mockito.when(credentials.current("claude")).thenReturn(new CredentialService.Choice(null));
+        ProviderService before =new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
         String id = before.add("claude").id();
         before.refreshLocal(store.findById(id).orElseThrow());
         assertThat(store.findByKey("claude").orElseThrow().status()).isEqualTo("ok");
