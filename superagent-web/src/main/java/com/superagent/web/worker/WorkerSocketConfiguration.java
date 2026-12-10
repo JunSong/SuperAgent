@@ -45,10 +45,14 @@ public class WorkerSocketConfiguration implements WebSocketConfigurer {
 
     private final WorkerService workers;
     private final WorkerRegistry registry;
+    private final com.superagent.worker.hub.WorkerUpdates updates;
 
-    public WorkerSocketConfiguration(WorkerService workers, WorkerRegistry registry) {
+    /** {@code updates}: absent where Workers aren't kept on this server's program (no offers). */
+    public WorkerSocketConfiguration(WorkerService workers, WorkerRegistry registry,
+                                     org.springframework.beans.factory.ObjectProvider<com.superagent.worker.hub.WorkerUpdates> updates) {
         this.workers = workers;
         this.registry = registry;
+        this.updates = updates.getIfAvailable();
     }
 
     @Override
@@ -92,7 +96,7 @@ public class WorkerSocketConfiguration implements WebSocketConfigurer {
         public void afterConnectionEstablished(WebSocketSession raw) {
             raw.setTextMessageSizeLimit(MAX_MESSAGE);
             WebSocketSession session = new ConcurrentWebSocketSessionDecorator(raw, 60_000, MAX_MESSAGE);
-            WorkerConnection connection = new WorkerConnection((WorkerService.Caller) raw.getAttributes().get(OWNER), workers, registry);
+            WorkerConnection connection = new WorkerConnection((WorkerService.Caller) raw.getAttributes().get(OWNER), workers, registry, updates);
             connection.attach(new Channel() {
                 @Override
                 public void send(Message m) {

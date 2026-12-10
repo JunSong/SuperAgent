@@ -9,7 +9,7 @@
     { "$ref": "#/$defs/procStdin" }, { "$ref": "#/$defs/procOutput" }, { "$ref": "#/$defs/procAck" },
     { "$ref": "#/$defs/procExit" }, { "$ref": "#/$defs/procTerminate" }, { "$ref": "#/$defs/procKill" }, { "$ref": "#/$defs/procReplay" },
     { "$ref": "#/$defs/wsCall" }, { "$ref": "#/$defs/wsResult" }, { "$ref": "#/$defs/userDrop" },
-    { "$ref": "#/$defs/gatewayKeyAsk" }, { "$ref": "#/$defs/gatewayKey" }, { "$ref": "#/$defs/gatewayUsed" }
+    { "$ref": "#/$defs/gatewayKeyAsk" }, { "$ref": "#/$defs/gatewayKey" }, { "$ref": "#/$defs/gatewayUsed" }, { "$ref": "#/$defs/update" }
   ],
   "$defs": {
     "run": { "type": "string", "minLength": 1, "description": "The run id: the idempotency key of one process." },
@@ -32,7 +32,7 @@
         "type": { "const": "register" }, "worker": { "type": "string", "minLength": 1 },
         "major": { "type": "integer" }, "minor": { "type": "integer" }, "labels": { "$ref": "#/$defs/strings" },
         "info": {
-          "description": "Since 1.2. What it reports about its machine: os, clis (the CLIs it can start), codeDirs (allowed local code directories), workspaces (where workspaces go). Since 1.7 also: cliVersions (CLI name to version), programs (other programs found: ffmpeg, node, npx), capacity (runs it takes at once), isolation (bwrap or none) and capabilities (what may be asked of it beyond the basics: run-scratch, a run working in ${run}; since 1.12 files-mcp, its file MCP at ${files-mcp}). Since 1.9 also: version (the Worker program's own version, e.g. 0.1.0; a control plane refuses one below its minimum with unsupported_version). The control plane goes by capabilities, never by version, for what it may ask of a Worker.",
+          "description": "Since 1.2. What it reports about its machine: os, clis (the CLIs it can start), codeDirs (allowed local code directories), workspaces (where workspaces go). Since 1.7 also: cliVersions (CLI name to version), programs (other programs found: ffmpeg, node, npx), capacity (runs it takes at once), isolation (bwrap or none) and capabilities (what may be asked of it beyond the basics: run-scratch, a run working in ${run}; since 1.12 files-mcp, its file MCP at ${files-mcp}). Since 1.9 also: version (the Worker program's own version, e.g. 0.1.0; a control plane refuses one below its minimum with unsupported_version). Since 1.19 also: build (the sha256, lowercase hex, of the program file it runs; absent when it doesn't run from one). The control plane goes by capabilities, never by version, for what it may ask of a Worker.",
           "type": "object"
         }
       }
@@ -195,6 +195,14 @@
       "properties": {
         "type": { "const": "gateway.used" }, "token": { "type": "string", "minLength": 1 }, "model": { "type": "string" },
         "input": { "type": "integer", "minimum": 0 }, "output": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "update": {
+      "description": "Control plane → Worker (1.19), after registered: the Worker program it carries is not the one this Worker runs (register info build). Fetch it once from path (a transfer, with the Worker's own credential), check it against sha256, and when none of its runs is going start it in this one's place. A Worker that doesn't replace itself ignores it; nothing answers it.",
+      "type": "object", "required": ["type", "path", "sha256", "size"],
+      "properties": {
+        "type": { "const": "update" }, "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "size": { "type": "integer", "minimum": 1 }
       }
     },
     "userDrop": {

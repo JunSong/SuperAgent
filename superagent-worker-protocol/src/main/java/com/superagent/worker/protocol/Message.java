@@ -36,6 +36,7 @@ import java.util.Map;
         @JsonSubTypes.Type(value = Message.GatewayKeyAsk.class, name = "gateway.key.ask"),
         @JsonSubTypes.Type(value = Message.GatewayKey.class, name = "gateway.key"),
         @JsonSubTypes.Type(value = Message.GatewayUsed.class, name = "gateway.used"),
+        @JsonSubTypes.Type(value = Message.Update.class, name = "update"),
 })
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public sealed interface Message {
@@ -48,6 +49,15 @@ public sealed interface Message {
      * the token it connected with, never from here.
      */
     record Register(String worker, int major, int minor, List<String> labels, Map<String, Object> info) implements Message {
+    }
+
+    /**
+     * Control plane → Worker, after {@link Registered} (1.19): the program it carries isn't the one this Worker runs
+     * (its register info's {@code build}). The Worker fetches it once from {@code path} with its own credential (as a
+     * transfer), checks it against {@code sha256}, and, once no run of its own is going, starts it in its place.
+     * A Worker that doesn't replace itself ignores it.
+     */
+    record Update(String path, String sha256, long size) implements Message {
     }
 
     /** Accepted, with the timings the Worker keeps to. */

@@ -43,6 +43,12 @@ public final class WorkerClient implements AutoCloseable {
     private volatile boolean closed;
     private volatile CountDownLatch registered = new CountDownLatch(1);
     private volatile WebSocket socket;
+    private volatile java.util.function.Consumer<Message.Update> onUpdate = update -> { };
+
+    /** Who takes an {@link Message.Update} the control plane offers; by default nobody (it is ignored). */
+    public void onUpdate(java.util.function.Consumer<Message.Update> taker) {
+        this.onUpdate = taker;
+    }
     private int failures;
 
     public WorkerClient(URI server, WorkerCredential credential, String name, List<String> labels, Map<String, Object> info,
@@ -175,6 +181,7 @@ public final class WorkerClient implements AutoCloseable {
                         stop("this Worker was revoked");
                     }
                 }
+                case Message.Update u -> onUpdate.accept(u);
                 default -> session.receive(m);
             }
         }
