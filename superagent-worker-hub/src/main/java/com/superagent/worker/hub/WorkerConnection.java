@@ -124,9 +124,17 @@ public final class WorkerConnection implements Channel.Receiver {
         WorkerLink l = registry.linkFor(workerId());
         l.attach(channel);
         link = l; // before answering: what it sends once registered goes to the link
-        channel.send(new Message.Registered(Wire.MAJOR, Wire.MINOR, WorkerRegistry.HEARTBEAT_SECONDS,
-                WorkerRegistry.GRACE_SECONDS, workerId(), credential));
+        // Online before answering: whatever follows the answer (work for it, drain / resume) finds it connected.
         registry.attach(this);
+        try {
+            channel.send(new Message.Registered(Wire.MAJOR, Wire.MINOR, WorkerRegistry.HEARTBEAT_SECONDS,
+                    WorkerRegistry.GRACE_SECONDS, workerId(), credential));
+        } catch (RuntimeException closedMeanwhile) {
+            // Revoked, replaced or turned away between going online and the answer: there's no one to answer.
+            registry.detach(this);
+            log.info("Worker {} went away while registering: {}", workerId(), closedMeanwhile.toString());
+            return;
+        }
         if (seenBefore != null) {
             registry.returned(l, seenBefore);
         }
