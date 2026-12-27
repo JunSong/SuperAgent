@@ -296,7 +296,8 @@ public class CompanyMcpController {
                 s.authMethod(), s.credentialCipher() != null && !s.credentialCipher().isBlank(),
                 CompanyMcpAdminService.visibleConfig(s), s.enabled(), ops.size(),
                 (int) ops.stream().filter(CompanyMcpOperation::enabled).count(),
-                s.updatedBy(), s.updatedAt(), connected, lastTest);
+                s.updatedBy(), s.updatedAt(), connected, lastTest,
+                com.superagent.companymcp.CompanyMcpProtocols.typeOf(s));
     }
 
     private static CompanyMcpDtos.Operation operation(CompanyMcpOperation o, String systemName) {

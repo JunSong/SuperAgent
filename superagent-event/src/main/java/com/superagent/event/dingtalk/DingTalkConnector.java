@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.superagent.core.inbox.EventPriority;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.inbox.EventSourceStore;
-import com.superagent.core.channel.ChannelChatBinding;
 import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.channel.ChannelOutboxMessage;
 import com.superagent.core.channel.ChannelSendException;
@@ -18,7 +17,7 @@ import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.event.InboxService;
 import com.superagent.event.channel.ChannelCapabilities;
-import com.superagent.event.channel.ChannelChatBindingService;
+import com.superagent.event.channel.ChannelAddressing;
 import com.superagent.event.channel.ChannelConnector;
 import com.superagent.event.channel.ChannelIdentityService;
 import com.superagent.event.channel.ChannelIds;
@@ -92,7 +91,7 @@ public class DingTalkConnector implements SmartLifecycle, ChannelConnector, Chan
     private final UserStore users;
     private final InboxService inbox;
     private final ChannelMediaService mediaService;
-    private final ChannelChatBindingService bindings;
+    private final ChannelAddressing addressing;
     private com.superagent.event.channel.ChannelHealthService health; // null in tests
     private ChannelLeaseService lease; // null in tests and on a single instance
     private CompanyService companies; // for the lease retry pass; null in tests
@@ -156,7 +155,7 @@ public class DingTalkConnector implements SmartLifecycle, ChannelConnector, Chan
 
     public DingTalkConnector(IntegrationService integrations, ChannelModeService modes, EventSourceStore links,
                              ChannelIdentityService identities, UserStore users, InboxService inbox,
-                             ChannelMediaService mediaService, ChannelChatBindingService bindings,
+                             ChannelMediaService mediaService, ChannelAddressing addressing,
                              @Value("${superagent.dingtalk.api-url:https://api.dingtalk.com}") String api,
                              @Value("${superagent.dingtalk.oapi-url:https://oapi.dingtalk.com}") String oapi) {
         this.integrations = integrations;
@@ -166,7 +165,7 @@ public class DingTalkConnector implements SmartLifecycle, ChannelConnector, Chan
         this.users = users;
         this.inbox = inbox;
         this.mediaService = mediaService;
-        this.bindings = bindings;
+        this.addressing = addressing;
         this.api = trim(api);
         this.oapi = trim(oapi);
         inbox.registerNotifier(EventSource.DINGTALK, this::notifyOwner);
@@ -539,40 +538,30 @@ public class DingTalkConnector implements SmartLifecycle, ChannelConnector, Chan
             String senderOwner = ownerOf(conn, sender).orElse(null);
             String msgId = m.path("msgId").asText(UUID.randomUUID().toString());
             String chatId = m.path("conversationId").asText(null);
-            ChannelChatBinding binding = single ? null : bindings.find(EventSource.DINGTALK, chatId).orElse(null);
-            boolean personMentioned = false;
+            Set<String> mentioned = new LinkedHashSet<>();
             for (JsonNode at : m.path("atUsers")) {
                 String staff = at.path("staffId").asText("");
                 if (!staff.isEmpty()) {
-                    Optional<String> mentionedOwner = ownerOf(conn, staff);
-                    if (mentionedOwner.isPresent() && !mentionedOwner.get().equals(senderOwner)) {
-                        personMentioned = true;
-                    }
+                    mentioned.add(staff);
                 }
             }
-            if (binding != null && !personMentioned) {
-                deliverProject(conn, binding, m, data, sender, text, msgId);
-                saveMedia(conn, m, msgId, binding.boundBy());
+            ChannelAddressing.Inbound inbound = new ChannelAddressing.Inbound(EventSource.DINGTALK, chatId, single,
+                    sender, mentioned, Set.of());
+            ChannelAddressing.Delivery delivery = addressing.address(inbound, staff -> ownerOf(conn, staff));
+            if (delivery.toProject()) {
+                deliverProject(conn, delivery.projectId(), delivery.projectOwner(), m, data, sender, text, msgId);
+                saveMedia(conn, m, msgId, delivery.projectOwner());
                 return;
             }
-            Set<String> recipients = new LinkedHashSet<>();
-            if (senderOwner != null) {
-                recipients.add(senderOwner);
-            }
-            if (recipients.isEmpty() && single) {
+            if (delivery.targets().isEmpty() && single) {
                 hint(conn, sender);
                 return;
             }
-            for (JsonNode at : m.path("atUsers")) {
-                String staff = at.path("staffId").asText("");
-                if (!staff.isEmpty() && !staff.equals(sender)) {
-                    ownerOf(conn, staff).ifPresent(recipients::add);
-                }
+            for (ChannelAddressing.Target target : delivery.targets()) {
+                deliver(target.owner(), m, data, sender, text, single, target.fromOwner(), msgId);
             }
-            for (String owner : recipients) {
-                deliver(owner, m, data, sender, text, single, owner.equals(senderOwner), msgId);
-            }
-            String mediaOwner = senderOwner != null ? senderOwner : recipients.stream().findFirst().orElse(null);
+            String mediaOwner = senderOwner != null ? senderOwner
+                    : delivery.targets().stream().map(ChannelAddressing.Target::owner).findFirst().orElse(null);
             saveMedia(conn, m, msgId, mediaOwner);
         } catch (IOException | RuntimeException e) {
             log.warn("dingtalk message dropped: {}", e.getMessage());
@@ -580,9 +569,9 @@ public class DingTalkConnector implements SmartLifecycle, ChannelConnector, Chan
     }
 
     /** A bound group chat's message goes to its project, as the binder: one copy, no per-member fan-out. */
-    private void deliverProject(Connection conn, ChannelChatBinding binding, JsonNode m, String raw, String sender,
-                                String text, String msgId) {
-        EventSource source = links.find(binding.boundBy(), EventSource.DINGTALK).orElse(null);
+    private void deliverProject(Connection conn, String projectId, String projectOwner, JsonNode m, String raw,
+                                String sender, String text, String msgId) {
+        EventSource source = links.find(projectOwner, EventSource.DINGTALK).orElse(null);
         if (source == null || !source.enabled() || !source.linkedTo(conn.clientId)) {
             return;
         }
@@ -595,7 +584,7 @@ public class DingTalkConnector implements SmartLifecycle, ChannelConnector, Chan
                 sender, m.path("senderNick").asText(null), text, true, raw,
                 EventPriority.P2, null, false, null,
                 at > 0 ? Instant.ofEpochMilli(at) : Instant.now(), Instant.now(), Instant.now(),
-                m.path("msgtype").asText("text"), msgId, "user", mentions(m), null, null, null, binding.projectId());
+                m.path("msgtype").asText("text"), msgId, "user", mentions(m), null, null, null, projectId);
         inbox.ingest(source, e, false, false);
     }
 

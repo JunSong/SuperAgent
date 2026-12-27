@@ -6,12 +6,14 @@ import com.superagent.core.gateway.WorkerGateway;
 import com.superagent.core.process.LaunchSpec;
 import com.superagent.core.process.StagedFile;
 import com.superagent.core.provider.ProviderCatalog;
+import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.provider.CredentialService;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -27,6 +29,7 @@ public class WorkerKeys implements WorkerGateway {
     private final GatewayLimiter limiter;
     private final Clock clock;
     private StepBudgets budgets; // null in tests: no step budgets
+    private SystemSettingStore settings; // null in tests: CodeBuddy default region internal
 
     public WorkerKeys(ModelRunGrants grants, CredentialService credentials, GatewayShadowUsage usage,
                       GatewayLimiter limiter, Clock clock) {
@@ -40,6 +43,11 @@ public class WorkerKeys implements WorkerGateway {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setBudgets(StepBudgets budgets) {
         this.budgets = budgets;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(SystemSettingStore settings) {
+        this.settings = settings;
     }
 
     @Override
@@ -121,10 +129,62 @@ public class WorkerKeys implements WorkerGateway {
     }
 
     /** The key's own address, else the vendor's default one. */
-    static String upstream(String cli, String credentialBaseUrl) {
-        String base = credentialBaseUrl != null && !credentialBaseUrl.isBlank() ? credentialBaseUrl
-                : ProviderCatalog.find(cli).map(e -> e.access().defaultBaseUrl())
-                .orElseThrow(() -> new IllegalStateException("no default base URL for " + cli));
+    String upstream(String cli, String credentialBaseUrl) {
+        String base = credentialBaseUrl != null && !credentialBaseUrl.isBlank() ? credentialBaseUrl.strip()
+                : defaultUpstream(cli);
+        if ("qoder".equals(cli)) {
+            base = qoderGatewayBase(base);
+        }
         return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+    }
+
+    /** A company key without its own address: the vendor's default endpoint for the CLI. */
+    private String defaultUpstream(String cli) {
+        return switch (cli) {
+            case "codebuddy" -> codebuddyDefaultBase();
+            case "minimax" -> "https://api.minimaxi.com/anthropic";
+            case "qoder" -> "https://gateway.qoder.com.cn/qsvr";
+            default -> ProviderCatalog.find(cli).map(e -> e.access().defaultBaseUrl())
+                    .orElseThrow(() -> new IllegalStateException("no default base URL for " + cli));
+        };
+    }
+
+    /** CodeBuddy's product endpoint follows the company's region setting (internal by default). */
+    private String codebuddyDefaultBase() {
+        String region = "internal";
+        if (settings != null) {
+            String v = settings.all().get("codebuddy.internet-environment");
+            if (v != null && !v.isBlank()) {
+                region = v.strip().toLowerCase(Locale.ROOT);
+            }
+        }
+        return "public".equals(region) ? "https://www.codebuddy.ai" : "https://copilot.tencent.com";
+    }
+
+    /**
+     * Qoder's gateway address: the public CN gateway by default; a Dedicated instance's key address
+     * ({@code https://<name>.vpc.qoder.com.cn}) maps to its gateway host {@code https://<name>-gateway.vpc.qoder.com.cn}.
+     */
+    static String qoderGatewayBase(String base) {
+        if (base == null || base.isBlank()) {
+            return "https://gateway.qoder.com.cn/qsvr";
+        }
+        String trimmed = base.strip();
+        try {
+            java.net.URI uri = java.net.URI.create(trimmed);
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            String suffix = ".vpc.qoder.com.cn";
+            if (host.endsWith(suffix)) {
+                String instance = host.substring(0, host.length() - suffix.length())
+                        .replaceFirst("-(openapi|gateway)$", "");
+                if (!instance.isBlank()) {
+                    return (uri.getScheme() == null ? "https" : uri.getScheme()) + "://" + instance
+                            + "-gateway.vpc.qoder.com.cn";
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // not a URL: use what the admin entered
+        }
+        return trimmed;
     }
 }

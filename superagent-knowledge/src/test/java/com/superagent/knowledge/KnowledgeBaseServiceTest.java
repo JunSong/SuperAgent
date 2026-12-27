@@ -33,6 +33,26 @@ class KnowledgeBaseServiceTest {
             adapters);
 
     @Test
+    void anMcpBaseSearchesThroughAnMcpListServerWithEachPersonsOwnAuthorization() {
+        KnowledgeMcpConnectors connectors = mock(KnowledgeMcpConnectors.class);
+        when(connectors.allowed("kb-mcp")).thenReturn(true);
+        when(connectors.allowed("kb-mcp-2")).thenReturn(true);
+        service.setMcpConnectors(connectors);
+        assertThatThrownBy(() -> service.create(new CreateKnowledgeBaseRequest("kb", "mcp", null, null, "oauth",
+                null, null, "not-on-the-list")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("个人授权");
+
+        KnowledgeBaseDto base = service.create(new CreateKnowledgeBaseRequest("kb", "mcp",
+                "https://ignored.example/mcp", null, "per_user_key", null, null, "kb-mcp"));
+        assertThat(base.connectorId()).isEqualTo("kb-mcp");
+        assertThat(base.endpoint()).isNull();
+        assertThat(base.authMode()).isEqualTo("connector");
+
+        assertThat(service.update(base.id(), new UpdateKnowledgeBaseRequest(null, null, null, null, null, null,
+                "kb-mcp-2")).connectorId()).isEqualTo("kb-mcp-2");
+    }
+
+    @Test
     void refusesPlainHttpAndLoopbackEndpoints() {
         assertThatThrownBy(() -> service.create(new CreateKnowledgeBaseRequest("kb", "mcp",
                 "http://example.com", null, "oauth")))

@@ -15,5 +15,7 @@ public record KnowledgeBaseDto(
         Instant lastOkAt,
         boolean builtin,
         KnowledgeOAuthSettings oauth,
-        String adapter) {
+        String adapter,
+        /** MCP bases: the MCP-list server it searches through; null for an address-based base. */
+        String connectorId) {
 }

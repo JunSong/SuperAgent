@@ -148,7 +148,8 @@ class ConnectorServiceTest {
     @Test
     void seedsGitHubAndGiteeAsPersonallyAuthorizedConnectors() {
         assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("mcp")).extracting(ConnectorDto::id)
-                .containsExactly("github", "gitee", "feishu-docs", "notion", "confluence", "gitlab", "dingtalk-tools");
+                .containsExactly("github", "gitee", "feishu-docs", "notion", "confluence", "gitlab", "dingtalk-tools",
+                        ConnectorService.JIRA_CLOUD_DEFAULT_ID, ConnectorService.JIRA_DC_DEFAULT_ID);
         assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("mcp") && !c.id().equals("dingtalk-tools")).allSatisfy(c -> {
             assertThat(c.needsAuthorization()).isTrue();
             assertThat(c.authorized()).isFalse();
@@ -156,8 +157,27 @@ class ConnectorServiceTest {
         });
         assertThat(service.mcpServersFor("ada")).isEmpty(); // not authorized: agents don't get it
 
+        // Jira comes as two default connections: Cloud as shipped, Data Center after the administrator fills in the site.
+        assertThat(service.list("root", true)).filteredOn(c -> c.id().equals(ConnectorService.JIRA_CLOUD_DEFAULT_ID))
+                .singleElement().satisfies(c -> {
+                    assertThat(c.system()).isFalse();
+                    assertThat(c.setUp()).isFalse(); // the Atlassian OAuth app isn't switched on
+                    assertThat(c.endpoint()).isEqualTo("https://mcp.atlassian.com/v2/mcp");
+                });
+        assertThat(service.list("root", true)).filteredOn(c -> c.id().equals(ConnectorService.JIRA_DC_DEFAULT_ID))
+                .singleElement().satisfies(c -> {
+                    assertThat(c.system()).isFalse();
+                    assertThat(c.setUp()).isFalse();
+                    assertThat(c.endpoint()).isEqualTo("JIRA_URL= uvx mcp-atlassian@0.23.1");
+                });
+
+        // The Jira defaults are the administrator's to set up, but never to delete.
+        assertThatThrownBy(() -> service.delete(ConnectorService.JIRA_DC_DEFAULT_ID, "root"))
+                .isInstanceOf(com.superagent.core.error.ForbiddenException.class);
+
         // They come with the system: marked so, not edited or deleted, only turned on and off.
-        assertThat(service.list("ada", true)).filteredOn(c -> c.kind().equals("mcp")).allSatisfy(c -> assertThat(c.system()).isTrue());
+        assertThat(service.list("ada", true)).filteredOn(c -> c.kind().equals("mcp") && !c.id().startsWith("jira-"))
+                .allSatisfy(c -> assertThat(c.system()).isTrue());
         assertThatThrownBy(() -> service.delete("gitee")).isInstanceOf(com.superagent.core.error.ForbiddenException.class);
         assertThatThrownBy(() -> service.update("gitee", new SaveConnectorRequest("x", null, "oauth", "http", "https://evil", null, null, true, null), "admin"))
                 .isInstanceOf(com.superagent.core.error.ForbiddenException.class);

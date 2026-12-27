@@ -126,8 +126,8 @@ class SmallCallRoutingTest {
                 "kimi-k2", Duration.ofMinutes(5), RunAttribution.NONE));
         assertThat(kimi).as("OpenAI-compatible CLI, served by the gateway").isNotNull();
         grants.revoke(kimi.token());
-        assertThat(TenantContext.call("acme", () -> grants.issueLocal("turn", "run", "alice", "codebuddy", "cb-model",
-                Duration.ofMinutes(5), RunAttribution.NONE))).as("protocol the gateway doesn't proxy").isNull();
+        assertThat(TenantContext.call("acme", () -> grants.issueLocal("turn", "run", "alice", "future-cli", "m",
+                Duration.ofMinutes(5), RunAttribution.NONE))).as("a CLI the catalogue doesn't proxy").isNull();
     }
 
     private static HttpResponse<String> post(ModelRunLease lease) throws Exception {

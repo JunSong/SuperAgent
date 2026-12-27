@@ -35,10 +35,18 @@ public interface ModelRouter {
 
     /**
      * The model marked recommended in {@code tier} ({@code basic} / {@code standard} / {@code advanced}); empty when
-     * none of that tier can run. The knowledge base's vectors default to the standard tier's.
+     * none of that tier can run.
      */
     default Optional<String> recommendedModel(String tier) {
         return Optional.empty();
+    }
+
+    /**
+     * The embedding models the company's enabled API keys list (ids that name an embedding model, e.g.
+     * {@code text-embedding-v4}); empty when none. What the knowledge base's vectors can run on.
+     */
+    default List<String> embeddingModels() {
+        return List.of();
     }
 
     /** {@code model} runs on CLI {@code cli}. */

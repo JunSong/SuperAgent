@@ -19,6 +19,8 @@ public final class LoginSettings {
     public static final String SSO_FORCED = "login.sso.forced";
     /** When on, a person without a second factor must set one up at their next sign-in. */
     public static final String MFA_FORCED = "login.mfa.forced";
+    /** Fingerprint of the SMS configuration a test message last went through (see SmsConfig#fingerprint). */
+    public static final String SMS_VERIFIED = "login.sms.verified";
 
     public static final boolean DEFAULT_PASSWORD_ENABLED = true;
     public static final boolean DEFAULT_PHONE_ENABLED = false;

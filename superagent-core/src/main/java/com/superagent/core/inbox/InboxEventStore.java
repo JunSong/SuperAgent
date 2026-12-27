@@ -31,6 +31,21 @@ public interface InboxEventStore {
     /** Messages received in [from, to), for the audited compliance export; {@code owner} limits it to one person. */
     List<InboxEvent> export(Instant from, Instant to, String owner, int limit);
 
+    /**
+     * One page of received messages in [from, to), newest first; {@code owner} limits it to one person. Stores that
+     * can count and page in the database override this; the default pages {@link #export} in memory.
+     */
+    default InboxMessagePage query(InboxMessageQuery q) {
+        int size = Math.max(1, Math.min(q.size(), 200));
+        int page = Math.max(1, q.page());
+        Instant from = q.from() == null ? Instant.EPOCH : q.from();
+        Instant to = q.to() == null ? Instant.now() : q.to();
+        List<InboxEvent> all = export(from, to, q.owner(), 5000);
+        int start = Math.min(all.size(), (page - 1) * size);
+        int end = Math.min(all.size(), start + size);
+        return new InboxMessagePage(all.subList(start, end), all.size(), page, size);
+    }
+
     Optional<InboxEvent> findEvent(String id);
 
     /** Every stored copy of one external message (one per recipient), for a recall or an edit to be applied. */

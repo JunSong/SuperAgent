@@ -32,7 +32,8 @@ public final class ModelGateway implements AutoCloseable {
     /** Larger request bodies are refused before reading on. */
     static final int MAX_BODY_BYTES = 8 * 1024 * 1024;
     private static final Set<String> PROTOCOLS = Set.of(UpstreamProxy.PROTOCOL_ANTHROPIC, UpstreamProxy.PROTOCOL_OPENAI,
-            UpstreamProxy.PROTOCOL_GEMINI);
+            UpstreamProxy.PROTOCOL_GEMINI, UpstreamProxy.PROTOCOL_CODEBUDDY, UpstreamProxy.PROTOCOL_MINIMAX,
+            UpstreamProxy.PROTOCOL_QODER);
     private static final String PREFIX = "/model/";
 
     private final HttpServer server;

@@ -118,9 +118,12 @@ public class AuditController {
         return sb.toString();
     }
 
-    /** One CSV cell: always quoted, inner quotes doubled. */
+    /** One CSV cell: always quoted, inner quotes doubled; a formula-looking value is neutralised with a leading quote. */
     private static String cell(Object value) {
         String s = value == null ? "" : String.valueOf(value);
+        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) {
+            s = "'" + s;
+        }
         return "\"" + s.replace("\"", "\"\"") + "\"";
     }
 

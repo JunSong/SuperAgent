@@ -24,17 +24,6 @@ Object.assign(api, {
   }).then(kbJson),
   kbaDelete: id => fetch("/api/v1/knowledge/bases/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
   kbaTest: id => kbPost("/api/v1/knowledge/bases/" + encodeURIComponent(id) + "/test", {}),
-  kbaRetrieval: days => fetch("/api/v1/knowledge/retrieval?days=" + (days || 30)).then(kbJson),
-  kbaSearchSettings: () => fetch("/api/v1/knowledge/search-settings").then(kbJson),
-  kbaSearchSettingsSave: body => fetch("/api/v1/knowledge/search-settings", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }).then(kbJson),
-  kbaDocSync: () => fetch("/api/v1/knowledge/doc-sync").then(kbJson),
-  kbaDocSyncSpaces: () => fetch("/api/v1/knowledge/doc-sync/spaces").then(kbJson),
-  kbaDocSyncSave: targets => fetch("/api/v1/knowledge/doc-sync", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targets }),
-  }).then(kbJson),
-  kbaDocSyncRun: () => fetch("/api/v1/knowledge/doc-sync/run", { method: "POST" }).then(kbJson),
   kbaEmbedding: () => fetch("/api/v1/knowledge/embedding").then(kbJson),
   kbaEmbeddingEndpointSave: body => fetch("/api/v1/knowledge/embedding/endpoint", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -42,11 +31,6 @@ Object.assign(api, {
   kbaEmbeddingSave: body => fetch("/api/v1/knowledge/embedding", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
-  kbaVision: () => fetch("/api/v1/knowledge/vision").then(kbJson),
-  kbaVisionSave: body => fetch("/api/v1/knowledge/vision", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }).then(kbJson),
-  kbaReindex: () => fetch("/api/v1/knowledge/reindex", { method: "POST" }).then(kbJson),
 });
 
 const knPane = document.querySelector('[data-pane="knowledge"]');
@@ -375,12 +359,12 @@ function renderKnAuth() {
     const actions = document.createElement("td");
     actions.className = "ctable__actions";
     if (base.authMode === "connector") {
-      // Authorised on the Connectors page (the same access the agents' document tools use); nothing to do here.
+      // Authorised on the Connectors page (adapters) or the MCP list (MCP servers), where the agents use it too.
       if (a.status !== "ok") {
         const go = document.createElement("a");
         go.className = "btn btn--sm btn--primary";
-        go.href = "#connectors";
-        go.textContent = L("kn.goConnectors");
+        go.href = base.connectorId ? "#mcp-list" : "#connectors";
+        go.textContent = L(base.connectorId ? "kn.goMcpList" : "kn.goConnectors");
         actions.appendChild(go);
       }
     } else if (base.authMode === "oauth") {
@@ -463,6 +447,9 @@ const kbaEl = {
   oauth: document.getElementById("kbaOauth"),
   adapterField: document.getElementById("kbaAdapterField"),
   adapter: document.getElementById("kbaAdapter"),
+  connectorField: document.getElementById("kbaConnectorField"),
+  connector: document.getElementById("kbaConnector"),
+  mcpHint: document.getElementById("kbaMcpHint"),
   endpointField: document.getElementById("kbaEndpointField"),
   authField: document.getElementById("kbaAuthField"),
   connectorHint: document.getElementById("kbaConnectorHint"),
@@ -475,32 +462,17 @@ const kbaEl = {
   embModel: document.getElementById("kbaEmbModel"),
   embStatus: document.getElementById("kbaEmbStatus"),
   covStatus: document.getElementById("kbaCovStatus"),
-  textIndex: document.getElementById("kbaTextIndex"),
+  embVendor: document.getElementById("kbaEmbVendor"),
+  embOwn: document.getElementById("kbaEmbOwn"),
   embSave: document.getElementById("kbaEmbSave"),
   embOwnUrl: document.getElementById("kbaEmbOwnUrl"),
   embOwnModel: document.getElementById("kbaEmbOwnModel"),
   embOwnKey: document.getElementById("kbaEmbOwnKey"),
   embOwnSave: document.getElementById("kbaEmbOwnSave"),
-  rebuild: document.getElementById("kbaRebuild"),
-  visUrl: document.getElementById("kbaVisUrl"),
-  visModel: document.getElementById("kbaVisModel"),
-  visKey: document.getElementById("kbaVisKey"),
-  visStatus: document.getElementById("kbaVisStatus"),
-  visSave: document.getElementById("kbaVisSave"),
-  retrievalBox: document.getElementById("kbaRetrievalBox"),
-  limVector: document.getElementById("kbaLimVector"),
-  limMaxHits: document.getElementById("kbaLimMaxHits"),
-  limSnippet: document.getElementById("kbaLimSnippet"),
-  limPerRound: document.getElementById("kbaLimPerRound"),
-  limRerank: document.getElementById("kbaLimRerank"),
-  limSave: document.getElementById("kbaLimSave"),
-  syncSpaces: document.getElementById("kbaSyncSpaces"),
-  syncTargets: document.getElementById("kbaSyncTargets"),
-  syncLoad: document.getElementById("kbaSyncLoad"),
-  syncSave: document.getElementById("kbaSyncSave"),
-  syncRun: document.getElementById("kbaSyncRun"),
 };
 let kbaAdapterList = []; // KnowledgeAdapterDto, loaded with the list
+let kbaConnectorList = []; // MCP-list servers that take each person's own authorization
+let kbaLegacy = false; // an older MCP base with an address instead of an MCP-list server
 
 function kbaShowTab(tab) {
   kbaEl.tabs.querySelectorAll("[data-kba-tab]").forEach(b => {
@@ -515,186 +487,54 @@ kbaEl.tabs.addEventListener("click", e => {
   if (b) kbaShowTab(b.dataset.kbaTab);
 });
 
-/** The form follows the choice: an adapter picker, an address only when needed, no way in for connector adapters. */
+/**
+ * The form follows the choice: an MCP server picked from the MCP list (its authorization is each person's own), or an
+ * adapter (an address only when needed, no way in for connector adapters).
+ */
 function kbaSyncForm() {
   const isAdapter = kbaEl.kind.value === "adapter";
   const a = isAdapter ? kbaAdapterList.find(x => x.type === kbaEl.adapter.value) : null;
-  const viaConnector = !!a && a.access === "connector";
+  const viaConnector = isAdapter && !!a && a.access === "connector";
+  const mcp = !isAdapter;
+  const byAddress = mcp && kbaLegacy && !kbaEl.connector.value;
   kbaEl.adapterField.hidden = !isAdapter;
-  kbaEl.endpointField.hidden = isAdapter && !(a && a.needsEndpoint);
+  kbaEl.connectorField.hidden = !mcp;
+  kbaEl.mcpHint.hidden = !mcp;
+  kbaEl.endpointField.hidden = mcp ? !byAddress : !(a && a.needsEndpoint);
   kbaEl.endpoint.placeholder = isAdapter ? "https://…" : "https://…/mcp";
-  kbaEl.authField.hidden = viaConnector;
+  kbaEl.authField.hidden = viaConnector || (mcp && !byAddress);
   kbaEl.connectorHint.hidden = !viaConnector;
-  kbaEl.oauth.hidden = viaConnector || kbaEl.auth.value !== "oauth";
+  kbaEl.oauth.hidden = viaConnector || (mcp && !byAddress) || kbaEl.auth.value !== "oauth";
 }
 kbaEl.auth.addEventListener("change", kbaSyncForm);
 kbaEl.kind.addEventListener("change", kbaSyncForm);
 kbaEl.adapter.addEventListener("change", kbaSyncForm);
+kbaEl.connector.addEventListener("change", kbaSyncForm);
 let kbaList = [];
 let kbaEditing = null; // KnowledgeBaseDto being changed; null while adding
+let kbaEmbState = null; // latest KnowledgeEmbeddingDto
 
 async function loadKnowledgeBases() {
   try {
     [kbaList, kbaAdapterList] = await Promise.all([api.kbaList(), api.kbaAdapters()]);
+    kbaConnectorList = ((await api.listConnectors()) || []).filter(c =>
+      isOwnMcpServer(c) && c.kind === "mcp" && c.needsAuthorization && c.enabled);
     renderEmbedding(await api.kbaEmbedding());
-    renderVision(await api.kbaVision());
   } catch (e) { showToast(e.message, true); return; }
   renderKnowledgeBases();
-  loadRetrieval();
-  loadSearchSettings();
-  loadDocSync();
 }
 
-let kbaDocSyncNow = { sources: [], targets: [] };
-
-async function loadDocSync() {
-  try { kbaDocSyncNow = await api.kbaDocSync(); } catch (e) { showToast(e.message, true); }
-  renderDocSyncTargets();
-}
-
-function renderDocSyncTargets() {
-  const rows = kbaDocSyncNow.targets || [];
-  if (!rows.length) {
-    kbaEl.syncTargets.textContent = L("kb2.syncEmpty");
-    return;
-  }
-  const table = document.createElement("table");
-  table.className = "ctable";
-  const head = document.createElement("tr");
-  [L("kb2.syncColSpace"), L("kb2.syncColSource"), L("kb2.syncColDocs"), L("kb2.syncColLast"), L("kb2.syncColState")]
-    .forEach(h => { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
-  table.createTHead().appendChild(head);
-  const body = table.createTBody();
-  rows.forEach(t => {
-    const tr = document.createElement("tr");
-    const state = t.lastError
-      ? L("kb2.syncFailed", { n: t.failures, err: t.lastError })
-        + (t.nextAt ? " · " + L("kb2.syncNext", { at: formatDateTime(new Date(t.nextAt).toISOString()) }) : "")
-      : L("kb2.syncOk");
-    [t.name || t.space || L("kb2.syncRoot"), t.sourceLabel || t.source, String(t.docs || 0),
-      t.lastSyncAt ? formatDateTime(new Date(t.lastSyncAt).toISOString()) : "—", state]
-      .forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
-    body.appendChild(tr);
-  });
-  kbaEl.syncTargets.replaceChildren(table);
-}
-
-kbaEl.syncLoad.addEventListener("click", async () => {
-  let groups;
-  try { groups = await api.kbaDocSyncSpaces(); } catch (e) { showToast(e.message, true); return; }
-  const picked = new Set((kbaDocSyncNow.targets || []).map(t => t.source + "|" + t.space));
-  const box = document.createElement("div");
-  (groups || []).forEach(g => {
-    const title = document.createElement("div");
-    title.className = "kn-hit__meta";
-    title.textContent = g.label + (g.error ? " · " + g.error : "");
-    box.appendChild(title);
-    (g.spaces || []).forEach(s => {
-      const label = document.createElement("label");
-      label.className = "check-field";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = picked.has(g.source + "|" + s.id);
-      cb.dataset.source = g.source;
-      cb.dataset.space = s.id;
-      cb.dataset.name = s.name;
-      const span = document.createElement("span");
-      span.textContent = s.name;
-      label.append(cb, span);
-      box.appendChild(label);
-    });
-  });
-  kbaEl.syncSpaces.replaceChildren(box);
-});
-
-kbaEl.syncSave.addEventListener("click", async () => {
-  const targets = [...kbaEl.syncSpaces.querySelectorAll("input[type=checkbox]:checked")].map(cb => ({
-    source: cb.dataset.source, space: cb.dataset.space, name: cb.dataset.name,
-  }));
-  kbaEl.syncSave.disabled = true;
-  try {
-    kbaDocSyncNow = await api.kbaDocSyncSave(targets);
-    kbaEl.syncSpaces.replaceChildren();
-    renderDocSyncTargets();
-    showToast(L("common.saved"));
-  } catch (e) { showToast(e.message, true); }
-  finally { kbaEl.syncSave.disabled = false; }
-});
-
-kbaEl.syncRun.addEventListener("click", async () => {
-  kbaEl.syncRun.disabled = true;
-  try {
-    kbaDocSyncNow = await api.kbaDocSyncRun();
-    renderDocSyncTargets();
-    showToast(L("kb2.syncRan"));
-  } catch (e) { showToast(e.message, true); }
-  finally { kbaEl.syncRun.disabled = false; }
-});
-
-/** When vectors are used, and the caps on hits, snippet length and searches per agent round. */
-async function loadSearchSettings() {
-  try { renderSearchSettings(await api.kbaSearchSettings()); } catch (e) { showToast(e.message, true); }
-}
-
-function renderSearchSettings(s) {
-  kbaEl.limVector.value = s.vectorMode || "auto";
-  kbaEl.limMaxHits.value = s.maxHits;
-  kbaEl.limSnippet.value = s.snippetChars;
-  kbaEl.limPerRound.value = s.maxPerRound;
-  kbaEl.limRerank.checked = !!s.rerank;
-}
-
-kbaEl.limSave.addEventListener("click", async () => {
-  kbaEl.limSave.disabled = true;
-  try {
-    renderSearchSettings(await api.kbaSearchSettingsSave({
-      vectorMode: kbaEl.limVector.value,
-      maxHits: Number(kbaEl.limMaxHits.value),
-      snippetChars: Number(kbaEl.limSnippet.value),
-      maxPerRound: Number(kbaEl.limPerRound.value),
-      rerank: kbaEl.limRerank.checked,
-    }));
-    showToast(L("common.saved"));
-  } catch (e) { showToast(e.message, true); }
-  finally { kbaEl.limSave.disabled = false; }
-});
-
-/**
- * Searches, how many found anything, and what the query embeddings cost, by day. A day with searches but no hits is
- * usually a query problem (the words the person used are not the words in the documents), not a saving.
- */
-async function loadRetrieval() {
-  let rows;
-  try { rows = await api.kbaRetrieval(14); } catch (e) { kbaEl.retrievalBox.textContent = e.message; return; }
-  if (!rows || !rows.length) {
-    kbaEl.retrievalBox.textContent = L("kb2.retEmpty");
-    return;
-  }
-  const money = v => "$" + Number(v || 0).toFixed(4);
-  const table = document.createElement("table");
-  table.className = "ctable";
-  const head = document.createElement("tr");
-  [L("kb2.retDay"), L("kb2.retSearches"), L("kb2.retFound"), L("kb2.retHits"), L("kb2.retCost")]
-    .forEach(h => { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
-  table.createTHead().appendChild(head);
-  const body = table.createTBody();
-  rows.slice().reverse().forEach(r => {
-    const tr = document.createElement("tr");
-    const cells = [
-      r.day,
-      String(r.searches),
-      r.searches > 0 ? Math.round(r.hitRate * 100) + "%" : "—",
-      String(r.hits),
-      r.queryCostUsd > 0 ? money(r.queryCostUsd) : L("kb2.retFree"),
-    ];
-    cells.forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
-    body.appendChild(tr);
-  });
-  kbaEl.retrievalBox.replaceChildren(table);
+/** Switch between the API Keys provider and a self-hosted embedding service. */
+function showEmbSource(source) {
+  const own = source === "own";
+  document.querySelectorAll('input[name="kbaEmbSource"]').forEach(r => { r.checked = r.value === source; });
+  kbaEl.embVendor.hidden = own;
+  kbaEl.embOwn.hidden = !own;
 }
 
 /** The company's embedding model and whether the text index is really indexed. */
 function renderEmbedding(e) {
+  kbaEmbState = e;
   const models = e.models || [];
   const defLabel = e.defaultModel
     ? L("kb2.embDefaultOpt", { model: e.defaultModel })
@@ -707,54 +547,31 @@ function renderEmbedding(e) {
   kbaEl.embStatus.textContent = e.configured
     ? L(e.builtin ? "kb2.embBuiltinOn" : e.endpointUrl ? "kb2.embOwnOn" : "kb2.embOn", { model: e.model })
     : L("kb2.embOff");
-  // With an own service the pool's model is not what vectors run on.
-  kbaEl.embModel.disabled = !!e.endpointUrl;
   kbaEl.embOwnUrl.value = e.endpointUrl || "";
   kbaEl.embOwnModel.value = e.endpointModel || "";
-  kbaEl.textIndex.textContent = e.textIndexed ? L("kb2.embTextIndexed") : L("kb2.embTextLike");
+  showEmbSource(e.endpointUrl ? "own" : "vendor");
   kbaEl.covStatus.textContent = e.chunks > 0
     ? (e.configured ? L("kb2.embCoverage", { embedded: e.embedded, total: e.chunks })
       : L("kb2.embChunks", { total: e.chunks }))
     : "";
 }
 
-/** The company's vision model for images and scanned PDFs (never the key). */
-function renderVision(v) {
-  kbaEl.visUrl.value = v.url || "";
-  kbaEl.visModel.value = v.model || "";
-  kbaEl.visStatus.textContent = v.configured ? L("kb2.visOn", { model: v.model }) : L("kb2.visOff");
-}
-
-kbaEl.visSave.addEventListener("click", async () => {
-  kbaEl.visSave.disabled = true;
-  try {
-    renderVision(await api.kbaVisionSave({
-      url: kbaEl.visUrl.value.trim(),
-      model: kbaEl.visModel.value.trim(),
-      key: kbaEl.visKey.value,
-    }));
-    kbaEl.visKey.value = "";
-    showToast(L("common.saved"));
-  } catch (e) { showToast(e.message, true); }
-  finally { kbaEl.visSave.disabled = false; }
-});
-
-kbaEl.rebuild.addEventListener("click", async () => {
-  kbaEl.rebuild.disabled = true;
-  try {
-    const r = await api.kbaReindex();
-    showToast(L("kb2.rebuildDone", { reindexed: r.reindexed, removed: r.removed }));
-    renderEmbedding(await api.kbaEmbedding());
-  } catch (e) { showToast(e.message, true); }
-  finally { kbaEl.rebuild.disabled = false; }
-});
+document.querySelectorAll('input[name="kbaEmbSource"]').forEach(r => r.addEventListener("change", () => {
+  showEmbSource(r.value);
+}));
 
 kbaEl.embOwnSave.addEventListener("click", async () => {
+  const url = kbaEl.embOwnUrl.value.trim();
+  const model = kbaEl.embOwnModel.value.trim();
+  if (!url || !model) {
+    showToast(L("kb2.embOwnRequired"), true);
+    return;
+  }
   kbaEl.embOwnSave.disabled = true;
   try {
     renderEmbedding(await api.kbaEmbeddingEndpointSave({
-      url: kbaEl.embOwnUrl.value.trim(),
-      model: kbaEl.embOwnModel.value.trim(),
+      url,
+      model,
       key: kbaEl.embOwnKey.value,
     }));
     kbaEl.embOwnKey.value = "";
@@ -766,6 +583,10 @@ kbaEl.embOwnSave.addEventListener("click", async () => {
 kbaEl.embSave.addEventListener("click", async () => {
   kbaEl.embSave.disabled = true;
   try {
+    // Choosing the provider clears any saved self-hosted service: only one source can be active.
+    if (kbaEmbState && kbaEmbState.endpointUrl) {
+      await api.kbaEmbeddingEndpointSave({ url: "", model: "", key: "" });
+    }
     renderEmbedding(await api.kbaEmbeddingSave({ model: kbaEl.embModel.value }));
     showToast(L("common.saved"));
   } catch (e) { showToast(e.message, true); }
@@ -779,7 +600,13 @@ function renderKnowledgeBases() {
     const strong = document.createElement("b");
     strong.textContent = b.builtin ? L("kn.builtin") : b.name;
     name.appendChild(strong);
-    if (b.endpoint) {
+    if (b.connectorId) {
+      const where = document.createElement("div");
+      where.className = "kn-hit__meta";
+      const c = kbaConnectorList.find(x => x.id === b.connectorId);
+      where.textContent = c ? c.name : b.connectorId;
+      name.appendChild(where);
+    } else if (b.endpoint) {
       const where = document.createElement("div");
       where.className = "kn-hit__meta";
       where.textContent = b.endpoint;
@@ -790,7 +617,7 @@ function renderKnowledgeBases() {
     kind.textContent = b.adapter ? (adapter ? adapter.label : b.adapter + " · " + L("kb2.adapterGone"))
       : knLabel("kb2.kind", b.kind);
     const auth = document.createElement("td");
-    auth.textContent = b.builtin ? "—" : knLabel("kb2.auth", b.authMode);
+    auth.textContent = b.builtin ? "—" : b.connectorId ? L("kb2.authMcpList") : knLabel("kb2.auth", b.authMode);
     const health = document.createElement("td");
     const pill = document.createElement("span");
     pill.className = "kn-auth kn-auth--" + (b.health === "ok" ? "ok" : b.health === "unknown" ? "unknown" : "error");
@@ -858,6 +685,15 @@ function openKba(base) {
   }
   kbaEl.adapter.value = base && base.adapter ? base.adapter : (kbaAdapterList[0] || {}).type || "";
   kbaEl.adapter.disabled = !!base;
+  kbaLegacy = !!base && base.kind === "mcp" && !base.connectorId && !!base.endpoint;
+  kbaEl.connector.replaceChildren();
+  if (kbaLegacy) kbaEl.connector.appendChild(new Option(L("kb2.connectorLegacy"), ""));
+  else kbaEl.connector.appendChild(new Option(L("kb2.connectorPick"), ""));
+  kbaConnectorList.forEach(c => kbaEl.connector.appendChild(new Option(c.name, c.id)));
+  if (base && base.connectorId && !kbaConnectorList.some(c => c.id === base.connectorId)) {
+    kbaEl.connector.appendChild(new Option(base.connectorId, base.connectorId));
+  }
+  kbaEl.connector.value = base && base.connectorId ? base.connectorId : "";
   kbaEl.endpoint.value = base ? (base.endpoint || "") : "";
   kbaEl.auth.value = base ? base.authMode : "per_user_key";
   kbaEl.config.value = "";
@@ -885,12 +721,21 @@ kbaEl.form.addEventListener("submit", async e => {
   if (config) {
     try { JSON.parse(config); } catch (err) { kbaEl.error.hidden = false; kbaEl.error.textContent = L("kb2.badJson"); return; }
   }
+  const isMcp = kbaEl.kind.value === "mcp";
+  const connectorId = isMcp ? (kbaEl.connector.value || null) : null;
+  if (isMcp && !connectorId && !(kbaLegacy && !kbaEl.connector.value)) {
+    kbaEl.error.hidden = false;
+    kbaEl.error.textContent = L("kb2.needConnector");
+    return;
+  }
+  const authMode = connectorId ? "connector" : kbaEl.auth.value;
   const body = {
     name: kbaEl.name.value.trim(),
-    endpoint: kbaEl.endpoint.value.trim(),
-    authMode: kbaEl.auth.value,
+    endpoint: connectorId ? "" : kbaEl.endpoint.value.trim(),
+    authMode,
+    connectorId,
     config: config || null, // on a change, empty keeps what is saved
-    oauth: kbaEl.auth.value !== "oauth" ? null : {
+    oauth: authMode !== "oauth" ? null : {
       authorizeUrl: kbaEl.authorizeUrl.value.trim(), tokenUrl: kbaEl.tokenUrl.value.trim(),
       clientId: kbaEl.clientId.value.trim(), clientSecret: kbaEl.clientSecret.value, // blank keeps the saved one
       scopes: kbaEl.scopes.value.trim(),
@@ -898,7 +743,8 @@ kbaEl.form.addEventListener("submit", async e => {
   };
   try {
     if (kbaEditing) {
-      const moved = (kbaEditing.endpoint || "") !== body.endpoint;
+      const moved = (kbaEditing.endpoint || "") !== body.endpoint
+        || (kbaEditing.connectorId || null) !== connectorId;
       await api.kbaUpdate(kbaEditing.id, body);
       if (moved) showToast(L("kb2.movedAuthCleared"));
     } else {

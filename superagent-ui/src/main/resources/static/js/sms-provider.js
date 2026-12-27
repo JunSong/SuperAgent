@@ -9,6 +9,10 @@ const smsEl = {
   templateCode: document.getElementById("smsTemplateCode"),
   credFields: document.getElementById("smsCredFields"),
   credHint: document.getElementById("smsCredHint"),
+  verifyState: document.getElementById("smsVerifyState"),
+  testPhone: document.getElementById("smsTestPhone"),
+  testBtn: document.getElementById("smsTestBtn"),
+  testMsg: document.getElementById("smsTestMsg"),
   error: document.getElementById("smsError"),
   saveBtn: document.getElementById("smsSaveBtn"),
   status: document.getElementById("smsStatus"),
@@ -67,6 +71,12 @@ function renderSmsProvider(data) {
   smsEl.templateCode.value = data.loginTemplateCode || "";
   smsEl.credHint.textContent = L(data.smsCredentialsSet ? "lc.credSet" : "lc.credNotSet");
   smsCredentialsSet = data.smsCredentialsSet === true;
+  if (smsEl.verifyState) {
+    const verified = data.smsVerified === true;
+    smsEl.verifyState.textContent = L(verified ? "sms.verified" : "sms.notVerified");
+    smsEl.verifyState.classList.toggle("sms-verify-state--ok", verified);
+    smsEl.verifyState.classList.toggle("sms-verify-state--warn", !verified);
+  }
   smsLoadedProvider = data.smsProvider || "aliyun";
 
   if (data.smsProviderOptions && data.smsProviderOptions.length) {
@@ -158,6 +168,32 @@ if (smsEl.form) {
       smsEl.error.hidden = false;
     } finally {
       smsEl.saveBtn.disabled = false;
+    }
+  });
+}
+
+/** Sends one test message through the saved settings; once it goes through, phone sign-in may be turned on. */
+if (smsEl.testBtn) {
+  smsEl.testBtn.addEventListener("click", async () => {
+    smsEl.testMsg.textContent = "";
+    smsEl.testMsg.classList.remove("is-error");
+    smsEl.error.hidden = true;
+    const phone = smsEl.testPhone.value.trim();
+    if (!phone) {
+      smsEl.testMsg.textContent = L("sms.testPhoneRequired");
+      smsEl.testMsg.classList.add("is-error");
+      return;
+    }
+    smsEl.testBtn.disabled = true;
+    try {
+      const res = await api.verifyLoginSms({ phone });
+      smsEl.testMsg.textContent = L("sms.testSent");
+      renderSmsProvider(res && res.data);
+    } catch (err) {
+      smsEl.testMsg.textContent = err.message;
+      smsEl.testMsg.classList.add("is-error");
+    } finally {
+      smsEl.testBtn.disabled = false;
     }
   });
 }

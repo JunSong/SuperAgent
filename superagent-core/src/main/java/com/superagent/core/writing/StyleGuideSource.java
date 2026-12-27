@@ -12,7 +12,7 @@ public interface StyleGuideSource {
     StyleLexicon lexicon();
 
     int MAX_CHARS = 2000;
-    String ON_KEY = "doc-style.on", SKILL_KEY = "doc-style.skill";
+    String ON_KEY = "doc-style.on", TEXT_KEY = "doc-style.text";
 
     /** A light guess from titles and requests: does the document concern code, design or research? */
     static boolean looksTechnical(String text) {

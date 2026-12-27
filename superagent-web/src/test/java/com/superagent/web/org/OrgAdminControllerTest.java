@@ -2,16 +2,12 @@ package com.superagent.web.org;
 
 import com.superagent.api.org.OrgMemberDto;
 import com.superagent.api.org.OrgOverviewDto;
-import com.superagent.api.org.OrgPendingMemberDto;
 import com.superagent.api.org.OrgRequests;
 import com.superagent.api.org.OrgSuiteDto;
-import com.superagent.api.org.OrgSyncConflictDto;
 import com.superagent.core.org.OrgSyncRun;
 import com.superagent.event.orgsync.OrgSyncService;
-import com.superagent.platform.org.OrgPendingService;
 import com.superagent.platform.org.OrgService;
 import com.superagent.platform.org.OrgSuiteService;
-import com.superagent.platform.org.OrgSyncConflictService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -23,7 +19,6 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -31,12 +26,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** The organisation page's endpoints: what the page loads first (overview, pending, conflicts) and the writes behind it. */
+/** The organisation endpoints: what the pages load first and the writes behind them. */
 class OrgAdminControllerTest {
 
     private final OrgService org = mock(OrgService.class);
-    private final OrgPendingService pending = mock(OrgPendingService.class);
-    private final OrgSyncConflictService conflicts = mock(OrgSyncConflictService.class);
     private final OrgSuiteService suite = mock(OrgSuiteService.class);
     private final OrgSyncService sync = mock(OrgSyncService.class);
     private MockMvc mvc;
@@ -48,26 +41,18 @@ class OrgAdminControllerTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.standaloneSetup(
-                new OrgAdminController(org, pending, conflicts, suite, sync)).build();
+                new OrgAdminController(org, suite, sync)).build();
     }
 
     @Test
-    void thePageLoadsTheTreePendingMembersAndConflicts() throws Exception {
+    void thePageLoadsTheTreeAndSyncState() throws Exception {
         OrgOverviewDto overview = new OrgOverviewDto("manual", null, null, null, null, null, null, null, false,
                 null, null, List.of(), List.of(member("u-1", "Ada")));
         when(org.overview()).thenReturn(overview);
-        when(pending.list()).thenReturn(List.of(new OrgPendingMemberDto("p-1", "Bo", "138", "Engineer",
-                List.of("Platform"), "Ada", Instant.parse("2026-01-02T03:04:05Z"))));
-        when(conflicts.open()).thenReturn(List.of(new OrgSyncConflictDto("c-1", "duplicate", "Bo", "two accounts",
-                "open", Instant.parse("2026-01-02T03:04:05Z"))));
 
         mvc.perform(get("/api/v1/org")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.syncMode").value("manual"))
                 .andExpect(jsonPath("$.data.members[0].displayName").value("Ada"));
-        mvc.perform(get("/api/v1/org/pending")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].name").value("Bo"));
-        mvc.perform(get("/api/v1/org/conflicts")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].id").value("c-1"));
     }
 
     @Test
@@ -79,10 +64,6 @@ class OrgAdminControllerTest {
                         .content("{\"departmentIds\":[\"d-1\"],\"primaryDepartmentId\":\"d-1\",\"title\":\"Lead\",\"roles\":[\"USER\"]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.userId").value("u-2"));
 
-        mvc.perform(post("/api/v1/org/conflicts/c-1/resolve").principal(auth("admin-1"))
-                        .contentType("application/json").content("{\"action\":\"dismiss\",\"userId\":null}"))
-                .andExpect(status().isOk());
-        verify(conflicts).resolve("c-1", "dismiss", null, "admin-1");
     }
 
     @Test

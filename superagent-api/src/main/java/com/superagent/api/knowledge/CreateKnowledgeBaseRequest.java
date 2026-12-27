@@ -11,14 +11,21 @@ public record CreateKnowledgeBaseRequest(
         String config,
         String authMode,
         KnowledgeOAuthSettings oauth,
-        String adapter) {
+        String adapter,
+        /** For an MCP base: the MCP-list server it searches with each employee's own authorization. */
+        String connectorId) {
 
     public CreateKnowledgeBaseRequest(String name, String kind, String endpoint, String config, String authMode) {
-        this(name, kind, endpoint, config, authMode, null, null);
+        this(name, kind, endpoint, config, authMode, null, null, null);
     }
 
     public CreateKnowledgeBaseRequest(String name, String kind, String endpoint, String config, String authMode,
                                       KnowledgeOAuthSettings oauth) {
-        this(name, kind, endpoint, config, authMode, oauth, null);
+        this(name, kind, endpoint, config, authMode, oauth, null, null);
+    }
+
+    public CreateKnowledgeBaseRequest(String name, String kind, String endpoint, String config, String authMode,
+                                      KnowledgeOAuthSettings oauth, String adapter) {
+        this(name, kind, endpoint, config, authMode, oauth, adapter, null);
     }
 }

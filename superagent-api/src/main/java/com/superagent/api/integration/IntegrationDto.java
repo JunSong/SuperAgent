@@ -22,8 +22,12 @@ public record IntegrationDto(
         String mode,
         List<String> modes) {
 
-    /** {@code options}: the values a choice can take (shown as a select); empty for free text. */
-    public record Field(String key, String label, boolean secret, String value, boolean set, List<Option> options) {
+    /**
+     * {@code options}: the values a choice can take (shown as a select); empty for free text.
+     * {@code required}: needed before the integration can be enabled.
+     */
+    public record Field(String key, String label, boolean secret, String value, boolean set, List<Option> options,
+                        boolean required) {
     }
 
     public record Option(String value, String label) {

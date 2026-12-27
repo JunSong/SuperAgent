@@ -206,6 +206,9 @@ class VendorCliRunnersTest {
         assertThat(MinimaxCliAgentRunner.permission(req)).isEqualTo("off");
         assertThat(MinimaxCliAgentRunner.configYaml("sk-test", "minimax/MiniMax-M2.1"))
                 .contains("apiKey: \"sk-test\"").contains("defaultModel: \"minimax/MiniMax-M2.1\"");
+        assertThat(MinimaxCliAgentRunner.configYaml("sk-test", "minimax/MiniMax-M2.1",
+                "http://127.0.0.1:1/model/minimax"))
+                .contains("apiKey: \"sk-test\"").contains("baseURL: \"http://127.0.0.1:1/model/minimax\"");
 
         List<com.superagent.core.process.StagedFile> staged = new ArrayList<>();
         List<String> cmd = new MinimaxCliAgentRunner("mcode", 60).buildCommand(req, null, staged);
@@ -256,8 +259,14 @@ class VendorCliRunnersTest {
 
         // A Dedicated instance is the key's address; without one the CLI keeps its public endpoints.
         assertThat(QoderCliAgentRunner.credentialEnv(new RunCredential("c1", "https://acme.vpc.qoder.com.cn", "pt", false)))
-                .containsEntry(QoderCliAgentRunner.VPC_ENV, "https://acme.vpc.qoder.com.cn");
+                .containsEntry(QoderCliAgentRunner.VPC_ENV, "https://acme.vpc.qoder.com.cn")
+                .doesNotContainKey(QoderCliAgentRunner.GATEWAY_BASE_ENV);
         assertThat(QoderCliAgentRunner.credentialEnv(new RunCredential("c1", null, "pt", false)))
+                .doesNotContainKey(QoderCliAgentRunner.VPC_ENV);
+        // A managed run (bearer = run token) carries the model gateway address instead.
+        assertThat(QoderCliAgentRunner.credentialEnv(new RunCredential("run-1", "http://gw/model/qoder", "run-token", true)))
+                .containsEntry(QoderCliAgentRunner.GATEWAY_BASE_ENV, "http://gw/model/qoder")
+                .containsEntry(QoderCliAgentRunner.PAT_ENV, "run-token")
                 .doesNotContainKey(QoderCliAgentRunner.VPC_ENV);
 
         // A resumed turn keeps the CLI's own session; a tool allowlist is the CLI's --allowed-tools (comma-separated).

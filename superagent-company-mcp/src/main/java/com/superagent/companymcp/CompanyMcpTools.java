@@ -30,7 +30,7 @@ public class CompanyMcpTools implements McpToolProvider {
 
     @Override
     public List<ObjectNode> tools() {
-        return List.of(); // per-run: see tools(grant)
+        return invoker.allTools(); // the admin capability view; a run gets its own set in tools(grant)
     }
 
     @Override

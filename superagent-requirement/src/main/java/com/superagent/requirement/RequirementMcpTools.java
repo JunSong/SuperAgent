@@ -7,6 +7,7 @@ import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectAccess;
 import com.superagent.core.requirement.Requirement;
 import com.superagent.core.requirement.RequirementOrigin;
+import com.superagent.platform.settings.RequirementSettingsService;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolException;
 import com.superagent.runtime.mcp.McpToolProvider;
@@ -37,6 +38,7 @@ public class RequirementMcpTools implements McpToolProvider {
 
     private final RequirementService requirements;
     private ProjectAccess projects; // null in tests
+    private RequirementSettingsService requirementSettings; // null in tests: built-in requirements
 
     public RequirementMcpTools(RequirementService requirements) {
         this.requirements = requirements;
@@ -45,6 +47,11 @@ public class RequirementMcpTools implements McpToolProvider {
     @Autowired(required = false)
     void setProjects(ProjectAccess projects) {
         this.projects = projects;
+    }
+
+    @Autowired(required = false)
+    void setRequirementSettings(RequirementSettingsService requirementSettings) {
+        this.requirementSettings = requirementSettings;
     }
 
     @Override
@@ -59,6 +66,9 @@ public class RequirementMcpTools implements McpToolProvider {
      */
     @Override
     public boolean offeredTo(McpGrants.Grant grant) {
+        if (requirementSettings != null && requirementSettings.external()) {
+            return false; // the company manages requirements in an external platform: its connector's tools do the work
+        }
         if (grant.kind() == McpGrants.Kind.SUPER || grant.kind() == McpGrants.Kind.CHAT || projects == null) {
             return true;
         }

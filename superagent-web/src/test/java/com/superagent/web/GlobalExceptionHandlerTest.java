@@ -23,6 +23,11 @@ class GlobalExceptionHandlerTest {
         SseEmitter stream() {
             throw new ForbiddenException("本公司还没有可用的大模型");
         }
+
+        @org.springframework.web.bind.annotation.GetMapping("/download")
+        void download() throws java.io.IOException {
+            throw new org.apache.catalina.connector.ClientAbortException(new java.io.IOException("Broken pipe"));
+        }
     }
 
     @Test
@@ -32,5 +37,13 @@ class GlobalExceptionHandlerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.message").value("本公司还没有可用的大模型"));
+    }
+
+    @Test
+    void aClientThatClosedTheConnectionIsNotAnError() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new Streams()).setControllerAdvice(new GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/download"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(""));
     }
 }

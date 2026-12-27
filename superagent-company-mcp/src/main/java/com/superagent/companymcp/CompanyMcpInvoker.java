@@ -73,6 +73,7 @@ public class CompanyMcpInvoker {
     private static final Pattern SECRET_NAME = Pattern.compile("(?i).*(token|secret|password|passwd|key|credential|authorization).*");
     private static final int DEFAULT_TIMEOUT_MS = 10_000;
     private static final int DEFAULT_MAX_BYTES = 16_000;
+    private static final String RESOURCES_TOOL = "resources_list";
 
     private final CompanyMcpSystemStore systems;
     private final CompanyMcpOperationStore operations;
@@ -145,15 +146,112 @@ public class CompanyMcpInvoker {
                 continue;
             }
             if (decide(grant, sys, op).allowed()) {
-                out.add(toolDef(op));
+                out.add(toolDef(op, sys));
             }
+        }
+        if (!out.isEmpty()) {
+            out.add(resourcesToolDef()); // the inventory tool: useful only when there is something to list
+        }
+        return out;
+    }
+
+    /** Every enabled tool of every enabled resource, as SuperAgent's own MCP shows them (the admin capability list). */
+    public List<ObjectNode> allTools() {
+        List<ObjectNode> out = new ArrayList<>();
+        for (CompanyMcpSystem sys : systems.list()) {
+            if (!sys.enabled()) {
+                continue;
+            }
+            for (CompanyMcpOperation op : operations.ofSystem(sys.id())) {
+                if (op.enabled()) {
+                    out.add(toolDef(op, sys));
+                }
+            }
+        }
+        if (!out.isEmpty()) {
+            out.add(resourcesToolDef());
         }
         return out;
     }
 
     /** Whether the company defines a tool with this name (so the MCP endpoint routes the call here). */
     public boolean hasTool(String name) {
-        return name != null && operations.findByKey(name).isPresent();
+        return RESOURCES_TOOL.equals(name) || (name != null && operations.findByKey(name).isPresent());
+    }
+
+    private static ObjectNode resourcesToolDef() {
+        ObjectNode t = JSON.createObjectNode();
+        t.put("name", RESOURCES_TOOL);
+        t.put("description", "列出当前可用的资源（数据库、Kafka 等）及其工具：名称、类型、说明、工具名与用途。"
+                + "不确定该用哪个数据源或哪个工具时先调用它。");
+        ObjectNode input = JSON.createObjectNode();
+        input.put("type", "object");
+        input.putObject("properties");
+        t.set("inputSchema", input);
+        return t;
+    }
+
+    /** The resources and tools this run's initiator may use, as text the model can read. */
+    private String resourcesText(McpGrants.Grant grant) {
+        Map<String, CompanyMcpSystem> byId = new LinkedHashMap<>();
+        for (CompanyMcpSystem sys : systems.list()) {
+            if (sys.enabled()) {
+                byId.put(sys.id(), sys);
+            }
+        }
+        Map<String, List<CompanyMcpOperation>> tools = new LinkedHashMap<>();
+        for (CompanyMcpOperation op : operations.list()) {
+            if (!op.enabled()) {
+                continue;
+            }
+            CompanyMcpSystem sys = byId.get(op.systemId());
+            if (sys == null || !decide(grant, sys, op).allowed()) {
+                continue;
+            }
+            tools.computeIfAbsent(sys.id(), k -> new ArrayList<>()).add(op);
+        }
+        if (tools.isEmpty()) {
+            return "当前没有可用的资源。";
+        }
+        List<String> lines = new ArrayList<>();
+        for (Map.Entry<String, List<CompanyMcpOperation>> e : tools.entrySet()) {
+            CompanyMcpSystem sys = byId.get(e.getKey());
+            String head = "- " + sys.name() + "（" + typeLabel(sys) + "）";
+            if (sys.description() != null && !sys.description().isBlank()) {
+                head += "：" + sys.description();
+            }
+            lines.add(head);
+            for (CompanyMcpOperation op : e.getValue()) {
+                String desc = op.description() == null || op.description().isBlank() ? op.name() : op.description();
+                lines.add("  - " + op.key() + "（" + op.risk() + "）：" + desc);
+            }
+        }
+        return "当前可用的资源和工具：\n" + String.join("\n", lines);
+    }
+
+    /** The resource type in words, as tool descriptions name it. */
+    private static String typeLabel(CompanyMcpSystem sys) {
+        return switch (CompanyMcpProtocols.typeOf(sys)) {
+            case CompanyMcpProtocols.TYPE_MYSQL -> "MySQL";
+            case CompanyMcpProtocols.TYPE_POSTGRESQL -> "PostgreSQL";
+            case CompanyMcpProtocols.TYPE_KAFKA -> "Kafka";
+            case CompanyMcpProtocols.TYPE_GRPC -> "gRPC";
+            case CompanyMcpProtocols.SQL -> "SQL";
+            default -> "HTTP";
+        };
+    }
+
+    /** The tool definition with the resource it belongs to named in the description (the model picks by this). */
+    private static ObjectNode toolDef(CompanyMcpOperation op, CompanyMcpSystem sys) {
+        ObjectNode t = toolDef(op);
+        if (sys != null) {
+            String prefix = typeLabel(sys) + " 资源「" + sys.name() + "」";
+            if (sys.description() != null && !sys.description().isBlank()) {
+                prefix += "（" + sys.description() + "）";
+            }
+            t.put("description", prefix + "：" + t.path("description").asText(""));
+        }
+        return t;
     }
 
     public static ObjectNode toolDef(CompanyMcpOperation op) {
@@ -189,6 +287,9 @@ public class CompanyMcpInvoker {
 
     public McpToolResult call(McpGrants.Grant grant, String name, JsonNode args) {
         JsonNode arguments = args == null || args.isNull() ? JSON.createObjectNode() : args;
+        if (RESOURCES_TOOL.equals(name)) {
+            return McpToolResult.ok(resourcesText(grant));
+        }
         CompanyMcpOperation op = operations.findByKey(name).orElse(null);
         if (op == null) {
             throw new McpToolException("Unknown tool: " + name);
@@ -356,8 +457,10 @@ public class CompanyMcpInvoker {
     /** "Test connection" for a gRPC or database system: reachability with the same network and credential checks. */
     private CompanyMcpDtos.SystemTestResult testProtocol(CompanyMcpSystem system, String protocol, String actor) {
         boolean grpc = CompanyMcpProtocols.GRPC.equals(protocol);
+        boolean kafka = CompanyMcpProtocols.KAFKA.equals(protocol);
         CompanyMcpOperation probe = new CompanyMcpOperation("__test__", system.id(), "connection_test", "测试连接",
-                null, grpc ? "RPC" : "SQL", "", null, null, CompanyMcpOperation.RISK_READ, true, actor, actor, null, null);
+                null, grpc ? "RPC" : kafka ? "KAFKA" : "SQL", "", null, null, CompanyMcpOperation.RISK_READ, true,
+                actor, actor, null, null);
         long started = System.nanoTime();
         boolean ok;
         String message;
@@ -368,26 +471,17 @@ public class CompanyMcpInvoker {
             if (grpc) {
                 CompanyMcpGrpc.ping(system, timeout);
                 message = "连接正常（gRPC）";
+            } else if (kafka) {
+                String[] login = basicLogin(system, "Kafka");
+                CompanyMcpKafka.ping(system, login[0], login[1], timeout);
+                message = "连接正常（Kafka）";
             } else {
-                String method = system.authMethod() == null ? CompanyMcpSystem.AUTH_NONE : system.authMethod();
-                String user = null;
-                String password = null;
-                if (CompanyMcpSystem.AUTH_BASIC.equals(method)) {
-                    String secret = companySecret(system);
-                    int colon = secret.indexOf(':');
-                    if (colon < 0) {
-                        throw new ToolFailure(null, "数据库凭据需为 用户名:密码");
-                    }
-                    user = secret.substring(0, colon);
-                    password = secret.substring(colon + 1);
-                } else if (!CompanyMcpSystem.AUTH_NONE.equals(method)) {
-                    throw new ToolFailure(null, "数据库只读系统只支持「不认证」或「Basic（用户名:密码）」认证");
-                }
-                CompanyMcpDatabase.ping(system, user, password, timeout);
+                String[] login = basicLogin(system, "数据库");
+                CompanyMcpDatabase.ping(system, login[0], login[1], timeout);
                 message = "连接正常（数据库）";
             }
             ok = true;
-        } catch (CompanyMcpGrpc.Failure | CompanyMcpDatabase.Failure e) {
+        } catch (CompanyMcpGrpc.Failure | CompanyMcpDatabase.Failure | CompanyMcpKafka.Failure e) {
             ok = false;
             message = e.getMessage();
         } catch (ToolFailure e) {
@@ -484,6 +578,9 @@ public class CompanyMcpInvoker {
         }
         if (CompanyMcpProtocols.SQL.equals(protocol)) {
             return executeSql(system, op, args, cfg, maxBytes, userId);
+        }
+        if (CompanyMcpProtocols.KAFKA.equals(protocol)) {
+            return executeKafka(system, op, args, cfg, timeout, maxBytes, userId);
         }
         // Path: only declared placeholders are substituted, each URL-encoded as one segment.
         StringBuilder path = new StringBuilder();
@@ -643,26 +740,54 @@ public class CompanyMcpInvoker {
         if (!CompanyMcpOperation.RISK_READ.equals(op.risk())) {
             throw new ToolFailure(null, "数据库操作只允许只读查询");
         }
+        String[] login = basicLogin(system, "数据库");
+        checkRateLimit(system, op, cfg, userId);
+        try {
+            String m = op.method() == null ? "" : op.method().strip().toUpperCase(Locale.ROOT);
+            if (CompanyMcpMethods.SQL_QUERY.equals(m)) {
+                Integer limit = args.path("limit").isNumber() ? args.path("limit").asInt() : null;
+                return new Raw(null, CompanyMcpDatabase.queryAny(system, args.path("sql").asText(""), limit,
+                        login[0], login[1], maxBytes).text());
+            }
+            if (CompanyMcpMethods.SQL_TABLES.equals(m)) {
+                return new Raw(null, CompanyMcpDatabase.tables(system, login[0], login[1], maxBytes).text());
+            }
+            if (CompanyMcpMethods.SQL_DESCRIBE.equals(m)) {
+                return new Raw(null, CompanyMcpDatabase.describe(system, args.path("table").asText(""),
+                        login[0], login[1], maxBytes).text());
+            }
+            return new Raw(null, CompanyMcpDatabase.query(system, op, args, login[0], login[1], maxBytes).text());
+        } catch (CompanyMcpDatabase.Failure e) {
+            throw new ToolFailure(null, e.getMessage());
+        }
+    }
+
+    private Raw executeKafka(CompanyMcpSystem system, CompanyMcpOperation op, JsonNode args, JsonNode cfg,
+                             long timeout, long maxBytes, String userId) {
+        String[] login = basicLogin(system, "Kafka");
+        checkRateLimit(system, op, cfg, userId);
+        try {
+            return new Raw(null, CompanyMcpKafka.execute(system, op, args, login[0], login[1], maxBytes, timeout).text());
+        } catch (CompanyMcpKafka.Failure e) {
+            throw new ToolFailure(null, e.getMessage());
+        }
+    }
+
+    /** The username / password of a Basic (or Kafka SASL) credential, stored as {@code 用户名:密码}. */
+    private String[] basicLogin(CompanyMcpSystem system, String label) {
         String method = system.authMethod() == null ? CompanyMcpSystem.AUTH_NONE : system.authMethod();
-        String user = null;
-        String password = null;
         if (CompanyMcpSystem.AUTH_BASIC.equals(method)) {
             String secret = companySecret(system);
             int colon = secret.indexOf(':');
             if (colon < 0) {
-                throw new ToolFailure(null, "数据库凭据需为 用户名:密码");
+                throw new ToolFailure(null, label + "凭据需为 用户名:密码");
             }
-            user = secret.substring(0, colon);
-            password = secret.substring(colon + 1);
-        } else if (!CompanyMcpSystem.AUTH_NONE.equals(method)) {
-            throw new ToolFailure(null, "数据库只读系统只支持「不认证」或「Basic（用户名:密码）」认证");
+            return new String[]{secret.substring(0, colon), secret.substring(colon + 1)};
         }
-        checkRateLimit(system, op, cfg, userId);
-        try {
-            return new Raw(null, CompanyMcpDatabase.query(system, op, args, user, password, maxBytes).text());
-        } catch (CompanyMcpDatabase.Failure e) {
-            throw new ToolFailure(null, e.getMessage());
+        if (!CompanyMcpSystem.AUTH_NONE.equals(method)) {
+            throw new ToolFailure(null, label + "只支持「不认证」或「Basic（用户名:密码）」认证");
         }
+        return new String[]{null, null};
     }
 
     /**

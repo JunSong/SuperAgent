@@ -11,11 +11,13 @@ Object.assign(api, {
   setIntegrationMode: (key, mode) => fetch("/api/v1/admin/integrations/" + key + "/mode", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
   }).then(kbJson),
+  testIntegration: (key, body) => kbPost("/api/v1/admin/integrations/" + key + "/test", body),
   channelHealth: () => fetch("/api/v1/admin/channels/health").then(kbJson),
 });
 
 const intel = {
-  rows: document.getElementById("intRows"),
+  tabs: document.getElementById("intTabs"),
+  grid: document.getElementById("intGrid"),
   modal: document.getElementById("intModal"),
   form: document.getElementById("intForm"),
   title: document.getElementById("intModalTitle"),
@@ -30,20 +32,75 @@ const intel = {
   fields: document.getElementById("intFields"),
   enabled: document.getElementById("intEnabled"),
   error: document.getElementById("intError"),
+  testResult: document.getElementById("intTestResult"),
+  test: document.getElementById("intTest"),
   submit: document.getElementById("intSubmit"),
 };
 let intEditing = null;
+let intItems = []; // what the page lists: apps and the connectors of their own, one entry each
+let intTab = "all";
+
+/** What category an app's card is grouped under; connectors administrators added come with their own. */
+const INT_CATEGORY = {
+  github: "code", gitee: "code", atlassian: "code",
+  notion: "docs", confluence: "docs",
+  wechat_mp: "collab", qq_bot: "collab", slack: "collab", wechat_personal: "collab", qq_personal: "collab",
+};
 
 async function loadIntegrations() {
   let list = [];
   try { list = (await api.listIntegrations()) || []; } catch (e) { showToast(e.message, true); }
-  // Office suites (Feishu, DingTalk, WeCom) have their own page under System Settings; they aren't this list.
-  list = list.filter(i => i.kind !== "suite");
-  // One page, one list: the connectors' own rows (and their switches) join the apps' rows here.
+  // Office suites (Feishu, DingTalk, WeCom) have their own page under System Settings, and OIDC is on the login
+  // configuration page's SSO tab: neither is listed here.
+  list = list.filter(i => i.kind !== "suite" && i.key !== "oidc");
   if (typeof loadConnectors === "function") await loadConnectors();
-  intel.rows.innerHTML = "";
-  list.forEach(i => intel.rows.appendChild(integrationRow(i)));
-  if (typeof renderAdminConnectorRows === "function") renderAdminConnectorRows(intel.rows, list);
+  intItems = list.map(i => ({ type: "app", category: INT_CATEGORY[i.key] || "other", app: i }));
+  if (typeof adminConnectorItems === "function") {
+    adminConnectorItems(list).forEach(c => intItems.push({ type: "connector", category: c.category || "other", conn: c }));
+  }
+  renderIntTabs();
+  renderIntGrid();
+}
+
+/** One tab per category that has something in it, plus All; each shows how many cards it holds. */
+function renderIntTabs() {
+  const strip = intel.tabs;
+  if (!strip) return;
+  const counts = {};
+  CONNECTOR_TABS.forEach(key => {
+    counts[key] = key === "all" ? intItems.length : intItems.filter(x => x.category === key).length;
+  });
+  if (intTab !== "all" && !counts[intTab]) intTab = "all";
+  strip.hidden = intItems.length === 0;
+  strip.replaceChildren();
+  CONNECTOR_TABS.forEach(key => {
+    if (key !== "all" && !counts[key]) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.className = "t-status-tab" + (key === intTab ? " is-active" : "");
+    b.setAttribute("aria-selected", String(key === intTab));
+    const name = document.createElement("span");
+    name.textContent = L("conn.cat." + key);
+    const n = document.createElement("span");
+    n.className = "t-status-tab__count";
+    n.textContent = counts[key];
+    b.append(name, n);
+    b.addEventListener("click", () => {
+      if (intTab === key) return;
+      intTab = key;
+      renderIntTabs();
+      renderIntGrid();
+    });
+    strip.appendChild(b);
+  });
+}
+
+function renderIntGrid() {
+  const grid = intel.grid;
+  if (!grid) return;
+  const shown = intTab === "all" ? intItems : intItems.filter(x => x.category === intTab);
+  grid.replaceChildren(...shown.map(x => x.type === "app" ? integrationCard(x.app) : connectorCard(x.conn)));
 }
 
 /** off · incomplete (enabled but a field is missing) · connected / connecting / error (a live link) · ready */
@@ -53,47 +110,68 @@ function integrationState(i) {
   return i.status || "ready";
 }
 
-function integrationRow(i) {
-  const tr = document.createElement("tr");
-  tr.dataset.key = i.key; // its connector's switches are appended to this row
-  const name = document.createElement("td");
-  name.className = "c-name c-name--icon";
-  const cell = document.createElement("div");
-  cell.className = "c-name__cell";
-  const text = document.createElement("div");
-  text.className = "c-name__text";
-  text.textContent = i.name;
-  const desc = document.createElement("small");
-  desc.textContent = L("int.desc." + i.key);
-  text.appendChild(desc);
-  cell.append(connectorIcon({ kind: i.key === "feishu" ? "feishu" : "mcp", name: i.name }), text);
-  name.appendChild(cell);
-
-  const source = document.createElement("td");
-  source.className = "conn-type";
-  source.textContent = L("conn.sourceBuiltin");
-  const type = document.createElement("td");
-  type.className = "conn-type int-type"; // filled from the connector this app carries
-  type.textContent = "—";
-
-  const status = document.createElement("td");
-  const state = integrationState(i);
+function intStatus(text, state, lastError) {
+  const box = document.createElement("div");
+  box.className = "int-card__status";
   const st = document.createElement("span");
   st.className = "status" + (state === "ready" || state === "connected" ? " is-connected" : "") + (state === "error" ? " is-error" : "");
   const dot = document.createElement("span");
   dot.className = "status__dot";
-  st.append(dot, document.createTextNode(L("int.state." + state)));
-  if (i.lastError) st.title = i.lastError;
-  status.appendChild(st);
-  if (state === "error" && i.lastError) {
+  st.append(dot, document.createTextNode(text));
+  if (lastError) st.title = lastError;
+  box.appendChild(st);
+  if (state === "error" && lastError) {
     const err = document.createElement("small");
     err.className = "int-error";
-    err.textContent = i.lastError;
-    status.appendChild(err);
+    err.textContent = lastError;
+    box.appendChild(err);
   }
+  return box;
+}
 
-  // What is filled in, without ever showing a secret.
-  const config = document.createElement("td");
+function intCardHead(icon, name, desc, status) {
+  const head = document.createElement("header");
+  head.className = "int-card__head";
+  const text = document.createElement("div");
+  text.className = "int-card__text";
+  const b = document.createElement("b");
+  b.textContent = name;
+  text.appendChild(b);
+  if (desc) {
+    const small = document.createElement("small");
+    small.textContent = desc;
+    text.appendChild(small);
+  }
+  head.append(icon, text, status);
+  return head;
+}
+
+function intBtn(label, onClick, primary) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn " + (primary ? "btn--primary" : "btn--ghost");
+  b.textContent = label;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function intCardActions() {
+  const footer = document.createElement("footer");
+  footer.className = "int-card__actions";
+  return footer;
+}
+
+/** One of the company's apps: what it is, what is filled in (never a secret), and its actions. */
+function integrationCard(i) {
+  const card = document.createElement("article");
+  card.className = "int-card";
+  card.dataset.key = i.key;
+  const desc = L("int.desc." + i.key);
+  const state = integrationState(i);
+  card.append(intCardHead(connectorIcon({ kind: i.key === "feishu" ? "feishu" : "mcp", id: i.key, name: i.name }),
+    i.name, desc !== "int.desc." + i.key ? desc : "",
+    intStatus(L("int.state." + state), state, i.lastError)));
+  const config = document.createElement("div");
   config.className = "int-config";
   i.fields.forEach(f => {
     const line = document.createElement("div");
@@ -107,27 +185,69 @@ function integrationRow(i) {
     line.append(label, value);
     config.appendChild(line);
   });
-
-  const actions = document.createElement("td");
-  const act = document.createElement("div");
-  act.className = "cell-actions";
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "link-btn";
-  edit.textContent = L("common.edit");
-  edit.addEventListener("click", () => openIntegration(i));
-  const guide = document.createElement("button");
-  guide.type = "button";
-  guide.className = "link-btn link-btn--muted";
-  guide.textContent = L("int.guide");
-  guide.addEventListener("click", () => openIntegrationGuide(i));
-  guide.hidden = !hasIntegrationGuide(i);
-  act.append(guide, edit);
-  actions.appendChild(act);
-
-  tr.append(name, source, type, status, config, actions);
-  return tr;
+  card.appendChild(config);
+  const acts = intCardActions();
+  if (hasIntegrationGuide(i)) acts.appendChild(intBtn(L("int.guide"), () => openIntegrationGuide(i), false));
+  acts.appendChild(intBtn(L("common.edit"), () => openIntegration(i), true));
+  card.appendChild(acts);
+  return card;
 }
+
+/** A connector kept on the Integrations page; office suites (Feishu, DingTalk, WeCom) have their own page. */
+function connectorCard(c) {
+  const card = document.createElement("article");
+  card.className = "int-card";
+  card.dataset.id = c.id;
+  const note = c.kind === "builtin" ? L("conn.builtinDesc") : c.docs ? L("conn.feishuMergedDesc")
+    : c.tools ? L("conn.dingtalkMergedDesc") : c.description;
+  const state = connState(c);
+  const status = intStatus(L("conn.status." + state), state, c.lastError);
+  if (c.needsAuthorization) {
+    const n = document.createElement("small");
+    n.className = "conn-count";
+    n.textContent = L("conn.authorizedCount", { n: c.authorizedCount });
+    status.appendChild(n);
+  }
+  card.append(intCardHead(connectorIcon(c), c.docs ? L("conn.feishuMergedName") : c.name, note, status));
+  const config = document.createElement("div");
+  config.className = "int-config";
+  const kind = document.createElement("div");
+  kind.textContent = L(c.kind === "builtin" || c.system ? "conn.sourceBuiltin" : "conn.sourceAdded") + " · "
+    + L(c.required ? "conn.required" : "conn.optional");
+  config.appendChild(kind);
+  if (c.site) {
+    const site = document.createElement("div");
+    site.textContent = L("conn.fSite") + "：" + c.site;
+    config.appendChild(site);
+  }
+  if (c.endpoint) {
+    const code = document.createElement("code");
+    code.textContent = c.endpoint;
+    config.appendChild(code);
+  }
+  card.appendChild(config);
+  const acts = intCardActions();
+  if (canSeeTools(c)) acts.appendChild(intBtn(L("conn.tools"), () => openConnTools(c), false));
+  if (c.kind === "mcp" && c.system) {
+    acts.appendChild(systemSwitch(c));
+  } else if (c.kind === "mcp") {
+    acts.appendChild(intBtn(L("common.edit"), () => openConnectorModal(c), true));
+    // The default Jira connections come with the product: they can be set up and turned off, not deleted.
+    if (!/^jira-(cloud|dc)-default$/.test(c.id || "")) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn--danger";
+      del.textContent = L("common.delete");
+      del.addEventListener("click", () => deleteConnector(c));
+      acts.appendChild(del);
+    }
+  }
+  card.appendChild(acts);
+  return card;
+}
+
+/** The office suites whose credentials can be checked against the provider while configuring. */
+const TESTABLE_INTEGRATIONS = ["feishu", "dingtalk", "wecom", "slack"];
 
 function openIntegration(i) {
   intEditing = i;
@@ -164,12 +284,42 @@ function openIntegration(i) {
   modes.forEach(m => intel.mode.appendChild(new Option(L("int.mode." + m), m)));
   intel.mode.value = i.mode || "auto";
   intel.error.hidden = true;
+  intel.testResult.hidden = true;
+  intel.test.hidden = !TESTABLE_INTEGRATIONS.includes(i.key);
   intel.modal.hidden = false;
   const first = intel.fields.querySelector("input");
   if (first) first.focus();
 }
 
 intel.callback.addEventListener("focus", () => intel.callback.select());
+
+function intValues() {
+  const values = {};
+  intel.fields.querySelectorAll("input[data-key], select[data-key]").forEach(inp => { values[inp.dataset.key] = inp.value.trim(); });
+  return values;
+}
+
+intel.test.addEventListener("click", async () => {
+  const label = intel.test.textContent;
+  intel.test.disabled = true;
+  intel.test.textContent = L("int.testing");
+  intel.testResult.hidden = true;
+  try {
+    const r = await api.testIntegration(intEditing.key, { values: intValues() });
+    intel.testResult.hidden = false;
+    intel.testResult.classList.toggle("is-ok", !!(r && r.ok));
+    intel.testResult.classList.toggle("is-bad", !(r && r.ok));
+    intel.testResult.textContent = r && r.ok ? L("int.testOk")
+        : L("int.testFailed", { reason: (r && r.error) || L("int.status.error") });
+  } catch (e) {
+    intel.testResult.hidden = false;
+    intel.testResult.classList.add("is-bad");
+    intel.testResult.textContent = L("int.testFailed", { reason: e.message });
+  } finally {
+    intel.test.disabled = false;
+    intel.test.textContent = label;
+  }
+});
 
 intel.form.addEventListener("submit", async e => {
   e.preventDefault();

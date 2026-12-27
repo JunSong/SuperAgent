@@ -37,7 +37,6 @@ import com.superagent.core.inbox.EventPriority;
 import com.superagent.core.integration.IntegrationChanged;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.inbox.EventSourceStore;
-import com.superagent.core.channel.ChannelChatBinding;
 import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.tenant.CompanyStarted;
 import com.superagent.core.channel.ChannelOutboxMessage;
@@ -49,7 +48,7 @@ import com.superagent.core.user.UserStore;
 import com.superagent.files.FileService;
 import com.superagent.event.InboxService;
 import com.superagent.event.channel.ChannelCapabilities;
-import com.superagent.event.channel.ChannelChatBindingService;
+import com.superagent.event.channel.ChannelAddressing;
 import com.superagent.event.channel.ChannelConnector;
 import com.superagent.event.channel.ChannelIdentityService;
 import com.superagent.event.channel.ChannelIds;
@@ -85,6 +84,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -123,7 +123,7 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
     private final UserStore users;
     private final InboxService inbox;
     private final ChannelMediaService media;
-    private final ChannelChatBindingService bindings;
+    private final ChannelAddressing addressing;
     private com.superagent.event.channel.ChannelHealthService health; // null in tests
     private ChannelLeaseService lease; // null in tests and on a single instance
     private CompanyService companies; // for the lease retry pass; null in tests
@@ -176,7 +176,7 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
 
     public FeishuConnector(IntegrationService integrations, ChannelModeService modes, EventSourceStore links,
                            ChannelIdentityService identities, UserStore users, InboxService inbox,
-                           ChannelMediaService media, ChannelChatBindingService bindings) {
+                           ChannelMediaService media, ChannelAddressing addressing) {
         this.integrations = integrations;
         this.modes = modes;
         this.links = links;
@@ -184,7 +184,7 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
         this.users = users;
         this.inbox = inbox;
         this.media = media;
-        this.bindings = bindings;
+        this.addressing = addressing;
         inbox.registerNotifier(EventSource.FEISHU, this::notifyOwner);
     }
 
@@ -403,37 +403,31 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
             String raw = Jsons.DEFAULT.toJson(event);
             Map<String, String> owners = owners(conn);
 
-            if ("p2p".equals(m.getChatType())) {
-                if (senderOpenId == null || bind(conn, senderOpenId, text)) {
-                    return;
-                }
-                String owner = owners.get(senderOpenId);
-                if (owner == null) {
-                    hint(conn, senderOpenId);
-                    return;
-                }
-                deliver(conn, owner, m, raw, senderOpenId, text, mentions, true, true, fromBot);
-                saveMedia(conn, m, owner);
+            boolean direct = "p2p".equals(m.getChatType());
+            if (direct && (senderOpenId == null || bind(conn, senderOpenId, text))) {
                 return;
             }
-            Set<String> recipients = new LinkedHashSet<>();
-            mentioned.stream().filter(owners::containsKey).forEach(recipients::add);
-            members(conn, m.getChatId()).stream().filter(owners::containsKey).forEach(recipients::add);
-            recipients.remove(senderOpenId); // your own group messages aren't news to you
-            ChannelChatBinding binding = bindings.find(EventSource.FEISHU, m.getChatId()).orElse(null);
-            boolean personMentioned = mentioned.stream().anyMatch(owners::containsKey);
-            if (binding != null && !personMentioned) {
-                deliverProject(conn, binding, m, raw, senderOpenId, text, mentions, fromBot);
-                saveMedia(conn, m, binding.boundBy());
+            ChannelAddressing.Inbound inbound = new ChannelAddressing.Inbound(EventSource.FEISHU, m.getChatId(), direct,
+                    senderOpenId, mentioned, direct ? Set.of() : members(conn, m.getChatId()));
+            ChannelAddressing.Delivery delivery = addressing.address(inbound,
+                    id -> Optional.ofNullable(owners.get(id)));
+            if (direct && delivery.targets().isEmpty()) {
+                hint(conn, senderOpenId);
                 return;
             }
-            for (String openId : recipients) {
-                deliver(conn, owners.get(openId), m, raw, senderOpenId, text, mentions,
-                        mentioned.contains(openId), false, fromBot);
+            if (delivery.toProject()) {
+                deliverProject(conn, delivery.projectId(), delivery.projectOwner(), m, raw, senderOpenId, text,
+                        mentions, fromBot);
+                saveMedia(conn, m, delivery.projectOwner());
+                return;
+            }
+            for (ChannelAddressing.Target target : delivery.targets()) {
+                deliver(conn, target.owner(), m, raw, senderOpenId, text, mentions,
+                        target.mentionsMe(), target.fromOwner(), fromBot);
             }
             String mediaOwner = owners.get(senderOpenId);
-            if (mediaOwner == null && !recipients.isEmpty()) {
-                mediaOwner = owners.get(recipients.iterator().next());
+            if (mediaOwner == null && !delivery.targets().isEmpty()) {
+                mediaOwner = delivery.targets().get(0).owner();
             }
             saveMedia(conn, m, mediaOwner);
         } catch (RuntimeException e) {
@@ -461,9 +455,9 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
     }
 
     /** A bound group chat's message goes to its project, as the binder: one copy, no per-member fan-out. */
-    private void deliverProject(Connection conn, ChannelChatBinding binding, EventMessage m, String raw,
+    private void deliverProject(Connection conn, String projectId, String projectOwner, EventMessage m, String raw,
                                 String senderOpenId, String text, String mentions, boolean fromBot) {
-        EventSource source = links.find(binding.boundBy(), EventSource.FEISHU).orElse(null);
+        EventSource source = links.find(projectOwner, EventSource.FEISHU).orElse(null);
         if (source == null || !source.enabled() || !source.linkedTo(conn.appId)) {
             return;
         }
@@ -474,7 +468,7 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
                 senderOpenId, userName(conn, senderOpenId), text, false, raw,
                 EventPriority.P2, null, false, null, millis(m.getCreateTime()), Instant.now(), Instant.now(),
                 m.getMessageType(), m.getMessageId(), fromBot ? "bot" : "user", mentions, m.getParentId(), null, null,
-                binding.projectId());
+                projectId);
         inbox.ingest(source, e, false, fromBot);
     }
 

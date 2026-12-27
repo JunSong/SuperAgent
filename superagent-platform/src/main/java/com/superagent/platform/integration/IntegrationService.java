@@ -72,7 +72,7 @@ public class IntegrationService {
     public static final String FEISHU_DOMAIN_FEISHU = "feishu";
     public static final String FEISHU_DOMAIN_LARK = "lark";
 
-    /** An office suite: company settings with their own page, and a candidate source for the organisation. */
+    /** An office suite: company settings with their own page under Office suites (the organisation follows some). */
     public static final String SUITE = "suite";
     /** Everything else: the Integrations page. */
     public static final String APP = "app";
@@ -127,7 +127,7 @@ public class IntegrationService {
                     new FieldDef("appId", "AppID", false),
                     new FieldDef("secret", "Secret", true),
                     new FieldDef("token", "Webhook Token", true))),
-            new Definition(SLACK, "Slack", APP, null, List.of(
+            new Definition(SLACK, "Slack", SUITE, null, List.of(
                     new FieldDef("botToken", "Bot Token", true),
                     new FieldDef("verificationToken", "Verification Token", true, List.of(), null, false),
                     new FieldDef("signingSecret", "Signing Secret", true, List.of(), null, false))),
@@ -143,9 +143,14 @@ public class IntegrationService {
             new Definition(CONFLUENCE, "Confluence", APP, null, List.of(
                     new FieldDef("url", "站点地址", false))));
 
-    /** The office suites: what the office-software page lists, and what the organisation can follow. */
+    /** The office suites: what the office-software page lists. */
     public static List<String> suiteKeys() {
         return DEFINITIONS.stream().filter(d -> SUITE.equals(d.kind())).map(Definition::key).toList();
+    }
+
+    /** The suites whose address book the organisation can follow (each has a directory client). */
+    public static List<String> directorySuiteKeys() {
+        return List.of(FEISHU, DINGTALK, WECOM);
     }
 
     /**
@@ -226,6 +231,38 @@ public class IntegrationService {
         publisher.publishEvent(new IntegrationChanged(key));
     }
 
+    /**
+     * The values a test would use: what the request gives, else what is stored (secrets decrypted), else the
+     * field's default. Never saves anything.
+     */
+    public Map<String, String> effectiveValues(String key, Map<String, String> values) {
+        Definition d = definition(key);
+        Map<String, String> all = store.all();
+        Map<String, String> out = new LinkedHashMap<>();
+        for (FieldDef f : d.fields()) {
+            String given = blank(values == null ? null : values.get(f.key()));
+            if (given != null) {
+                out.put(f.key(), given);
+                continue;
+            }
+            String raw = blank(all.get(name(key, f.key())));
+            if (raw == null) {
+                if (f.defaultValue() != null) {
+                    out.put(f.key(), f.defaultValue());
+                }
+            } else if (f.secret()) {
+                try {
+                    out.put(f.key(), cipher.decrypt(raw));
+                } catch (IllegalStateException e) {
+                    log.warn("integration {}: stored {} can't be decrypted", key, f.key());
+                }
+            } else {
+                out.put(f.key(), raw);
+            }
+        }
+        return out;
+    }
+
     // --- for the code that uses an integration ---
 
     /** Enabled, with every field filled in. */
@@ -295,7 +332,8 @@ public class IntegrationService {
         List<IntegrationDto.Field> fields = d.fields().stream().map(f -> {
             String raw = blank(all.get(name(d.key(), f.key())));
             String shown = raw != null ? raw : f.defaultValue();
-            return new IntegrationDto.Field(f.key(), f.label(), f.secret(), f.secret() ? null : shown, shown != null, f.options());
+            return new IntegrationDto.Field(f.key(), f.label(), f.secret(), f.secret() ? null : shown, shown != null, f.options(),
+                f.required());
         }).toList();
         boolean enabled = "true".equals(all.get(name(d.key(), "enabled")));
         boolean configured = d.fields().stream().allMatch(f -> !f.required()

@@ -96,7 +96,7 @@ class OrgSyncWebhookServiceTest {
                     Map.of("clientId", "id", "clientSecret", "secret")), "");
         }
         OrgSuiteService suite = new OrgSuiteService(store, null);
-        OrgSyncService sync = new OrgSyncService(List.of(), null, suite, null, null, null, null, null) {
+        OrgSyncService sync = new OrgSyncService(List.of(), null, suite, null, null, null, null) {
             @Override public boolean scheduled() { return true; }
             @Override public OrgSyncRun sync() { return null; }
         };

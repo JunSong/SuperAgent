@@ -20,7 +20,8 @@ psql_admin() {
   local db="$1"
   shift
   if [ -n "${PG_CONTAINER:-}" ]; then
-    docker exec "$PG_CONTAINER" psql -U "${PG_ADMIN_USER:-postgres}" -d "$db" -v ON_ERROR_STOP=1 "$@"
+    # -i: the DO block is fed on stdin; without it psql gets an empty script and the role is never created.
+    docker exec -i "$PG_CONTAINER" psql -U "${PG_ADMIN_USER:-postgres}" -d "$db" -v ON_ERROR_STOP=1 "$@"
   else
     psql -h "${PG_HOST:-127.0.0.1}" -p "${PG_PORT:-5432}" -U "${PG_ADMIN_USER:-postgres}" -d "$db" -v ON_ERROR_STOP=1 "$@"
   fi

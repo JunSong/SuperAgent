@@ -315,7 +315,7 @@ public class InboxService implements SmartLifecycle {
                             // Queued, not sent here: a slow channel can't hold up the inbox, and a failure retries.
                             // The log id rides along so the queue can settle this row's status when the send lands.
                             var queued = outbox.enqueue(request.owner(), type, request.text(),
-                                    ChannelSendOrigin.SYSTEM, true, "notif:" + entry.id());
+                                    ChannelSendOrigin.SYSTEM, "notif:" + entry.id());
                             if (notBefore.isAfter(now)) {
                                 outbox.defer(queued, notBefore); // do-not-disturb: it goes out when the window ends
                             }

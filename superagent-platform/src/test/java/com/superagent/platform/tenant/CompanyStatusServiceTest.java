@@ -50,20 +50,22 @@ class CompanyStatusServiceTest {
     void administratorsSaveTheCompanyQuotas() {
         when(companies.save(any())).thenAnswer(i -> i.getArgument(0));
 
-        status.update(new CompanyQuotaRequest(50, 4, 2_000_000L), "admin");
+        status.update(new CompanyQuotaRequest(50, 4, 2000.0), "admin");
 
         org.mockito.ArgumentCaptor<Company> saved = org.mockito.ArgumentCaptor.forClass(Company.class);
         verify(companies).save(saved.capture());
         assertThat(saved.getValue().maxUsers()).isEqualTo(50);
         assertThat(saved.getValue().maxRunningTasks()).isEqualTo(4);
-        assertThat(saved.getValue().monthlyTokens()).isEqualTo(2_000_000L);
+        assertThat(saved.getValue().monthlyBudgetUsd()).isEqualTo(2000.0);
         verify(audit).record("admin", "company.quota", "company", "acme", "Acme",
-                "accounts=50, runningTasks=4, monthlyTokens=2000000");
+                "accounts=50, runningTasks=4, monthlyBudgetUsd=2000.0");
     }
 
     @Test
     void aNegativeQuotaIsRefused() {
         assertThatThrownBy(() -> status.update(new CompanyQuotaRequest(-1, 0, 0), "admin"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> status.update(new CompanyQuotaRequest(1, 1, -0.5), "admin"))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(companies, org.mockito.Mockito.never()).save(any());
     }

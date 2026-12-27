@@ -31,17 +31,10 @@ public final class ApiPaths {
     /** How each messaging channel is doing (admins). */
     public static final String ADMIN_CHANNEL_HEALTH = V1 + "/admin/channels/health";
 
-    /** Chat → project bindings (admins; the project page uses the same). */
-    public static final String ADMIN_CHAT_BINDINGS = V1 + "/admin/channel-chat-bindings";
-
-    /** How long received messages are kept, and the audited export of them (admins). */
-    public static final String ADMIN_CHANNEL_RETENTION = V1 + "/admin/channels/retention";
-    public static final String ADMIN_CHANNEL_EXPORT = V1 + "/admin/channels/export";
+    /** Received messages for the audit module: a paged list and its CSV export (admins). */
+    public static final String ADMIN_INBOX_MESSAGES = V1 + "/admin/inbox/messages";
     /** One message through a bound chat's group robot (admins). */
     public static final String ADMIN_CHANNEL_ROBOT = V1 + "/admin/channels/robot-message";
-    /** Proactive messages waiting for approval, and a direct admin send with optional Files attachments. */
-    public static final String ADMIN_CHANNEL_APPROVALS = V1 + "/admin/channels/approvals";
-    public static final String ADMIN_CHANNEL_SEND = V1 + "/admin/channels/send";
     /** Employees who authorized sending as themselves on a channel (admins). */
     public static final String ADMIN_CHANNEL_EMPLOYEE_IDENTITY = V1 + "/admin/channels/employee-identity";
 
@@ -51,9 +44,7 @@ public final class ApiPaths {
     public static final String FILES = V1 + "/files";
     public static final String PROJECTS = V1 + "/projects";
     public static final String REQUIREMENTS = V1 + "/requirements";
-    public static final String REQUIREMENT_SOURCES = V1 + "/requirement-sources";
     /** Where the company's requirements live and how the external tool is mapped (admins). */
-    public static final String ADMIN_REQUIREMENT_SOURCE = V1 + "/admin/requirement-source";
     /** How the company's and each project's names and terms are written (subtitles spell by it). */
     public static final String GLOSSARY = V1 + "/glossary";
     /** The company's Workers, managed by admins. */
@@ -157,6 +148,10 @@ public final class ApiPaths {
     /** Internal gateway keys of the company's people: list, rotate, revoke (admins). */
     public static final String SETTINGS_GATEWAY_KEYS = SETTINGS_GATEWAY + "/keys";
     public static final String LOGIN_SETTINGS = SETTINGS + "/login";
+    /** Sends a test SMS through the saved SMS provider and records that it worked (admin). */
+    public static final String LOGIN_SMS_VERIFY = LOGIN_SETTINGS + "/sms/verify";
+    /** SSO settings on the login configuration page: the OIDC provider and which methods are ready. */
+    public static final String LOGIN_SSO = LOGIN_SETTINGS + "/sso";
     /** Company-wide settings for outside systems (GitHub, Feishu); administrators only. */
     public static final String INTEGRATIONS = V1 + "/admin/integrations";
     /** The company logo; public, since the sign-in page shows it. */

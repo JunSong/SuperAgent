@@ -199,12 +199,11 @@ public class ModelRunGrants implements ModelRunLeaseService {
                 lease.cli(), lease.model());
     }
 
-    /** Whether the gateway proxies this CLI's wire protocol (Anthropic / OpenAI; Gemini and other APIs are not). */
+    /** Whether the gateway proxies this CLI's protocol (Anthropic / OpenAI / Gemini / CodeBuddy / MiniMax / Qoder). */
     static boolean gatewayServed(String cli) {
         return com.superagent.core.provider.ProviderCatalog.find(cli)
                 .map(e -> e.access().protocol())
-                .filter(p -> PROTOCOL_ANTHROPIC.equals(p) || PROTOCOL_OPENAI.equals(p)
-                        || com.superagent.core.provider.ProviderCatalog.GEMINI.equals(p))
+                .filter(com.superagent.core.provider.ProviderCatalog.GATEWAY_PROTOCOLS::contains)
                 .isPresent();
     }
 

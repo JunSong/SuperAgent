@@ -4,15 +4,12 @@ import com.superagent.agent.AgentService;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.knowledge.AuthorizeKnowledgeBaseRequest;
-import com.superagent.api.knowledge.DocSyncDto;
-import com.superagent.api.knowledge.DocSyncSpacesDto;
 import com.superagent.api.knowledge.KnowledgeAdapterDto;
 import com.superagent.api.knowledge.CreateKnowledgeBaseRequest;
 import com.superagent.api.knowledge.KnowledgeAuthDto;
 import com.superagent.api.knowledge.KnowledgeBaseDto;
 import com.superagent.api.knowledge.KnowledgeBaseSummaryDto;
 import com.superagent.api.knowledge.KnowledgeEmbeddingDto;
-import com.superagent.api.knowledge.KnowledgeVisionDto;
 import com.superagent.api.knowledge.KnowledgeRetrievalRowDto;
 import com.superagent.api.knowledge.KnowledgeSearchResultDto;
 import com.superagent.api.knowledge.KnowledgeSearchSettingsDto;
@@ -30,10 +27,8 @@ import com.superagent.files.FileKnowledgeIndex;
 import com.superagent.knowledge.KnowledgeBaseService;
 import com.superagent.knowledge.KnowledgeEmbeddingEndpoint;
 import com.superagent.knowledge.KnowledgeEmbeddingService;
-import com.superagent.knowledge.KnowledgeVisionService;
 import com.superagent.knowledge.KnowledgeOAuthException;
 import com.superagent.knowledge.KnowledgeOAuthService;
-import com.superagent.knowledge.ExternalDocSync;
 import com.superagent.knowledge.KnowledgeRetrievalStats;
 import com.superagent.knowledge.KnowledgeSearchSettings;
 import com.superagent.project.ProjectService;
@@ -71,7 +66,6 @@ public class KnowledgeController {
 
     private final KnowledgeBaseService bases;
     private final KnowledgeEmbeddingService embeddings;
-    private final KnowledgeVisionService vision;
     private final KnowledgeSearch search;
     private final AgentService agents;
     private final ProjectService projects;
@@ -81,7 +75,6 @@ public class KnowledgeController {
     private KnowledgeRetrievalStats retrieval;
     private UsageStore usage;
     private KnowledgeSearchSettings searchSettings;
-    private ExternalDocSync docSync;
     private FileKnowledgeIndex fileIndex;
 
     @Autowired(required = false)
@@ -99,11 +92,6 @@ public class KnowledgeController {
         this.searchSettings = searchSettings;
     }
 
-    @Autowired(required = false)
-    void setDocSync(ExternalDocSync docSync) {
-        this.docSync = docSync;
-    }
-
     private KnowledgeEmbeddingEndpoint embeddingEndpoint; // optional: null in tests
 
     @Autowired(required = false)
@@ -117,11 +105,10 @@ public class KnowledgeController {
     }
 
     public KnowledgeController(KnowledgeBaseService bases, KnowledgeEmbeddingService embeddings,
-                               KnowledgeVisionService vision, KnowledgeSearch search, AgentService agents,
+                               KnowledgeSearch search, AgentService agents,
                                ProjectService projects, KnowledgeOAuthService oauth, AppUrl appUrl) {
         this.bases = bases;
         this.embeddings = embeddings;
-        this.vision = vision;
         this.search = search;
         this.agents = agents;
         this.projects = projects;
@@ -181,36 +168,6 @@ public class KnowledgeController {
                 s.rerank());
     }
 
-    /** External document spaces synced into the built-in base: what is synced, and how each space's last run went. */
-    @PreAuthorize("hasRole('ADMIN')")
-    @GetMapping(ApiPaths.KNOWLEDGE + "/doc-sync")
-    public ApiResponse<DocSyncDto> docSync() {
-        return ApiResponse.ok(docSync == null ? new DocSyncDto(List.of(), List.of()) : docSync.current());
-    }
-
-    /** Spaces the signed-in administrator may pick, as their own authorisation sees them. */
-    @PreAuthorize("hasRole('ADMIN')")
-    @GetMapping(ApiPaths.KNOWLEDGE + "/doc-sync/spaces")
-    public ApiResponse<List<DocSyncSpacesDto>> docSyncSpaces(Authentication auth) {
-        return ApiResponse.ok(docSync == null ? List.of() : docSync.spaces(auth.getName()));
-    }
-
-    @PreAuthorize("hasRole('ADMIN')")
-    @PutMapping(ApiPaths.KNOWLEDGE + "/doc-sync")
-    public ApiResponse<DocSyncDto> saveDocSync(@RequestBody DocSyncDto.SaveRequest request, Authentication auth) {
-        if (docSync == null) {
-            return ApiResponse.ok(new DocSyncDto(List.of(), List.of()));
-        }
-        return ApiResponse.ok(docSync.save(request == null ? List.of() : request.targets(), auth.getName()));
-    }
-
-    /** Runs one pass now instead of waiting for the schedule. */
-    @PreAuthorize("hasRole('ADMIN')")
-    @PostMapping(ApiPaths.KNOWLEDGE + "/doc-sync/run")
-    public ApiResponse<DocSyncDto> runDocSync() {
-        return ApiResponse.ok(docSync == null ? new DocSyncDto(List.of(), List.of()) : docSync.runNow());
-    }
-
     public ApiResponse<KnowledgeSelectionDto> selection(@RequestParam String scopeType, @RequestParam String scopeId,
                                                         Authentication auth) {
         requireOwner(scopeType, scopeId, auth.getName());
@@ -258,7 +215,7 @@ public class KnowledgeController {
         return ApiResponse.ok(view());
     }
 
-    /** Saves the embedding model; blank goes back to the default (the standard tier's recommended model). */
+    /** Saves the embedding model; blank goes back to the default (the first embedding model the keys list). */
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping(ApiPaths.KNOWLEDGE + "/embedding")
     public ApiResponse<KnowledgeEmbeddingDto> setEmbedding(@RequestBody KnowledgeEmbeddingDto.Set request) {
@@ -272,26 +229,6 @@ public class KnowledgeController {
     public ApiResponse<KnowledgeEmbeddingDto> setEmbeddingEndpoint(@RequestBody KnowledgeEmbeddingDto.SetEndpoint request) {
         embeddingEndpoint.save(request.url(), request.model(), request.key());
         return ApiResponse.ok(view());
-    }
-
-    /** The company's vision model for images and scanned PDFs (never the key). */
-    @PreAuthorize("hasRole('ADMIN')")
-    @GetMapping(ApiPaths.KNOWLEDGE + "/vision")
-    public ApiResponse<KnowledgeVisionDto> vision() {
-        return ApiResponse.ok(visionView());
-    }
-
-    /** Saves the vision model; without one, images and scans are indexed by their names only. */
-    @PreAuthorize("hasRole('ADMIN')")
-    @PutMapping(ApiPaths.KNOWLEDGE + "/vision")
-    public ApiResponse<KnowledgeVisionDto> setVision(@RequestBody KnowledgeVisionDto.Set request) {
-        vision.save(request.url(), request.model(), request.key());
-        return ApiResponse.ok(visionView());
-    }
-
-    private KnowledgeVisionDto visionView() {
-        return vision.config().map(c -> new KnowledgeVisionDto(true, c.url(), c.model()))
-                .orElseGet(() -> new KnowledgeVisionDto(false, null, null));
     }
 
     private KnowledgeEmbeddingDto view() {

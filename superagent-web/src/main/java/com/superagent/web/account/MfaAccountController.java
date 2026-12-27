@@ -11,6 +11,8 @@ import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.mfa.MfaService;
 import com.superagent.platform.settings.LoginSettingsService;
 import com.superagent.web.auth.MfaAttempts;
+import com.superagent.web.integration.AppUrl;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,11 +26,14 @@ public class MfaAccountController {
     private final MfaService mfa;
     private final MfaAttempts attempts;
     private final LoginSettingsService loginSettings;
+    private final AppUrl appUrl;
 
-    public MfaAccountController(MfaService mfa, MfaAttempts attempts, LoginSettingsService loginSettings) {
+    public MfaAccountController(MfaService mfa, MfaAttempts attempts, LoginSettingsService loginSettings,
+                                AppUrl appUrl) {
         this.mfa = mfa;
         this.attempts = attempts;
         this.loginSettings = loginSettings;
+        this.appUrl = appUrl;
     }
 
     @GetMapping(ApiPaths.ACCOUNT + "/mfa")
@@ -44,8 +49,8 @@ public class MfaAccountController {
 
     /** A fresh secret; nothing counts until it is confirmed with a code from the app. */
     @PostMapping(ApiPaths.ACCOUNT + "/mfa/start")
-    public ApiResponse<MfaEnrollmentDto> start(Authentication auth) {
-        MfaService.Enrollment enrollment = mfa.start(auth.getName());
+    public ApiResponse<MfaEnrollmentDto> start(Authentication auth, HttpServletRequest request) {
+        MfaService.Enrollment enrollment = mfa.start(auth.getName(), appUrl.base(request));
         return ApiResponse.ok(new MfaEnrollmentDto(enrollment.secret(), enrollment.otpauthUri()));
     }
 

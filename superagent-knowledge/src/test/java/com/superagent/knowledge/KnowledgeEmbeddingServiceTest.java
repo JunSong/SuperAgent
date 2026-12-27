@@ -66,11 +66,9 @@ class KnowledgeEmbeddingServiceTest {
         service.setKeys(new ApiKeyService(store, cipher));
         service.setModels(new ModelRouter() {
             @Override public Optional<ModelChoice> cheapest() { return Optional.empty(); }
-            @Override public List<String> chatModels() { return List.of(DEFAULT_MODEL, "another-model"); }
+            @Override public List<String> chatModels() { return List.of("chat-model", "another-chat-model"); }
             @Override public void reportFailure(String model, String error) { }
-            @Override public Optional<String> recommendedModel(String tier) {
-                return "standard".equals(tier) ? Optional.of(DEFAULT_MODEL) : Optional.empty();
-            }
+            @Override public List<String> embeddingModels() { return List.of(DEFAULT_MODEL, "another-model"); }
         });
     }
 
@@ -83,6 +81,7 @@ class KnowledgeEmbeddingServiceTest {
     void theDefaultModelAndThePoolsKeyAreUsed() {
         assertThat(service.chosenModel()).isNull();
         assertThat(service.defaultModel()).isEqualTo(DEFAULT_MODEL);
+        assertThat(service.availableModels()).containsExactly(DEFAULT_MODEL, "another-model");
         assertThat(service.model()).isEqualTo(DEFAULT_MODEL);
         assertThat(service.config()).get().satisfies(c -> assertThat(c.model()).isEqualTo(DEFAULT_MODEL));
 

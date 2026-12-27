@@ -42,12 +42,15 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
      * the CLI asks the public gateway, which rejects them. The CLI takes the instance name or its full domain.
      */
     public static final String VPC_ENV = "QODERCN_VPC_ENDPOINT";
+    /** The CLI's model gateway (models list + inference); the model gateway lease puts its address here. */
+    public static final String GATEWAY_BASE_ENV = "QWEN_QODER_GATEWAY_BASE_URL";
     /** The domain a Dedicated instance lives under: {@code <instance>.vpc.qoder.com.cn}. */
     public static final String VPC_DOMAIN = ".vpc.qoder.com.cn";
 
     /**
      * What every Qoder call needs: the token, and the Dedicated instance when the key's address names one. Shared by
-     * runs, the model list and the key check, so they never disagree about where a token is sent.
+     * runs, the model list and the key check, so they never disagree about where a token is sent. A managed run's
+     * credential (bearer = run token) carries the model gateway address instead, which the CLI reads as its base URL.
      */
     public static Map<String, String> credentialEnv(RunCredential credential) {
         Map<String, String> env = new HashMap<>();
@@ -55,7 +58,7 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         if (credential != null) {
             env.put(PAT_ENV, credential.apiKey());
             if (credential.baseUrl() != null && !credential.baseUrl().isBlank()) {
-                env.put(VPC_ENV, credential.baseUrl().strip());
+                env.put(credential.bearer() ? GATEWAY_BASE_ENV : VPC_ENV, credential.baseUrl().strip());
             }
         }
         return env;

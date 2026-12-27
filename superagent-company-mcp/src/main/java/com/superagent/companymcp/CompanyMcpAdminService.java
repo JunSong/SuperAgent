@@ -48,6 +48,7 @@ public class CompanyMcpAdminService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_]{1,63}");
+    private static final Pattern SLUG = Pattern.compile("[a-z][a-z0-9_]{1,31}");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([A-Za-z0-9_]+)\\}");
     private static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
     private static final Set<String> RISKS = Set.of(CompanyMcpOperation.RISK_READ, CompanyMcpOperation.RISK_WRITE,
@@ -133,12 +134,48 @@ public class CompanyMcpAdminService {
         if (!AUTH.contains(auth)) {
             throw new IllegalArgumentException("不支持的认证方式：" + in.authMethod());
         }
+        String requestedType = blankToNull(in.type());
+        if (requestedType != null) {
+            String protocolForType = CompanyMcpProtocols.protocolOf(requestedType);
+            config = CompanyMcpProtocols.withProtocol(config, protocolForType);
+            if (CompanyMcpProtocols.SQL.equals(protocolForType)) {
+                String t = requestedType.strip().toLowerCase(Locale.ROOT);
+                String url = baseUrl.toLowerCase(Locale.ROOT);
+                if (CompanyMcpProtocols.TYPE_MYSQL.equals(t) && !url.startsWith("jdbc:mysql:")) {
+                    throw new IllegalArgumentException("MySQL 资源的地址需以 jdbc:mysql:// 开头");
+                }
+                if (CompanyMcpProtocols.TYPE_POSTGRESQL.equals(t) && !url.startsWith("jdbc:postgresql:")) {
+                    throw new IllegalArgumentException("PostgreSQL 资源的地址需以 jdbc:postgresql:// 开头");
+                }
+            }
+        }
         String protocol = validatedProtocol(config);
         validatedBaseUrl(protocol, baseUrl, auth, allowPrivate(config));
         CompanyMcpSystem current = id == null ? null
                 : systems.find(id).orElseThrow(() -> new NotFoundException("系统不存在：" + id));
         Instant now = Instant.now();
         String systemId = id == null ? UUID.randomUUID().toString() : id;
+        String resourceType = CompanyMcpProtocols.typeOf(protocol, baseUrl);
+        // Default tools are generated for a new resource whose type the administrator picked (not for an older
+        // address-based sql system saved without a type).
+        boolean withDefaults = requestedType != null && (CompanyMcpProtocols.TYPE_MYSQL.equals(resourceType)
+                || CompanyMcpProtocols.TYPE_POSTGRESQL.equals(resourceType)
+                || CompanyMcpProtocols.TYPE_KAFKA.equals(resourceType));
+        String slug = slugOf(config);
+        List<CompanyMcpOperation> defaults = List.of();
+        if (withDefaults) {
+            if (slug.isEmpty() || !SLUG.matcher(slug).matches()) {
+                throw new IllegalArgumentException("请填写资源标识：小写字母、数字、下划线，以字母开头（2–32 个字符），会用作工具名前缀，如 orders");
+            }
+            if (current == null) {
+                defaults = defaultOperations(systemId, resourceType, slug, actor, now);
+                for (CompanyMcpOperation op : defaults) {
+                    if (operations.findByKey(op.key()).isPresent()) {
+                        throw new IllegalArgumentException("工具名已被使用：" + op.key() + "，请换一个资源标识");
+                    }
+                }
+            }
+        }
         String credentialCipher = null;
         if (CompanyMcpSystem.AUTH_OAUTH.equals(auth)) {
             CompanyMcpOAuthApp oldApp = current != null && CompanyMcpSystem.AUTH_OAUTH.equals(current.authMethod())
@@ -186,6 +223,13 @@ public class CompanyMcpAdminService {
                 name, blankToNull(in.description()), blankToNull(in.category()), baseUrl, auth, credentialCipher,
                 config, enabled, current == null ? actor : current.createdBy(), actor,
                 current == null ? now : current.createdAt(), now));
+        for (CompanyMcpOperation op : defaults) {
+            operations.save(op);
+        }
+        if (!defaults.isEmpty()) {
+            record(actor, "company_mcp.system.default_tools", "company_mcp_system", saved.id(), saved.name(),
+                    "type=" + resourceType + " slug=" + slug + " tools=" + defaults.size());
+        }
         record(actor, current == null ? "company_mcp.system.create" : "company_mcp.system.update",
                 "company_mcp_system", saved.id(), saved.name(), "baseUrl=" + baseUrl + " auth=" + auth
                         + (enabled ? "" : " disabled"));
@@ -287,8 +331,11 @@ public class CompanyMcpAdminService {
         if (CompanyMcpProtocols.GRPC.equals(protocol) && !"RPC".equals(method)) {
             throw new IllegalArgumentException("gRPC 系统的方法只能是 RPC");
         }
-        if (CompanyMcpProtocols.SQL.equals(protocol) && !"SQL".equals(method)) {
-            throw new IllegalArgumentException("数据库只读系统的方法只能是 SQL");
+        if (CompanyMcpProtocols.SQL.equals(protocol) && !isSqlMethod(method)) {
+            throw new IllegalArgumentException("数据库只读系统的方法只能是 SQL（或 SQL_QUERY / SQL_TABLES / SQL_DESCRIBE）");
+        }
+        if (CompanyMcpProtocols.KAFKA.equals(protocol) && !isKafkaMethod(method)) {
+            throw new IllegalArgumentException("Kafka 资源的方法只能是 KAFKA_TOPICS / KAFKA_READ / KAFKA_PRODUCE");
         }
         if (CompanyMcpProtocols.HTTP.equals(protocol) && !METHODS.contains(method)) {
             throw new IllegalArgumentException("方法只能是 GET / POST / PUT / PATCH / DELETE");
@@ -311,6 +358,71 @@ public class CompanyMcpAdminService {
                 "company_mcp_operation", saved.id(), saved.key(), method + " " + path + " risk=" + risk
                         + (enabled ? "" : " disabled"));
         return saved;
+    }
+
+    private static boolean isSqlMethod(String method) {
+        return CompanyMcpMethods.SQL.equals(method) || CompanyMcpMethods.SQL_QUERY.equals(method)
+                || CompanyMcpMethods.SQL_TABLES.equals(method) || CompanyMcpMethods.SQL_DESCRIBE.equals(method);
+    }
+
+    private static boolean isKafkaMethod(String method) {
+        return CompanyMcpMethods.KAFKA_TOPICS.equals(method) || CompanyMcpMethods.KAFKA_READ.equals(method)
+                || CompanyMcpMethods.KAFKA_PRODUCE.equals(method);
+    }
+
+    private static String slugOf(String config) {
+        JsonNode node = parseQuietly(config);
+        return node == null ? "" : node.path("slug").asText("").strip();
+    }
+
+    /** The default tools a database or Kafka resource comes with (docs §17.2): one row per tool. */
+    private List<CompanyMcpOperation> defaultOperations(String systemId, String type, String slug, String actor,
+                                                        Instant now) {
+        List<CompanyMcpOperation> out = new ArrayList<>();
+        if (CompanyMcpProtocols.TYPE_KAFKA.equals(type)) {
+            out.add(defaultOp(systemId, slug + "_topics", "列出 Topic", "列出这个 Kafka 里的 topic 名称。",
+                    CompanyMcpMethods.KAFKA_TOPICS, "{\"type\":\"object\",\"properties\":{}}",
+                    CompanyMcpOperation.RISK_READ, true, actor, now));
+            out.add(defaultOp(systemId, slug + "_read", "读取消息",
+                    "读取一个 topic 最近的若干条消息（或某个时间之后的消息），只读，不影响业务消费组。",
+                    CompanyMcpMethods.KAFKA_READ,
+                    "{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"description\":\"Topic 名称\"},"
+                            + "\"maxMessages\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200,\"description\":\"最多返回多少条，默认 20\"},"
+                            + "\"since\":{\"type\":\"string\",\"description\":\"只看这个时间之后的消息，ISO 时间，如 2026-01-01T00:00:00Z（可选）\"}},"
+                            + "\"required\":[\"topic\"]}",
+                    CompanyMcpOperation.RISK_READ, true, actor, now));
+            out.add(defaultOp(systemId, slug + "_produce", "发送消息",
+                    "往这个 Kafka 的一个 topic 发送一条消息（写操作，调用前会请发起人确认）。",
+                    CompanyMcpMethods.KAFKA_PRODUCE,
+                    "{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"description\":\"Topic 名称\"},"
+                            + "\"key\":{\"type\":\"string\",\"description\":\"消息 key（可选）\"},"
+                            + "\"value\":{\"type\":\"string\",\"description\":\"消息内容\"}},\"required\":[\"topic\",\"value\"]}",
+                    CompanyMcpOperation.RISK_WRITE, false, actor, now));
+            return out;
+        }
+        out.add(defaultOp(systemId, slug + "_query", "只读查询",
+                "在这个数据库上执行一条只读 SQL 查询，返回列名和行（受行数上限约束）。只在需要查询数据时使用，不要用来修改数据。",
+                CompanyMcpMethods.SQL_QUERY,
+                "{\"type\":\"object\",\"properties\":{\"sql\":{\"type\":\"string\",\"description\":\"单条只读 SQL（SELECT / WITH / SHOW / EXPLAIN / DESCRIBE），不要带分号或多条语句\"},"
+                        + "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"description\":\"最多返回的行数（可选）\"}},\"required\":[\"sql\"]}",
+                CompanyMcpOperation.RISK_READ, true, actor, now));
+        out.add(defaultOp(systemId, slug + "_tables", "列出表",
+                "列出这个数据库里的表和视图（名称和类型）。不确定有哪些表时先调用这个。",
+                CompanyMcpMethods.SQL_TABLES, "{\"type\":\"object\",\"properties\":{}}",
+                CompanyMcpOperation.RISK_READ, true, actor, now));
+        out.add(defaultOp(systemId, slug + "_describe", "查看表结构",
+                "查看一张表的列：列名、类型、是否可空。查询某张表前先看它的结构。",
+                CompanyMcpMethods.SQL_DESCRIBE,
+                "{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\",\"description\":\"表名（可写成 库名.表名）\"}},\"required\":[\"table\"]}",
+                CompanyMcpOperation.RISK_READ, true, actor, now));
+        return out;
+    }
+
+    private static CompanyMcpOperation defaultOp(String systemId, String key, String name, String description,
+                                                 String method, String schema, String risk, boolean enabled,
+                                                 String actor, Instant now) {
+        return new CompanyMcpOperation(UUID.randomUUID().toString(), systemId, key, name, description, method, "",
+                schema, null, risk, enabled, actor, actor, now, now);
     }
 
     public void deleteOperation(String id, String actor) {
@@ -725,8 +837,11 @@ public class CompanyMcpAdminService {
                     if (CompanyMcpProtocols.GRPC.equals(protocol) && !"RPC".equals(method)) {
                         throw new IllegalArgumentException("工具 " + key + " 的方法不合法（gRPC 只能是 RPC）：" + method);
                     }
-                    if (CompanyMcpProtocols.SQL.equals(protocol) && !"SQL".equals(method)) {
+                    if (CompanyMcpProtocols.SQL.equals(protocol) && !isSqlMethod(method)) {
                         throw new IllegalArgumentException("工具 " + key + " 的方法不合法（数据库只读只能是 SQL）：" + method);
+                    }
+                    if (CompanyMcpProtocols.KAFKA.equals(protocol) && !isKafkaMethod(method)) {
+                        throw new IllegalArgumentException("工具 " + key + " 的方法不合法（Kafka 只能是 KAFKA_TOPICS / KAFKA_READ / KAFKA_PRODUCE）：" + method);
                     }
                     String path = text(t, "path");
                     String schema = validatedSchema(t.has("paramsSchema") && !t.get("paramsSchema").isNull()
@@ -856,7 +971,7 @@ public class CompanyMcpAdminService {
     private static String validatedProtocol(String config) {
         String protocol = CompanyMcpProtocols.of(config);
         if (!CompanyMcpProtocols.known(protocol)) {
-            throw new IllegalArgumentException("protocol 只能是 http / grpc / sql：" + protocol);
+            throw new IllegalArgumentException("protocol 只能是 http / grpc / sql / kafka：" + protocol);
         }
         if (CompanyMcpProtocols.GRPC.equals(protocol)) {
             JsonNode node = config == null ? null : parseQuietly(config);
@@ -907,6 +1022,17 @@ public class CompanyMcpAdminService {
             }
             return;
         }
+        if (CompanyMcpProtocols.KAFKA.equals(protocol)) {
+            try {
+                CompanyMcpKafka.parseBrokers(baseUrl);
+            } catch (CompanyMcpKafka.Failure e) {
+                throw new IllegalArgumentException(e.getMessage());
+            }
+            if (!CompanyMcpSystem.AUTH_NONE.equals(auth) && !CompanyMcpSystem.AUTH_BASIC.equals(auth)) {
+                throw new IllegalArgumentException("Kafka 资源只支持「不认证」或「SASL（用户名:密码）」认证");
+            }
+            return;
+        }
         if (CompanyMcpProtocols.SQL.equals(protocol)) {
             try {
                 CompanyMcpDatabase.checkUrl(baseUrl);
@@ -943,9 +1069,28 @@ public class CompanyMcpAdminService {
             }
             return;
         }
+        if (CompanyMcpProtocols.KAFKA.equals(protocol)) {
+            if (!isKafkaMethod(method)) {
+                throw new IllegalArgumentException("Kafka 工具的方法只能是 KAFKA_TOPICS / KAFKA_READ / KAFKA_PRODUCE");
+            }
+            if (CompanyMcpMethods.KAFKA_PRODUCE.equals(method) && CompanyMcpOperation.RISK_READ.equals(risk)) {
+                throw new IllegalArgumentException("发送消息的工具不能是 read 风险级别");
+            }
+            if (!CompanyMcpMethods.KAFKA_PRODUCE.equals(method) && !CompanyMcpOperation.RISK_READ.equals(risk)) {
+                throw new IllegalArgumentException("这个 Kafka 工具只能是 read 风险级别");
+            }
+            return;
+        }
         if (CompanyMcpProtocols.SQL.equals(protocol)) {
             if (!CompanyMcpOperation.RISK_READ.equals(risk)) {
                 throw new IllegalArgumentException("数据库只读操作只能是 read 风险级别");
+            }
+            if (CompanyMcpMethods.SQL_QUERY.equals(method) || CompanyMcpMethods.SQL_TABLES.equals(method)
+                    || CompanyMcpMethods.SQL_DESCRIBE.equals(method)) {
+                return; // the default database tools: their parameters are fixed by the tool itself
+            }
+            if (!CompanyMcpMethods.SQL.equals(method)) {
+                throw new IllegalArgumentException("数据库只读操作的方法只能是 SQL");
             }
             if (path.length() > 1000) {
                 throw new IllegalArgumentException("SQL 模板太长（最多 1000 个字符）");

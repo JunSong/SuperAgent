@@ -117,6 +117,15 @@ public class GlobalExceptionHandler {
         log.debug("SSE client disconnected: {}", ex.getMessage());
     }
 
+    /**
+     * The client closed the connection while a response (a static file, a download) was still being written; Tomcat
+     * reports the broken pipe as this. There is nobody left to answer, and it is not a server error.
+     */
+    @ExceptionHandler(org.apache.catalina.connector.ClientAbortException.class)
+    public void handleClientAbort(org.apache.catalina.connector.ClientAbortException ex) {
+        log.debug("client closed the connection mid-response: {}", ex.getMessage());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception ex) {
         log.error("unhandled exception", ex);

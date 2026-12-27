@@ -35,7 +35,6 @@ const rqel = {
   working: document.getElementById("rqWorking"),
   needs: document.getElementById("rqNeedsFilter"),
   parked: document.getElementById("rqParkedFilter"),
-  source: document.getElementById("rqSource"),
   newForm: document.getElementById("rqNewForm"),
   newInput: document.getElementById("rqNewInput"),
   drawer: document.getElementById("rqDrawer"),
@@ -45,6 +44,11 @@ const rqel = {
   newParent: document.getElementById("rqNewParent"),
   newError: document.getElementById("rqNewError"),
 };
+
+// Shown instead of the board when the company manages requirements in an external platform.
+const rqExternal = document.createElement("div");
+rqExternal.className = "rq-external";
+rqExternal.hidden = true;
 
 const RQ_ALL = Symbol("all");
 const RQ_COLS = ["todo", "doing", "done"];
@@ -105,6 +109,7 @@ function rqMount(host, projectId, load = true) {
   if (rqContext?.host !== host || rqContext.projectId !== projectId || rqel.board.parentElement !== host) {
     rqContext = { host, projectId };
     host.replaceChildren(rqel.board);
+    rqExternal.remove();
     rqel.board.hidden = false;
     rqel.newProject.hidden = host !== rqel.main;
     rqel.newForm.hidden = true;
@@ -113,7 +118,6 @@ function rqMount(host, projectId, load = true) {
     rqel.cols.replaceChildren();
     rqel.tags.replaceChildren();
     rqel.working.textContent = "";
-    rqel.source.textContent = "";
     rqel.needs.hidden = true;
     rqData = null;
     rqTagFilter.clear();
@@ -146,6 +150,18 @@ function rqLoad(refresh = false) {
       rqel.error.hidden = boards.length === results.length;
       rqel.error.textContent = L(boards.length ? "rq.partialLoad" : "rq.loadFailed");
       if (!boards.length) return;
+      const external = boards.find(board => board.mode === "external");
+      if (external) {
+        rqel.board.hidden = true;
+        rqData = null;
+        rqExternal.textContent = L("rq.externalNotice", { name: external.connectorName || external.connectorId || "" });
+        rqExternal.hidden = false;
+        if (rqExternal.parentElement !== context.host) context.host.appendChild(rqExternal);
+        return;
+      }
+      rqExternal.hidden = true;
+      rqExternal.remove();
+      rqel.board.hidden = false;
       rqData = all ? rqCombineBoards(boards) : boards[0];
       rqRender();
     } finally {
@@ -172,17 +188,9 @@ function rqCombineBoards(boards) {
 function rqRender() {
   const d = rqData;
   if (!d) return;
-  rqel.newForm.hidden = rqContext.host !== rqel.main && (!d.writable || !d.capabilities.create);
+  rqel.newForm.hidden = rqContext.host !== rqel.main && !d.writable;
   rqel.working.textContent = d.agentsWorking ? L("rq.working", { n: d.agentsWorking }) : "";
   rqel.working.classList.toggle("is-on", !!d.agentsWorking);
-  const source = [];
-  if (d.sourceLabel) source.push(L("rq.source", { name: d.sourceLabel }));
-  if (d.sourceState === "needs-review") source.push(L("rq.sourceNeedsReview"));
-  if (d.sourceState === "unbound") source.push(L("rq.sourceUnbound"));
-  if (d.sourceNote) source.push(d.sourceNote);
-  if (d.truncated) source.push(L("rq.sourceTruncated"));
-  rqel.source.textContent = source.join(" · ");
-  rqel.source.classList.toggle("is-review", d.sourceState === "needs-review");
   const needing = d.cards.filter(c => !c.parentRef && c.needsYou).length;
   rqel.needs.hidden = !needing && !rqNeedsOnly;
   rqel.needs.textContent = L("rq.needsN", { n: needing });

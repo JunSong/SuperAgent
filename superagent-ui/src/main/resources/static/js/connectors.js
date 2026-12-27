@@ -77,10 +77,15 @@ async function loadConnectors() {
   try { list = (await api.listConnectors()) || []; } catch (e) { showToast(e.message, true); }
   let company = []; // company MCP systems: company credential, or each employee's own token
   try { company = (await api.cmcpConnections()) || []; } catch (e) { company = []; }
-  connList = mergeParts(list).concat(company.map(cmcpConnectionRow));
+  // The MCP list has its own page: SuperAgent's own MCP and the company's own MCP servers are not Connectors.
+  connList = mergeParts(list).concat(company.map(cmcpConnectionRow)).filter(c => !mcpListServer(c));
   renderConnectorTabs();
   renderConnectorRows();
 }
+
+/** The MCP list: SuperAgent's own MCP and the MCP servers the company added itself (not the apps or the office suites). */
+const isOwnMcpServer = c => c.kind === "mcp" && !c.system && !/^jira-(cloud|dc)-/.test(c.id || "");
+const mcpListServer = c => c.kind === "builtin" || isOwnMcpServer(c);
 
 /** A company MCP system as a row of this page: connect or disconnect your own token; no address or rules. */
 function cmcpConnectionRow(s) {
@@ -101,6 +106,7 @@ function inTab(c, tab) {
 /** Reload what is in front of the reader: Integrations (apps and connectors in one list) or the Connectors page. */
 async function reloadConnectors() {
   if (currentView === "integrations" && typeof loadIntegrations === "function") { await loadIntegrations(); return; }
+  if (currentView === "mcp-list" && typeof loadMcpList === "function") { await loadMcpList(); return; }
   await loadConnectors();
 }
 
@@ -176,7 +182,7 @@ const CONNECTOR_MARKS = [
   { test: c => c.kind === "wecom" || /wecom|企业微信/i.test(c.name), cls: "wecom", text: "企" },
   { test: c => /gitlab/i.test(c.name + " " + (c.endpoint || "")), cls: "gitlab", text: "GL" },
   { test: c => /confluence/i.test(c.name), cls: "atlassian", text: "C" },
-  { test: c => c.id.startsWith("jira-") || /jira|atlassian|confluence/i.test(c.name + " " + (c.endpoint || "")), cls: "atlassian", text: "J" },
+  { test: c => (c.id || "").startsWith("jira-") || /jira|atlassian|confluence/i.test(c.name + " " + (c.endpoint || "")), cls: "atlassian", text: "J" },
   { test: c => /notion/i.test(c.name + " " + (c.endpoint || "")), cls: "notion", text: "N" },
   { test: c => /slack/i.test(c.name + " " + (c.endpoint || "")), cls: "slack", text: "#" },
   { test: c => /postgres|mysql|sqlite|database|数据库/i.test(c.name + " " + (c.endpoint || "")), cls: "db", text: "DB" },
@@ -223,14 +229,6 @@ function connectorNameCell(c, withConfig = true) {
   nameCell.append(connectorIcon(c), text);
   name.appendChild(nameCell);
   return name;
-}
-
-/** Where a connector comes from: with the system, or added by an administrator. */
-function sourceCell(c) {
-  const td = document.createElement("td");
-  td.className = "conn-type";
-  td.textContent = L(c.kind === "builtin" || c.system ? "conn.sourceBuiltin" : "conn.sourceAdded");
-  return td;
 }
 
 /** Who authorizes it: the company once (required), or each employee (optional). */
@@ -355,83 +353,13 @@ function connectorRow(c) {
 }
 
 /**
- * Admin → Integrations, one list: the apps' rows come from integrations.js; their connector's switches join them
- * (a Feishu app carries the docs switch, DingTalk carries its tools), and connectors with no company app get rows of
- * their own in the same table. One row per thing to configure, nothing twice.
+ * The connectors the Integrations page lists on their own (one an administrator added): the office suites (Feishu,
+ * DingTalk, WeCom) have their own page under System Settings, and an app already listed there carries its own
+ * connector (Feishu docs, DingTalk tools), so neither is repeated on that page.
  */
-function renderAdminConnectorRows(tbody, apps) {
-  (apps || []).forEach(i => {
-    const tr = tbody.querySelector('tr[data-key="' + i.key + '"]');
-    const c = connList.find(x => x.kind === i.key || x.id === i.key);
-    if (!tr || !c) return;
-    const act = tr.lastElementChild && tr.lastElementChild.querySelector(".cell-actions");
-    if (!act) return;
-    const part = c.docs || c.tools || c; // the stored connector behind the app
-    const typeTd = tr.querySelector(".int-type");
-    if (typeTd) {
-      typeTd.textContent = L(c.required ? "conn.required" : "conn.optional");
-      typeTd.title = L(c.required ? "conn.requiredHint" : "conn.optionalHint");
-    }
-    if (canSeeTools(part)) act.appendChild(linkBtn(L("conn.tools"), () => openConnTools(part)));
-    if (part.system && part.kind === "mcp") {
-      act.appendChild(systemSwitch(part, c.docs ? L("conn.part.docs") : null));
-    }
-  });
-  // Connectors of an app on this page join its row; the rest get rows of their own. An office suite's app moved to
-  // System Settings → Office suites, so its connectors (Feishu docs, DingTalk tools) stay listed here.
+function adminConnectorItems(apps) {
   const attached = new Set((apps || []).map(i => i.key));
-  connList.filter(c => !c.cmcp && !attached.has(c.kind) && !attached.has(c.id))
-    .forEach(c => tbody.appendChild(connectorSettingsRow(c)));
-}
-
-/** A connector with no company app, as a row of the Integrations table: what it is, its state, where it points, controls. */
-function connectorSettingsRow(c) {
-  const tr = document.createElement("tr");
-  tr.dataset.id = c.id;
-  const name = connectorNameCell(c, false);
-
-  const status = document.createElement("td");
-  const state = connState(c);
-  const st = document.createElement("span");
-  st.className = "status" + (state === "connected" || state === "ready" ? " is-connected" : "") + (state === "error" ? " is-error" : "");
-  const dot = document.createElement("span");
-  dot.className = "status__dot";
-  st.append(dot, document.createTextNode(L("conn.status." + state)));
-  if (c.lastError) st.title = c.lastError;
-  status.appendChild(st);
-  if (c.needsAuthorization) {
-    const n = document.createElement("small");
-    n.className = "conn-count";
-    n.textContent = L("conn.authorizedCount", { n: c.authorizedCount });
-    status.appendChild(n);
-  }
-
-  const settings = document.createElement("td");
-  settings.className = "int-config";
-  if (c.endpoint) {
-    const code = document.createElement("code");
-    code.textContent = c.endpoint;
-    settings.appendChild(code);
-  } else {
-    settings.textContent = "—";
-  }
-
-  const actions = document.createElement("td");
-  const cell = document.createElement("div");
-  cell.className = "cell-actions";
-  actions.appendChild(cell);
-  if (canSeeTools(c)) cell.appendChild(linkBtn(L("conn.tools"), () => openConnTools(c)));
-  if (c.kind === "mcp" && c.system) {
-    cell.appendChild(systemSwitch(c));
-  } else if (c.kind === "mcp") {
-    const edit = linkBtn("✎", () => openConnectorModal(c), "link-btn--muted");
-    edit.title = L("common.edit");
-    const del = linkBtn("×", () => deleteConnector(c), "link-btn--danger");
-    del.title = L("common.delete");
-    cell.append(edit, del);
-  }
-  tr.append(name, sourceCell(c), typeCell(c), status, settings, actions);
-  return tr;
+  return connList.filter(c => !c.cmcp && !isMessaging(c) && !attached.has(c.kind) && !attached.has(c.id));
 }
 
 /** On/off for a connector that comes with the system: it isn't edited or deleted, only turned on and off. */
@@ -591,7 +519,7 @@ const ctEl = {
 let ctFor = null;
 
 function openConnTools(c) {
-  if (currentView === "connectors") setDetailHash("connectors", c.id);
+  if (currentView === "connectors" || currentView === "mcp-list") setDetailHash(currentView, c.id);
   ctFor = c;
   ctEl.title.textContent = L("conn.toolsTitle", { name: c.name });
   ctEl.drawer.hidden = false;
@@ -691,7 +619,7 @@ ctEl.refresh.addEventListener("click", () => loadConnTools(true));
 function closeConnTools() {
   ctEl.drawer.hidden = true;
   ctFor = null;
-  if (currentView === "connectors") setDetailHash("connectors", null);
+  if (currentView === "connectors" || currentView === "mcp-list") setDetailHash(currentView, null);
 }
 ctEl.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeConnTools));
 
@@ -767,8 +695,6 @@ cel.form.addEventListener("submit", async e => {
     cel.submit.disabled = false;
   }
 });
-
-document.getElementById("addConnectorBtn").addEventListener("click", () => openConnectorModal(null));
 
 // ---------- an employee's own token ----------
 

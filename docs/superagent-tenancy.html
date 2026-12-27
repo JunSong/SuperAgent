@@ -459,10 +459,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>飞书 / 钉钉 / 企微目录客户端</td><td><span class="st st-done">已实现</span></td><td><code>superagent-event/orgsync</code></td></tr>
         <tr><td>外部 id、手机号匹配</td><td><span class="st st-done">已实现</span></td><td><code>OrgSyncService</code></td></tr>
         <tr><td>邮箱匹配</td><td><span class="st st-done">已实现</span></td><td><code>Person.email</code> + <code>User.email</code>：外部 id → 手机号 → 邮箱的顺序匹配</td></tr>
-        <tr><td>待处理名单与单个/全部激活</td><td><span class="st st-done">已实现</span></td><td><code>OrgPendingService</code> + 组织页「待处理」标签</td></tr>
-        <tr><td>冲突检测与冲突列表</td><td><span class="st st-done">已实现</span></td><td><code>org_sync_conflict</code>：同名、手机号不一致、上级缺失、部门缺失；组织页「冲突」标签可绑定账号或忽略</td></tr>
+        <tr><td>同步直接建号</td><td><span class="st st-done">已实现</span></td><td><code>OrgSyncService</code>：通讯录里的在职人员直接建号并写入部门、职务、上级与外部身份；已移除「待激活」状态，同步数据自带在职 / 离职状态</td></tr>
+        <tr><td>同步直接覆盖</td><td><span class="st st-done">已实现</span></td><td>不再记录或人工处理冲突：按外部 id、手机号、邮箱、用户名、姓名或已绑定身份匹配现有账号，直接覆盖部门、职务、上级，并为新人在职建号</td></tr>
         <tr><td>Webhook 增量同步</td><td><span class="st st-done">已实现</span></td><td><code>/api/v1/org-sync/callback/&lt;provider&gt;/&lt;company&gt;</code>：飞书 token、企微/钉钉签名校验，事件 id 幂等，一分钟防抖触发同步</td></tr>
-        <tr><td>失败退避、重试与告警</td><td><span class="st st-done">已实现</span></td><td>失败后 1/5 分钟各重试一次，再失败交回每小时全量；组织页显示失败原因、下次重试与「自动重试已暂停」；组织同步失败仍只写页面提示；统一告警与通知已具备外发能力，把这项接进去属于后续</td></tr>
+        <tr><td>失败退避、重试与告警</td><td><span class="st st-done">已实现</span></td><td>失败后 1/5 分钟各重试一次，再失败交回每小时全量；系统设置 → 组织架构显示失败原因、下次重试与「自动重试已暂停」；组织同步失败仍只写页面提示；统一告警与通知已具备外发能力，把这项接进去属于后续</td></tr>
         <tr><td>离职停用</td><td><span class="st st-done">已实现</span></td><td>同步停用并发布 <code>EmployeeLeft</code>：名下工作交给直属上级（无上级交公司所有者），会话与令牌吊销，写入交接记录</td></tr>
         <tr><td>切换 AUTO / MANUAL 的覆盖提示</td><td><span class="st st-done">已实现</span></td><td>切换时二次确认，说明只读化与覆盖范围</td></tr>
         <tr><td>部门可见性、外部协作者（guest）</td><td><span class="st st-done">已实现</span></td><td>项目可指定可见部门（只读可达）；项目内的任务、文件、需求都通过所属项目继承部门可见范围（<code>ProjectAccess.visible</code>，文件与需求读路径走它，写操作仍要求成员）；<code>GUEST</code> 角色只能访问受邀项目及其文件 / 任务</td></tr>
@@ -660,7 +660,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><code>org_department</code></td><td>部门树：provider、外部 id、名称、父部门、排序、负责人</td><td>唯一 (company, provider, external_id)；新增</td></tr>
         <tr><td><code>org_member</code></td><td>成员与部门：主部门标记、职务</td><td>唯一 (company, user, department)；新增，支持一人多部门</td></tr>
         <tr><td><code>org_sync_run</code></td><td>同步记录：来源、模式、结果、冲突</td><td>索引 (company, at)；已实现</td></tr>
-        <tr><td><code>org_sync_conflict</code></td><td>同步冲突：类型、外部数据、建议动作、状态、处理人</td><td>唯一 (company, provider, conflict_key, status)；新增</td></tr>
+        <tr><td><code>org_sync_conflict</code></td><td>已删除（V44）：不再人工处理同步冲突</td><td>原唯一 (company, provider, conflict_key, status) 随之移除</td></tr>
         <tr><td><code>invitation</code></td><td>邀请：手机号/外部身份、令牌哈希、过期、接受时间、邀请人</td><td>唯一 (token_hash)；索引 (company, created_at)；新增</td></tr>
         <tr><td><code>audit_event</code></td><td>统一审计事件</td><td>索引 (company, created_at) / (company, action)；已实现</td></tr>
         <tr><td><code>session</code></td><td>会话：用户、创建、最后活跃、过期、吊销、IP、UA</td><td>规划中，当前为内存会话</td></tr>
@@ -757,7 +757,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><b>密码找回与登录保护</b></td><td>只有管理员重置密码，员工忘记密码没有自助路径；密码登录也没有防爆破</td><td>手机验证码找回（与登录同一个短信通道）；重置令牌有效期；连续失败次数与临时锁定；失败原因只记审计，不向客户端泄露账号是否存在</td></tr>
         <tr><td><b>会话管理</b></td><td>原文要求「停用/改密/离职即吊销」，但没有会话模型；现在会话在内存，无法强制下线</td><td><code>session</code> 表：id、company、user、创建/最后活跃/过期、吊销时间、IP、UA；「我的登录设备」可强制下线；停用、改密、离职、所有权转让时吊销；SSO 登出传播（SLO）作为后续</td></tr>
         <tr><td><b>令牌模型细化</b></td><td>原文要求令牌绑定公司 + 范围 + 过期 + 可吊销，但没有统一的令牌表</td><td>开放 API 令牌 <code>api_access_token</code>：公司、绑定用户、名称、过期、哈希、前缀、最后使用、吊销；管理端 Token 管理签发与吊销；密钥只显一次；吊销入审计；个人访问令牌（原 <code>api_token</code>）已移除</td></tr>
-        <tr><td><b>组织同步冲突处理</b></td><td>原文有「冲突列表」，没有冲突模型和处理动作</td><td><code>org_sync_conflict</code>：类型（同名不同手机号 / 部门对不上 / 上级不在公司）、外部数据、建议动作、状态；管理员选择「采用外部 / 保留本地 / 绑定到已有账号」；处理结果入审计</td></tr>
+        <tr><td><b>组织同步冲突处理</b></td><td>原文有「冲突列表」，没有冲突模型和处理动作</td><td>已移除：同步不再记录或人工处理冲突，直接按手机号 / 用户名等匹配并覆盖组织架构数据</td></tr>
         <tr><td><b>增量同步与重试</b></td><td>原文把 Webhook 增量列为后续，但没定协议；全量每小时对大规模通讯录不现实</td><td>事件：成员加入/离开/调部门/改上级；签名校验、幂等键（事件 id + 时间）；失败重试与退避；连续失败告警；全量作为兜底</td></tr>
         <tr><td><b>离职交接联动</b></td><td>手工停用有 <code>EmployeeLeft</code> 与交接记录；同步导致的离职直接停用账号，不触发交接</td><td>同步停用也发布 <code>EmployeeLeft</code>；资产（Agent / 任务 / 文件 / 记忆）接收人默认直属上级，没有上级时公司管理员兜底；交接记录可查、入审计；同时吊销会话与令牌</td></tr>
         <tr><td><b>激活后的登录方式</b></td><td>原文要求「激活后只能 SSO 登录」，但激活建号的方式没有写</td><td>激活不设密码；登录方式由公司登录配置决定（仅 SSO 时不给手机验证码入口）；首次登录完成身份绑定；管理员可事后重置密码或改登录方式</td></tr>

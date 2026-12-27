@@ -579,7 +579,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td>每轮抢占</td><td>每轮开始 acquire，抢到就跑一轮（TTL 略大于一轮），跑完释放；抢不到跳过</td><td>短、可重复的定时轮询</td></tr>
         <tr><td>常驻持有</td><td>acquire 成功后起循环 / 长连接，后台按 TTL/3 续约；续约失败立即停并断开</td><td>长连接、持续后台循环</td></tr>
-        <tr><td>按公司单例</td><td>key 带公司 id（<code>im:feishu:&lt;company&gt;</code>、<code>job:doc-sync:&lt;company&gt;</code>）</td><td>每家公司自己的活</td></tr>
+        <tr><td>按公司单例</td><td>key 带公司 id（<code>im:feishu:&lt;company&gt;</code>）</td><td>每家公司自己的活</td></tr>
       </tbody>
     </table></div>
     <h3>现有定时任务怎么归类</h3>
@@ -587,7 +587,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>类别</th><th>例子</th><th>做法</th></tr></thead>
       <tbody>
         <tr><td>全局单例</td><td><code>TaskScheduler</code>、<code>AutomationScheduler</code>、<code>NotifyDetectors</code>、<code>NotifyRetention</code>、<code>ObsRollupJob</code>、<code>ObsAlertDetectors</code>、<code>ObsOtelPusher</code>、<code>ObsLinkBackfill</code>、<code>ObsRetention</code>、<code>AuditRetention</code>、<code>ChannelAlertDetector</code>、<code>ModelCapabilityProposals</code>、模型目录刷新</td><td>常驻持有或每轮抢占</td></tr>
-        <tr><td>按公司</td><td><code>OrgSyncScheduler</code>、<code>ExternalDocSync</code>、<code>KnowledgeVectorBackfill</code>、<code>FileKnowledgeIndex</code>、<code>AgentMemoryLoop</code>、<code>FileTagger</code>、SuperAgent 后台循环</td><td>按公司租约</td></tr>
+        <tr><td>按公司</td><td><code>OrgSyncScheduler</code>、<code>KnowledgeVectorBackfill</code>、<code>FileKnowledgeIndex</code>、<code>AgentMemoryLoop</code>、<code>FileTagger</code>、SuperAgent 后台循环</td><td>按公司租约</td></tr>
         <tr><td>长连接</td><td><code>FeishuConnector</code>、<code>DingTalkConnector</code></td><td>按公司租约（已有 <code>ChannelLeaseService</code>，可并入 <code>cluster_lease</code>）</td></tr>
         <tr><td>已多实例安全</td><td><code>NotifyDispatcher</code>（<code>NotificationStore.claim</code> 行租约）、Webhook / HTTP 回调</td><td>不用改</td></tr>
         <tr><td>每实例独立</td><td><code>KnowledgeRetrievalStats</code> 缓冲（flush 时累加进同一行）、模型发现缓存</td><td>确认写入是原子累加即可</td></tr>
@@ -646,7 +646,7 @@ CREATE TABLE live_event (           -- 这一轮的事件流（文本增量、�
     <ul class="tight">
       <li><b>飞书 / 钉钉长连接</b>：已有 <code>ChannelLeaseService</code>（<code>channel_lease</code> 表 + fencing version，2 分钟租约、定时续约），多 router 下天然只有一个持有者；把实例标识从随机 UUID 换成节点 id 便于排查，续约失败或丢租约立即断开，其它 router 到期接手。</li>
       <li><b>企微 / 钉钉回调、OAuth 回调、Webhook</b>：HTTP 请求落到哪台 router 都行，状态在数据库里；不需要粘性路由。</li>
-      <li><b>定时同步</b>（组织同步、外部文档同步）：按公司租约。</li>
+      <li><b>定时同步</b>（组织同步等）：按公司租约。</li>
       <li><b>Worker 回调 MCP</b>：公司设置的「公网地址」仍可作为外部入口；router 下发运行给 Worker 时，MCP 地址优先用<b>发起 router 自己的 <code>advertise-url</code></b>（Worker 连得到它），公司公网地址留作覆盖。</li>
     </ul>
   </section>

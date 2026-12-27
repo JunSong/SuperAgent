@@ -138,12 +138,12 @@ class SettingsServiceTest {
     }
 
     @Test
-    void theDocumentStandardIsOnByDefaultAndCanBeSwitchedOffOrPointedAtAnotherSkill() {
+    void theDocumentStandardIsOnByDefaultAndCanBeSwitchedOffOrChanged() {
         assertThat(service.get().docStyleOn()).isTrue();
-        assertThat(service.get().docStyleSkill()).isNull();
-        service.update("admin", new SystemSettingsDto(null, null, null, null, null, null, null, null, false, "另一套规范", null, null));
+        assertThat(service.get().docStyleText()).isNull();
+        service.update("admin", new SystemSettingsDto(null, null, null, null, null, null, null, null, false, "只写人话，别写套话。", null, null));
         assertThat(service.get().docStyleOn()).isFalse();
-        assertThat(service.get().docStyleSkill()).isEqualTo("另一套规范");
+        assertThat(service.get().docStyleText()).isEqualTo("只写人话，别写套话。");
         service.update("admin", new SystemSettingsDto("claude-opus-5-5", null, null)); // a save without the fields keeps them
         assertThat(service.get().docStyleOn()).isFalse();
     }
@@ -155,6 +155,7 @@ class SettingsServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultCnyRate", new java.math.BigDecimal("7.5"));
         org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultClusterRetentionDays", 45);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultNotificationRetentionDays", 15);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultRetentionDays", 60);
 
         assertThat(service.userMonthlyQuotaUsd()).isEqualTo(100);
         assertThat(service.get().userMonthlyQuotaUsd()).isEqualTo(100);
@@ -162,6 +163,7 @@ class SettingsServiceTest {
         assertThat(service.cnyExchangeRate()).isEqualByComparingTo("7.5");
         assertThat(service.inboxSettings().clusterRetentionDays()).isEqualTo(45);
         assertThat(service.inboxSettings().notificationRetentionDays()).isEqualTo(15);
+        assertThat(service.inboxSettings().retentionDays()).isEqualTo(60);
 
         service.update("admin", new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null,
                 null, 20.0, "USD", new java.math.BigDecimal("7.1")));
@@ -216,7 +218,7 @@ class SettingsServiceTest {
 
     private static SystemSettingsDto stepBudget(Double usd, Integer minutes, Integer toolCalls) {
         return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, usd, minutes, toolCalls);
+                null, null, null, null, null, null, null, null, usd, minutes, toolCalls);
     }
 
     private static SystemSettingsDto creditPrice(java.math.BigDecimal cny) {
@@ -225,5 +227,19 @@ class SettingsServiceTest {
 
     private static SystemSettingsDto currency(String code, java.math.BigDecimal rate) {
         return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, code, rate);
+    }
+
+    @Test
+    void messageRetentionIsSavedInTheInboxSettings() {
+        assertThat(service.inboxSettings().retentionDays()).isEqualTo(30);
+
+        assertThat(service.updateInbox("admin", new com.superagent.api.settings.InboxSettingsDto(null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, 90)).retentionDays()).isEqualTo(90);
+        assertThat(service.inboxSettings().retentionDays()).isEqualTo(90);
+
+        assertThatThrownBy(() -> service.updateInbox("admin", new com.superagent.api.settings.InboxSettingsDto(null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, 0))).isInstanceOf(IllegalArgumentException.class);
     }
 }

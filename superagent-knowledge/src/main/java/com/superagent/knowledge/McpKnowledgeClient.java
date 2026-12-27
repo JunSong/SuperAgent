@@ -43,6 +43,12 @@ public class McpKnowledgeClient {
     private final KnowledgeCredentialService credentials;
     private EgressGuard egress = EgressGuard.PUBLIC_ONLY; // tests point it at a local fake
     private final Map<String, CachedTools> cache = new ConcurrentHashMap<>();
+    private KnowledgeMcpConnectors connectors; // null in tests without connectors
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setConnectors(KnowledgeMcpConnectors connectors) {
+        this.connectors = connectors;
+    }
 
     public McpKnowledgeClient(KnowledgeCredentialService credentials) {
         this.credentials = credentials;
@@ -54,6 +60,10 @@ public class McpKnowledgeClient {
 
     /** The tools the server lists, refreshed; {@code owner} is whoever is asking, for a per-person base. */
     public List<JsonNode> listTools(KnowledgeBase base, String owner) throws IOException, InterruptedException {
+        String connectorId = KnowledgeMcpConnectors.idOf(base.config());
+        if (connectorId != null) {
+            return requireConnectors().listTools(connectorId, owner);
+        }
         Session session = connect(base, owner);
         return tools(session, base, true);
     }
@@ -61,6 +71,10 @@ public class McpKnowledgeClient {
     /** One search: discover the tool if needed, call it, map its result. */
     public List<KnowledgeHit> search(KnowledgeBase base, KnowledgeSearchQuery query)
             throws IOException, InterruptedException {
+        String connectorId = KnowledgeMcpConnectors.idOf(base.config());
+        if (connectorId != null) {
+            return searchConnector(base, connectorId, query);
+        }
         Session session = connect(base, query.owner());
         List<JsonNode> tools = tools(session, base, false);
         String name = pickTool(tools, configuredTool(base));
@@ -71,6 +85,27 @@ public class McpKnowledgeClient {
                 .orElseThrow(() -> new IOException("工具不在列表里：" + name));
         JsonNode result = callTool(session, name, arguments(tool, query));
         return normalize(base, result, query.limit());
+    }
+
+    /** A base over an MCP-list server: its tools and the search call run with the asker's own authorization. */
+    private List<KnowledgeHit> searchConnector(KnowledgeBase base, String connectorId, KnowledgeSearchQuery query)
+            throws IOException, InterruptedException {
+        KnowledgeMcpConnectors server = requireConnectors();
+        List<JsonNode> tools = server.listTools(connectorId, query.owner());
+        String name = pickTool(tools, configuredTool(base));
+        if (name == null) {
+            throw new IOException("这个 MCP 服务没有检索工具");
+        }
+        JsonNode tool = tools.stream().filter(t -> name.equals(t.path("name").asText())).findFirst()
+                .orElseThrow(() -> new IOException("工具不在列表里：" + name));
+        return normalize(base, server.callTool(connectorId, query.owner(), name, arguments(tool, query)), query.limit());
+    }
+
+    private KnowledgeMcpConnectors requireConnectors() throws IOException {
+        if (connectors == null) {
+            throw new IOException("MCP 列表不可用");
+        }
+        return connectors;
     }
 
     /** The tool named in the base's config, if any. */

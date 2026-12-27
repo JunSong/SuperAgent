@@ -10,14 +10,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-
-/** A project's requirement space: the board, one requirement, a person's actions on it, and where it lives. */
+/** A project's requirement space: the board, one requirement and a person's actions on it. */
 @RestController
 public class RequirementController {
 
@@ -79,28 +76,5 @@ public class RequirementController {
             return pathProject;
         }
         return queryProject == null || queryProject.isBlank() ? null : queryProject.strip();
-    }
-
-    @GetMapping(ApiPaths.PROJECTS + "/{projectId}/requirement-source")
-    public ApiResponse<RequirementDtos.Binding> source(@PathVariable String projectId, Authentication auth) {
-        return ApiResponse.ok(requirements.binding(projectId, auth.getName()));
-    }
-
-    /** The external tool's projects, for the picker; empty when it has no such tool. */
-    @GetMapping(ApiPaths.PROJECTS + "/{projectId}/requirement-source/external-projects")
-    public ApiResponse<List<RequirementDtos.ExternalOption>> externalProjects(@PathVariable String projectId,
-                                                                              Authentication auth) {
-        return ApiResponse.ok(requirements.externalProjects(projectId, auth.getName()));
-    }
-
-    @PutMapping(ApiPaths.PROJECTS + "/{projectId}/requirement-source")
-    public ApiResponse<RequirementDtos.Binding> setSource(@PathVariable String projectId, @RequestBody RequirementDtos.Binding body,
-                                                          Authentication auth) {
-        return ApiResponse.ok(requirements.setBinding(projectId, auth.getName(), body));
-    }
-
-    @GetMapping(ApiPaths.REQUIREMENT_SOURCES)
-    public ApiResponse<List<RequirementDtos.Source>> sources() {
-        return ApiResponse.ok(requirements.sourceChoices());
     }
 }

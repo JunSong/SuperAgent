@@ -72,7 +72,10 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
     @Override
     protected void stageHome(AgentRunRequest request, List<StagedFile> staged) {
         String dataDir = dataDir(request);
-        staged.add(StagedFile.text(dataDir + "/config.yaml", configYaml(request.credential().apiKey(), modelArg(request.model()))));
+        RunCredential credential = request.credential();
+        staged.add(StagedFile.text(dataDir + "/config.yaml", configYaml(
+                credential == null ? "" : credential.apiKey(), modelArg(request.model()),
+                credential == null ? null : credential.baseUrl())));
         staged.add(StagedFile.text(dataDir + "/mcp.json", mcpJson(CodexCliAgentRunner.mcpServers(request))));
     }
 
@@ -126,11 +129,18 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
 
     /** Minimal config.yaml so exec does not need an interactive {@code set-minimax-key}. */
     static String configYaml(String apiKey, String defaultModel) {
+        return configYaml(apiKey, defaultModel, null);
+    }
+
+    static String configYaml(String apiKey, String defaultModel, String baseUrl) {
         String model = defaultModel == null || defaultModel.isBlank() ? DEFAULT_MODEL : defaultModel;
+        String base = baseUrl == null || baseUrl.isBlank() ? ""
+                : "  baseURL: " + yamlString(baseUrl.strip()) + "\n";
         return "logLevel: info\n"
                 + "defaultModel: " + yamlString(model) + "\n"
                 + "minimax_api:\n"
                 + "  apiKey: " + yamlString(apiKey) + "\n"
+                + base
                 + "minimaxModelSource: minimax_api_key\n";
     }
 

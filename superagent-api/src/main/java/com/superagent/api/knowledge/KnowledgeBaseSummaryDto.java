@@ -7,5 +7,7 @@ public record KnowledgeBaseSummaryDto(
         String kind,
         boolean enabled,
         String authMode,
-        boolean builtin) {
+        boolean builtin,
+        /** An MCP base over an MCP-list server: where each person authorizes it (null for an adapter's connector). */
+        String connectorId) {
 }

@@ -2,6 +2,7 @@ package com.superagent.platform.sso;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.sso.SsoProviderDto;
+import com.superagent.api.sso.SsoSettingsDto;
 import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.auth.OAuthStateStore;
 import com.superagent.core.error.ForbiddenException;
@@ -36,6 +37,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SsoService {
 
     static final Duration STATE_TTL = Duration.ofMinutes(10);
+    /** The order the login settings page shows the methods in. */
+    private static final List<String> DISPLAY_ORDER = List.of("wecom", "feishu", "dingtalk", "oidc");
     static final String STATE_KIND = "sso";
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
@@ -85,6 +88,21 @@ public class SsoService {
         }
         return TenantContext.call(companyId, () -> clients.stream().filter(SsoClient::ready)
                 .map(c -> new SsoProviderDto(c.provider(), c.label())).toList());
+    }
+
+    /** Every SSO method this company has and whether it can sign people in now (configured and switched on). */
+    public List<SsoSettingsDto.Method> methods(String companyId) {
+        if (companyId == null || companyId.isBlank() || clients == null) {
+            return List.of();
+        }
+        return TenantContext.call(companyId, () -> clients.stream()
+                .sorted(java.util.Comparator.comparingInt(c -> {
+                    int at = DISPLAY_ORDER.indexOf(c.provider());
+                    return at < 0 ? DISPLAY_ORDER.size() : at;
+                }))
+                .map(c -> new SsoSettingsDto.Method(c.provider(), c.label(), c.ready(),
+                        !"oidc".equals(c.provider())))
+                .toList());
     }
 
     /** @return where to send the browser */

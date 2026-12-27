@@ -16,6 +16,8 @@ import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.core.task.TaskStore;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.platform.settings.RequirementSettingsService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -49,6 +51,7 @@ public class ProjectAdvancer implements WorkItemAdvancer {
     private final TaskStore tasks;
     private final RequirementStore requirements;
     private final NoticeStore notices;
+    private RequirementSettingsService requirementSettings; // null in tests: built-in requirements
     /** When each company was last scanned; one report per project per day is enough, no need to look every tick. */
     private final Map<String, Instant> lastScan = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -59,6 +62,11 @@ public class ProjectAdvancer implements WorkItemAdvancer {
         this.tasks = tasks;
         this.requirements = requirements;
         this.notices = notices;
+    }
+
+    @Autowired(required = false)
+    void setRequirementSettings(RequirementSettingsService requirementSettings) {
+        this.requirementSettings = requirementSettings;
     }
 
     @Override
@@ -77,9 +85,11 @@ public class ProjectAdvancer implements WorkItemAdvancer {
         lastScan.put(company, now);
 
         Map<String, List<Requirement>> waitingByProject = new LinkedHashMap<>();
-        for (Requirement r : requirements.needingYou(REQUIREMENT_LIMIT)) {
-            if (r.projectId() != null && !r.projectId().isBlank() && r.needsYou() != null) {
-                waitingByProject.computeIfAbsent(r.projectId(), k -> new ArrayList<>()).add(r);
+        if (requirementSettings == null || !requirementSettings.external()) {
+            for (Requirement r : requirements.needingYou(REQUIREMENT_LIMIT)) {
+                if (r.projectId() != null && !r.projectId().isBlank() && r.needsYou() != null) {
+                    waitingByProject.computeIfAbsent(r.projectId(), k -> new ArrayList<>()).add(r);
+                }
             }
         }
         Map<String, String> projectOfTask = items.projectsOfKind(ProjectItemKind.TASK);

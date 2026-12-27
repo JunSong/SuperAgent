@@ -103,4 +103,29 @@ class CompanyMcpDatabaseTest {
         assertThat(CompanyMcpDatabase.paramNames("SELECT * FROM t WHERE a = :a AND b = :b AND c = :a"))
                 .containsExactly("a", "b", "a");
     }
+
+    @Test
+    void defaultDatabaseToolsQueryListAndDescribe() throws Exception {
+        String url = seeded();
+        CompanyMcpSystem system = system(url, "{\"protocol\":\"sql\",\"allowPrivate\":true,"
+                + "\"database\":{\"maxRows\":2}}");
+
+        // The agent's own read-only query: capped by the configured rows, or by the limit it gives (within the cap).
+        var result = CompanyMcpDatabase.queryAny(system, "SELECT id, name FROM tickets ORDER BY id", null, null, null,
+                10_000);
+        assertThat(result.text()).contains("\"truncated\":true").doesNotContainIgnoringCase("\"id\":3");
+        result = CompanyMcpDatabase.queryAny(system, "SELECT id, name FROM tickets ORDER BY id", 3, null, null, 10_000);
+        assertThat(result.text()).containsIgnoringCase("\"id\":3").doesNotContain("truncated");
+        for (String sql : new String[]{"DELETE FROM tickets", "SELECT 1; DROP TABLE tickets"}) {
+            assertThatThrownBy(() -> CompanyMcpDatabase.queryAny(system, sql, null, null, null, 10_000))
+                    .isInstanceOf(CompanyMcpDatabase.Failure.class);
+        }
+
+        // Listing tables and describing one (the table name is a bound value, never spliced into the SQL).
+        assertThat(CompanyMcpDatabase.tables(system, null, null, 10_000).text()).containsIgnoringCase("TICKETS");
+        var described = CompanyMcpDatabase.describe(system, "tickets", null, null, 10_000);
+        assertThat(described.text()).containsIgnoringCase("ID").containsIgnoringCase("NAME");
+        assertThatThrownBy(() -> CompanyMcpDatabase.describe(system, "tickets; DROP TABLE tickets", null, null, 10_000))
+                .isInstanceOf(CompanyMcpDatabase.Failure.class).hasMessageContaining("表名不合法");
+    }
 }

@@ -133,7 +133,7 @@
 </ul>
 
 <h3 id="s5-3">5.3 凭据：沙箱里只有短期令牌<span class="badge plan">待开发</span> 修 H2、H5</h3>
-<p><strong>模型 Key（H5）：</strong>网关增加对 Gemini 原生协议的代理（<code>/v1beta/models/*:generateContent</code> 等），CodeBuddy、MiniMax、Qoder 若支持自定义 Anthropic/OpenAI 兼容地址则改走网关。做不到的 CLI 在受管模式下不可用（调度时拒绝并说明原因），不回退到把公司 Key 放进环境变量。公司设置加一项“允许 CLI 直接持有公司 Key”（<code>model.allow-cli-company-key</code>），默认关，只给单机自用部署。例外：管理员在「模型 → API Keys」里显式新建用途为「CodeBuddy CLI（腾讯）」的专用 Key（<code>cli_target=codebuddy</code>，可选 <code>codebuddy_base</code>）时，<code>CliKeyPolicy</code> 视为已授权，放行这把 Key 经 <code>CODEBUDDY_API_KEY</code> / <code>CODEBUDDY_BASE_URL</code> 交给 CodeBuddy CLI，无需打开公司级开关；通用公司 Key 仍受上述开关限制。</p>
+<p><strong>模型 Key（H5）：</strong>网关增加对 Gemini 原生协议的代理（<code>/v1beta/models/*:generateContent</code> 等），CodeBuddy、MiniMax、Qoder 若支持自定义 Anthropic/OpenAI 兼容地址则改走网关。做不到的 CLI 在受管模式下不可用（调度时拒绝并说明原因），不回退到把公司 Key 放进环境变量。所有 CLI 的模型请求都必须经模型网关，不再提供直接持有公司 Key 的开关。</p>
 <p><strong>外部 Connector Token（H2）：</strong>CLI 的 MCP 配置里不再出现任何外部 Token。所有外部 MCP 改由平台代理：</p>
 <ol>
 <li>CLI 的 MCP 配置只指向平台的 Connector 代理端点（与内置 MCP 同一入口 <code>/mcp</code>，用本轮 MCP 令牌认证，按 Connector 区分服务名）。</li>

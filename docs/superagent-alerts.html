@@ -227,7 +227,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <h3>2.1 功能是什么样</h3>
     <div class="stack-text prose">
       <p><b>现在：一套站内待办首页。</b>顶栏「待办」旁的数字徽标是待确认加待执行的数量，点开是待办首页：顶部是待确认、待执行、未读通知与今天 / 本周 / 本月 / 累计完成数；左侧六个标签——全部、待确认、待执行、已完成、通知、已忽略，另一个「收件箱」放外部消息。每条写着类型、标题、来源（某个 Agent、「定时任务 · 早报」、「飞书 · 研发群」）和更新时间；行尾按类型给操作按钮，去确认、看结果、打开 Agent、打开需求，或忽略、标为已读。</p>
-      <p><b>消息从哪来、谁收到。</b>本人收到：任务等你确认或执行失败、SuperAgent 提交的计划、需求待批准 / 请你确认做完 / 卡住（都进待确认）；任务完成进已完成，带结果摘要；从消息里提取的待办进待执行；项目任务派给本人时进待执行，接受 / 拒绝 / 阻塞 / 完成直接在条目上操作，做完进已完成；编码任务开启合并门禁后停在待合并、不交付，发起人收到「等你合并」（待确认）；协作邀请和代确认的回执进通知；本月额度到 50 / 80 / 90 / 100% 时进通知，只报这次跨过的最高档，每月每档一次。派出去的项目任务被拒绝、阻塞或完成时，发起人在通知里看到结果。管理员另外收到：某个办公软件渠道连接异常、默认模型不可用或已恢复（同一条）、外部需求来源的工具定义变了需要重新确认。</p>
+      <p><b>消息从哪来、谁收到。</b>本人收到：任务等你确认或执行失败、SuperAgent 提交的计划、需求待批准 / 请你确认做完 / 卡住（都进待确认）；任务完成进已完成，带结果摘要；从消息里提取的待办进待执行；项目任务派给本人时进待执行，接受 / 拒绝 / 阻塞 / 完成直接在条目上操作，做完进已完成；编码任务开启合并门禁后停在待合并、不交付，发起人收到「等你合并」（待确认）；协作邀请和代确认的回执进通知；本月额度到 50 / 80 / 90 / 100% 时进通知，只报这次跨过的最高档，每月每档一次。派出去的项目任务被拒绝、阻塞或完成时，发起人在通知里看到结果。管理员另外收到：某个办公软件渠道连接异常、默认模型不可用或已恢复（同一条）。</p>
       <p><b>怎么关掉。</b>已完成与通知可以「标为已读」，任何条目可以「忽略」，忽略的能从「已忽略」里「恢复」；「全部标为已读」只收掉已完成与通知，待确认和待执行不动。待确认类的源头办掉以后（在对话或任务页确认完、计划批准），条目自己就转成已完成或离开列表，不用再点。忽略一条从消息里提取的待办，会同步把它在收件箱里标为忽略。条目不自动过期，一直留到处理为止。</p>
       <p><b>系统设置 → 告警与通知。</b>五个块：<b>渠道</b>——站内、飞书 / 钉钉 / 企业微信的群机器人、通用 Webhook、短信，逐个「测试」；<b>路由</b>——按类型 / 来源 / 级别决定发给哪些渠道，可设重复提醒间隔；<b>记录</b>——每条通知的每次投递、失败原因与重试；<b>检测器</b>——Worker 离线、任务积压的阈值与开关；<b>静默</b>——维护窗口内暂缓发送，结束后补发。额度到档时，站内仍由待办页承接，外部渠道走这里。</p>
       <p><b>还没做的部分。</b>清单里的 23 项都已实现；清单外还剩 token 突增 / 容量满等检测器，以及 HMAC 防重放这类加固项。通知类默认只到站内，外发要管理员在规则页加路由（已实现）。</p>
@@ -249,10 +249,9 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>关闭与恢复</td><td><code>POST /api/v1/notices/{id}/done</code>、<code>POST /api/v1/notices/{id}/ignore</code>、<code>POST /api/v1/notices/{id}/reopen</code></td><td>各 200，对应条目变已读 / 已忽略 / 恢复；忽略一条从消息提取的待办后，收件箱里那条也标为忽略</td></tr>
         <tr><td>全部标为已读</td><td><code>POST /api/v1/notices/read-all</code></td><td>200，返回处理条数；只收掉已完成与通知，待确认和待执行仍是未处理</td></tr>
         <tr><td>看别人的条目</td><td>用另一个账号的会话请求 <code>POST /api/v1/notices/{别人的条目 id}/done</code></td><td>404，响应里没有条目内容</td></tr>
-        <tr><td>谁收到什么</td><td>管理员与普通成员各触发一次渠道异常，再看各自的 <code>GET /api/v1/notices</code></td><td>只有管理员收到渠道异常、默认模型与需求来源的条目；普通成员只看得到自己的任务、额度与邀请</td></tr>
+        <tr><td>谁收到什么</td><td>管理员与普通成员各触发一次渠道异常，再看各自的 <code>GET /api/v1/notices</code></td><td>只有管理员收到渠道异常、默认模型的条目；普通成员只看得到自己的任务、额度与邀请</td></tr>
         <tr><td>任务完成与计划</td><td>跑完一个任务；再让 SuperAgent 提交一份计划</td><td>完成的任务进「已完成」并带结果摘要；计划进「待确认」，批准后条目离开列表，任务继续跑</td></tr>
         <tr><td>默认模型</td><td>让默认模型不可用（Key 失效或服务停掉），再恢复</td><td>管理员只看到一条通知：标题从「用不了」变成「已恢复」，不新增第二条</td></tr>
-        <tr><td>需求来源</td><td>让外部需求来源的工具定义发生变化后重新读取</td><td>管理员收到一条「需求来源需要重新确认」（待确认类），到设置页重新确认后条目离开列表</td></tr>
         <tr><td>派给你的项目任务</td><td>在项目里把一条任务指派给某个成员，再用该成员的账号看 <code>GET /api/v1/notices</code></td><td>待执行出现「派给你的任务…」，来源是该任务；接受 / 拒绝 / 阻塞 / 完成后条目状态跟着变，发起人在通知里看到结果</td></tr>
         <tr><td>等你合并</td><td>项目仓库打开合并门禁（<code>mergeRole</code> 非空），跑一个编码任务</td><td>任务停在待合并、不交付；发起人的待确认出现「等你合并」；负责人或评审人合并后条目离开，驳回则任务以驳回结束</td></tr>
         <tr><td>外部告警入站</td><td>在告警设置里「入站告警」加一个地址，复制推送 URL，向它 POST 一段 Alertmanager webhook（或 <code>{"title":"…","severity":"critical"}</code>）</td><td>200，返回接住的条数；记录里出现对应告警，标题取 <code>summary</code>、标签原样保留；同一 fingerprint 再来一条只累加次数；<code>status: resolved</code> 会关闭它；停用或删除令牌后再推返回 404</td></tr>
@@ -286,7 +285,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>统一通知与投递记录</td><td><span class="pill pill--hi">已实现</span></td><td><code>superagent-notify</code>：<code>NotificationStore</code>、六张表、投递队列与重试</td><td>旧的按人 <code>NotificationLog</code> 仍在，P1 收口</td></tr>
         <tr><td>渠道出站队列</td><td><span class="pill pill--hi">已实现</span></td><td><code>ChannelOutboxService</code>：落库、异步、重试、退避、健康</td><td>面向「员工身份发消息」，语义不适合告警的目标模型</td></tr>
         <tr><td>短信</td><td><span class="pill pill--hi">已实现</span></td><td><code>SmsService</code> + 阿里云实现，按公司加密存储</td><td>可直接作为一个渠道复用</td></tr>
-        <tr><td>MCP 服务端调用</td><td><span class="pill pill--hi">已实现范式</span></td><td><code>McpRequirementSource</code> + <code>McpClient</code> + 工具映射</td><td>告警可以照这个模式调公司内部告警平台</td></tr>
+        <tr><td>MCP 服务端调用</td><td><span class="pill pill--hi">已实现范式</span></td><td>连接器的 MCP 调用 + <code>McpClient</code></td><td>告警可以照这个模式调公司内部告警平台</td></tr>
         <tr><td>指标暴露</td><td><span class="pill pill--hi">已实现</span></td><td><code>/actuator/prometheus</code> 已开放</td><td>指标有了，告警事件还没有</td></tr>
         <tr><td>额度提醒</td><td><span class="pill pill--hi">已实现</span></td><td><code>UserQuotaService</code> + <code>QuotaAlertListener</code>：50 / 80 / 90 / 100%，每月各一次</td><td>站内仍由 <code>NoticeService</code> 承接，外部渠道走统一投递</td></tr>
         <tr><td>检测器</td><td><span class="pill pill--hi">已实现</span></td><td>Worker 离线、任务积压、渠道连续失败、额度</td><td>token 突增、容量满等留给 P1</td></tr>

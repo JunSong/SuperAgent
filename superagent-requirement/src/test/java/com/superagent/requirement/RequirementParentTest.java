@@ -44,7 +44,7 @@ class RequirementParentTest {
         when(runs.listMessages(anyString())).thenReturn(List.of());
         ProjectItemStore items = mock(ProjectItemStore.class);
         when(items.items(org.mockito.ArgumentMatchers.any(), anyString())).thenReturn(List.of());
-        service = new RequirementService(new RequirementSources(List.of(new BuiltinRequirementSource(store))), store,
+        service = new RequirementService(new BuiltinRequirementSource(store), store,
                 new PgRequirementTrailStore(jdbc), tasks, runs, items, mock(UserStore.class), mock(AgentStore.class));
     }
 

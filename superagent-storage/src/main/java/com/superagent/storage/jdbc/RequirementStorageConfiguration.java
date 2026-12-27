@@ -1,6 +1,5 @@
 package com.superagent.storage.jdbc;
 
-import com.superagent.core.requirement.RequirementSourceConfigStore;
 import com.superagent.core.requirement.RequirementStore;
 import com.superagent.core.requirement.RequirementTrailStore;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -20,11 +19,6 @@ public class RequirementStorageConfiguration {
     @Bean
     RequirementTrailStore pgRequirementTrailStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new PgRequirementTrailStore(jdbc);
-    }
-
-    @Bean
-    RequirementSourceConfigStore pgRequirementSourceConfigStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
-        return new PgRequirementSourceConfigStore(jdbc);
     }
 
     @Bean

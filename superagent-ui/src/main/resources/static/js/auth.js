@@ -40,7 +40,6 @@ async function initAuth() {
   document.getElementById("opsTopNav").hidden = !showAdmin;
   const workerTokensNav = document.getElementById("navWorkerTokens");
   if (workerTokensNav) workerTokensNav.hidden = !(showAdmin && me.org === "superagent");
-  document.getElementById("addConnectorBtn").hidden = !showAdmin; // the list is for all; managing it is not
   // Admins reach the audit log from Admin → Analytics; a member gets their own sign-ins in this menu instead.
   document.getElementById("myAuditLink").hidden = showAdmin;
   return true;
@@ -153,7 +152,7 @@ const acel = {
   mfaSetup: document.getElementById("acMfaSetup"),
   mfaSecret: document.getElementById("acMfaSecret"),
   mfaCopy: document.getElementById("acMfaCopy"),
-  mfaUri: document.getElementById("acMfaUri"),
+  mfaQr: document.getElementById("acMfaQr"),
   mfaCode: document.getElementById("acMfaCode"),
   mfaError: document.getElementById("acMfaError"),
   mfaConfirm: document.getElementById("acMfaConfirm"),
@@ -836,6 +835,10 @@ async function loadMfa() {
   acel.mfaEnable.hidden = status.enabled;
   acel.mfaDisable.hidden = !status.enabled || mfaRequired;
   acel.mfaSetup.hidden = true;
+  if (acel.mfaQr) {
+    acel.mfaQr.hidden = true;
+    acel.mfaQr.replaceChildren();
+  }
   acel.mfaDisableRow.hidden = true;
   acel.mfaError.hidden = true;
 }
@@ -849,7 +852,9 @@ acel.mfaEnable.addEventListener("click", async () => {
     return;
   }
   acel.mfaSecret.value = res.data.secret || "";
-  acel.mfaUri.textContent = res.data.otpauthUri || "";
+  const uri = res.data.otpauthUri || "";
+  acel.mfaQr.innerHTML = typeof qrSvg === "function" && uri ? qrSvg(uri) : "";
+  acel.mfaQr.hidden = !acel.mfaQr.innerHTML;
   acel.mfaRecovery.hidden = true;
   acel.mfaRecoveryList.replaceChildren();
   acel.mfaSetup.hidden = false;

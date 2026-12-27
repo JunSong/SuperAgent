@@ -292,7 +292,9 @@ public class ProviderInferenceProbe {
             List<com.superagent.core.process.StagedFile> files = List.of(
                     new com.superagent.core.process.StagedFile(data + "/config.yaml", ("logLevel: info\ndefaultModel: \"" + model
                             + "\"\nminimax_api:\n  apiKey: \"" + credential.apiKey().replace("\"", "\\\"")
-                            + "\"\nminimaxModelSource: minimax_api_key\n").getBytes(StandardCharsets.UTF_8)),
+                            + "\"\n" + (credential.baseUrl() != null && !credential.baseUrl().isBlank()
+                                    ? "  baseURL: \"" + credential.baseUrl().strip().replace("\"", "\\\"") + "\"\n" : "")
+                            + "minimaxModelSource: minimax_api_key\n").getBytes(StandardCharsets.UTF_8)),
                     new com.superagent.core.process.StagedFile(data + "/mcp.json", "{\"mcpServers\":{}}".getBytes(StandardCharsets.UTF_8)));
             java.util.Map<String, String> env = new java.util.HashMap<>();
             env.put("MINIMAX_DATA_DIR", data);

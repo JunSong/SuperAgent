@@ -235,6 +235,9 @@ class ProviderServiceTest {
     void semverComparison() {
         assertThat(ProviderProbe.semver("2.1.317 (Claude Code)")).contains("2.1.317");
         assertThat(ProviderProbe.semver("codex-cli 0.154.0")).contains("0.154.0");
+        // grok's launcher prints an update notice before the CLI's own version; the notice names another release.
+        assertThat(ProviderProbe.semver("Update available for @xai-official/grok: 1.0.116 (current 0.1.4). Run: npm i -g @xai-official/grok@latest\nthe-tui 0.1.4\n"))
+                .contains("0.1.4");
     }
 
     @Test

@@ -44,5 +44,8 @@ class TotpTest {
         assertThat(secret).hasSizeGreaterThanOrEqualTo(32);
         String uri = Totp.otpauthUri("SuperAgent", "ada", secret);
         assertThat(uri).startsWith("otpauth://totp/").contains("secret=" + secret).contains("issuer=SuperAgent");
+        String branded = Totp.otpauthUri("Acme", "ada", secret, "https://ai.acme.com/api/v1/branding/logo");
+        assertThat(branded).contains("otpauth://totp/Acme%3Aada").contains("issuer=Acme")
+                .contains("image=https%3A%2F%2Fai.acme.com%2Fapi%2Fv1%2Fbranding%2Flogo");
     }
 }

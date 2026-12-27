@@ -26,7 +26,17 @@ public final class ProviderCatalog {
     public static final String OPENAI = "openai";
     /** Gemini's native API ({@code /v1beta/models/*:generateContent}): proxied by the model gateway too. */
     public static final String GEMINI = "gemini";
+    /** CodeBuddy's product chat API ({@code /v2/chat/completions}): proxied by the model gateway. */
+    public static final String CODEBUDDY = "codebuddy";
+    /** MiniMax Code's Anthropic-compatible API ({@code /v1/messages}): proxied by the model gateway. */
+    public static final String MINIMAX = "minimax";
+    /** Qoder's Responses-style gateway API ({@code /api/v1/responses}): proxied by the model gateway. */
+    public static final String QODER = "qoder";
     public static final String OTHER = "other";
+
+    /** The protocols the model gateway proxies (the path segment after {@code /model/}). */
+    public static final java.util.Set<String> GATEWAY_PROTOCOLS = java.util.Set.of(
+            ANTHROPIC, OPENAI, GEMINI, CODEBUDDY, MINIMAX, QODER);
 
     /**
      * One catalogue entry. {@code authFiles}/{@code authEnvVars} are the heuristic
@@ -87,14 +97,14 @@ public final class ProviderCatalog {
             // CodeBuddy: Claude-shaped stream-json. No public OpenAI /models on a fixed base URL — model list is
             // the built-in catalogue; inference is CLI --version (key check) plus a short -p turn (per model).
             npmEntry("codebuddy", "CodeBuddy Code（腾讯）", "codebuddy", true, "@tencent-ai/codebuddy-code", "18.0.0", false,
-                    List.of(), new Access(OTHER, null, "CODEBUDDY_API_KEY", "CODEBUDDY_BASE_URL")),
+                    List.of(), new Access(CODEBUDDY, null, "CODEBUDDY_API_KEY", "CODEBUDDY_BASE_URL")),
             // Gemini: MCP lives in <GEMINI_CLI_HOME>/.gemini/settings.json (no --mcp-config flag).
             npmEntry("gemini", "Gemini CLI", "gemini", true, "@google/gemini-cli", "20.0.0", false,
                     List.of(), new Access(GEMINI, "https://generativelanguage.googleapis.com", "GEMINI_API_KEY",
                             "GOOGLE_GEMINI_BASE_URL")),
             // MiniMax Code: headless mcode exec; key via MCODE_PROVIDER_API_KEY into an isolated MINIMAX_DATA_DIR.
             npmEntry("minimax", "MiniMax Code", "mcode", true, "@minimax-ai/code", "22.19.0", false,
-                    List.of(), new Access(OTHER, null, "MCODE_PROVIDER_API_KEY", "MCODE_API_BASE_URL")),
+                    List.of(), new Access(MINIMAX, null, "MCODE_PROVIDER_API_KEY", "MCODE_API_BASE_URL")),
             // Qoder CN (Alibaba): subscription coding CLI, its own CN distribution (config dir ~/.qoder-cn,
             // endpoints *.qoder.com.cn). Headless auth is a personal access token in QODERCN_PERSONAL_ACCESS_TOKEN;
             // the CLI is Claude Code-shaped (stream-json, --mcp-config, --allowed-tools) but spells its flags the
@@ -103,7 +113,7 @@ public final class ProviderCatalog {
             // when it finds one, which is no use for a headless run.
             npmEntry("qoder", "Qoder CN（阿里）", "qoderclicn", true, "@qodercn-ai/qoderclicn", "20.18.1", true,
                     // The key's address, when set, is an enterprise Dedicated instance (https://<name>.vpc.qoder.com.cn).
-                    List.of(), new Access(OTHER, null, "QODERCN_PERSONAL_ACCESS_TOKEN", "QODERCN_VPC_ENDPOINT")),
+                    List.of(), new Access(QODER, null, "QODERCN_PERSONAL_ACCESS_TOKEN", "QODERCN_VPC_ENDPOINT")),
             // OpenCode: an open-source, provider-neutral agent CLI; headless with `opencode run`. It brings its own
             // provider config, so a company can point it at a relay or a local model.
             npmEntry("opencode", "OpenCode", "opencode", true, "opencode-ai", "22.0.0", true, List.of(),

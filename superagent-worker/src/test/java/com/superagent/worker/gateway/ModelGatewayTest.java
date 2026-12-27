@@ -146,11 +146,88 @@ class ModelGatewayTest {
     }
 
     @Test
+    void codebuddyMiniMaxAndQoderSwapTheirKeysInAndKeepTheirPaths() throws Exception {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.setExecutor(Executors.newCachedThreadPool());
+        upstream.createContext("/v2/chat/completions", x -> {
+            calls.add("codebuddy auth=" + x.getRequestHeaders().getFirst("Authorization")
+                    + " key=" + x.getRequestHeaders().getFirst("X-API-Key")
+                    + " body=" + new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            reply(x, "{\"ok\":true}");
+        });
+        upstream.createContext("/anthropic/v1/messages", x -> {
+            calls.add("minimax key=" + x.getRequestHeaders().getFirst("x-api-key")
+                    + " version=" + x.getRequestHeaders().get("anthropic-version")
+                    + " body=" + new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            reply(x, "{\"ok\":true}");
+        });
+        upstream.createContext("/qsvr/api/v1/responses", x -> {
+            calls.add("qoder auth=" + x.getRequestHeaders().getFirst("Authorization")
+                    + " query=" + x.getRequestURI().getRawQuery()
+                    + " body=" + new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            reply(x, "{\"type\":\"response.completed\"}");
+        });
+        upstream.createContext("/qsvr/api/v3/model/list", x -> {
+            calls.add("qoder-list method=" + x.getRequestMethod() + " auth="
+                    + x.getRequestHeaders().getFirst("Authorization")
+                    + " query=" + x.getRequestURI().getRawQuery());
+            reply(x, "{\"qcode\":[]}");
+        });
+        upstream.start();
+        FakeKeys local = new FakeKeys();
+        String vendorBase = "http://127.0.0.1:" + upstream.getAddress().getPort();
+        local.pool("codebuddy", "kb", vendorBase, KEY);
+        local.pool("minimax", "km", vendorBase + "/anthropic", KEY);
+        local.pool("qoder", "kq", vendorBase + "/qsvr", KEY);
+        try (ModelGateway g = ModelGateway.start(local, GatewayProxyTimeouts.TESTS)) {
+            FakeKeys.Lease cb = local.issue("codebuddy", "glm-5.2", g.address());
+            assertThat(send(cb.gatewayBaseUrl() + "/v2/chat/completions", "POST", cb.token(),
+                    "{\"model\":\"glm-5.2\"}").statusCode()).isEqualTo(200);
+
+            FakeKeys.Lease mm = local.issue("minimax", "MiniMax-M3.1-Flash", g.address());
+            assertThat(send(mm.gatewayBaseUrl() + "/v1/messages", "POST", mm.token(),
+                    "{\"model\":\"MiniMax-M3.1-Flash\"}").statusCode()).isEqualTo(200);
+
+            FakeKeys.Lease qd = local.issue("qoder", "auto", g.address());
+            assertThat(send(qd.gatewayBaseUrl() + "/api/v1/responses?AgentId=agent_common", "POST", qd.token(),
+                    "{\"model\":\"auto\"}").statusCode()).isEqualTo(200);
+            assertThat(send(qd.gatewayBaseUrl() + "/api/v3/model/list?categories=qcode", "GET", qd.token(), null)
+                    .statusCode()).isEqualTo(200);
+
+            assertThat(calls).containsExactly(
+                    "codebuddy auth=Bearer " + KEY + " key=" + KEY + " body={\"model\":\"glm-5.2\"}",
+                    "minimax key=" + KEY + " version=[2023-06-01] body={\"model\":\"MiniMax-M3.1-Flash\"}",
+                    "qoder auth=Bearer " + KEY + " query=AgentId=agent_common body={\"model\":\"auto\"}",
+                    "qoder-list method=GET auth=Bearer " + KEY + " query=categories=qcode");
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
     void aVendorBaseEndingInV1TakesThePathOnce() {
         assertThat(UpstreamProxy.joinUrl("https://api.example.com/v1", "/v1/chat/completions"))
                 .isEqualTo("https://api.example.com/v1/chat/completions");
         assertThat(UpstreamProxy.joinUrl("https://api.example.com/anthropic/", "/v1/messages"))
                 .isEqualTo("https://api.example.com/anthropic/v1/messages");
+    }
+
+    private static HttpResponse<String> send(String url, String method, String token, String body)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json");
+        b = "GET".equals(method) ? b.GET() : b.POST(HttpRequest.BodyPublishers.ofString(body));
+        return HttpClient.newHttpClient().send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void reply(com.sun.net.httpserver.HttpExchange x, String json) throws IOException {
+        byte[] out = json.getBytes(StandardCharsets.UTF_8);
+        x.getResponseHeaders().set("Content-Type", "application/json");
+        x.sendResponseHeaders(200, out.length);
+        try (OutputStream o = x.getResponseBody()) {
+            o.write(out);
+        }
     }
 
     private static HttpResponse<String> call(FakeKeys.Lease run, String token, String body, String... headers)

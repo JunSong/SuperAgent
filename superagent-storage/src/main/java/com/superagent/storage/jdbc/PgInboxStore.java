@@ -5,6 +5,8 @@ import com.superagent.core.inbox.EventSource;
 import com.superagent.core.inbox.EventSourceStore;
 import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.inbox.InboxEventStore;
+import com.superagent.core.inbox.InboxMessagePage;
+import com.superagent.core.inbox.InboxMessageQuery;
 import com.superagent.core.inbox.InboxTodo;
 import com.superagent.core.inbox.InboxTodoStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -119,6 +121,35 @@ public class PgInboxStore implements InboxEventStore, InboxTodoStore, EventSourc
         }
         return jdbc.query(base + " AND owner = ? ORDER BY received_at LIMIT ?", eventMapper,
                 TenantSchema.company(), PgTime.ts(from), PgTime.ts(to), owner, limit);
+    }
+
+    @Override
+    public InboxMessagePage query(InboxMessageQuery q) {
+        StringBuilder where = new StringBuilder(" WHERE company_id = ?");
+        List<Object> args = new java.util.ArrayList<>();
+        args.add(TenantSchema.company());
+        if (q.from() != null) {
+            where.append(" AND received_at >= ?");
+            args.add(PgTime.ts(q.from()));
+        }
+        if (q.to() != null) {
+            where.append(" AND received_at < ?");
+            args.add(PgTime.ts(q.to()));
+        }
+        if (q.owner() != null && !q.owner().isBlank()) {
+            where.append(" AND owner = ?");
+            args.add(q.owner());
+        }
+        int size = Math.max(1, Math.min(q.size(), 200));
+        int page = Math.max(1, q.page());
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM inbox_event" + where, Long.class, args.toArray());
+        List<Object> pageArgs = new java.util.ArrayList<>(args);
+        pageArgs.add(size);
+        pageArgs.add((long) (page - 1) * size);
+        List<InboxEvent> items = jdbc.query("SELECT * FROM inbox_event" + where
+                        + " ORDER BY received_at DESC, id DESC LIMIT ? OFFSET ?",
+                eventMapper, pageArgs.toArray());
+        return new InboxMessagePage(items, total == null ? 0 : total, page, size);
     }
 
     @Override

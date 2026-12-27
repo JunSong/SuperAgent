@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Requirements kept in SuperAgent's own database: the default source, and the only one agents advance on their own. */
+/** Requirements kept in SuperAgent's own database. */
 @Component
 public class BuiltinRequirementSource implements RequirementSource {
 
@@ -27,18 +27,8 @@ public class BuiltinRequirementSource implements RequirementSource {
     }
 
     @Override
-    public String label() {
-        return "内置";
-    }
-
-    @Override
-    public Capabilities capabilities() {
-        return new Capabilities(true, true, true, true);
-    }
-
-    @Override
-    public Listing list(SourceBinding binding) {
-        return Listing.of(store.list(RequirementSource.scopeOf(binding.projectId())));
+    public List<Requirement> list(SourceBinding binding) {
+        return store.list(RequirementSource.scopeOf(binding.projectId()));
     }
 
     @Override

@@ -5,16 +5,12 @@ import com.superagent.api.ApiResponse;
 import com.superagent.api.org.OrgDepartmentDto;
 import com.superagent.api.org.OrgMemberDto;
 import com.superagent.api.org.OrgOverviewDto;
-import com.superagent.api.org.OrgPendingMemberDto;
 import com.superagent.api.org.OrgRequests;
 import com.superagent.api.org.OrgSuiteDto;
-import com.superagent.api.org.OrgSyncConflictDto;
 import com.superagent.core.org.OrgSyncRun;
 import com.superagent.event.orgsync.OrgSyncService;
-import com.superagent.platform.org.OrgPendingService;
 import com.superagent.platform.org.OrgService;
 import com.superagent.platform.org.OrgSuiteService;
-import com.superagent.platform.org.OrgSyncConflictService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,9 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * The organisation page, administrators only (see SecurityConfig): the department tree with everyone in it,
- * people the directory discovered but no account exists for, sync conflicts, sync history and the office suite
- * the tree follows.
+ * The organisation pages, administrators only (see SecurityConfig): the department tree with everyone in it,
+ * sync history and the office suite the tree follows.
  */
 @RestController
 @RequestMapping(ApiPaths.ORG)
@@ -40,16 +35,11 @@ import java.util.List;
 public class OrgAdminController {
 
     private final OrgService org;
-    private final OrgPendingService pending;
-    private final OrgSyncConflictService conflicts;
     private final OrgSuiteService suite;
     private final OrgSyncService sync;
 
-    public OrgAdminController(OrgService org, OrgPendingService pending, OrgSyncConflictService conflicts,
-                              OrgSuiteService suite, OrgSyncService sync) {
+    public OrgAdminController(OrgService org, OrgSuiteService suite, OrgSyncService sync) {
         this.org = org;
-        this.pending = pending;
-        this.conflicts = conflicts;
         this.suite = suite;
         this.sync = sync;
     }
@@ -90,28 +80,6 @@ public class OrgAdminController {
     @DeleteMapping("/departments/{id}")
     public ApiResponse<Void> deleteDepartment(@PathVariable String id) {
         org.deleteDepartment(id);
-        return ApiResponse.empty();
-    }
-
-    @GetMapping("/pending")
-    public ApiResponse<List<OrgPendingMemberDto>> pending() {
-        return ApiResponse.ok(pending.list());
-    }
-
-    @PostMapping("/pending/activate")
-    public ApiResponse<Integer> activate(@RequestBody(required = false) OrgRequests.ActivatePending request) {
-        return ApiResponse.ok(pending.activate(request == null ? List.of() : request.ids()));
-    }
-
-    @GetMapping("/conflicts")
-    public ApiResponse<List<OrgSyncConflictDto>> conflicts() {
-        return ApiResponse.ok(conflicts.open());
-    }
-
-    @PostMapping("/conflicts/{id}/resolve")
-    public ApiResponse<Void> resolve(@PathVariable String id, @RequestBody OrgRequests.ResolveConflict request,
-                                     Authentication authentication) {
-        conflicts.resolve(id, request.action(), request.userId(), actor(authentication));
         return ApiResponse.empty();
     }
 

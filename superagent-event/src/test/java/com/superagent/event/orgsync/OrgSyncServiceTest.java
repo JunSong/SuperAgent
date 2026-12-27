@@ -5,11 +5,11 @@ import com.superagent.core.org.DepartmentMember;
 import com.superagent.core.org.OrgStore;
 import com.superagent.core.org.OrgSyncRun;
 import com.superagent.core.org.OrgSyncRunStore;
-import com.superagent.core.org.PendingMember;
-import com.superagent.core.org.PendingMemberStore;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentity;
+import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.integration.IntegrationService;
@@ -29,12 +29,12 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** What one directory sync does: create, match by phone, disable the missing, leave hand-kept data alone. */
+/** What one directory sync does: create, match and overwrite, disable the missing. */
 class OrgSyncServiceTest {
 
     private final FakeOrg store = new FakeOrg();
     private final FakeUsers users = new FakeUsers();
-    private final FakePending pendingRows = new FakePending();
+    private final FakeIdentities identities = new FakeIdentities();
     private final List<OrgSyncRun> runs = new ArrayList<>();
     private final Map<String, String> settings = new HashMap<>();
     private final Map<String, String> integrationValues = new HashMap<>();
@@ -62,8 +62,8 @@ class OrgSyncServiceTest {
             @Override public void save(OrgSyncRun run) { runs.add(run); }
             @Override public List<OrgSyncRun> recent(int limit) { return List.copyOf(runs); }
         };
-        sync = new OrgSyncService(List.of(client), null, suite, store, users, runStore, pendingRows,
-                new FakeSettings(settings));
+        sync = new OrgSyncService(List.of(client), null, suite, store, users, runStore, new FakeSettings(settings));
+        sync.setIdentities(identities);
     }
 
     @AfterEach
@@ -72,30 +72,43 @@ class OrgSyncServiceTest {
     }
 
     @Test
-    void newPeopleWaitForActivationInsteadOfGettingAnAccount() {
+    void newPeopleGetAnAccountWithWhatTheDirectorySaw() {
         snapshot = new DirectorySnapshot(
                 List.of(new DirectorySnapshot.Dept("d1", "R&D", null)),
-                List.of(new DirectorySnapshot.Person("u1", "Ann", null, "13800000001", "Dev", List.of("d1"), null, true)));
+                List.of(new DirectorySnapshot.Person("u9", "Boss", null, null, null, List.of(), null, true),
+                        new DirectorySnapshot.Person("u1", "Ann", "ann@acme.com", "13800000001", "Dev",
+                                List.of("d1"), "u9", true),
+                        new DirectorySnapshot.Person("u2", "Old", null, null, null, List.of(), null, false)));
         OrgSyncRun first = sync.sync();
         assertThat(first.status()).isEqualTo("ok");
-        assertThat(first.added()).isEqualTo(1);
-        assertThat(users.listUsers()).isEmpty(); // nobody may sign in until an administrator activates them
-        assertThat(pendingRows.list()).singleElement().satisfies(p -> {
-            assertThat(p.name()).isEqualTo("Ann");
-            assertThat(p.phone()).isEqualTo("+8613800000001");
-            assertThat(p.departmentExternalIds()).containsExactly("d1");
+        assertThat(first.added()).isEqualTo(2);
+        User ann = users.listUsers().stream().filter(u -> "feishu:u1".equals(u.externalId())).findFirst().orElseThrow();
+        assertThat(ann.username()).isEqualTo("feishu_u1");
+        assertThat(ann.displayName()).isEqualTo("Ann");
+        assertThat(ann.phone()).isEqualTo("+8613800000001");
+        assertThat(ann.enabled()).isTrue();
+        assertThat(ann.source()).isEqualTo(UserSource.DIRECTORY);
+        assertThat(ann.roles()).containsExactly("USER");
+        assertThat(ann.managerUserId()).isEqualTo(users.listUsers().stream()
+                .filter(u -> "feishu:u9".equals(u.externalId())).findFirst().orElseThrow().id());
+        assertThat(store.members).singleElement().satisfies(m -> {
+            assertThat(m.userId()).isEqualTo(ann.id());
+            assertThat(m.departmentId()).isEqualTo(store.rows.values().iterator().next().id());
+            assertThat(m.primary()).isTrue();
+            assertThat(m.title()).isEqualTo("Dev");
         });
-        assertThat(store.rows.values()).singleElement().satisfies(d -> assertThat(d.name()).isEqualTo("R&D"));
+        assertThat(identities.rows).anySatisfy(i -> {
+            assertThat(i.provider()).isEqualTo("feishu");
+            assertThat(i.externalId()).isEqualTo("u1");
+            assertThat(i.userId()).isEqualTo(ann.id());
+        });
+        assertThat(users.listUsers()).noneMatch(u -> "feishu:u2".equals(u.externalId())); // left: no account
         assertThat(settings).containsEntry("org.sync.status", "ok");
 
-        sync.sync(); // still waiting, once
-        assertThat(pendingRows.list()).hasSize(1);
-
-        snapshot = new DirectorySnapshot(List.of(), List.of());
-        sync.sync(); // left before anyone activated them
-        assertThat(pendingRows.list()).isEmpty();
-        assertThat(users.listUsers()).isEmpty();
-        assertThat(runs).hasSize(3);
+        sync.sync(); // still the same people: nothing added again
+        assertThat(users.listUsers()).hasSize(2);
+        assertThat(store.members).hasSize(1);
+        assertThat(runs).hasSize(2);
     }
 
     @Test
@@ -122,76 +135,79 @@ class OrgSyncServiceTest {
 
         sync.sync();
 
-        assertThat(pendingRows.list()).isEmpty(); // matched an account by its email
+        assertThat(users.listUsers()).hasSize(1); // matched an account by its email
         assertThat(store.members).anyMatch(m -> m.userId().equals("local-2"));
     }
 
     @Test
-    void matchesByPhoneAndLeavesHandKeptDataAlone() {
-        User local = users.save(new User("local-1", "ann", "Ann", Set.of("ADMIN"), true, null, "+8613800000001",
-                null, UserSource.LOCAL, Instant.now(), Instant.now(), false, "boss", null, null));
-        users.save(new User("boss", "boss", "Boss", Set.of("MEMBER"), true, null, null, null, UserSource.LOCAL,
+    void matchesByPhoneAndOverwritesHandKeptPlacement() {
+        users.save(new User("local-1", "ann", "Ann", Set.of("USER"), true, null, "+8613800000001",
+                null, UserSource.LOCAL, Instant.now(), Instant.now(), false, "old-boss", null, null));
+        users.save(new User("old-boss", "oldboss", "Old Boss", Set.of("USER"), true, null, null, null,
+                UserSource.LOCAL, Instant.now(), Instant.now()));
+        users.save(new User("boss", "boss", "Boss", Set.of("USER"), true, null, null, null, UserSource.LOCAL,
                 Instant.now(), Instant.now()));
+        identities.save(new UserIdentity("boss", "feishu", "u9", "Boss", Instant.now(), Instant.now()));
         store.rows.put("hand", Department.manual("hand", "Hand made", null, 0, null, Instant.now()));
-        store.members.add(new DepartmentMember("local-1", "hand", true, null));
+        store.members.add(new DepartmentMember("local-1", "hand", true, "Old title"));
         snapshot = new DirectorySnapshot(
                 List.of(new DirectorySnapshot.Dept("d1", "R&D", null)),
-                List.of(new DirectorySnapshot.Person("u1", "Ann", null, "13800000001", null, List.of("d1"), "x9", true)));
+                List.of(new DirectorySnapshot.Person("u9", "Boss", null, null, null, List.of(), null, true),
+                        new DirectorySnapshot.Person("u1", "Ann", null, "13800000001", "Lead", List.of("d1"), "u9", true)));
+
         sync.sync();
 
-        assertThat(users.listUsers()).hasSize(2);
+        assertThat(users.listUsers()).hasSize(3);
         assertThat(users.findById("local-1").orElseThrow().managerUserId()).isEqualTo("boss");
-        assertThat(pendingRows.list()).isEmpty(); // matched an account: nothing to activate
-        assertThat(store.rows).containsKey("hand");
-        assertThat(store.members).anyMatch(m -> m.departmentId().equals("hand"))
-                .anyMatch(m -> m.departmentId().equals(store.rows.values().stream()
-                        .filter(d -> d.provider().equals("feishu")).findFirst().orElseThrow().id()));
+        assertThat(store.members).filteredOn(m -> m.userId().equals("local-1")).singleElement().satisfies(m -> {
+            assertThat(m.departmentId()).isEqualTo(store.rows.values().stream()
+                    .filter(d -> "feishu".equals(d.provider())).findFirst().orElseThrow().id());
+            assertThat(m.primary()).isTrue();
+            assertThat(m.title()).isEqualTo("Lead");
+        });
+        assertThat(store.members).noneMatch(m -> m.departmentId().equals("hand"));
+        // An existing account matched by phone keeps matching by phone; it is not silently bound without approval.
+        assertThat(identities.rows).noneMatch(i -> i.userId().equals("local-1"));
     }
 
     @Test
-    void recordsWhatItCannotSettleAndMatchesBoundIdentities() {
-        List<String> recorded = new ArrayList<>();
-        sync.setConflicts(new com.superagent.platform.org.OrgSyncConflictService(null, null, null) {
-            @Override public void record(String provider, String type, String externalId, String name, String detail) {
-                recorded.add(type + ":" + externalId);
-            }
-            @Override public void clearOpen(String provider) {
-                recorded.clear();
-            }
-        });
-        sync.setIdentities(new com.superagent.core.user.UserIdentityStore() {
-            @Override public List<com.superagent.core.user.UserIdentity> listByUser(String userId) {
-                return List.of();
-            }
-            @Override public Optional<com.superagent.core.user.UserIdentity> find(String provider, String externalId) {
-                return "u2".equals(externalId)
-                        ? Optional.of(new com.superagent.core.user.UserIdentity("boss", "feishu", "u2", "Boss",
-                                Instant.now(), Instant.now()))
-                        : Optional.empty();
-            }
-            @Override public void save(com.superagent.core.user.UserIdentity identity) {
-                throw new AssertionError("no binding expected during sync");
-            }
-            @Override public boolean delete(String userId, String provider) { return false; }
-            @Override public void deleteByUser(String userId) { }
-        });
+    void onlyStrongIdentifiersMatchExistingAccounts() {
+        identities.save(new UserIdentity("boss", "feishu", "u2", "Boss", Instant.now(), Instant.now()));
         users.save(new User("local-1", "ann", "Ann", Set.of("USER"), true, null, "13800000009", null,
                 UserSource.LOCAL, Instant.now(), Instant.now()));
         users.save(new User("boss", "boss", "Boss", Set.of("USER"), true, null, null, null,
                 UserSource.LOCAL, Instant.now(), Instant.now()));
         snapshot = new DirectorySnapshot(
                 List.of(new DirectorySnapshot.Dept("d1", "R&D", null)),
-                List.of(new DirectorySnapshot.Person("u1", "Ann", null, "13800000001", null, List.of("d1"), "x9", true),
-                        new DirectorySnapshot.Person("u2", "Boss", null, null, null, List.of("d1", "d9"), null, true),
+                List.of(new DirectorySnapshot.Person("u1", "Ann", null, "13800000001", null, List.of("d1"), null, true),
+                        new DirectorySnapshot.Person("u2", "Boss", null, null, null, List.of("d1"), null, true),
                         new DirectorySnapshot.Person("u3", "Carl", null, "13800000003", null, List.of("d1"), null, true)));
 
         sync.sync();
 
-        assertThat(recorded).containsExactlyInAnyOrder("phone_mismatch:u1", "manager_missing:u1",
-                "department_missing:u2");
-        assertThat(pendingRows.list()).extracting(PendingMember::name).containsExactlyInAnyOrder("Ann", "Carl");
-        assertThat(users.findById("boss").orElseThrow().managerUserId()).isNull();
+        // A same name is not proof of identity: Ann's local account is untouched and the directory person gets her own.
+        assertThat(users.listUsers()).extracting(User::displayName).containsExactlyInAnyOrder("Ann", "Ann", "Boss", "Carl");
+        assertThat(users.findById("local-1").orElseThrow().externalId()).isNull();
+        assertThat(identities.rows).noneMatch(i -> i.userId().equals("local-1"));
         assertThat(store.members).anyMatch(m -> m.userId().equals("boss")); // matched by its bound identity
+    }
+
+    @Test
+    void doesNotOverwriteAdministratorPlacement() {
+        users.save(new User("admin-1", "admin", "Admin", Set.of("ADMIN"), true, null, "+8613800000001",
+                null, UserSource.LOCAL, Instant.now(), Instant.now(), false, "old-boss", null, null));
+        store.rows.put("hand", Department.manual("hand", "Hand made", null, 0, null, Instant.now()));
+        store.members.add(new DepartmentMember("admin-1", "hand", true, "Old title"));
+        snapshot = new DirectorySnapshot(
+                List.of(new DirectorySnapshot.Dept("d1", "R&D", null)),
+                List.of(new DirectorySnapshot.Person("u1", "Admin", null, "13800000001", "Lead", List.of("d1"), null, true)));
+
+        sync.sync();
+
+        User admin = users.findById("admin-1").orElseThrow();
+        assertThat(admin.managerUserId()).isEqualTo("old-boss");
+        assertThat(store.members).anyMatch(m -> m.departmentId().equals("hand") && "Old title".equals(m.title()));
+        assertThat(store.members).noneMatch(m -> m.userId().equals("admin-1") && m.departmentId().equals("hand") == false);
     }
 
     @Test
@@ -248,18 +264,21 @@ class OrgSyncServiceTest {
         @Override public void delete(String id) { rows.remove(id); }
     }
 
-    private static final class FakePending implements PendingMemberStore {
-        final Map<String, PendingMember> rows = new LinkedHashMap<>();
-        @Override public List<PendingMember> list() { return List.copyOf(rows.values()); }
-        @Override public Optional<PendingMember> find(String id) { return Optional.ofNullable(rows.get(id)); }
-        @Override public Optional<PendingMember> findByExternalId(String provider, String externalId) {
-            return rows.values().stream()
-                    .filter(p -> p.provider().equals(provider) && p.externalId().equals(externalId)).findFirst();
+    private static final class FakeIdentities implements UserIdentityStore {
+        final List<UserIdentity> rows = new ArrayList<>();
+        @Override public List<UserIdentity> listByUser(String userId) {
+            return rows.stream().filter(i -> i.userId().equals(userId)).toList();
         }
-        @Override public PendingMember save(PendingMember member) { rows.put(member.id(), member); return member; }
-        @Override public void delete(String id) { rows.remove(id); }
-        @Override public void deleteExceptProvider(String provider) {
-            rows.values().removeIf(p -> !p.provider().equals(provider));
+        @Override public Optional<UserIdentity> find(String provider, String externalId) {
+            return rows.stream()
+                    .filter(i -> i.provider().equals(provider) && i.externalId().equals(externalId)).findFirst();
+        }
+        @Override public void save(UserIdentity identity) { rows.add(identity); }
+        @Override public boolean delete(String userId, String provider) {
+            return rows.removeIf(i -> i.userId().equals(userId) && i.provider().equals(provider));
+        }
+        @Override public void deleteByUser(String userId) {
+            rows.removeIf(i -> i.userId().equals(userId));
         }
     }
 }

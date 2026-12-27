@@ -234,9 +234,20 @@ class CompanyMcpInvokerTest {
     }
 
     @Test
+    void resourcesListNamesTheResourcesAndTheirTools() {
+        McpGrants.Grant g = grant();
+        var result = invoker.call(g, "resources_list", JSON.createObjectNode());
+        assertThat(result.text()).contains("工单（HTTP）").contains("ticket_get");
+        assertThat(invoker.toolsFor(g)).filteredOn(t -> t.path("name").asText().equals("ticket_get")).singleElement()
+                .satisfies(t -> assertThat(t.path("description").asText()).startsWith("HTTP 资源「工单」："));
+        assertThat(invoker.allTools()).extracting(t -> t.path("name").asText()).contains("ticket_get", "resources_list");
+    }
+
+    @Test
     void theRunSeesOnlyToolsItsInitiatorMayInvokeAndCallsAreBuiltFromTheConfiguration() throws Exception {
         McpGrants.Grant g = grant();
-        assertThat(invoker.toolsFor(g)).extracting(t -> t.path("name").asText()).containsExactly("ticket_get");
+        assertThat(invoker.toolsFor(g)).extracting(t -> t.path("name").asText())
+                .containsExactly("ticket_get", "resources_list");
         ObjectNode def = invoker.toolsFor(g).get(0);
         assertThat(def.path("inputSchema").path("properties").has("x-locations")).isFalse();
         assertThat(def.path("inputSchema").path("required").get(0).asText()).isEqualTo("id");

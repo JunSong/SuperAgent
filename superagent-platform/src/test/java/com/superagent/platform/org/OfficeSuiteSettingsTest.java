@@ -51,6 +51,11 @@ class OfficeSuiteSettingsTest {
         assertThat(values).containsEntry("integration.feishu.enabled", "true").containsEntry(OrgService.SYNC_MODE, "auto")
                 .containsEntry(OrgSuiteService.PROVIDER, "feishu").containsEntry(OrgSuiteService.AUTO_SYNC, "true");
 
+        // Turning sync off keeps the source configured but hands the organisation back to manual maintenance.
+        assertThat(suite.save(new OrgSuiteDto.Save("feishu", false)).autoSync()).isFalse();
+        assertThat(values).containsEntry(OrgService.SYNC_MODE, "manual")
+                .containsEntry(OrgSuiteService.PROVIDER, "feishu");
+
         assertThat(suite.save(new OrgSuiteDto.Save("", null)).provider()).isNull();
         assertThat(values).containsEntry(OrgService.SYNC_MODE, "manual").containsEntry(OrgSuiteService.AUTO_SYNC, "false");
     }

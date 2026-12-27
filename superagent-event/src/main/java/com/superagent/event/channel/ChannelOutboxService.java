@@ -1,10 +1,13 @@
 package com.superagent.event.channel;
 
+import com.superagent.core.audit.AuditEvent;
+import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.channel.ChannelOutboxMessage;
 import com.superagent.core.channel.ChannelOutboxStore;
 import com.superagent.core.channel.ChannelSendException;
 import com.superagent.core.channel.ChannelSender;
 import com.superagent.core.channel.ChannelSendOrigin;
+import com.superagent.core.inbox.EventSource;
 import com.superagent.platform.tenant.CompanyService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +29,8 @@ import java.util.stream.Collectors;
 
 /**
  * The outgoing queue: every channel message is written first and sent from here, so a slow or down channel never
- * blocks the caller and a failed send is retried with backoff. A proactive send needs approval before it is queued.
+ * blocks the caller and a failed send is retried with backoff. Every message goes out directly; each one is
+ * recorded in the audit trail when its send finishes.
  */
 @Service
 public class ChannelOutboxService implements SmartLifecycle {
@@ -40,6 +44,7 @@ public class ChannelOutboxService implements SmartLifecycle {
     private final CompanyService companies;
     private ChannelHealthService health; // null in tests
     private EmployeeIdentityService employeeIdentities; // null in tests
+    private AuditRecorder audit; // null in tests
     /** Rows the outbox settles when a queued notification lands or fails; null in tests. */
     private com.superagent.core.notify.NotificationLogStore notificationLog;
     private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -76,6 +81,11 @@ public class ChannelOutboxService implements SmartLifecycle {
         this.notificationLog = notificationLog;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(AuditRecorder audit) {
+        this.audit = audit;
+    }
+
     @org.springframework.beans.factory.annotation.Value("${superagent.channel.outbox.per-minute:20}")
     void setPerMinute(int perMinute) {
         this.perMinute = Math.max(0, perMinute);
@@ -86,33 +96,29 @@ public class ChannelOutboxService implements SmartLifecycle {
         this.retentionDays = Math.max(0, retentionDays);
     }
 
-    /** Queues one message; a proactive send without approval is refused here, before it is stored. */
+    /** Queues one message; the next tick sends it. */
     public ChannelOutboxMessage enqueue(String owner, String channel, String body, ChannelSendOrigin origin,
-                                        boolean approved, String idempotencyKey) {
-        return enqueue(owner, channel, body, origin, approved, idempotencyKey, ChannelOutboxMessage.TEXT);
+                                        String idempotencyKey) {
+        return enqueue(owner, channel, body, origin, idempotencyKey, ChannelOutboxMessage.TEXT);
     }
 
     /** {@code format}: text or markdown; a channel without markdown sends it as text. */
     public ChannelOutboxMessage enqueue(String owner, String channel, String body, ChannelSendOrigin origin,
-                                        boolean approved, String idempotencyKey, String format) {
-        return enqueue(owner, channel, body, origin, approved, idempotencyKey, format, ChannelOutboxMessage.BOT);
+                                        String idempotencyKey, String format) {
+        return enqueue(owner, channel, body, origin, idempotencyKey, format, ChannelOutboxMessage.BOT);
     }
 
     /** {@code senderIdentity}: bot or employee; an employee send needs that person's stored token. */
     public ChannelOutboxMessage enqueue(String owner, String channel, String body, ChannelSendOrigin origin,
-                                        boolean approved, String idempotencyKey, String format, String senderIdentity) {
-        return enqueue(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, null);
+                                        String idempotencyKey, String format, String senderIdentity) {
+        return enqueue(owner, channel, body, origin, idempotencyKey, format, senderIdentity, null);
     }
 
-    /**
-     * The full form: {@code attachments} are Files ids. An unapproved proactive message is stored as a proposal for
-     * someone to approve; everything else goes out on the next tick.
-     */
+    /** The full form: {@code attachments} are Files ids. */
     public ChannelOutboxMessage enqueue(String owner, String channel, String body, ChannelSendOrigin origin,
-                                        boolean approved, String idempotencyKey, String format, String senderIdentity,
+                                        String idempotencyKey, String format, String senderIdentity,
                                         String attachments) {
-        return enqueue(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, attachments,
-                null);
+        return enqueue(owner, channel, body, origin, idempotencyKey, format, senderIdentity, attachments, null);
     }
 
     /**
@@ -120,15 +126,15 @@ public class ChannelOutboxService implements SmartLifecycle {
      * answers — Slack ts, QQ msg_id); null uses the owner's default destination.
      */
     public ChannelOutboxMessage enqueue(String owner, String channel, String body, ChannelSendOrigin origin,
-                                        boolean approved, String idempotencyKey, String format, String senderIdentity,
+                                        String idempotencyKey, String format, String senderIdentity,
                                         String attachments, String destination) {
         if (ChannelOutboxMessage.EMPLOYEE.equals(senderIdentity)
                 && (employeeIdentities == null || employeeIdentities.token(owner, channel).isEmpty())) {
             throw new com.superagent.core.error.ForbiddenException(
                     "这个员工还没有授权" + com.superagent.core.inbox.EventSource.label(channel) + "的员工身份发送");
         }
-        ChannelOutboxMessage message = ChannelOutboxMessage.pending(owner, channel, body, origin, approved,
-                idempotencyKey, format, senderIdentity, attachments, destination);
+        ChannelOutboxMessage message = ChannelOutboxMessage.pending(owner, channel, body, origin, idempotencyKey,
+                format, senderIdentity, attachments, destination);
         store.enqueue(message);
         return message;
     }
@@ -138,35 +144,6 @@ public class ChannelOutboxService implements SmartLifecycle {
         ChannelOutboxMessage next = message.deferred(notBefore);
         store.save(next);
         return next;
-    }
-
-    /** Proactive messages waiting for approval. */
-    public List<ChannelOutboxMessage> proposed(int limit) {
-        return store.proposed(limit);
-    }
-
-    /** Approves a proposal: the next tick sends it. */
-    public ChannelOutboxMessage approve(String id) {
-        ChannelOutboxMessage message = store.find(id)
-                .orElseThrow(() -> new com.superagent.core.error.NotFoundException("没有这条待确认消息"));
-        if (!ChannelOutboxMessage.PROPOSED.equals(message.status())) {
-            throw new com.superagent.core.error.ConflictException("这条消息已经处理过了");
-        }
-        ChannelOutboxMessage approved = message.approve();
-        store.save(approved);
-        return approved;
-    }
-
-    /** Turns a proposal down; it stays as a record and is never sent. */
-    public ChannelOutboxMessage reject(String id, String why) {
-        ChannelOutboxMessage message = store.find(id)
-                .orElseThrow(() -> new com.superagent.core.error.NotFoundException("没有这条待确认消息"));
-        if (!ChannelOutboxMessage.PROPOSED.equals(message.status())) {
-            throw new com.superagent.core.error.ConflictException("这条消息已经处理过了");
-        }
-        ChannelOutboxMessage rejected = message.rejected(why);
-        store.save(rejected);
-        return rejected;
     }
 
     private com.superagent.core.observability.SpanRecorder observability; // null in tests: nothing recorded
@@ -205,11 +182,29 @@ public class ChannelOutboxService implements SmartLifecycle {
         return s == null ? "send failed" : s.length() > 120 ? s.substring(0, 120) : s;
     }
 
+    /** One audit event per outbound message, whether it went out or failed for good. */
+    private void recordOutbound(ChannelOutboxMessage message, boolean ok, String error) {
+        if (audit == null) {
+            return;
+        }
+        String body = message.body() == null ? "" : message.body();
+        StringBuilder detail = new StringBuilder("origin=")
+                .append(message.origin().name().toLowerCase())
+                .append("; format=").append(message.format())
+                .append("; text=").append(body.length() > 200 ? body.substring(0, 200) + "…" : body);
+        if (!ok && error != null) {
+            detail.append("; error=").append(error.length() > 200 ? error.substring(0, 200) : error);
+        }
+        audit.recordOutcome(message.owner(), "channel.outbound", "channel", message.id(),
+                EventSource.label(message.channel()), ok ? AuditEvent.SUCCESS : AuditEvent.FAILURE, detail.toString());
+    }
+
     void tick(Instant now) {
         for (ChannelOutboxMessage message : store.claimDue(now, BATCH)) {
             ChannelSender sender = senders.get(message.channel());
             if (sender == null) {
                 store.save(message.failed("没有这个渠道的发送实现"));
+                recordOutbound(message, false, "没有这个渠道的发送实现");
                 continue;
             }
             Instant allowed = allowedAt(message.channel(), now);
@@ -223,6 +218,7 @@ public class ChannelOutboxService implements SmartLifecycle {
                 store.save(message.sent(channelMessageId));
                 deliverSpan(message, started, true, false, null);
                 settle(message, true, null);
+                recordOutbound(message, true, null);
                 recordSend(message.channel());
                 if (health != null) {
                     health.sent(message.channel());
@@ -235,6 +231,7 @@ public class ChannelOutboxService implements SmartLifecycle {
                         : message.failed(e.getMessage()));
                 if (!retry) {
                     settle(message, false, e.getMessage());
+                    recordOutbound(message, false, e.getMessage());
                 }
                 if (health != null) {
                     health.failed(message.channel());
@@ -247,6 +244,7 @@ public class ChannelOutboxService implements SmartLifecycle {
                         : message.failed(e.getMessage()));
                 if (!retry) {
                     settle(message, false, e.getMessage());
+                    recordOutbound(message, false, e.getMessage());
                 }
                 if (health != null) {
                     health.failed(message.channel());

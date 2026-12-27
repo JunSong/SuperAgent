@@ -14,7 +14,7 @@ public record Company(
         String dataKeyCipher,
         Integer maxUsers,
         Integer maxRunningTasks,
-        Long monthlyTokens,
+        Double monthlyBudgetUsd,
         Instant createdAt,
         Instant updatedAt) {
 
@@ -30,12 +30,12 @@ public record Company(
     }
 
     public Company withDataKey(String cipher) {
-        return new Company(id, name, enabled, cipher, maxUsers, maxRunningTasks, monthlyTokens, createdAt, updatedAt);
+        return new Company(id, name, enabled, cipher, maxUsers, maxRunningTasks, monthlyBudgetUsd, createdAt, updatedAt);
     }
 
     /** The same company with its own limits; null leaves the platform default, 0 means unlimited. */
-    public Company withLimits(Integer maxUsers, Integer maxRunningTasks, Long monthlyTokens) {
-        return new Company(id, name, enabled, dataKeyCipher, maxUsers, maxRunningTasks, monthlyTokens, createdAt,
+    public Company withLimits(Integer maxUsers, Integer maxRunningTasks, Double monthlyBudgetUsd) {
+        return new Company(id, name, enabled, dataKeyCipher, maxUsers, maxRunningTasks, monthlyBudgetUsd, createdAt,
                 updatedAt);
     }
 }

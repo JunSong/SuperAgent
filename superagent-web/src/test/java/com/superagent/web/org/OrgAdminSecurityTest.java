@@ -1,10 +1,8 @@
 package com.superagent.web.org;
 
 import com.superagent.event.orgsync.OrgSyncService;
-import com.superagent.platform.org.OrgPendingService;
 import com.superagent.platform.org.OrgService;
 import com.superagent.platform.org.OrgSuiteService;
-import com.superagent.platform.org.OrgSyncConflictService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -81,8 +79,7 @@ class OrgAdminSecurityTest {
 
         @Bean
         OrgAdminController controller(OrgService org) {
-            return new OrgAdminController(org, mock(OrgPendingService.class), mock(OrgSyncConflictService.class),
-                    mock(OrgSuiteService.class), mock(OrgSyncService.class));
+            return new OrgAdminController(org, mock(OrgSuiteService.class), mock(OrgSyncService.class));
         }
 
         @Bean

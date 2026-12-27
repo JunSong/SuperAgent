@@ -273,8 +273,7 @@ class ProjectSuperAgentServiceTest {
         FakeRunner runner = new FakeRunner(false);
         ProjectSuperAgentService service = withNoCompanyKey(runner, machines);
         service.setConnectors(connectors);
-        service.setCliKeyPolicy(new com.superagent.platform.provider.CliKeyPolicy(
-                mock(com.superagent.core.settings.SystemSettingStore.class)));
+        service.setCliKeyPolicy(new com.superagent.platform.provider.CliKeyPolicy());
 
         service.runRound("p1");
 

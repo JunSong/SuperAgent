@@ -881,7 +881,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         com.superagent.core.timing.TurnTimer timer = new com.superagent.core.timing.TurnTimer(); // from the request on
         if (quotas != null) {
-            quotas.checkTokens();
+            quotas.checkBudget();
         }
         if (userQuotas != null) {
             userQuotas.checkCanStart(user); // the sender's own month; a reply already running finishes

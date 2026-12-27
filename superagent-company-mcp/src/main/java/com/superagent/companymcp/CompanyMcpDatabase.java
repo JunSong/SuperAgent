@@ -237,8 +237,6 @@ final class CompanyMcpDatabase {
         if (!CompanyMcpOperation.RISK_READ.equals(op.risk())) {
             throw new Failure("数据库操作只允许只读查询（risk=read）");
         }
-        String url = parseUrl(system.baseUrl()).url();
-        checkNetwork(system);
         String sql = checkReadOnlyTemplate(op.path());
         List<String> names = paramNames(sql);
         StringBuilder jdbc = new StringBuilder();
@@ -257,9 +255,78 @@ final class CompanyMcpDatabase {
             }
             values.add(bindable(n, v));
         }
-        JsonNode cfg = parse(system.configJson());
-        JsonNode db = cfg == null ? null : cfg.path("database");
+        JsonNode db = databaseConfig(system);
         int maxRows = clamp(db == null ? DEFAULT_MAX_ROWS : db.path("maxRows").asInt(DEFAULT_MAX_ROWS), 1, MAX_ROWS_CAP);
+        return runQuery(system, jdbc.toString(), values, maxRows, user, password, maxBytes);
+    }
+
+    /** Default tool: one read-only statement the agent wrote, checked and capped like any other query. */
+    static Result queryAny(CompanyMcpSystem system, String sql, Integer limit, String user, String password,
+                           long maxBytes) {
+        String checked = checkReadOnlyTemplate(sql);
+        JsonNode db = databaseConfig(system);
+        int cap = clamp(db == null ? DEFAULT_MAX_ROWS : db.path("maxRows").asInt(DEFAULT_MAX_ROWS), 1, MAX_ROWS_CAP);
+        int maxRows = limit == null || limit <= 0 ? cap : clamp(limit, 1, MAX_ROWS_CAP);
+        return runQuery(system, checked, List.of(), maxRows, user, password, maxBytes);
+    }
+
+    /** Default tool: the tables and views of the database. */
+    static Result tables(CompanyMcpSystem system, String user, String password, long maxBytes) {
+        String kind = parseUrl(system.baseUrl()).kind();
+        String sql = "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = "
+                + currentSchema(kind) + " ORDER BY table_name";
+        return runQuery(system, sql, List.of(), 500, user, password, maxBytes);
+    }
+
+    /** Default tool: the columns of one table (or {@code schema.table}); the table name is a bound value. */
+    static Result describe(CompanyMcpSystem system, String table, String user, String password, long maxBytes) {
+        String name = table == null ? "" : table.strip();
+        if (name.isEmpty()) {
+            throw new Failure("缺少参数：table");
+        }
+        String schema = null;
+        int dot = name.indexOf('.');
+        if (dot > 0 && dot == name.lastIndexOf('.')) {
+            schema = name.substring(0, dot);
+            name = name.substring(dot + 1);
+        }
+        if (!name.matches("[A-Za-z_][A-Za-z0-9_$]{0,127}")
+                || (schema != null && !schema.matches("[A-Za-z_][A-Za-z0-9_$]{0,63}"))) {
+            throw new Failure("表名不合法：" + table);
+        }
+        List<Object> values = new ArrayList<>();
+        String schemaCond;
+        if (schema != null) {
+            schemaCond = "table_schema = ?";
+            values.add(schema);
+        } else {
+            schemaCond = "table_schema = " + currentSchema(parseUrl(system.baseUrl()).kind());
+        }
+        values.add(name);
+        String sql = "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE " + schemaCond
+                + " AND LOWER(table_name) = LOWER(?) ORDER BY ordinal_position";
+        return runQuery(system, sql, values, 500, user, password, maxBytes);
+    }
+
+    private static String currentSchema(String kind) {
+        return switch (kind) {
+            case "mysql" -> "DATABASE()";
+            case "h2" -> "'PUBLIC'";
+            default -> "current_schema()";
+        };
+    }
+
+    private static JsonNode databaseConfig(CompanyMcpSystem system) {
+        JsonNode cfg = parse(system.configJson());
+        return cfg == null ? null : cfg.path("database");
+    }
+
+    /** Runs one checked read-only statement on a read-only, rolled-back connection and shapes the result. */
+    private static Result runQuery(CompanyMcpSystem system, String jdbc, List<Object> values, int maxRows,
+                                   String user, String password, long maxBytes) {
+        String url = parseUrl(system.baseUrl()).url();
+        checkNetwork(system);
+        JsonNode db = databaseConfig(system);
         int timeoutSeconds = clamp(db == null ? DEFAULT_TIMEOUT_SECONDS
                 : db.path("queryTimeoutSeconds").asInt(DEFAULT_TIMEOUT_SECONDS), 1, 60);
         Connection conn;
@@ -271,7 +338,7 @@ final class CompanyMcpDatabase {
         try {
             conn.setReadOnly(true);
             conn.setAutoCommit(false);
-            try (PreparedStatement ps = conn.prepareStatement(jdbc.toString())) {
+            try (PreparedStatement ps = conn.prepareStatement(jdbc)) {
                 ps.setMaxRows(maxRows + 1);
                 ps.setQueryTimeout(timeoutSeconds);
                 for (int i = 0; i < values.size(); i++) {
@@ -313,7 +380,7 @@ final class CompanyMcpDatabase {
                 }
             } finally {
                 try {
-                    conn.rollback(); // nothing a read-only template does is kept
+                    conn.rollback(); // nothing a read-only query does is kept
                 } catch (SQLException ignored) {
                     // closing anyway
                 }

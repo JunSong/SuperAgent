@@ -79,6 +79,12 @@
     </dependency>
 
     <!-- Read-only database systems: JDBC drivers -->
+    <!-- Kafka resources (docs/superagent-company-mcp.html §17): list topics, read, produce. -->
+    <dependency>
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+      <version>3.9.1</version>
+    </dependency>
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>

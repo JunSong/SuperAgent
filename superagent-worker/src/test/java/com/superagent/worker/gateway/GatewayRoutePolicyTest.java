@@ -80,4 +80,39 @@ class GatewayRoutePolicyTest {
                 "{}".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(ForbiddenException.class);
     }
+
+    @Test
+    void codebuddyMiniMaxAndQoderHaveTheirOwnPathsAndQoderMayListModels() {
+        // CodeBuddy: OpenAI Chat Completions under /v2.
+        assertThatCode(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_CODEBUDDY, "POST",
+                "/v2/chat/completions", "glm-5.2", java.util.Set.of("glm-5.2"), body("glm-5.2")))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_CODEBUDDY, "POST",
+                "/v1/chat/completions", "glm-5.2", java.util.Set.of("glm-5.2"), body("glm-5.2")))
+                .isInstanceOf(ForbiddenException.class);
+
+        // MiniMax: Anthropic-compatible Messages.
+        assertThatCode(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_MINIMAX, "POST",
+                "/v1/messages", "MiniMax-M3.1-Flash", java.util.Set.of("MiniMax-M3.1-Flash"),
+                body("MiniMax-M3.1-Flash")))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_MINIMAX, "POST",
+                "/v1/models", "MiniMax-M3.1-Flash", java.util.Set.of("MiniMax-M3.1-Flash"),
+                body("MiniMax-M3.1-Flash")))
+                .isInstanceOf(ForbiddenException.class);
+
+        // Qoder: Responses-style inference, plus the model catalogue GET the CLI reads first.
+        assertThatCode(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_QODER, "POST",
+                "/api/v1/responses", "auto", java.util.Set.of("auto"), body("auto")))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_QODER, "GET",
+                "/api/v3/model/list", "auto", java.util.Set.of("auto"), new byte[0]))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_QODER, "GET",
+                "/api/v1/responses", "auto", java.util.Set.of("auto"), new byte[0]))
+                .isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> GatewayRoutePolicy.assertAllowed(UpstreamProxy.PROTOCOL_QODER, "POST",
+                "/api/v1/responses", "auto", java.util.Set.of("auto"), body("other-model")))
+                .isInstanceOf(ForbiddenException.class);
+    }
 }

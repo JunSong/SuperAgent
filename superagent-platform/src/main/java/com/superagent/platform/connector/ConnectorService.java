@@ -191,10 +191,12 @@ public class ConnectorService {
     private static Connector jiraConnector(String id, String product, String name, String description, String site,
                                            boolean enabled, Instant created, Instant now, ConnectorCategory category) {
         boolean cloud = JiraSite.CLOUD.equals(product);
+        String s = blank(site);
         return new Connector(id, cleanName(name, "Jira"), blank(description), ConnectorKind.MCP,
                 cloud ? ConnectorAuthMethod.OAUTH : ConnectorAuthMethod.PERSONAL_TOKEN, enabled,
                 cloud ? ConnectorTransport.HTTP : ConnectorTransport.STDIO,
-                cloud ? JIRA_CLOUD_MCP_URL : JiraSite.endpointFor(JiraSite.normalize(site), MCP_ATLASSIAN_COMMAND),
+                cloud ? JIRA_CLOUD_MCP_URL
+                        : JiraSite.endpointFor(s == null ? "" : JiraSite.normalize(s), MCP_ATLASSIAN_COMMAND),
                 cloud ? null : "JIRA_PERSONAL_TOKEN", created, now, category);
     }
 
@@ -238,6 +240,9 @@ public class ConnectorService {
     /** {@code actor}: who removed it. */
     public void delete(String id, String actor) {
         Connector existing = require(id);
+        if (JIRA_CLOUD_DEFAULT_ID.equals(id) || JIRA_DC_DEFAULT_ID.equals(id)) {
+            throw new com.superagent.core.error.ForbiddenException("默认的 Jira 连接不能删除，只能停用");
+        }
         requireOwn(id);
         store.delete(id);
         credentials.deleteAll(id);
@@ -282,7 +287,11 @@ public class ConnectorService {
             // The token is only ever sent to the GitLab it was made on: the address is checked here and kept with it.
             label = GitLabSite.verify(blank(account), token.strip());
         } else if (JiraSite.DC.equals(JiraSite.productOf(id))) {
-            label = jira.verify(JiraSite.siteOf(c.endpoint()), token.strip());
+            String site = JiraSite.siteOf(c.endpoint());
+            if (site == null || site.isBlank()) {
+                throw new IllegalArgumentException("管理员还没在连接配置里填 Jira 地址");
+            }
+            label = jira.verify(site, token.strip());
         } else if (CONFLUENCE_ID.equals(id)) {
             String site = confluenceSite().orElseThrow(() ->
                     new IllegalArgumentException("管理员还没在系统设置里填 Confluence 的地址"));
@@ -490,6 +499,28 @@ public class ConnectorService {
         return store.findConnector(id).flatMap(c -> specFor(c, viewer, false));
     }
 
+    /**
+     * A connector the company added itself as an MCP server (the "added by us" half of the MCP list): not SuperAgent's
+     * built-in one, the messaging apps, or the external services the connector page owns (Jira, GitLab…).
+     */
+    public boolean ownMcpServer(String id) {
+        if (id == null || id.isBlank() || BUILTIN_ID.equals(id) || isSystem(id) || JiraSite.productOf(id) != null
+                || FEISHU_ID.equals(id) || DINGTALK_ID.equals(id) || WECOM_ID.equals(id)) {
+            return false;
+        }
+        return store.findConnector(id).isPresent();
+    }
+
+    /** An MCP-list server each employee authorizes with their own account (a connector-backed knowledge base needs this). */
+    public boolean personalMcpServer(String id) {
+        return ownMcpServer(id) && store.findConnector(id).map(c -> c.authMethod().personal()).orElse(false);
+    }
+
+    /** Requirement management platforms a company's external requirement software may be: Jira (Cloud / Data Center) and Confluence. */
+    public static boolean requirementPlatform(String id) {
+        return id != null && (CONFLUENCE_ID.equals(id) || JiraSite.productOf(id) != null);
+    }
+
     /** How this connector authenticates, for a caller deciding who may read or write through it. */
     public Optional<ConnectorAuthMethod> authMethod(String id) {
         return store.findConnector(id).map(Connector::authMethod);
@@ -534,7 +565,7 @@ public class ConnectorService {
         McpServerSpec spec = spec(c, token);
         if (JiraSite.DC.equals(JiraSite.productOf(c.id()))) {
             String site = JiraSite.siteOf(c.endpoint());
-            if (site == null || token == null) {
+            if (site == null || site.isBlank() || token == null) {
                 return Optional.empty();
             }
             // The site rides in the endpoint only to be stored; the server is started with the plain command.
@@ -724,6 +755,14 @@ public class ConnectorService {
                 "钉钉官方 MCP：通讯录、日程、待办、日志。以公司钉钉应用的身份调用，所有员工的 Agent 共用这个身份，开启前请确认应用权限。",
                 ConnectorKind.MCP, ConnectorAuthMethod.NONE, false, ConnectorTransport.STDIO, DINGTALK_TOOLS_COMMAND, null, now,
                 now, ConnectorCategory.COLLAB));
+        // The two Jira offerings are external services every company is offered by default: Cloud works as shipped,
+        // Data Center waits for the administrator to fill in the site.
+        seedOnce(JIRA_CLOUD_DEFAULT_ID, jiraConnector(JIRA_CLOUD_DEFAULT_ID, JiraSite.CLOUD, "Jira Cloud",
+                "Atlassian 官方远程 MCP：以员工本人身份访问 Jira Cloud 的项目与事务。", null, true, now, now,
+                ConnectorCategory.OTHER));
+        seedOnce(JIRA_DC_DEFAULT_ID, jiraConnector(JIRA_DC_DEFAULT_ID, JiraSite.DC, "Jira Data Center",
+                "公司自建 Jira（Server / Data Center）：管理员填好地址，员工用自己的个人访问令牌授权。", null, true, now,
+                now, ConnectorCategory.OTHER));
     }
 
     /**
@@ -786,6 +825,9 @@ public class ConnectorService {
         }
     }
 
+    /** The Jira connectors every company gets by default (one per product); the MCP list does not show them. */
+    public static final String JIRA_CLOUD_DEFAULT_ID = JiraSite.CLOUD + "-default";
+    public static final String JIRA_DC_DEFAULT_ID = JiraSite.DC + "-default";
     public static final String FEISHU_DOCS_ID = FeishuDocsOAuthClient.KEY;
     public static final String NOTION_ID = NotionOAuthClient.KEY;
     public static final String DINGTALK_TOOLS_ID = "dingtalk-tools";
@@ -861,6 +903,10 @@ public class ConnectorService {
     private boolean setUp(Connector c) {
         if (c.authMethod() == ConnectorAuthMethod.OAUTH) {
             return oauth.isConfigured(oauth.providerFor(c.id()));
+        }
+        if (JiraSite.DC.equals(JiraSite.productOf(c.id()))) {
+            String site = JiraSite.siteOf(c.endpoint());
+            return site != null && !site.isBlank();
         }
         return !CONFLUENCE_ID.equals(c.id()) || confluenceSite().isPresent();
     }

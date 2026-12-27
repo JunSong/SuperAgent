@@ -524,7 +524,7 @@
   // --- forced MFA: no second factor yet, so set one up as part of signing in ---
   const mfaEnrollForm = document.getElementById("mfaEnrollForm");
   const mfaEnrollSecret = document.getElementById("mfaEnrollSecret");
-  const mfaEnrollUri = document.getElementById("mfaEnrollUri");
+  const mfaEnrollQr = document.getElementById("mfaEnrollQr");
   const mfaEnrollCode = document.getElementById("mfaEnrollCode");
   const mfaEnrollError = document.getElementById("mfaEnrollError");
   const mfaEnrollRecovery = document.getElementById("mfaEnrollRecovery");
@@ -537,7 +537,8 @@
     mfaEnrollRecovery.hidden = true;
     mfaEnrollRecoveryList.replaceChildren();
     mfaEnrollSecret.value = "";
-    mfaEnrollUri.textContent = "";
+    mfaEnrollQr.hidden = true;
+    mfaEnrollQr.replaceChildren();
     try {
       const res = await fetch("/api/v1/auth/mfa/enroll", { method: "POST" });
       const d = await res.json().catch(() => ({}));
@@ -547,7 +548,9 @@
         return;
       }
       mfaEnrollSecret.value = (d.data && d.data.secret) || "";
-      mfaEnrollUri.textContent = (d.data && d.data.otpauthUri) || "";
+      const uri = (d.data && d.data.otpauthUri) || "";
+      mfaEnrollQr.innerHTML = typeof qrSvg === "function" && uri ? qrSvg(uri) : "";
+      mfaEnrollQr.hidden = !mfaEnrollQr.innerHTML;
       mfaEnrollCode.value = "";
       mfaEnrollCode.focus();
     } catch (e) {

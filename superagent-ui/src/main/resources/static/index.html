@@ -31,6 +31,7 @@
             <a class="nav__item" href="#knowledge" data-view="knowledge"><span class="nav__dot"></span><span data-i18n="nav.knowledge">Knowledge</span></a>
             <a class="nav__item" href="#skills" data-view="skills"><span class="nav__dot"></span><span data-i18n="nav.skills">Skills</span></a>
             <a class="nav__item" href="#connectors" data-view="connectors"><span class="nav__dot"></span><span data-i18n="nav.connectors">Connectors</span></a>
+            <a class="nav__item" href="#mcp-list" data-view="mcp-list"><span class="nav__dot"></span><span data-i18n="nav.mcpList">MCP list</span></a>
           </nav>
         </div>
       </div>
@@ -282,19 +283,37 @@
     </aside>
 
     <aside class="pj-panel" data-pane="projects" aria-label="Project" hidden>
-      <div class="pj-tabs" id="pjTabs" role="tablist">
-        <button type="button" class="pj-tab" data-pjtab="overview"><span data-i18n="proj.tabOverview">Overview</span><b></b></button>
-        <button type="button" class="pj-tab is-active" data-pjtab="tasks"><span data-i18n="proj.tabTasks">Tasks</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="inbox"><span data-i18n="proj.tabInbox">Inbox</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="commands"><span data-i18n="proj.tabCommands">Command queue</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="mine"><span data-i18n="proj.tabMine">My tasks</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="reviews"><span data-i18n="proj.tabReviews">Review queue</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="outputs"><span data-i18n="proj.tabOutputs">Outputs</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="materials"><span data-i18n="proj.tabFiles">Materials</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="requirements"><span data-i18n="nav.requirements">Requirements</span><b></b></button>
-        <button type="button" class="pj-tab" data-pjtab="automations"><span data-i18n="proj.tabAutomations">Automations</span><b></b></button>
-      </div>
       <div class="pj-panel__body" id="pjPanelBody"></div>
+      <!-- The project's basic information (what was the settings dialog): its name, members, agents, repos, brief, chats. -->
+      <div class="pj-detail" id="projDetailView" hidden>
+        <div class="admin__head proj-head">
+          <div>
+            <h2 class="admin__title"><span id="projName"></span> <span class="pill proj-state" id="projState"></span></h2>
+            <p class="admin__sub" id="projDesc"></p>
+            <p class="admin__sub proj-visibility" id="projVisibility" hidden></p>
+          </div>
+          <div class="proj-head__actions">
+            <button class="btn btn--primary" id="projInviteBtn" type="button" data-i18n="proj.invite">+ Invite</button>
+            <button class="btn" id="projEditBtn" type="button" data-i18n="common.edit">Edit</button>
+            <button class="btn" id="projArchiveBtn" type="button" data-i18n="proj.reopen">Reopen</button>
+          </div>
+        </div>
+        <div class="model-tabs page-tabs" id="projDetailTabs" role="tablist">
+          <button type="button" class="model-tab is-active" data-tab="agents"><span data-i18n="proj.tabAgents">Agents</span> <b></b></button>
+          <button type="button" class="model-tab" data-tab="repos"><span data-i18n="proj.tabRepos">Repositories</span> <b></b></button>
+          <button type="button" class="model-tab" data-tab="context"><span data-i18n="proj.tabContext">Brief &amp; memory</span> <b></b></button>
+          <button type="button" class="model-tab" data-tab="members"><span data-i18n="proj.tabMembers">Members</span> <b></b></button>
+          <button type="button" class="model-tab" data-tab="channels"><span data-i18n="proj.tabChannels">Group chats</span> <b></b></button>
+        </div>
+        <div class="admin__body">
+          <!-- What the current tab can add (a repository, a memory entry…), and the brief on the context tab. -->
+          <div class="proj-tabbar" id="projTabBar" hidden></div>
+          <div class="proj-brief" id="projBrief" hidden></div>
+          <h4 class="proj-subhead" id="projRowsHead" hidden></h4>
+          <table class="ctable proj-table"><tbody id="projRows"></tbody></table>
+          <p class="kb-empty" id="projRowsEmpty" hidden></p>
+        </div>
+      </div>
     </aside>
 
     <section class="admin" data-pane="skills" aria-label="Work types" hidden>
@@ -639,6 +658,8 @@
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#audit/signins" data-view="audit"><span data-i18n="nav.auditSignins">Sign-ins</span></a>
             <a class="nav__item nav__item--sub" href="#audit/mcp" data-view="audit" id="navAuditMcp"><span data-i18n="nav.auditMcp">MCP calls</span></a>
+            <a class="nav__item nav__item--sub" href="#audit/outbound" data-view="audit" id="navAuditOutbound"><span data-i18n="nav.auditOutbound">Outbound messages</span></a>
+            <a class="nav__item nav__item--sub" href="#audit/messages" data-view="audit" id="navAuditMessages"><span data-i18n="nav.auditMessages">Received messages</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="users" data-section="manage">
@@ -668,11 +689,10 @@
           </div>
         </div>
         <div class="nav__group" data-group="companymcp" data-section="ops">
-          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.companyMcp">Company MCP</span><span class="nav__caret" aria-hidden="true"></span></button>
+          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.mcpGroup">MCP management</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
+            <a class="nav__item nav__item--sub" href="#mcp-list" data-view="mcp-list"><span data-i18n="nav.mcpList">MCP list</span></a>
             <a class="nav__item nav__item--sub" href="#company-mcp" data-view="company-mcp"><span data-i18n="nav.cmcpSystems">Systems</span></a>
-            <a class="nav__item nav__item--sub" href="#company-mcp-tools" data-view="company-mcp-tools"><span data-i18n="nav.cmcpTools">Tools</span></a>
-            <a class="nav__item nav__item--sub" href="#company-mcp-calls" data-view="company-mcp-calls"><span data-i18n="nav.cmcpCalls">Call log</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="settings" data-section="ops">
@@ -680,18 +700,19 @@
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Company</span></a>
             <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login settings</span></a>
+            <a class="nav__item nav__item--sub" href="#org-settings" data-view="org-settings"><span data-i18n="nav.orgSettings">Organisation</span></a>
+            <a class="nav__item nav__item--sub" href="#office-suites" data-view="office-suites"><span data-i18n="nav.officeSuites">Office suites</span></a>
             <a class="nav__item nav__item--sub" href="#sms-provider" data-view="sms-provider"><span data-i18n="nav.smsProvider">SMS provider</span></a>
-            <a class="nav__item nav__item--sub" href="#permission" data-view="permission"><span data-i18n="nav.permission">Permissions</span></a>
             <a class="nav__item nav__item--sub" href="#quota-settings" data-view="quota-settings"><span data-i18n="nav.quotaSettings">Quota &amp; billing</span></a>
             <a class="nav__item nav__item--sub" href="#chat-tasks" data-view="chat-tasks"><span data-i18n="nav.chatTasks">Conversations &amp; tasks</span></a>
             <a class="nav__item nav__item--sub" href="#inbox-settings" data-view="inbox-settings"><span data-i18n="nav.inboxSettings">Inbox</span></a>
-            <a class="nav__item nav__item--sub" href="#alerts" data-view="alerts"><span data-i18n="nav.alerts">Alerts &amp; notifications</span></a>
-            <a class="nav__item nav__item--sub" href="#knowledge-bases" data-view="knowledge-bases"><span data-i18n="nav.knowledgeBases">Knowledge bases</span></a>
-            <a class="nav__item nav__item--sub" href="#office-suites" data-view="office-suites"><span data-i18n="nav.officeSuites">Office suites</span></a>
+            <a class="nav__item nav__item--sub" href="#requirement-settings" data-view="requirement-settings"><span data-i18n="nav.requirementSettings">Requirements</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
-            <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement space</span></a>
+            <a class="nav__item nav__item--sub" href="#knowledge-bases" data-view="knowledge-bases"><span data-i18n="nav.knowledgeBases">Knowledge bases</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
+            <a class="nav__item nav__item--sub" href="#permission" data-view="permission"><span data-i18n="nav.permission">Permissions</span></a>
             <a class="nav__item nav__item--sub" href="#api-tokens" data-view="api-tokens"><span data-i18n="nav.apiTokens">API tokens</span></a>
+            <a class="nav__item nav__item--sub" href="#alerts" data-view="alerts"><span data-i18n="nav.alerts">Alerts &amp; notifications</span></a>
           </div>
         </div>
       </nav>
@@ -827,12 +848,13 @@
             <h3 class="settings-card__title" data-i18n="account.mfa">Two-step verification</h3>
             <p class="field-hint" id="acMfaStatus"></p>
             <div id="acMfaSetup" hidden>
-              <p class="field-hint" data-i18n="account.mfaScan">Add this secret to your authenticator app, or open the link on that device:</p>
+              <p class="field-hint" data-i18n="account.mfaScan">Scan this QR code with your authenticator app, or copy the secret below:</p>
+              <div class="mfa-qr" id="acMfaQr" hidden></div>
+              <p class="field-hint" data-i18n="account.mfaManual">Can't scan? Copy this secret into your authenticator app:</p>
               <div class="token-row token-row--secret">
                 <input type="text" readonly id="acMfaSecret" class="token-row__secret" />
                 <button type="button" class="btn btn--sm" id="acMfaCopy" data-i18n="account.copy">Copy</button>
               </div>
-              <p class="field-hint" id="acMfaUri" style="word-break:break-all"></p>
               <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
                 <input type="text" id="acMfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /></label>
               <p class="field-hint kb-modal__error" id="acMfaError" hidden></p>
@@ -1065,6 +1087,7 @@
                 <option value="settings.update" data-i18n="au.actionSettings">Settings changed</option>
                 <option value="isolation.refuse" data-i18n="au.actionIsolation">Isolation refused</option>
                 <option value="permission.allow,permission.deny" data-i18n="au.actionPermission">Permission decisions</option>
+                <option value="channel.outbound" data-i18n="au.actionOutbound">Outbound messages</option>
               </select></label>
             <label class="field"><span data-i18n="au.filterTime">Time</span>
               <select id="auditPeriod">
@@ -1119,7 +1142,7 @@
         <div class="admin__head">
           <div>
             <h2 class="admin__title" data-i18n="auditPage.title">Audit</h2>
-            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins and MCP calls in this company.</p>
+            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins, MCP calls and channel messages in this company.</p>
           </div>
           <div class="ua-filters">
             <label class="field"><span data-i18n="au.filterTime">Time</span>
@@ -1159,7 +1182,7 @@
         <div class="admin__head">
           <div>
             <h2 class="admin__title" data-i18n="auditPage.title">Audit</h2>
-            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins and MCP calls in this company.</p>
+            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins, MCP calls and channel messages in this company.</p>
           </div>
           <div class="ua-filters">
             <label class="field"><span data-i18n="au.filterTime">Time</span>
@@ -1201,6 +1224,87 @@
           </div>
         </div>
       </div>
+      <div data-audit-panel="outbound" hidden>
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="auditPage.title">Audit</h2>
+            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins, MCP calls and channel messages in this company.</p>
+          </div>
+          <div class="ua-filters">
+            <label class="field"><span data-i18n="au.filterTime">Time</span>
+              <select id="auditOutboundPeriod">
+                <option value="" data-i18n="au.timeAll">All time</option>
+                <option value="1" data-i18n="au.time1">Last day</option>
+                <option value="7" data-i18n="au.time7">Last week</option>
+                <option value="30" data-i18n="au.time30">Last month</option>
+                <option value="90" data-i18n="au.time90">Last 3 months</option>
+              </select></label>
+            <label class="field" id="auditOutboundActorField"><span data-i18n="au.filterActor">Person</span>
+              <input type="search" id="auditOutboundActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
+            <button type="button" class="btn btn--primary" id="auditOutboundSearch" data-i18n="common.search">Search</button>
+            <button type="button" class="btn btn--ghost" id="auditOutboundExport" data-i18n="au.export">Export CSV</button>
+          </div>
+        </div>
+        <div class="admin__body">
+          <div class="us-scroll">
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="au.colTime">Time</th><th data-i18n="au.colActor">Person</th>
+                  <th data-i18n="auditPage.colChannel">Channel</th><th data-i18n="auditPage.colOrigin">Origin</th>
+                  <th data-i18n="au.colResult">Result</th><th data-i18n="auditPage.colContent">Content</th></tr>
+              </thead>
+              <tbody id="auditOutboundRows"></tbody>
+            </table>
+          </div>
+          <p class="admin__empty" id="auditOutboundEmpty" data-i18n="auditPage.outboundEmpty" hidden>No outbound messages match these filters.</p>
+          <div class="pager" id="auditOutboundPager" hidden>
+            <span class="pager__info" id="auditOutboundPagerInfo"></span>
+            <button class="btn pager__btn" type="button" id="auditOutboundPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="auditOutboundNext" aria-label="Next page">›</button>
+          </div>
+        </div>
+      </div>
+      <div data-audit-panel="messages" hidden>
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="auditPage.title">Audit</h2>
+            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins, MCP calls and channel messages in this company.</p>
+          </div>
+          <div class="ua-filters">
+            <label class="field"><span data-i18n="au.filterTime">Time</span>
+              <select id="auditMessagesPeriod">
+                <option value="" data-i18n="au.timeAll">All time</option>
+                <option value="1" data-i18n="au.time1">Last day</option>
+                <option value="7" data-i18n="au.time7">Last week</option>
+                <option value="30" data-i18n="au.time30">Last month</option>
+                <option value="90" data-i18n="au.time90">Last 3 months</option>
+              </select></label>
+            <label class="field"><span data-i18n="auditPage.colPerson">Person</span>
+              <input type="search" id="auditMessagesOwner" data-i18n-ph="auditPage.userPh" autocomplete="off" /></label>
+            <button type="button" class="btn btn--primary" id="auditMessagesSearch" data-i18n="common.search">Search</button>
+            <button type="button" class="btn btn--ghost" id="auditMessagesExport" data-i18n="au.export">Export CSV</button>
+          </div>
+        </div>
+        <div class="admin__body">
+          <div class="us-scroll">
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="au.colTime">Time</th><th data-i18n="auditPage.colChannel">Channel</th>
+                  <th data-i18n="auditPage.colChat">Chat</th><th data-i18n="auditPage.colSender">Sender</th>
+                  <th data-i18n="auditPage.colContent">Content</th><th data-i18n="auditPage.colPerson">Person</th>
+                  <th data-i18n="auditPage.colProject">Project</th></tr>
+              </thead>
+              <tbody id="auditMessagesRows"></tbody>
+            </table>
+          </div>
+          <p class="admin__empty" id="auditMessagesEmpty" data-i18n="auditPage.messagesEmpty" hidden>No received messages match these filters.</p>
+          <div class="pager" id="auditMessagesPager" hidden>
+            <span class="pager__info" id="auditMessagesPagerInfo"></span>
+            <button class="btn pager__btn" type="button" id="auditMessagesPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="auditMessagesNext" aria-label="Next page">›</button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="admin" data-pane="users" aria-label="Users" hidden>
@@ -1230,6 +1334,7 @@
       </div>
     </section>
 
+    <!-- Organisation: the department tree and who sits where. Editable when kept by hand; read-only while synced. -->
     <section class="admin" data-pane="org" aria-label="Organisation" hidden>
       <div class="admin__head">
         <div class="org-head">
@@ -1238,20 +1343,12 @@
         </div>
         <div class="org-toolbar">
           <span class="org-synced" id="orgSynced"></span>
-          <button type="button" class="btn btn--sm" id="orgSuiteBtn" data-i18n="org.syncSettings">Sync settings</button>
-          <button type="button" class="btn btn--sm" id="orgSyncBtn" hidden data-i18n="org.syncNow">Sync now</button>
-          <button type="button" class="btn btn--sm" id="orgManualBtn" hidden data-i18n="org.backToManual">Switch back to manual</button>
           <button type="button" class="btn btn--primary btn--sm" id="orgNewDept" hidden data-i18n="org.newDept">+ New department</button>
         </div>
       </div>
       <p class="admin__sub" id="orgSub" data-i18n="org.sub">Departments, members and direct managers.</p>
-      <div class="model-tabs org-tabs" role="tablist">
-        <button type="button" class="model-tab is-active" data-org-tab="members" data-i18n="org.tabMembers">Members</button>
-        <button type="button" class="model-tab" data-org-tab="pending"><span data-i18n="org.tabPending">Pending</span><span class="org-tabs__count" id="orgPendingCount" hidden></span></button>
-        <button type="button" class="model-tab" data-org-tab="conflicts"><span data-i18n="org.tabConflicts">Conflicts</span><span class="org-tabs__count" id="orgConflictCount" hidden></span></button>
-      </div>
       <div class="admin__body">
-        <div class="org-layout" id="orgMembersPane">
+        <div class="org-layout">
           <div class="org-panel org-panel--tree">
             <div class="org-panel__head">
               <b data-i18n="org.departments">Departments</b>
@@ -1286,57 +1383,6 @@
                 <tbody id="orgRows"></tbody>
               </table>
               <p class="admin__empty" id="orgEmpty" hidden></p>
-            </div>
-          </div>
-        </div>
-        <div id="orgPendingPane" hidden>
-          <div class="org-panel">
-            <div class="org-panel__head">
-              <b data-i18n="org.pendingTitle">Waiting for activation</b>
-              <span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="org.pendingHint">New people from the directory wait here; an account is made when you activate them.</span></span>
-              <div class="org-panel__actions">
-                <input type="search" id="orgPendingSearch" class="org-search" data-i18n-ph="org.searchPerson" aria-label="Search people" />
-                <button type="button" class="btn btn--sm" id="orgActivateSelected" data-i18n="org.activateSelected" hidden>Activate selected</button>
-                <button type="button" class="btn btn--sm" id="orgActivateAll" data-i18n="org.activateAll">Activate all</button>
-              </div>
-            </div>
-            <div class="org-table-wrap">
-              <table class="ctable org-table">
-                <thead>
-                  <tr>
-                    <th class="org-table__check"><input type="checkbox" id="orgPendingAll" aria-label="Select all" /></th>
-                    <th data-i18n="org.name">Name</th>
-                    <th data-i18n="org.phone">Phone</th>
-                    <th data-i18n="org.department">Department</th>
-                    <th data-i18n="org.jobTitle">Title</th>
-                    <th data-i18n="org.manager">Direct manager</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="orgPendingRows"></tbody>
-              </table>
-              <p class="admin__empty" id="orgPendingEmpty" hidden></p>
-            </div>
-          </div>
-        </div>
-        <div id="orgConflictPane" hidden>
-          <div class="org-panel">
-            <div class="org-panel__head">
-              <b data-i18n="org.conflictTitle">What the sync could not settle</b>
-              <span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="org.conflictHint">People the directory could not match to an account: a same-name account, a different phone, a manager or department that isn't there. Bind them to the right account, or ignore them.</span></span>
-            </div>
-            <div class="org-table-wrap">
-              <table class="ctable org-table">
-                <thead>
-                  <tr>
-                    <th data-i18n="org.name">Name</th>
-                    <th data-i18n="org.conflictIssue">Issue</th>
-                    <th data-i18n="org.conflictAction">Action</th>
-                  </tr>
-                </thead>
-                <tbody id="orgConflictRows"></tbody>
-              </table>
-              <p class="admin__empty" id="orgConflictEmpty" hidden></p>
             </div>
           </div>
         </div>
@@ -1386,30 +1432,6 @@
         <div class="org-drawer__actions">
           <button type="button" class="btn btn--primary" id="orgDeptSave" data-i18n="org.save">Save</button>
           <button type="button" class="btn btn--ghost" id="orgDeptCancel" data-i18n="org.cancel">Cancel</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Which office suite the organisation follows, and whether it syncs by itself. -->
-    <div class="org-modal" id="orgSuiteModal" hidden>
-      <div class="org-modal__card">
-        <h3 class="org-modal__title"><span data-i18n="suite.title">Office suite</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="suite.hint">Choose the suite your company uses and the organisation follows its address book (read-only here). Its credentials are the ones on the Connections page.</span></span></h3>
-        <label class="org-field"><span data-i18n="suite.label">Office suite</span>
-          <select id="orgSuiteProvider">
-            <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
-            <option value="feishu">飞书 / Lark</option>
-            <option value="dingtalk">钉钉</option>
-            <option value="wecom">企业微信</option>
-          </select></label>
-        <label class="check-field" id="orgSuiteAutoField" hidden><input type="checkbox" id="orgSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
-        <p class="org-field__hint" id="orgSuiteStatus"></p>
-        <div class="org-field" id="orgSuiteRunsField" hidden>
-          <span data-i18n="suite.history">Recent syncs</span>
-          <div class="org-runs" id="orgSuiteRuns"></div>
-        </div>
-        <div class="org-drawer__actions">
-          <button type="button" class="btn btn--primary" id="orgSuiteSave" data-i18n="org.save">Save</button>
-          <button type="button" class="btn btn--ghost" id="orgSuiteCancel" data-i18n="org.cancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -1531,6 +1553,9 @@
         </div>
         <label class="field" id="kbaAdapterField" hidden><span data-i18n="kb2.fAdapter">Adapter</span>
           <select id="kbaAdapter"></select></label>
+        <label class="field" id="kbaConnectorField"><span data-i18n="kb2.fConnector">MCP server</span>
+          <select id="kbaConnector"></select></label>
+        <p class="field-hint" id="kbaMcpHint" data-i18n="kb2.connectorMcpHint">Searches use each person's own authorization of this server on the MCP list page.</p>
         <label class="field" id="kbaEndpointField"><span data-i18n="kb2.fEndpoint">Address</span><input type="text" id="kbaEndpoint" placeholder="https://…/mcp" autocomplete="off" /></label>
         <p class="field-hint" id="kbaConnectorHint" data-i18n="kb2.connectorHint" hidden>Each person searches with their own authorisation of this connector on the Connectors page; nothing to set here.</p>
         <label class="field" id="kbaAuthField"><span data-i18n="kb2.fAuth">Authorisation</span>
@@ -1653,7 +1678,11 @@
           <p class="admin__sub" data-i18n="fs.sub">Where Files keeps content. Every file remembers its channel, so moving only affects new files; existing ones stay readable where they are.</p>
         </div>
       </div>
-      <div class="admin__body fs-body">
+      <div class="model-tabs page-tabs settings-tabs" id="fsTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-fs-tab="storage" data-i18n="fs.tabStorage">Storage</button>
+        <button type="button" class="model-tab" data-fs-tab="trash" data-i18n="fs.tabTrash">Trash</button>
+      </div>
+      <div class="admin__body fs-body" data-fs-panel="storage">
         <div class="fs-types" id="fsTypes" role="radiogroup"></div>
         <form class="fs-form" id="fsForm">
           <div class="fs-fields" id="fsFields"></div>
@@ -1670,16 +1699,18 @@
           <ul class="fs-channel-list" id="fsChannelList"></ul>
           <p class="fs-result" id="fsMigration" hidden></p>
         </div>
-        <div class="fs-channels" id="fsTrash">
-          <h3 class="fs-channels__title" data-i18n="fs.trashTitle">Trash retention</h3>
-          <p class="fs-channels__sub" data-i18n="fs.trashSub">Deleted files stay in the trash for this many days before they are removed for good; 0 keeps them.</p>
-          <div class="fs-actions">
+      </div>
+      <div class="admin__body fs-body" data-fs-panel="trash" hidden>
+        <section class="settings-card" id="fsTrash">
+          <h3 class="settings-card__title" data-i18n="fs.trashTitle">Trash retention</h3>
+          <p class="field-hint" data-i18n="fs.trashSub">Deleted files stay in the trash for this many days before they are removed for good; 0 keeps them.</p>
+          <div class="fs-trash-row">
             <label class="field"><span data-i18n="fs.trashDays">Days</span>
               <input type="number" id="fsTrashDays" min="0" max="3650" step="1" /></label>
             <button type="button" class="btn btn--primary" id="fsTrashSave" data-i18n="common.save">Save</button>
           </div>
           <p class="fs-result" id="fsTrashResult" hidden></p>
-        </div>
+        </section>
       </div>
     </section>
 
@@ -1723,10 +1754,6 @@
       <div class="model-tabs page-tabs settings-tabs" id="kbaTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-kba-tab="bases" data-i18n="kb2.tabBases">Knowledge bases</button>
         <button type="button" class="model-tab" data-kba-tab="embedding" data-i18n="kb2.tabEmbedding">Vector search</button>
-        <button type="button" class="model-tab" data-kba-tab="parse" data-i18n="kb2.tabParse">Images and scans</button>
-        <button type="button" class="model-tab" data-kba-tab="limits" data-i18n="kb2.tabLimits">Search limits</button>
-        <button type="button" class="model-tab" data-kba-tab="sync" data-i18n="kb2.tabSync">Document sync</button>
-        <button type="button" class="model-tab" data-kba-tab="retrieval" data-i18n="kb2.tabRetrieval">Cost and recall</button>
       </div>
       <div class="admin__body">
         <div data-kba-panel="bases">
@@ -1746,96 +1773,34 @@
           <p class="admin__sub" data-i18n="kb2.embSub">The built-in base is searched by text; with an embedding model, results also come from meaning and the two are merged. The company pays for indexing, not a person.</p>
           <p class="kn-hit__meta" id="kbaEmbStatus"></p>
           <p class="kn-hit__meta" id="kbaCovStatus"></p>
-          <label class="field"><span data-i18n="kb2.embModel">Model</span>
-            <select id="kbaEmbModel"></select></label>
-          <p class="kn-hit__meta" data-i18n="kb2.embHint">Uses the company's API Keys (OpenAI-compatible endpoint and key); only the model is chosen here.</p>
-          <p class="kn-hit__meta" id="kbaTextIndex"></p>
-          <div class="wk-created__actions">
-            <button type="button" class="btn btn--primary" id="kbaEmbSave" data-i18n="kb2.embSave">Save</button>
-            <button type="button" class="btn" id="kbaRebuild" data-i18n="kb2.rebuild">Rebuild file index</button>
+          <div class="field">
+            <span class="field__label" data-i18n="kb2.embSource">Vector service</span>
+            <div class="emb-source" role="radiogroup">
+              <label class="check-field"><input type="radio" name="kbaEmbSource" value="vendor" checked /><span data-i18n="kb2.embSourceVendor">Model provider (API Keys)</span></label>
+              <label class="check-field"><input type="radio" name="kbaEmbSource" value="own" /><span data-i18n="kb2.embSourceOwn">Self-hosted</span></label>
+            </div>
           </div>
-        </section>
-        <section class="settings-card" id="kbaEmbEndpoint">
-          <h3 class="settings-card__title" data-i18n="kb2.embOwnTitle">Your own embedding service</h3>
-          <p class="admin__sub" data-i18n="kb2.embOwnSub">Optional. An OpenAI-compatible embedding service used in place of the company's API Keys: a provider's, or a model you run yourself (an internal address is fine). Blank address or model goes back to the API Keys.</p>
-          <label class="field"><span data-i18n="kb2.embOwnUrl">Endpoint (OpenAI-compatible, e.g. http://10.0.0.8:11434/v1)</span>
-            <input type="url" id="kbaEmbOwnUrl" placeholder="http://10.0.0.8:11434/v1" /></label>
-          <label class="field"><span data-i18n="kb2.embModel">Model</span>
-            <input type="text" id="kbaEmbOwnModel" placeholder="bge-m3" /></label>
-          <label class="field"><span data-i18n="kb2.visKey">API key</span>
-            <input type="password" id="kbaEmbOwnKey" autocomplete="off" /></label>
-          <p class="kn-hit__meta" data-i18n="kb2.embOwnKeyHint">A self-hosted model usually needs no key. Empty keeps the saved key; changing the address clears it.</p>
-          <div class="wk-created__actions">
-            <button type="button" class="btn btn--primary" id="kbaEmbOwnSave" data-i18n="kb2.embSave">Save</button>
+          <div class="emb-panel" id="kbaEmbVendor">
+            <label class="field"><span data-i18n="kb2.embModel">Model</span>
+              <select id="kbaEmbModel"></select></label>
+            <p class="kn-hit__meta" data-i18n="kb2.embHint">Uses the company's API Keys (OpenAI-compatible endpoint and key); only the model is chosen here.</p>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="kbaEmbSave" data-i18n="kb2.embSave">Save</button>
+            </div>
           </div>
-        </section>
-        </div>
-
-        <div data-kba-panel="parse" hidden>
-        <section class="settings-card" id="kbaVision">
-          <h3 class="settings-card__title" data-i18n="kb2.visTitle">Images and scanned PDFs</h3>
-          <p class="admin__sub" data-i18n="kb2.visSub">Images and scanned PDFs have no text layer. With a vision model (OpenAI-compatible chat completions that accept images) saved here, indexing asks it for the text on the image — or a short description when there is none — so search can find them. Blank address or model turns it off. The company pays per call; a scanned PDF is read up to its first 20 pages.</p>
-          <p class="kn-hit__meta" id="kbaVisStatus"></p>
-          <label class="field"><span data-i18n="kb2.visUrl">Endpoint (OpenAI-compatible, e.g. https://api.openai.com/v1)</span>
-            <input type="url" id="kbaVisUrl" placeholder="https://api.openai.com/v1" /></label>
-          <label class="field"><span data-i18n="kb2.visModel">Model</span>
-            <input type="text" id="kbaVisModel" placeholder="gpt-4o-mini" /></label>
-          <label class="field"><span data-i18n="kb2.visKey">API key</span>
-            <input type="password" id="kbaVisKey" autocomplete="off" /></label>
-          <p class="kn-hit__meta" data-i18n="kb2.embKeyKept">Leave empty to keep the saved key</p>
-          <div class="wk-created__actions">
-            <button type="button" class="btn btn--primary" id="kbaVisSave" data-i18n="kb2.visSave">Save</button>
+          <div class="emb-panel" id="kbaEmbOwn" hidden>
+            <p class="kn-hit__meta" data-i18n="kb2.embOwnSub">An OpenAI-compatible embedding service you run yourself or use for vectors only (an internal address is fine).</p>
+            <label class="field"><span data-i18n="kb2.embOwnUrl">Endpoint (OpenAI-compatible, e.g. http://10.0.0.8:11434/v1)</span>
+              <input type="url" id="kbaEmbOwnUrl" placeholder="http://10.0.0.8:11434/v1" /></label>
+            <label class="field"><span data-i18n="kb2.embModel">Model</span>
+              <input type="text" id="kbaEmbOwnModel" placeholder="bge-m3" /></label>
+            <label class="field"><span data-i18n="kb2.embKey">API key</span>
+              <input type="password" id="kbaEmbOwnKey" autocomplete="off" /></label>
+            <p class="kn-hit__meta" data-i18n="kb2.embOwnKeyHint">A self-hosted model usually needs no key. Empty keeps the saved key; changing the address clears it.</p>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="kbaEmbOwnSave" data-i18n="kb2.embSave">Save</button>
+            </div>
           </div>
-        </section>
-        </div>
-
-        <div data-kba-panel="limits" hidden>
-        <!-- Search limits: when vectors are paid for, and the caps on hits, snippet length and searches per round. -->
-        <section class="settings-card" id="kbaLimits">
-          <h3 class="settings-card__title" data-i18n="kb2.limTitle">Search limits</h3>
-          <p class="admin__sub" data-i18n="kb2.limSub">Keyword first: with “only when text falls short”, the query embedding is not paid for when the keyword search already fills the hits asked for.</p>
-          <label class="field"><span data-i18n="kb2.limVector">Vectors</span>
-            <select id="kbaLimVector">
-              <option value="auto" data-i18n="kb2.limVectorAuto">Only when text falls short (default)</option>
-              <option value="always" data-i18n="kb2.limVectorAlways">Always (merge text and vectors)</option>
-              <option value="off" data-i18n="kb2.limVectorOff">Off (keyword only)</option>
-            </select></label>
-          <label class="field"><span data-i18n="kb2.limMaxHits">Most hits per search (1–50)</span>
-            <input type="number" id="kbaLimMaxHits" min="1" max="50" /></label>
-          <label class="field"><span data-i18n="kb2.limSnippet">Longest snippet in characters (80–4000)</span>
-            <input type="number" id="kbaLimSnippet" min="80" max="4000" /></label>
-          <label class="field"><span data-i18n="kb2.limPerRound">Most searches per agent round (1–100)</span>
-            <input type="number" id="kbaLimPerRound" min="1" max="100" /></label>
-          <label class="check-field"><input type="checkbox" id="kbaLimRerank" data-toggle />
-            <span class="field__label" data-i18n="kb2.limRerank">Rerank results with the company’s model (off by default; the tokens are billed to the company)</span></label>
-          <div class="wk-created__actions">
-            <button type="button" class="btn btn--primary" id="kbaLimSave" data-i18n="kb2.limSave">Save</button>
-          </div>
-        </section>
-        </div>
-
-        <div data-kba-panel="sync" hidden>
-        <!-- External document spaces pulled into the built-in base: incremental, backing off, only the chosen spaces. -->
-        <section class="settings-card" id="kbaDocSync">
-          <h3 class="settings-card__title" data-i18n="kb2.syncTitle">External document sync</h3>
-          <p class="admin__sub" data-i18n="kb2.syncSub">Pull selected document spaces into the built-in base so searches answer locally instead of asking the platform each time. Incremental by edit time, backs off on failures, and only the chosen spaces are read.</p>
-          <div class="wk-created__actions">
-            <button type="button" class="btn btn--sm" id="kbaSyncLoad" data-i18n="kb2.syncLoad">Load spaces</button>
-            <button type="button" class="btn btn--primary btn--sm" id="kbaSyncSave" data-i18n="kb2.syncSave">Save selection</button>
-            <button type="button" class="btn btn--sm" id="kbaSyncRun" data-i18n="kb2.syncRun">Sync now</button>
-          </div>
-          <div class="kn-retrieval" id="kbaSyncSpaces"></div>
-          <div class="kn-retrieval" id="kbaSyncTargets"></div>
-        </section>
-        </div>
-
-        <div data-kba-panel="retrieval" hidden>
-        <!-- Searches beside what their embeddings cost, by day: a search that costs nothing because it finds
-             nothing is not a saving, so the two are read in the same row. -->
-        <section class="settings-card" id="kbaRetrieval">
-          <h3 class="settings-card__title" data-i18n="kb2.retTitle">Search cost and recall</h3>
-          <p class="admin__sub" data-i18n="kb2.retSub">A search that costs little because it never finds anything is not a saving: searches, how many found something, and what the query embeddings cost, by day.</p>
-          <div class="kn-retrieval" id="kbaRetrievalBox"></div>
         </section>
         </div>
       </div>
@@ -2291,86 +2256,78 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="company-mcp" aria-label="Company MCP" hidden>
+    <section class="admin" data-pane="mcp-list" aria-label="MCP list" hidden>
       <div class="admin__head">
         <div>
-          <h2 class="admin__title" data-i18n="cmcp.title">Company MCP</h2>
-          <p class="admin__sub" data-i18n="cmcp.sub">Internal systems exposed to agents as tools: connect a system, define its operations, and decide who may call them.</p>
+          <h2 class="admin__title" data-i18n="mcpList.title">MCP list</h2>
+          <p class="admin__sub" data-i18n="mcpList.sub">MCP servers agents can use: SuperAgent's own and the ones the company added. Each person authorizes the servers they use with their own account.</p>
         </div>
+        <button type="button" class="btn btn--primary" id="mcpAdd" data-i18n="mcpList.add" hidden>+ Add MCP server</button>
       </div>
-      <div class="admin__body settings-body">
-        <p class="field-hint" id="cmcpStatus"></p>
-        <div class="perm-rule-bar">
-          <button type="button" class="btn btn--primary" id="cmcpAddSystem" data-i18n="cmcp.addSystem">+ Add system</button>
-          <button type="button" class="btn btn--ghost" id="cmcpExportConfig" data-i18n="cmcp.exportConfig">Export</button>
-          <button type="button" class="btn btn--ghost" id="cmcpImportConfig" data-i18n="cmcp.importConfig">Import</button>
-        </div>
-        <div class="table-wrap">
-          <table class="ctable">
-            <thead><tr><th data-i18n="cmcp.colName">Name</th><th data-i18n="cmcp.colUrl">Address</th>
-              <th data-i18n="cmcp.colAuth">Authentication</th><th data-i18n="cmcp.colTools">Tools</th>
-              <th data-i18n="cmcp.colLastTest">Last test</th>
-              <th data-i18n="cmcp.colStatus">Status</th><th class="ctable__actions-col"></th></tr></thead>
-            <tbody id="cmcpSystemRows"></tbody>
-          </table>
-        </div>
-        <p class="kb-empty" id="cmcpSystemsEmpty" data-i18n="cmcp.emptySystems" hidden>No system yet.</p>
+      <div class="admin__body">
+        <div class="int-grid" id="mcpGrid"></div>
+        <p class="kb-empty" id="mcpEmpty" data-i18n="mcpList.empty" hidden>No MCP server yet.</p>
       </div>
     </section>
 
-    <section class="admin" data-pane="company-mcp-tools" aria-label="Company MCP tools" hidden>
-      <div class="admin__head">
-        <div>
-          <h2 class="admin__title" data-i18n="cmcp.toolsTitle">Company MCP tools</h2>
-          <p class="admin__sub" data-i18n="cmcp.toolsSub">Every operation agents can see, with its risk and whether it is enabled.</p>
+    <section class="admin" data-pane="company-mcp" aria-label="Resource management" hidden>
+      <div id="cmcpListView">
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="cmcp.title">Systems</h2>
+            <p class="admin__sub" data-i18n="cmcp.sub">Internal systems turned into MCP tools automatically: connect a system, define its operations, and decide who may call them.</p>
+          </div>
+        </div>
+        <div class="admin__body settings-body">
+          <p class="field-hint" id="cmcpStatus"></p>
+          <div class="perm-rule-bar">
+            <button type="button" class="btn btn--primary" id="cmcpAddSystem" data-i18n="cmcp.addSystem">+ Add system</button>
+            <button type="button" class="btn btn--ghost" id="cmcpExportConfig" data-i18n="cmcp.exportConfig">Export</button>
+            <button type="button" class="btn btn--ghost" id="cmcpImportConfig" data-i18n="cmcp.importConfig">Import</button>
+          </div>
+          <div class="table-wrap">
+            <table class="ctable">
+              <thead><tr><th data-i18n="cmcp.colName">Name</th><th data-i18n="cmcp.colUrl">Address</th>
+                <th data-i18n="cmcp.colAuth">Authentication</th><th data-i18n="cmcp.colTools">Tools</th>
+                <th data-i18n="cmcp.colLastTest">Last test</th>
+                <th data-i18n="cmcp.colStatus">Status</th><th class="ctable__actions-col"></th></tr></thead>
+              <tbody id="cmcpSystemRows"></tbody>
+            </table>
+          </div>
+          <p class="kb-empty" id="cmcpSystemsEmpty" data-i18n="cmcp.emptySystems" hidden>No system yet.</p>
         </div>
       </div>
-      <div class="admin__body settings-body">
-        <div class="perm-rule-bar">
-          <label class="field"><span data-i18n="cmcp.colSystem">System</span>
-            <select id="cmcpToolSystemFilter"><option value="" data-i18n="cmcp.allSystems">All systems</option></select></label>
-          <button type="button" class="btn btn--primary" id="cmcpAddTool" data-i18n="cmcp.addTool">+ Add tool</button>
-          <button type="button" class="btn btn--ghost" id="cmcpAddCurl" data-i18n="cmcp.addCurl">From a curl example</button>
+      <div id="cmcpDetailView" hidden>
+        <div class="admin__head">
+          <div>
+            <button type="button" class="link-btn" id="cmcpBack" data-i18n="cmcp.back">← Back to systems</button>
+            <h2 class="admin__title" id="cmcpDetailName"></h2>
+            <p class="admin__sub" id="cmcpDetailDesc"></p>
+          </div>
+          <div class="fl-toolbar">
+            <button type="button" class="btn btn--ghost" id="cmcpDetailTest" data-i18n="cmcp.testConnection">Test connection</button>
+            <button type="button" class="btn btn--ghost" id="cmcpDetailReflect" data-i18n="cmcp.grpcReflect" hidden>Read gRPC services</button>
+            <button type="button" class="btn btn--ghost" id="cmcpDetailOpenApi" data-i18n="cmcp.openApi" hidden>Import OpenAPI</button>
+            <button type="button" class="btn btn--ghost" id="cmcpDetailEdit" data-i18n="common.edit">Edit</button>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table class="ctable">
-            <thead><tr><th data-i18n="cmcp.colTool">Tool</th><th data-i18n="cmcp.colSystem">System</th>
-              <th data-i18n="cmcp.colMethod">Method</th><th data-i18n="cmcp.colPath">Path</th>
-              <th data-i18n="cmcp.colRisk">Risk</th><th data-i18n="cmcp.colStatus">Status</th>
-              <th class="ctable__actions-col"></th></tr></thead>
-            <tbody id="cmcpToolRows"></tbody>
-          </table>
+        <div class="admin__body settings-body">
+          <p class="field-hint" id="cmcpDetailMeta"></p>
+          <div class="perm-rule-bar">
+            <button type="button" class="btn btn--primary" id="cmcpAddTool" data-i18n="cmcp.addTool">+ Add tool</button>
+            <button type="button" class="btn btn--ghost" id="cmcpAddCurl" data-i18n="cmcp.addCurl">From a curl example</button>
+          </div>
+          <div class="table-wrap">
+            <table class="ctable">
+              <thead><tr><th data-i18n="cmcp.colTool">Tool</th>
+                <th data-i18n="cmcp.colMethod">Method</th><th data-i18n="cmcp.colPath">Path</th>
+                <th data-i18n="cmcp.colRisk">Risk</th><th data-i18n="cmcp.colStatus">Status</th>
+                <th class="ctable__actions-col"></th></tr></thead>
+              <tbody id="cmcpToolRows"></tbody>
+            </table>
+          </div>
+          <p class="kb-empty" id="cmcpToolsEmpty" data-i18n="cmcp.emptyTools" hidden>No tool yet.</p>
         </div>
-        <p class="kb-empty" id="cmcpToolsEmpty" data-i18n="cmcp.emptyTools" hidden>No tool yet.</p>
-      </div>
-    </section>
-
-    <section class="admin" data-pane="company-mcp-calls" aria-label="Company MCP call log" hidden>
-      <div class="admin__head">
-        <div>
-          <h2 class="admin__title" data-i18n="cmcp.callsTitle">Call log</h2>
-          <p class="admin__sub" data-i18n="cmcp.callsSub">Who called which tool, whether it was allowed, and how it went.</p>
-        </div>
-      </div>
-      <div class="admin__body settings-body">
-        <div class="perm-rule-bar">
-          <label class="field"><span data-i18n="cmcp.colTool">Tool</span><input type="text" id="cmcpCallTool" autocomplete="off" /></label>
-          <label class="field"><span data-i18n="cmcp.colStatus">Status</span>
-            <select id="cmcpCallStatus"><option value="" data-i18n="cmcp.allStatuses">All</option>
-              <option value="ok">ok</option><option value="denied">denied</option><option value="error">error</option></select></label>
-          <button type="button" class="btn btn--ghost" id="cmcpCallRefresh" data-i18n="cmcp.refresh">Refresh</button>
-        </div>
-        <div class="table-wrap">
-          <table class="ctable">
-            <thead><tr><th data-i18n="cmcp.colTime">Time</th><th data-i18n="cmcp.colTool">Tool</th>
-              <th data-i18n="cmcp.colUser">Person</th><th data-i18n="cmcp.colRun">Context</th>
-              <th data-i18n="cmcp.colResult">Result</th><th data-i18n="cmcp.colConfirmed">Confirmed by</th>
-              <th data-i18n="cmcp.colDuration">Duration (ms)</th>
-              <th data-i18n="cmcp.colParams">Arguments</th><th data-i18n="cmcp.colReason">Reason</th></tr></thead>
-            <tbody id="cmcpCallRows"></tbody>
-          </table>
-        </div>
-        <p class="kb-empty" id="cmcpCallsEmpty" data-i18n="cmcp.emptyCalls" hidden>No calls yet.</p>
       </div>
     </section>
 
@@ -2452,36 +2409,102 @@
     <div class="modal" id="cmcpSystemModal" hidden>
       <div class="modal__backdrop" data-close></div>
       <form class="modal__card" id="cmcpSystemForm">
-        <h3 class="modal__title" id="cmcpSystemTitle" data-i18n="cmcp.addSystem">+ Add system</h3>
+        <h3 class="modal__title" id="cmcpSystemTitle" data-i18n="cmcp.addSystem">+ Connect a resource</h3>
         <div class="field-row">
           <label class="field"><span data-i18n="cmcp.colName">Name</span>
             <input type="text" id="cmcpSystemName" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="cmcp.fType">Type</span>
+            <select id="cmcpSystemType">
+              <option value="http" data-i18n="cmcp.type.http">HTTP</option>
+              <option value="grpc" data-i18n="cmcp.type.grpc">gRPC</option>
+              <option value="mysql" data-i18n="cmcp.type.mysql">MySQL</option>
+              <option value="postgresql" data-i18n="cmcp.type.postgresql">PostgreSQL</option>
+              <option value="kafka" data-i18n="cmcp.type.kafka">Kafka</option>
+            </select></label>
+        </div>
+        <div class="field-row">
           <label class="field"><span data-i18n="cmcp.category">Category</span>
             <input type="text" id="cmcpSystemCategory" autocomplete="off" /></label>
+          <label class="field" id="cmcpSlugField" hidden><span data-i18n="cmcp.fSlug">Resource ID</span>
+            <input type="text" id="cmcpSlug" placeholder="orders" autocomplete="off" /></label>
         </div>
+        <p class="field-hint" id="cmcpSlugHint" data-i18n="cmcp.fSlugHint" hidden>Lowercase letters, digits and underscores; used as the tool name prefix (orders → orders_query, orders_tables).</p>
         <label class="field"><span data-i18n="cmcp.description">Description</span>
           <input type="text" id="cmcpSystemDesc" autocomplete="off" /></label>
-        <label class="field"><span data-i18n="cmcp.colUrl">Address</span>
-          <input type="url" id="cmcpSystemUrl" placeholder="https://ticketing.internal/api" autocomplete="off" /></label>
-        <div class="field-row">
-          <label class="field"><span data-i18n="cmcp.colAuth">Authentication</span>
-            <select id="cmcpSystemAuth">
-              <option value="NONE" data-i18n="perm.authNone">None</option>
-              <option value="BEARER" data-i18n="cmcp.auth.BEARER">Bearer token</option>
-              <option value="API_KEY_HEADER" data-i18n="cmcp.auth.API_KEY_HEADER">API key (header)</option>
-              <option value="API_KEY_QUERY" data-i18n="cmcp.auth.API_KEY_QUERY">API key (query)</option>
-              <option value="BASIC" data-i18n="cmcp.auth.BASIC">Basic (user:password)</option>
-              <option value="PERSONAL_TOKEN" data-i18n="cmcp.auth.PERSONAL_TOKEN">Personal token (each employee connects)</option>
-              <option value="SHARED_AND_PERSONAL" data-i18n="cmcp.auth.SHARED_AND_PERSONAL">Company credential + personal token for writes</option>
-              <option value="OAUTH" data-i18n="cmcp.auth.OAUTH">Employee OAuth (each employee authorizes)</option>
-            </select></label>
-          <label class="field" id="cmcpSystemCredentialField"><span id="cmcpSystemCredentialLabel" data-i18n="cmcp.credential">Credential</span>
-            <input type="password" id="cmcpSystemCredential" autocomplete="new-password" /></label>
+
+        <div id="cmcpGenericFields">
+          <label class="field"><span data-i18n="cmcp.colUrl">Address</span>
+            <input type="url" id="cmcpSystemUrl" placeholder="https://ticketing.internal/api" autocomplete="off" /></label>
+          <div class="field-row">
+            <label class="field"><span data-i18n="cmcp.colAuth">Authentication</span>
+              <select id="cmcpSystemAuth">
+                <option value="NONE" data-i18n="perm.authNone">None</option>
+                <option value="BEARER" data-i18n="cmcp.auth.BEARER">Bearer token</option>
+                <option value="API_KEY_HEADER" data-i18n="cmcp.auth.API_KEY_HEADER">API key (header)</option>
+                <option value="API_KEY_QUERY" data-i18n="cmcp.auth.API_KEY_QUERY">API key (query)</option>
+                <option value="BASIC" data-i18n="cmcp.auth.BASIC">Basic (user:password)</option>
+                <option value="PERSONAL_TOKEN" data-i18n="cmcp.auth.PERSONAL_TOKEN">Personal token (each employee connects)</option>
+                <option value="SHARED_AND_PERSONAL" data-i18n="cmcp.auth.SHARED_AND_PERSONAL">Company credential + personal token for writes</option>
+                <option value="OAUTH" data-i18n="cmcp.auth.OAUTH">Employee OAuth (each employee authorizes)</option>
+              </select></label>
+            <label class="field" id="cmcpSystemCredentialField"><span id="cmcpSystemCredentialLabel" data-i18n="cmcp.credential">Credential</span>
+              <input type="password" id="cmcpSystemCredential" autocomplete="new-password" /></label>
+          </div>
+          <p class="field-hint" id="cmcpSystemCredentialHint"></p>
+          <label class="field"><span data-i18n="cmcp.config">Settings (JSON)</span>
+            <textarea id="cmcpSystemConfig" rows="2" placeholder='{"headerName":"X-API-Key","allowPrivate":true,"hostWhitelist":["ticketing.internal"]}'></textarea></label>
+          <p class="field-hint" data-i18n="cmcp.configHint">headerName / queryParam (API key placement), timeoutMs, maxResultBytes, allowPrivate (internal or plain-http addresses), hostWhitelist, identityPassthrough, headers.</p>
         </div>
-        <p class="field-hint" id="cmcpSystemCredentialHint"></p>
-        <label class="field"><span data-i18n="cmcp.config">Settings (JSON)</span>
-          <textarea id="cmcpSystemConfig" rows="4" placeholder='{"headerName":"X-API-Key","allowPrivate":true,"hostWhitelist":["ticketing.internal"]}'></textarea></label>
-        <p class="field-hint" data-i18n="cmcp.configHint">headerName / queryParam (API key placement), timeoutMs, maxResultBytes, allowPrivate (internal or plain-http addresses), hostWhitelist, identityPassthrough, headers.</p>
+
+        <div id="cmcpDbFields" hidden>
+          <div class="field-row">
+            <label class="field"><span data-i18n="cmcp.fHost">Host</span>
+              <input type="text" id="cmcpDbHost" placeholder="db.internal" autocomplete="off" /></label>
+            <label class="field"><span data-i18n="cmcp.fPort">Port</span>
+              <input type="number" id="cmcpDbPort" min="1" max="65535" /></label>
+            <label class="field"><span data-i18n="cmcp.fDatabase">Database</span>
+              <input type="text" id="cmcpDbName" autocomplete="off" /></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span data-i18n="cmcp.fUser">Username</span>
+              <input type="text" id="cmcpDbUser" autocomplete="off" /></label>
+            <label class="field"><span data-i18n="cmcp.fPassword">Password</span>
+              <input type="password" id="cmcpDbPass" autocomplete="new-password" /></label>
+          </div>
+          <p class="field-hint" id="cmcpDbPassHint" data-i18n="cmcp.keepSecret" hidden>Set; leave blank to keep it.</p>
+          <div class="field-row">
+            <label class="field"><span data-i18n="cmcp.fMaxRows">Max rows</span>
+              <input type="number" id="cmcpDbMaxRows" min="1" max="1000" value="100" /></label>
+            <label class="field"><span data-i18n="cmcp.fTimeout">Query timeout (s)</span>
+              <input type="number" id="cmcpDbTimeout" min="1" max="60" value="10" /></label>
+          </div>
+        </div>
+
+        <div id="cmcpKafkaFields" hidden>
+          <label class="field"><span data-i18n="cmcp.fBrokers">Brokers</span>
+            <input type="text" id="cmcpKafkaBrokers" placeholder="10.0.0.5:9092,10.0.0.6:9092" autocomplete="off" /></label>
+          <p class="field-hint" data-i18n="cmcp.fBrokersHint">host:port, comma separated.</p>
+          <div class="field-row">
+            <label class="field"><span data-i18n="cmcp.fSasl">SASL</span>
+              <select id="cmcpKafkaSasl">
+                <option value="NONE" data-i18n="perm.authNone">None</option>
+                <option value="PLAIN">PLAIN</option>
+                <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+                <option value="SCRAM-SHA-512">SCRAM-SHA-512</option>
+              </select></label>
+            <label class="field" id="cmcpKafkaUserField" hidden><span data-i18n="cmcp.fUser">Username</span>
+              <input type="text" id="cmcpKafkaUser" autocomplete="off" /></label>
+            <label class="field" id="cmcpKafkaPassField" hidden><span data-i18n="cmcp.fPassword">Password</span>
+              <input type="password" id="cmcpKafkaPass" autocomplete="new-password" /></label>
+          </div>
+          <p class="field-hint" id="cmcpKafkaPassHint" data-i18n="cmcp.keepSecret" hidden>Set; leave blank to keep it.</p>
+          <label class="check-field"><input type="checkbox" id="cmcpKafkaTls" data-toggle /><span data-i18n="cmcp.fTls">TLS</span></label>
+        </div>
+
+        <div id="cmcpAllowPrivateField" hidden>
+          <label class="check-field"><input type="checkbox" id="cmcpAllowPrivate" data-toggle />
+            <span data-i18n="cmcp.fAllowPrivate">Allow internal addresses</span></label>
+        </div>
         <label class="check-field"><input type="checkbox" id="cmcpSystemEnabled" data-toggle />
           <span data-i18n="cmcp.enabled">Enabled (visible to agents)</span></label>
         <p class="field-hint kb-modal__error" id="cmcpSystemError" hidden></p>
@@ -2512,6 +2535,10 @@
               <option value="GET">GET</option><option value="POST">POST</option><option value="PUT">PUT</option>
               <option value="PATCH">PATCH</option><option value="DELETE">DELETE</option>
               <option value="RPC">RPC</option><option value="SQL">SQL</option>
+              <option value="SQL_QUERY">SQL_QUERY</option><option value="SQL_TABLES">SQL_TABLES</option>
+              <option value="SQL_DESCRIBE">SQL_DESCRIBE</option>
+              <option value="KAFKA_TOPICS">KAFKA_TOPICS</option><option value="KAFKA_READ">KAFKA_READ</option>
+              <option value="KAFKA_PRODUCE">KAFKA_PRODUCE</option>
             </select></label>
           <label class="field"><span data-i18n="cmcp.colPath">Path</span>
             <input type="text" id="cmcpToolPath" placeholder="/tickets/{id}" autocomplete="off" /></label>
@@ -2651,6 +2678,10 @@
           <button type="button" class="model-tab is-active" role="tab" aria-selected="true"
                   data-login-tab="methods" data-i18n="lc.tabMethods">Sign-in methods</button>
           <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-login-tab="sso" data-i18n="lc.tabSso">SSO</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-login-tab="mfa" data-i18n="lc.tabMfa">Two-step verification</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
                   data-login-tab="codes" data-i18n="lc.tabCodes">Code limits</button>
         </div>
         <form class="settings-form" id="loginConfigForm">
@@ -2661,13 +2692,23 @@
               <span data-i18n="lc.passwordEnabled">Enable username &amp; password sign-in</span></label>
             <label class="check-field"><input type="checkbox" id="lcPhoneEnabled" data-toggle />
               <span data-i18n="lc.phoneEnabled">Enable phone verification-code sign-in</span></label>
+            <p class="field-hint mc-lc-hint" id="lcPhoneHint" hidden><span data-i18n="lc.phoneNeedsSms">Phone sign-in sends codes through the SMS provider: configure and verify it first.</span>
+              <a href="#sms-provider" data-i18n="lc.goSms">SMS provider</a></p>
             <label class="check-field"><input type="checkbox" id="lcForceSso" data-toggle />
               <span data-i18n="lc.ssoForced">Only allow SSO sign-in</span></label>
+            <p class="field-hint mc-lc-hint" id="lcSsoHint" hidden><span data-i18n="lc.ssoNeedsConfig">SSO isn't configured yet: turn on at least one SSO method first, then you can allow only SSO sign-in.</span>
+              <button type="button" class="link-btn" id="lcGoSso" data-i18n="lc.goSso">Configure SSO</button></p>
+            <p class="field-hint" data-i18n="lc.ssoForcedHint">When on, password and phone sign-in are refused for everyone. Configure at least one SSO method (WeCom / Feishu / DingTalk / OIDC) first.</p>
+            <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
+          </section>
+          </div>
+          <div class="login-panel" data-login-panel="mfa" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secMfa">Two-step verification</h3>
             <label class="check-field"><input type="checkbox" id="lcForceMfa" data-toggle />
               <span data-i18n="lc.mfaForced">Require two-step verification for everyone</span></label>
             <p class="field-hint" data-i18n="lc.mfaForcedHint">People without an authenticator app set one up the next time they sign in; nobody is locked out.</p>
-            <p class="field-hint" data-i18n="lc.ssoForcedHint">When on, password and phone sign-in are refused for everyone. Configure at least one SSO method (WeCom / Feishu / DingTalk / OIDC) first.</p>
-            <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
+            <p class="field-hint" data-i18n="lc.mfaHint">No third-party service needs to be configured: each person binds their own TOTP authenticator app.</p>
           </section>
           </div>
           <div class="login-panel" data-login-panel="codes" hidden>
@@ -2687,6 +2728,30 @@
           <div class="settings-actions">
             <button type="submit" class="btn btn--primary" id="lcSaveBtn" data-i18n="common.save">Save</button>
             <span class="settings-status" id="lcStatus"></span>
+          </div>
+        </form>
+        <form class="settings-form" id="ssoForm" hidden>
+          <div class="login-panel" data-login-panel="sso">
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="lc.ssoSecTitle">Single sign-on (SSO)</h3>
+              <p class="field-hint" data-i18n="lc.ssoIntro">People sign in with their company account instead of a password. WeCom / Feishu / DingTalk use the company app set up under Office suites; any other OpenID Connect provider is configured below.</p>
+              <div class="sso-methods" id="ssoMethods"></div>
+            </section>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="lc.oidcTitle">OpenID Connect provider (OIDC)</h3>
+              <div class="conn-section" id="ssoOidcFields"></div>
+              <label class="field" id="ssoCallbackField"><span data-i18n="int.callback">Callback URL</span>
+                <input type="text" id="ssoCallback" readonly />
+                <small class="field-hint" data-i18n="int.callbackHint"></small></label>
+              <label class="check-field"><input type="checkbox" id="ssoEnabled" data-toggle />
+                <span data-i18n="lc.oidcEnabled">Enable SSO with this provider</span></label>
+              <p class="field-hint mc-lc-hint" id="ssoEnableHint" data-i18n="lc.oidcEnableHint">Fill in the required fields first; it can be switched on once they are complete.</p>
+              <p class="field-hint kb-modal__error" id="ssoError" hidden></p>
+              <div class="settings-actions">
+                <button type="submit" class="btn btn--primary" id="ssoSaveBtn" data-i18n="common.save">Save</button>
+                <span class="settings-status" id="ssoStatus"></span>
+              </div>
+            </section>
           </div>
         </form>
       </div>
@@ -2713,6 +2778,17 @@
             </div>
             <div id="smsCredFields" class="field-row"></div>
             <p class="field-hint" id="smsCredHint"></p>
+            <p class="field-hint sms-verify-state" id="smsVerifyState"></p>
+          </section>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="sms.verifyTitle">Verify the SMS settings</h3>
+            <p class="field-hint" data-i18n="sms.verifyHint">Save the settings above first, then send a test message to a phone number. Phone sign-in can be turned on only after a test message goes through.</p>
+            <div class="field-row sms-test-row">
+              <label class="field"><span data-i18n="sms.testPhone">Phone number for the test message</span>
+                <input type="tel" id="smsTestPhone" maxlength="32" autocomplete="off" data-i18n-ph="sms.testPhonePh" /></label>
+              <button type="button" class="btn" id="smsTestBtn" data-i18n="sms.sendTest">Send test SMS</button>
+            </div>
+            <p class="field-hint" id="smsTestMsg"></p>
           </section>
           <p class="field-hint kb-modal__error" id="smsError" hidden></p>
           <div class="settings-actions">
@@ -2729,18 +2805,44 @@
           <h2 class="admin__title" data-i18n="int.title">Integrations</h2>
           <p class="admin__sub" data-i18n="int.sub">The company's own apps on outside systems.</p>
         </div>
-        <button class="btn btn--primary" id="addConnectorBtn" type="button" data-i18n="conn.add" hidden>+ Add connector</button>
       </div>
       <div class="admin__body">
-        <table class="ctable">
-          <thead>
-            <tr><th data-i18n="int.colSystem">System</th><th data-i18n="conn.colSource">Source</th>
-              <th data-i18n="conn.colType">Type</th><th data-i18n="int.colStatus">Status</th>
-              <th data-i18n="int.colConfig">Settings</th><th class="ctable__actions-col"></th></tr>
-          </thead>
-          <tbody id="intRows"></tbody>
-        </table>
+        <div class="t-status-tabs" id="intTabs" role="tablist" hidden></div>
+        <div class="int-grid" id="intGrid"></div>
+      </div>
+    </section>
 
+    <!-- System Settings → Organisation: whether the organisation syncs, from where, and how. -->
+    <section class="admin" data-pane="org-settings" aria-label="Organisation sync" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="org.syncTitle">Organisation sync</h2>
+          <p class="admin__sub" data-i18n="org.syncSub">Whether the organisation syncs, where it syncs from, and how.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <section class="settings-card">
+          <h3 class="settings-card__title" data-i18n="org.syncCardTitle">Directory sync</h3>
+          <div class="field-row">
+            <label class="field"><span data-i18n="org.sourceLabel">Source</span>
+              <select id="orgProvider">
+                <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
+                <option value="feishu">飞书 / Lark</option>
+                <option value="dingtalk">钉钉</option>
+                <option value="wecom">企业微信</option>
+              </select>
+              <small class="field-hint" data-i18n="org.sourceHint">Only office suites configured and switched on under Office suites can be chosen.</small></label>
+            <label class="check-field"><input type="checkbox" id="orgSyncEnabled" data-toggle /><span data-i18n="org.syncEnabled">Sync the organisation from the directory</span></label>
+          </div>
+          <div class="field">
+            <span data-i18n="org.syncStrategyLabel">Sync strategy</span>
+            <p class="field-hint" data-i18n="org.syncStrategyText">Runs every hour, immediately when the directory changes, and retries twice after a failure.</p>
+          </div>
+          <div class="org-toolbar">
+            <span class="org-synced" id="orgSyncStatus"></span>
+            <button type="button" class="btn btn--sm" id="orgSyncNow" hidden data-i18n="org.syncNow">Sync now</button>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -2748,95 +2850,12 @@
       <div class="admin__head">
         <div>
           <h2 class="admin__title" data-i18n="suite.pageTitle">Office suites</h2>
-          <p class="admin__sub" data-i18n="suite.pageSub">The company's office software: its app credentials, and what the organisation follows.</p>
+          <p class="admin__sub" data-i18n="suite.pageSub">The company's office software and its app credentials. The organisation follows them under Organisation.</p>
         </div>
       </div>
       <div class="admin__body">
-        <div class="model-tabs page-tabs office-tabs" id="officeTabs" role="tablist">
-          <button type="button" class="model-tab is-active" role="tab" aria-selected="true"
-                  data-office-tab="suites" data-i18n="suite.tabSuites">Office suites</button>
-          <button type="button" class="model-tab" role="tab" aria-selected="false"
-                  data-office-tab="messages" data-i18n="suite.tabMessages">Messages</button>
-          <button type="button" class="model-tab" role="tab" aria-selected="false"
-                  data-office-tab="bindings" data-i18n="suite.tabBindings">Chat bindings</button>
-          <button type="button" class="model-tab" role="tab" aria-selected="false"
-                  data-office-tab="compliance" data-i18n="suite.tabCompliance">Retention and export</button>
-        </div>
-
-        <div class="office-panel" data-office-panel="suites">
-        <section class="settings-card" id="sfSuiteCard">
-                      <h3 class="settings-card__title"><span data-i18n="suite.title">Office suite</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="suite.hint">Choose the suite your company uses and the organisation follows its address book (read-only here). Its credentials are the ones on the Connections page.</span></span></h3>
-                      <label class="field"><span data-i18n="suite.label">Office suite</span>
-                        <select id="sfSuite">
-                          <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
-                          <option value="feishu">飞书 / Lark</option>
-                          <option value="dingtalk">钉钉</option>
-                          <option value="wecom">企业微信</option>
-                        </select></label>
-                      <label class="check-field" id="sfSuiteAutoField" hidden><input type="checkbox" id="sfSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
-                      <p class="field-hint" id="sfSuiteStatus"></p>
-                    </section>
+        <div class="office-suites">
           <div class="suite-grid" id="suitePanels"></div>
-        </div>
-
-        <div class="office-panel" data-office-panel="messages" hidden>
-          <section class="settings-card" aria-labelledby="channelApprovalsTitle">
-            <h3 id="channelApprovalsTitle" data-i18n="chan.approvals">Messages waiting for approval</h3>
-            <p class="admin__sub" data-i18n="chan.approvalsSub">A proactive message an agent wants to put on a channel waits here until an administrator approves it.</p>
-            <div id="channelApprovalRows"></div>
-            <p class="admin__empty" id="channelApprovalsEmpty" data-i18n="chan.noApprovals" hidden>Nothing is waiting.</p>
-          </section>
-
-          <section class="settings-card" aria-labelledby="channelSendTitle">
-            <h3 id="channelSendTitle" data-i18n="chan.send">Send a message</h3>
-            <p class="admin__sub" data-i18n="chan.sendHint">Attachments are Files ids, comma-separated. Feishu and WeCom send them; DingTalk does not yet.</p>
-            <form class="channel-form" id="channelSendForm">
-              <label><span data-i18n="chan.owner">Recipient user id</span><input id="csOwner" required></label>
-              <label><span data-i18n="chan.channel">Channel</span><select id="csChannel"></select></label>
-              <label><span data-i18n="chan.text">Text</span><textarea id="csText" rows="2"></textarea></label>
-              <label><span data-i18n="chan.files">Attachment file ids (comma-separated)</span><input id="csFiles"></label>
-              <label><span data-i18n="chan.format">Format</span><select id="csFormat">
-                <option value="text" data-i18n="chan.formatText">Text</option>
-                <option value="markdown" data-i18n="chan.formatMarkdown">Markdown</option>
-                <option value="card" data-i18n="chan.formatCard">Card</option>
-              </select></label>
-              <button type="submit" class="btn btn--primary btn--sm" data-i18n="chan.sendBtn">Send</button>
-            </form>
-          </section>
-        </div>
-
-        <div class="office-panel" data-office-panel="bindings" hidden>
-          <section class="settings-card" aria-labelledby="channelBindingsTitle">
-            <h3 id="channelBindingsTitle" data-i18n="chan.bindings">Chats bound to projects</h3>
-            <p class="admin__sub" data-i18n="chan.bindingsSub">Messages in a bound chat feed that project's inbox.</p>
-            <div id="channelBindingRows"></div>
-            <p class="admin__empty" id="channelBindingsEmpty" data-i18n="chan.noBindings" hidden>No chat is bound yet.</p>
-            <form class="channel-form" id="channelBindingForm">
-              <label><span data-i18n="chan.channel">Channel</span><select id="cbChannel"></select></label>
-              <label><span data-i18n="chan.chatId">Chat id</span><input id="cbChat" required></label>
-              <label><span data-i18n="chan.projectId">Project id</span><input id="cbProject" required></label>
-              <label><span data-i18n="chan.robotWebhook">Group robot webhook (optional)</span><input id="cbWebhook"></label>
-              <button type="submit" class="btn btn--primary btn--sm" data-i18n="chan.bind">Bind</button>
-            </form>
-          </section>
-        </div>
-
-        <div class="office-panel" data-office-panel="compliance" hidden>
-          <section class="settings-card" aria-labelledby="channelComplianceTitle">
-            <h3 id="channelComplianceTitle" data-i18n="chan.compliance">Retention and export</h3>
-            <p class="admin__sub" data-i18n="chan.complianceSub">Received messages are cleared after the retention period; an export is written to the audit log.</p>
-            <form class="channel-form" id="channelRetentionForm">
-              <label><span data-i18n="chan.retentionDays">Retention (days)</span><input id="crDays" type="number" min="1" required></label>
-              <button type="submit" class="btn btn--primary btn--sm" data-i18n="chan.saveRetention">Save</button>
-            </form>
-            <form class="channel-form" id="channelExportForm">
-              <label><span data-i18n="chan.from">From</span><input id="ceFrom" type="datetime-local" required></label>
-              <label><span data-i18n="chan.to">To</span><input id="ceTo" type="datetime-local" required></label>
-              <label><span data-i18n="chan.ownerOptional">User id (optional)</span><input id="ceOwner"></label>
-              <button type="submit" class="btn btn--sm" data-i18n="chan.export">Export</button>
-            </form>
-            <p class="admin__sub" id="channelExportHint" hidden></p>
-          </section>
         </div>
       </div>
     </section>
@@ -2988,7 +3007,6 @@
       </div>
       <div class="model-tabs page-tabs settings-tabs" id="companyTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-company-tab="profile" data-i18n="settings.companyTabProfile">Basic info</button>
-        <button type="button" class="model-tab" data-company-tab="quota" data-i18n="settings.companyTabQuota">Quotas</button>
         <button type="button" class="model-tab" data-company-tab="memory" data-i18n="settings.companyTabMemory">Company memory</button>
       </div>
       <div class="admin__body settings-body">
@@ -3013,31 +3031,13 @@
                 </div>
                 <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
                   <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
-                <label class="field"><span class="field__label"><span data-i18n="settings.companyTimezone">Company time zone</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.companyTimezoneHint">Days in the dashboard and usage analytics are cut in this time zone. Leave it empty to follow each viewer's browser. Example: Asia/Shanghai</span></span></span>
-                  <input type="text" id="sfCompanyTimezone" placeholder="Asia/Shanghai" autocomplete="off" /></label>
-                <label class="check-field"><input type="checkbox" id="sfAllowCliCompanyKey" /><span data-i18n="settings.allowCliCompanyKey">Allow CLIs to hold the company API key directly</span></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.companyTimezone">Company time zone</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.companyTimezoneHint">Days in the dashboard and usage analytics are cut in this time zone. Leave it empty to follow each viewer's browser.</span></span></span>
+                  <select id="sfCompanyTimezone"></select></label>
               </section>
             <div class="settings-form__actions">
               <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
               <span class="settings-form__status" id="sfStatus" role="status"></span>
             </div>
-          </div>
-          <div data-company-panel="quota" hidden>
-  <section class="settings-card" id="sfQuotaCard">
-                <h3 class="settings-card__title"><span data-i18n="settings.quotaTitle">Company quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.quotaHint">The company's own limits; 0 means unlimited. Accounts: how many people the company may have. Running tasks: how many tasks may run at once. Model tokens: the month's token budget for all runs.</span></span></h3>
-                <div class="field-row">
-                  <label class="field"><span data-i18n="settings.quotaUsers">Accounts</span>
-                    <input type="number" id="sfQuotaUsers" min="0" step="1" /></label>
-                  <label class="field"><span data-i18n="settings.quotaTasks">Tasks running at once</span>
-                    <input type="number" id="sfQuotaTasks" min="0" step="1" /></label>
-                  <label class="field"><span data-i18n="settings.quotaTokens">Model tokens per month</span>
-                    <input type="number" id="sfQuotaTokens" min="0" step="1" /></label>
-                </div>
-                <p class="field-hint" id="sfQuotaUsage"></p>
-                <div class="wk-created__actions">
-                  <button type="button" class="btn btn--sm btn--primary" id="sfQuotaSave" data-i18n="common.save">Save</button>
-                </div>
-              </section>
           </div>
         </form>
         <div data-company-panel="memory" hidden>
@@ -3256,6 +3256,7 @@
       </div>
       <div class="model-tabs page-tabs settings-tabs" id="quotaTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-quota-tab="default" data-i18n="quota.tabDefault">Per-person quota</button>
+        <button type="button" class="model-tab" data-quota-tab="company" data-i18n="quota.tabCompany">Company quotas</button>
         <button type="button" class="model-tab" data-quota-tab="currency" data-i18n="quota.tabCurrency">Display currency & rate</button>
         <button type="button" class="model-tab" data-quota-tab="credits" data-i18n="quota.tabCredits">Qoder credit price</button>
       </div>
@@ -3267,6 +3268,23 @@
                             <input type="number" id="sfUserQuota" min="0" step="1" data-i18n-ph="quota.defaultPh" /></label>
             <div class="wk-created__actions">
               <button type="button" class="btn btn--sm btn--primary" id="sfQuotaDefaultSave" data-i18n="common.save">Save</button>
+            </div>
+          </section>
+        </div>
+        <div data-quota-panel="company" hidden>
+          <section class="settings-card" id="sfQuotaCard">
+            <h3 class="settings-card__title"><span data-i18n="settings.quotaTitle">Company quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.quotaHint">The company's own limits; 0 means unlimited. Accounts: how many people the company may have. Running tasks: how many tasks may run at once. Monthly budget: the most the company may spend on models each month (USD).</span></span></h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="settings.quotaUsers">Accounts</span>
+                <input type="number" id="sfQuotaUsers" min="0" step="1" /></label>
+              <label class="field"><span data-i18n="settings.quotaTasks">Tasks running at once</span>
+                <input type="number" id="sfQuotaTasks" min="0" step="1" /></label>
+              <label class="field"><span data-i18n="settings.quotaBudget">Monthly budget (USD)</span>
+                <input type="number" id="sfQuotaBudget" min="0" step="1" /></label>
+            </div>
+            <p class="field-hint" id="sfQuotaUsage"></p>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--sm btn--primary" id="sfQuotaSave" data-i18n="common.save">Save</button>
             </div>
           </section>
         </div>
@@ -3307,6 +3325,7 @@
       <div class="model-tabs page-tabs settings-tabs" id="chatTasksTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-ct-tab="chat" data-i18n="settings.chatTabChat">Conversations</button>
         <button type="button" class="model-tab" data-ct-tab="tasks" data-i18n="settings.chatTabTasks">Tasks</button>
+        <button type="button" class="model-tab" data-ct-tab="docStyle" data-i18n="settings.chatTabDocStyle">Document standard</button>
       </div>
       <div class="admin__body settings-body">
         <div data-ct-panel="chat">
@@ -3318,12 +3337,6 @@
                 <label class="field"><span class="field__label"><span data-i18n="settings.reqChildConcurrency">Max concurrent child requirements per parent</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.reqChildConcurrencyHint">How many child requirements under one parent can be DOING at the same time (1–5).</span></span></span>
                   <input type="number" id="sfReqChildConcurrency" min="1" max="5" step="1" /></label>
               </section>
-  <section class="settings-card">
-                <h3 class="settings-card__title" data-i18n="settings.sectionDocStyle">Document standard</h3>
-                <label class="check-field"><input type="checkbox" id="sfDocStyleOn" /><span data-i18n="settings.docStyleOn">Put the standard in every task and conversation</span></label>
-                <label class="field"><span class="field__label"><span data-i18n="settings.docStyleSkill">Skill the standard comes from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.docStyleHint">A short version (about 2,000 characters) of the skill goes into the system prompt of every task and conversation, and Markdown files are checked against its word list. Default: the 去 AI 味写作规范 skill.</span></span></span>
-                  <select id="sfDocStyleSkill"></select></label>
-              </section>
           <div class="wk-created__actions">
             <button type="button" class="btn btn--sm btn--primary" id="sfChatSave" data-i18n="common.save">Save</button>
           </div>
@@ -3333,6 +3346,26 @@
           <div id="sfPlugins"></div>
           <div class="wk-created__actions">
             <button type="button" class="btn btn--sm btn--primary" id="sfTasksSave" data-i18n="common.save">Save</button>
+          </div>
+        </div>
+        <div data-ct-panel="docStyle" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.sectionDocStyle">Document standard</h3>
+            <label class="check-field"><input type="checkbox" id="sfDocStyleOn" data-toggle /><span data-i18n="settings.docStyleOn">Put the standard in every task and conversation</span></label>
+            <div class="docstyle-presets" id="sfDocStylePresets">
+              <span class="docstyle-presets__label" data-i18n="settings.docStylePresets">Presets</span>
+              <button type="button" class="btn btn--ghost btn--sm" data-doc-preset="concise" data-i18n="settings.docStylePreset.concise">Concise report</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-doc-preset="tech" data-i18n="settings.docStylePreset.tech">Technical doc</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-doc-preset="article" data-i18n="settings.docStylePreset.article">External article</button>
+              <button type="button" class="btn btn--ghost btn--sm" data-doc-preset="weekly" data-i18n="settings.docStylePreset.weekly">Weekly update</button>
+            </div>
+            <label class="field"><span class="field__label"><span data-i18n="settings.docStyleText">Company document standard and limits</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.docStyleHint">This text goes into the system prompt of every task and conversation (cut to about 2,000 characters). Leave it blank to use the default plain-writing standard. Markdown files are still checked against the built-in word list.</span></span></span>
+              <textarea id="sfDocStyleText" rows="8" maxlength="2000" data-i18n-ph="settings.docStylePlaceholder"></textarea>
+            </label>
+            <p class="field-hint" id="sfDocStyleCount"></p>
+          </section>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--sm btn--primary" id="sfDocStyleSave" data-i18n="common.save">Save</button>
           </div>
         </div>
       </div>
@@ -3349,6 +3382,7 @@
         <button type="button" class="model-tab" data-inbox-tab="people" data-i18n="settings.inboxTabPeople">Important people & urgent words</button>
         <button type="button" class="model-tab" data-inbox-tab="model" data-i18n="settings.inboxTabModel">Model decisions</button>
         <button type="button" class="model-tab" data-inbox-tab="merge" data-i18n="settings.inboxTabMerge">Merging & suggestions</button>
+        <button type="button" class="model-tab" data-inbox-tab="retention" data-i18n="settings.inboxTabRetention">Retention</button>
       </div>
       <div class="admin__body settings-body">
         <div data-inbox-panel="pacing">
@@ -3428,12 +3462,43 @@
             
           </section>
         </div>
+        <div data-inbox-panel="retention" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabRetention">Retention</h3>
+            <label class="field"><span class="field__label"><span data-i18n="settings.inboxRetentionDays">Keep received messages for (days)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxRetentionDaysHint">Messages received in the inbox are deleted after this many days. 1 to 3650 days.</span></span></span>
+              <input id="sfInboxRetentionDays" type="number" min="1" max="3650" /></label>
+          </section>
+        </div>
         <div class="wk-created__actions">
           <button type="button" class="btn btn--sm btn--primary" id="sfInboxSave" data-i18n="common.save">Save</button>
         </div>
       </div>
     </section>
 
+
+    <section class="admin" data-pane="requirement-settings" aria-label="Requirements" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="settings.reqPageTitle">Requirements</h2></div>
+      </div>
+      <div class="admin__body settings-body">
+        <section class="settings-card">
+          <h3 class="settings-card__title" data-i18n="settings.reqCardTitle">Where requirements live</h3>
+          <p class="field-hint" data-i18n="settings.reqHint">Choose one: the built-in requirement space, or an external requirement platform. Agent requirement work goes to whichever is chosen.</p>
+          <label class="field"><span data-i18n="settings.reqMode">Requirement management</span>
+            <select id="sfReqMode">
+              <option value="builtin" data-i18n="settings.reqModeBuiltin">Built-in requirements</option>
+              <option value="external" data-i18n="settings.reqModeExternal">External software</option>
+            </select></label>
+          <label class="field" id="sfReqConnectorField" hidden><span data-i18n="settings.reqConnector">External software connector</span>
+            <select id="sfReqConnector"></select>
+            <span class="field-hint" data-i18n="settings.reqConnectorHint">Only Jira (Cloud / Data Center) and Confluence connectors can be the requirement platform. Agents read and write requirements through this connector's MCP tools.</span></label>
+          <p class="field-hint kb-modal__error" id="sfReqError" hidden></p>
+        </section>
+        <div class="wk-created__actions">
+          <button type="button" class="btn btn--sm btn--primary" id="sfReqSave" data-i18n="common.save">Save</button>
+        </div>
+      </div>
+    </section>
 
     <section class="admin" data-pane="alerts" aria-label="Alerts & notifications" hidden>
       <div class="admin__head">
@@ -3627,39 +3692,6 @@
         </div>
     </section>
 
-    <section class="admin" data-pane="req-source" aria-label="Requirement" hidden>
-      <div class="admin__head">
-        <div>
-          <h2 class="admin__title" data-i18n="rqsrc.title">Requirement</h2>
-        </div>
-      </div>
-      <div class="admin__body">
-        <section class="settings-card">
-          <p class="field-hint" data-i18n="rqsrc.hint">Requirements stay built-in until a mapping is confirmed here. Reading uses each person's own authorization, the company's as fallback; writing only ever uses the person's own.</p>
-          <p class="rqsrc-state" id="rqsrcState"></p>
-          <label class="field"><span data-i18n="rqsrc.connector">Connector</span>
-            <select id="rqsrcConnector"></select></label>
-          <div class="rqsrc-actions">
-            <button type="button" class="btn" id="rqsrcDiscover" data-i18n="rqsrc.discover">Read tools and propose a mapping</button>
-            <button type="button" class="btn" id="rqsrcTrial" data-i18n="rqsrc.trial">Try the first 5</button>
-            <button type="button" class="btn btn--primary" id="rqsrcConfirm" data-i18n="rqsrc.confirm">Confirm and use it</button>
-          </div>
-          <p class="field-hint kb-modal__error" id="rqsrcError" hidden></p>
-          <div class="rqsrc-notes" id="rqsrcNotes"></div>
-          <label class="field"><span class="field__label"><span data-i18n="rqsrc.mapping">Mapping</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="rqsrc.mappingHint">Which tool each operation calls and where its fields are. Proposed by the model; edit it if something is off, then try it.</span></span></span>
-            <textarea id="rqsrcMapping" rows="14" spellcheck="false"></textarea></label>
-          <div id="rqsrcTrialBox" hidden>
-            <h4 class="rqsrc-subhead" data-i18n="rqsrc.trialTitle">What it would show</h4>
-            <table class="ctable rqsrc-trial"><thead><tr>
-              <th data-i18n="rqsrc.colKey">Key</th><th data-i18n="rqsrc.colTitle">Title</th>
-              <th data-i18n="rqsrc.colStatus">Status</th><th data-i18n="rqsrc.colPriority">Priority</th>
-            </tr></thead><tbody id="rqsrcTrialRows"></tbody></table>
-            <p class="field-hint" id="rqsrcTrialEmpty" data-i18n="rqsrc.trialEmpty" hidden>Nothing came back; check the mapping or the other side's project.</p>
-          </div>
-        </section>
-      </div>
-    </section>
-
     <section class="rq-space" data-pane="requirements" data-i18n-aria="nav.requirements" aria-label="Requirements" hidden>
       <aside class="rq-scopes" id="rqScopes" data-i18n-aria="rq.scope" aria-label="Requirement scope"></aside>
       <div class="rq-main" id="rqMain">
@@ -3668,7 +3700,6 @@
           <span class="rq-bar__working" id="rqWorking"></span>
           <button type="button" class="rq-chip rq-chip--needs" id="rqNeedsFilter" hidden></button>
           <button type="button" class="rq-chip" id="rqParkedFilter" data-i18n="rq.parked">Parked</button>
-          <span class="rq-bar__source" id="rqSource"></span>
         </div>
         <p class="rq-muted" id="rqLoadError" role="status" hidden></p>
         <div class="rq-tags" id="rqTags"></div>
@@ -3899,8 +3930,10 @@
         <small class="field-hint" data-i18n="int.callbackHint"></small></label>
       <button type="button" class="link-btn int-guide-link" id="intGuideLink" data-i18n="int.guideOpen">Where do I get these? Setup guide →</button>
       <label class="check-field"><input type="checkbox" id="intEnabled" data-toggle /><span data-i18n="int.enabled">Enabled</span></label>
+      <p class="field-hint ak-test" id="intTestResult" hidden></p>
       <p class="field-hint kb-modal__error" id="intError" hidden></p>
       <div class="modal__actions">
+        <button type="button" class="btn" id="intTest" data-i18n="int.test" hidden>Test</button>
         <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="intSubmit" data-i18n="common.save">Save</button>
       </div>
@@ -3933,7 +3966,7 @@
             <option value="infra" data-i18n="conn.cat.infra">Infrastructure</option>
             <option value="other" data-i18n="conn.cat.other">Other</option>
           </select></label>
-        <label class="field" id="cfProductField"><span data-i18n="conn.fProduct">Product</span>
+        <label class="field" id="cfProductField" hidden><span data-i18n="conn.fProduct">Product</span>
           <select id="cfProduct">
             <option value="" data-i18n="conn.product.custom">Custom MCP server</option>
             <option value="jira-cloud">Jira Cloud</option>
@@ -4138,44 +4171,6 @@
         <button type="submit" class="btn btn--primary" id="inviteSubmit" data-i18n="co.inviteSubmit">Invite</button>
       </div>
     </form>
-  </div>
-
-  <!-- A project's settings: who and which agents are in it, its repositories, brief and memory. -->
-  <div class="modal pj-settings" id="pjSettings" hidden>
-    <div class="modal__backdrop" data-close></div>
-    <div class="modal__card pj-settings__card">
-      <div id="projDetailView">
-        <div class="admin__head proj-head">
-          <div>
-            <h2 class="admin__title"><span id="projName"></span> <span class="pill proj-state" id="projState"></span></h2>
-            <p class="admin__sub" id="projDesc"></p>
-            <p class="admin__sub proj-visibility" id="projVisibility" hidden></p>
-          </div>
-          <div class="proj-head__actions">
-            <button class="btn btn--primary" id="projInviteBtn" type="button" data-i18n="proj.invite">+ Invite</button>
-            <button class="btn" id="projEditBtn" type="button" data-i18n="common.edit">Edit</button>
-            <button class="btn" id="projArchiveBtn" type="button" data-i18n="proj.reopen">Reopen</button>
-            <button type="button" class="pj-icon-btn" data-close aria-label="Close">×</button>
-          </div>
-        </div>
-        <div class="model-tabs page-tabs" id="projDetailTabs" role="tablist">
-          <button type="button" class="model-tab is-active" data-tab="agents"><span data-i18n="proj.tabAgents">Agents</span> <b></b></button>
-          <button type="button" class="model-tab" data-tab="repos"><span data-i18n="proj.tabRepos">Repositories</span> <b></b></button>
-          <button type="button" class="model-tab" data-tab="context"><span data-i18n="proj.tabContext">Brief &amp; memory</span> <b></b></button>
-          <button type="button" class="model-tab" data-tab="members"><span data-i18n="proj.tabMembers">Members</span> <b></b></button>
-          <button type="button" class="model-tab" data-tab="reqsource"><span data-i18n="rqsrc.projectTab">Requirement source</span> <b></b></button>
-          <button type="button" class="model-tab" data-tab="channels"><span data-i18n="proj.tabChannels">Group chats</span> <b></b></button>
-        </div>
-        <div class="admin__body">
-          <!-- What the current tab can add (a repository, a memory entry…), and the brief on the context tab. -->
-          <div class="proj-tabbar" id="projTabBar" hidden></div>
-          <div class="proj-brief" id="projBrief" hidden></div>
-          <h4 class="proj-subhead" id="projRowsHead" hidden></h4>
-          <table class="ctable proj-table"><tbody id="projRows"></tbody></table>
-          <p class="kb-empty" id="projRowsEmpty" hidden></p>
-        </div>
-      </div>
-    </div>
   </div>
 
   <!-- One model's settings (admin, Supported models): its tier, prices and whether tasks may use it. -->
@@ -4686,6 +4681,7 @@
   </div>
 
   <script src="/js/core.js"></script>
+  <script src="/js/qr.js"></script>
   <script src="/js/mermaid-view.js"></script>
   <script src="/js/images.js"></script>
   <script src="/js/chat.js"></script>
@@ -4711,6 +4707,7 @@
   <script src="/js/skills.js"></script>
   <script src="/js/worktypes.js"></script>
   <script src="/js/connectors.js"></script>
+  <script src="/js/mcp-list.js"></script>
   <script src="/js/projects.js"></script>
   <script src="/js/requirements.js"></script>
   <script src="/js/tasks.js"></script>
@@ -4722,7 +4719,6 @@
   <script src="/js/settings.js"></script>
   <script src="/js/login-config.js"></script>
   <script src="/js/sms-provider.js"></script>
-  <script src="/js/requirement-source.js"></script>
   <script src="/js/model-prices.js"></script>
   <script src="/js/api-keys.js"></script>
   <script src="/js/integrations.js"></script>

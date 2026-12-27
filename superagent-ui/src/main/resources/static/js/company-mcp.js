@@ -1,5 +1,6 @@
-// SuperAgent UI — Admin → 公司 MCP: systems, tools (operations) and the call log (docs/superagent-company-mcp.html).
-// Admins only. Classic script sharing one global scope with the others.
+// SuperAgent UI — Admin → MCP 管理 → Systems: the company's internal systems turned into MCP tools (operations),
+// each system with its own detail page (docs/superagent-company-mcp.html). Admins only.
+// Classic script sharing one global scope with the others.
 "use strict";
 
 Object.assign(api, {
@@ -70,12 +71,16 @@ const cmcpEl = {
   importWarnings: document.getElementById("cmcpImportWarnings"),
   importPreviewBtn: document.getElementById("cmcpImportPreviewBtn"),
   importApplyBtn: document.getElementById("cmcpImportApplyBtn"),
-  toolFilter: document.getElementById("cmcpToolSystemFilter"),
-  callRows: document.getElementById("cmcpCallRows"),
-  callsEmpty: document.getElementById("cmcpCallsEmpty"),
-  callTool: document.getElementById("cmcpCallTool"),
-  callStatus: document.getElementById("cmcpCallStatus"),
-  callRefresh: document.getElementById("cmcpCallRefresh"),
+  listView: document.getElementById("cmcpListView"),
+  detailView: document.getElementById("cmcpDetailView"),
+  detailName: document.getElementById("cmcpDetailName"),
+  detailDesc: document.getElementById("cmcpDetailDesc"),
+  detailMeta: document.getElementById("cmcpDetailMeta"),
+  detailTest: document.getElementById("cmcpDetailTest"),
+  detailReflect: document.getElementById("cmcpDetailReflect"),
+  detailOpenApi: document.getElementById("cmcpDetailOpenApi"),
+  detailEdit: document.getElementById("cmcpDetailEdit"),
+  back: document.getElementById("cmcpBack"),
   sysModal: document.getElementById("cmcpSystemModal"),
   sysForm: document.getElementById("cmcpSystemForm"),
   sysTitle: document.getElementById("cmcpSystemTitle"),
@@ -91,6 +96,31 @@ const cmcpEl = {
   sysConfig: document.getElementById("cmcpSystemConfig"),
   sysEnabled: document.getElementById("cmcpSystemEnabled"),
   sysError: document.getElementById("cmcpSystemError"),
+  sysType: document.getElementById("cmcpSystemType"),
+  genericFields: document.getElementById("cmcpGenericFields"),
+  dbFields: document.getElementById("cmcpDbFields"),
+  kafkaFields: document.getElementById("cmcpKafkaFields"),
+  slugField: document.getElementById("cmcpSlugField"),
+  slugHint: document.getElementById("cmcpSlugHint"),
+  slug: document.getElementById("cmcpSlug"),
+  dbHost: document.getElementById("cmcpDbHost"),
+  dbPort: document.getElementById("cmcpDbPort"),
+  dbName: document.getElementById("cmcpDbName"),
+  dbUser: document.getElementById("cmcpDbUser"),
+  dbPass: document.getElementById("cmcpDbPass"),
+  dbPassHint: document.getElementById("cmcpDbPassHint"),
+  dbMaxRows: document.getElementById("cmcpDbMaxRows"),
+  dbTimeout: document.getElementById("cmcpDbTimeout"),
+  kafkaBrokers: document.getElementById("cmcpKafkaBrokers"),
+  kafkaSasl: document.getElementById("cmcpKafkaSasl"),
+  kafkaUser: document.getElementById("cmcpKafkaUser"),
+  kafkaPass: document.getElementById("cmcpKafkaPass"),
+  kafkaUserField: document.getElementById("cmcpKafkaUserField"),
+  kafkaPassField: document.getElementById("cmcpKafkaPassField"),
+  kafkaPassHint: document.getElementById("cmcpKafkaPassHint"),
+  kafkaTls: document.getElementById("cmcpKafkaTls"),
+  allowPrivate: document.getElementById("cmcpAllowPrivate"),
+  allowPrivateField: document.getElementById("cmcpAllowPrivateField"),
   toolModal: document.getElementById("cmcpToolModal"),
   toolForm: document.getElementById("cmcpToolForm"),
   toolTitle: document.getElementById("cmcpToolTitle"),
@@ -133,7 +163,7 @@ const cmcpEl = {
   dbgApplyFix: document.getElementById("cmcpDebugApplyFix"),
 };
 
-let cmcpState = { systems: [], tools: [], calls: [], toolFilter: "" };
+let cmcpState = { systems: [], tools: [], detailId: null };
 let cmcpEditingSystem = null;
 let cmcpEditingTool = null;
 let cmcpOpenApiSystem = null;
@@ -142,9 +172,16 @@ let cmcpDebugTool = null;
 let cmcpLastDebug = null;   // { args, httpStatus, error, body, ok }
 let cmcpAiFix = null;       // { reason, method, path, paramsSchema, responseConfig }
 
+/** The resource type in words (HTTP, gRPC, MySQL, PostgreSQL, Kafka). */
+function cmcpTypeLabel(type) {
+  const key = "cmcp.type." + (type || "http");
+  const t = L(key);
+  return t === key ? String(type || "").toUpperCase() : t;
+}
+
 // --- systems ---
 
-async function loadCompanyMcpPage() {
+async function loadCompanyMcpPage(detailId) {
   if (!cmcpEl.systemRows) return;
   try {
     cmcpState.systems = (await api.cmcpSystems()) || [];
@@ -152,7 +189,77 @@ async function loadCompanyMcpPage() {
     showToast(e.message, true);
     cmcpState.systems = [];
   }
+  if (detailId && cmcpState.systems.some(s => s.id === detailId)) {
+    await cmcpOpenSystemDetail(detailId);
+  } else {
+    cmcpShowList();
+  }
+}
+
+/** The list of systems (what the page opens on). */
+function cmcpShowList() {
+  cmcpState.detailId = null;
+  if (cmcpEl.listView) cmcpEl.listView.hidden = false;
+  if (cmcpEl.detailView) cmcpEl.detailView.hidden = true;
+  setDetailHash("company-mcp", null);
   cmcpRenderSystems();
+}
+
+/** Reloads whatever is in front of the reader: a system's detail page, or the list. */
+async function cmcpReload() {
+  if (cmcpState.detailId) {
+    try {
+      cmcpState.systems = (await api.cmcpSystems()) || [];
+    } catch (e) {
+      showToast(e.message, true);
+      cmcpState.systems = [];
+    }
+    if (cmcpState.systems.some(s => s.id === cmcpState.detailId)) {
+      await cmcpOpenSystemDetail(cmcpState.detailId);
+    } else {
+      cmcpShowList();
+    }
+  } else {
+    await loadCompanyMcpPage();
+  }
+}
+
+const cmcpDetailSystem = () => cmcpState.systems.find(s => s.id === cmcpState.detailId) || null;
+
+/** One system's page: its information and its own tools. */
+async function cmcpOpenSystemDetail(id) {
+  const s = cmcpState.systems.find(x => x.id === id);
+  if (!s) { cmcpShowList(); return; }
+  cmcpState.detailId = id;
+  setDetailHash("company-mcp", id);
+  try {
+    cmcpState.tools = (await api.cmcpOperations(id)) || [];
+  } catch (e) {
+    showToast(e.message, true);
+    cmcpState.tools = [];
+  }
+  cmcpEl.listView.hidden = true;
+  cmcpEl.detailView.hidden = false;
+  cmcpRenderDetail();
+}
+
+function cmcpRenderDetail() {
+  const s = cmcpDetailSystem();
+  if (!s) { cmcpShowList(); return; }
+  cmcpEl.detailName.textContent = s.name;
+  cmcpEl.detailDesc.textContent = s.description || "";
+  cmcpEl.detailDesc.hidden = !s.description;
+  const personal = s.authMethod === "PERSONAL_TOKEN" || s.authMethod === "SHARED_AND_PERSONAL"
+    || s.authMethod === "OAUTH";
+  cmcpEl.detailMeta.textContent = [cmcpTypeLabel(s.type), s.baseUrl,
+    L("cmcp.auth." + s.authMethod) + (personal ? " · " + L("cmcp.connectedCount", { n: s.connectedCount || 0 }) : ""),
+    L("cmcp.toolsCount", { enabled: s.enabledOperationCount, total: s.operationCount })]
+    .filter(Boolean).join(" · ");
+  const protocol = cmcpSystemProtocol(s);
+  cmcpEl.detailReflect.hidden = protocol !== "grpc";
+  cmcpEl.detailOpenApi.hidden = protocol !== "http";
+  if (cmcpEl.addCurl) cmcpEl.addCurl.hidden = protocol !== "http";
+  cmcpRenderTools();
 }
 
 function cmcpRenderSystems() {
@@ -174,7 +281,6 @@ function cmcpRenderSystems() {
       ...(cmcpSystemProtocol(s) === "http"
         ? [linkBtn(L("cmcp.openApi"), () => cmcpOpenOpenApi(s), "link-btn--muted")] : []),
       linkBtn(L("common.edit"), () => cmcpOpenSystem(s), "link-btn--muted"),
-      linkBtn(L("nav.cmcpTools"), () => { cmcpState.toolFilter = s.id; setView("company-mcp-tools"); }, "link-btn--muted"),
       linkBtn(L("common.delete"), () => cmcpDeleteSystem(s), "link-btn--danger"));
     actions.appendChild(wrap);
     const personal = s.authMethod === "PERSONAL_TOKEN" || s.authMethod === "SHARED_AND_PERSONAL"
@@ -191,7 +297,14 @@ function cmcpRenderSystems() {
     } else {
       lastTest.textContent = "—";
     }
-    tr.append(cell(s.name + (s.description ? " · " + s.description : "")), cell(s.baseUrl), cell(authLabel),
+    const nameCell = cell("");
+    nameCell.append(linkBtn(s.name, () => cmcpOpenSystemDetail(s.id)));
+    const typeTag = document.createElement("span");
+    typeTag.className = "ct-badge cmcp-type-tag";
+    typeTag.textContent = cmcpTypeLabel(s.type);
+    nameCell.appendChild(typeTag);
+    if (s.description) nameCell.appendChild(document.createTextNode(" · " + s.description));
+    tr.append(nameCell, cell(s.baseUrl), cell(authLabel),
       cell(s.enabledOperationCount + " / " + s.operationCount), lastTest, status, actions);
     return tr;
   }));
@@ -205,15 +318,145 @@ function cmcpOpenSystem(s) {
   cmcpEl.sysName.value = s ? s.name : "";
   cmcpEl.sysCategory.value = s && s.category ? s.category : "";
   cmcpEl.sysDesc.value = s && s.description ? s.description : "";
-  cmcpEl.sysUrl.value = s ? s.baseUrl : "";
+  // The type is fixed once created; an older bare sql (H2) resource is shown under its own value.
+  const type = s && s.type ? s.type : "http";
+  [...cmcpEl.sysType.options].forEach(o => { if (o.dataset.extra) o.remove(); });
+  if (![...cmcpEl.sysType.options].some(o => o.value === type)) {
+    const extra = new Option(type.toUpperCase(), type);
+    extra.dataset.extra = "1";
+    cmcpEl.sysType.appendChild(extra);
+  }
+  cmcpEl.sysType.value = type;
+  cmcpEl.sysType.disabled = !!s;
+  // generic (http / grpc / legacy sql) fields
+  cmcpEl.sysUrl.value = s ? (s.baseUrl || "") : "";
   cmcpEl.sysAuth.value = s ? s.authMethod : "NONE";
   cmcpEl.sysCredential.value = "";
-  cmcpEl.sysCredentialHint.textContent = s ? L(s.credentialSet ? "perm.gsSecretSet" : "perm.gsSecretNotSet") : "";
-  cmcpSyncAuthFields();
   cmcpEl.sysConfig.value = s && s.configJson ? s.configJson : "";
+  let cfg = {};
+  try { cfg = s && s.configJson ? JSON.parse(s.configJson) : {}; } catch (e) { cfg = {}; }
+  cmcpEl.slug.value = cfg.slug || "";
+  cmcpEl.dbHost.value = "";
+  cmcpEl.dbPort.value = "";
+  cmcpEl.dbName.value = "";
+  cmcpEl.dbUser.value = "";
+  cmcpEl.dbPass.value = "";
+  cmcpEl.dbMaxRows.value = (cfg.database && cfg.database.maxRows) || 100;
+  cmcpEl.dbTimeout.value = (cfg.database && cfg.database.queryTimeoutSeconds) || 10;
+  cmcpEl.kafkaBrokers.value = "";
+  cmcpEl.kafkaSasl.value = "NONE";
+  cmcpEl.kafkaUser.value = "";
+  cmcpEl.kafkaPass.value = "";
+  cmcpEl.kafkaTls.checked = !!(cfg.kafka && cfg.kafka.tls);
+  const dbUrl = s ? /^jdbc:(mysql|postgresql):\/\/([^/:]+)(?::(\d+))?\/(.+)$/i.exec(s.baseUrl || "") : null;
+  if (dbUrl) {
+    cmcpEl.dbHost.value = dbUrl[2];
+    cmcpEl.dbPort.value = dbUrl[3] || "";
+    cmcpEl.dbName.value = dbUrl[4];
+  }
+  if (s && (s.baseUrl || "").toLowerCase().startsWith("kafka://")) {
+    cmcpEl.kafkaBrokers.value = s.baseUrl.slice("kafka://".length);
+  }
+  if (cfg.kafka && cfg.kafka.saslMechanism) cmcpEl.kafkaSasl.value = cfg.kafka.saslMechanism;
+  cmcpEl.allowPrivate.checked = !!cfg.allowPrivate;
+  const keepSecret = !!(s && s.credentialSet);
+  cmcpEl.dbPassHint.hidden = !keepSecret;
+  cmcpEl.kafkaPassHint.hidden = !keepSecret || cmcpEl.kafkaSasl.value === "NONE";
   cmcpEl.sysEnabled.checked = s ? !!s.enabled : false;
   cmcpEl.sysEnabled.dispatchEvent(new Event("change"));
+  cmcpSyncAuthFields();
+  cmcpSyncTypeFields();
   cmcpEl.sysModal.hidden = false;
+}
+
+/** Shows the fields of the chosen resource type: generic HTTP/gRPC, database, or Kafka. */
+function cmcpSyncTypeFields() {
+  const type = cmcpEl.sysType.value;
+  const generic = type === "http" || type === "grpc" || type === "sql";
+  const db = type === "mysql" || type === "postgresql";
+  const kafka = type === "kafka";
+  cmcpEl.genericFields.hidden = !generic;
+  cmcpEl.dbFields.hidden = !db;
+  cmcpEl.kafkaFields.hidden = !kafka;
+  cmcpEl.slugField.hidden = !(db || kafka);
+  cmcpEl.slugHint.hidden = !(db || kafka);
+  cmcpEl.allowPrivateField.hidden = !(db || kafka);
+  if (db) {
+    if (!cmcpEl.dbPort.value) cmcpEl.dbPort.value = type === "mysql" ? "3306" : "5432";
+    if (!cmcpEl.dbMaxRows.value) cmcpEl.dbMaxRows.value = "100";
+    if (!cmcpEl.dbTimeout.value) cmcpEl.dbTimeout.value = "10";
+  }
+  if (kafka) cmcpSyncKafkaFields();
+}
+function cmcpSyncKafkaFields() {
+  const sasl = cmcpEl.kafkaSasl.value !== "NONE";
+  cmcpEl.kafkaUserField.hidden = !sasl;
+  cmcpEl.kafkaPassField.hidden = !sasl;
+  cmcpEl.kafkaPassHint.hidden = !sasl || !(cmcpEditingSystem && cmcpEditingSystem.credentialSet);
+}
+cmcpEl.sysType?.addEventListener("change", () => cmcpSyncTypeFields());
+cmcpEl.kafkaSasl?.addEventListener("change", () => cmcpSyncKafkaFields());
+
+/** The request body for the resource form: the type-specific fields are composed into the address / config. */
+function cmcpSystemPayload() {
+  const type = cmcpEl.sysType.value;
+  const body = {
+    name: cmcpEl.sysName.value.trim(),
+    description: cmcpEl.sysDesc.value.trim() || null,
+    category: cmcpEl.sysCategory.value.trim() || null,
+    enabled: cmcpEl.sysEnabled.checked,
+    type: type === "sql" ? null : type,
+  };
+  const editingSecret = !!(cmcpEditingSystem && cmcpEditingSystem.credentialSet
+    && cmcpEditingSystem.authMethod === "BASIC");
+  if (type === "mysql" || type === "postgresql") {
+    const host = cmcpEl.dbHost.value.trim();
+    const name = cmcpEl.dbName.value.trim();
+    const port = cmcpEl.dbPort.value.trim() || (type === "mysql" ? "3306" : "5432");
+    if (!host || !name) throw new Error(L("cmcp.needDbFields"));
+    const user = cmcpEl.dbUser.value.trim();
+    const pass = cmcpEl.dbPass.value;
+    const cfg = { protocol: "sql", slug: cmcpEl.slug.value.trim().toLowerCase(),
+      allowPrivate: cmcpEl.allowPrivate.checked,
+      database: { maxRows: Number(cmcpEl.dbMaxRows.value) || 100,
+        queryTimeoutSeconds: Number(cmcpEl.dbTimeout.value) || 10 } };
+    let authMethod = "NONE";
+    let credential = "";
+    if (user || pass) {
+      if (!user || !pass) throw new Error(L("cmcp.needDbLogin"));
+      authMethod = "BASIC";
+      credential = user + ":" + pass;
+    } else if (editingSecret) {
+      authMethod = "BASIC"; // blank keeps the stored username and password
+    }
+    return { ...body, baseUrl: "jdbc:" + type + "://" + host + ":" + port + "/" + name, authMethod, credential,
+      configJson: JSON.stringify(cfg) };
+  }
+  if (type === "kafka") {
+    const brokers = cmcpEl.kafkaBrokers.value.trim().replace(/^kafka:\/\//i, "");
+    if (!brokers) throw new Error(L("cmcp.needBrokers"));
+    const sasl = cmcpEl.kafkaSasl.value;
+    const cfg = { protocol: "kafka", slug: cmcpEl.slug.value.trim().toLowerCase(),
+      allowPrivate: cmcpEl.allowPrivate.checked, kafka: { saslMechanism: sasl, tls: cmcpEl.kafkaTls.checked } };
+    let authMethod = "NONE";
+    let credential = "";
+    if (sasl !== "NONE") {
+      const user = cmcpEl.kafkaUser.value.trim();
+      const pass = cmcpEl.kafkaPass.value;
+      if (user || pass) {
+        if (!user || !pass) throw new Error(L("cmcp.needKafkaLogin"));
+        authMethod = "BASIC";
+        credential = user + ":" + pass;
+      } else if (editingSecret) {
+        authMethod = "BASIC";
+      } else {
+        throw new Error(L("cmcp.needKafkaLogin"));
+      }
+    }
+    return { ...body, baseUrl: "kafka://" + brokers, authMethod, credential, configJson: JSON.stringify(cfg) };
+  }
+  return { ...body, baseUrl: cmcpEl.sysUrl.value.trim(), authMethod: cmcpEl.sysAuth.value,
+    credential: cmcpEl.sysCredential.value, configJson: cmcpEl.sysConfig.value.trim() || null };
 }
 
 function cmcpCloseSystem() {
@@ -221,15 +464,23 @@ function cmcpCloseSystem() {
   cmcpEditingSystem = null;
 }
 
-/** A system's protocol: explicit configJson.protocol, or grpc / database settings, else http. */
+/** A system's protocol: explicit configJson.protocol (mysql / postgresql count as sql), or the address. */
 function cmcpSystemProtocol(s) {
-  if (!s || !s.configJson) return "http";
+  if (!s) return "http";
   try {
-    const cfg = JSON.parse(s.configJson);
-    if (cfg.protocol) return String(cfg.protocol).toLowerCase();
+    const cfg = s.configJson ? JSON.parse(s.configJson) : {};
+    if (cfg.protocol) {
+      const p = String(cfg.protocol).toLowerCase();
+      return p === "mysql" || p === "postgresql" ? "sql" : p;
+    }
     if (cfg.grpc) return "grpc";
     if (cfg.database) return "sql";
+    if (cfg.kafka) return "kafka";
   } catch (e) { /* not JSON yet */ }
+  const url = (s.baseUrl || "").toLowerCase();
+  if (url.startsWith("jdbc:")) return "sql";
+  if (url.startsWith("kafka://")) return "kafka";
+  if (url.startsWith("grpc://") || url.startsWith("grpcs://")) return "grpc";
   return "http";
 }
 
@@ -349,20 +600,18 @@ cmcpEl.sysModal?.querySelectorAll("[data-close]").forEach(x => x.addEventListene
 
 cmcpEl.sysForm?.addEventListener("submit", async e => {
   e.preventDefault();
-  const body = {
-    name: cmcpEl.sysName.value.trim(),
-    description: cmcpEl.sysDesc.value.trim() || null,
-    category: cmcpEl.sysCategory.value.trim() || null,
-    baseUrl: cmcpEl.sysUrl.value.trim(),
-    authMethod: cmcpEl.sysAuth.value,
-    credential: cmcpEl.sysCredential.value,
-    configJson: cmcpEl.sysConfig.value.trim() || null,
-    enabled: cmcpEl.sysEnabled.checked,
-  };
+  let body;
+  try {
+    body = cmcpSystemPayload();
+  } catch (err) {
+    cmcpEl.sysError.textContent = err.message;
+    cmcpEl.sysError.hidden = false;
+    return;
+  }
   try {
     await api.cmcpSaveSystem(cmcpEditingSystem ? cmcpEditingSystem.id : null, body);
     cmcpCloseSystem();
-    await loadCompanyMcpPage();
+    await cmcpReload();
     showToast(L("settings.saved"));
   } catch (err) {
     cmcpEl.sysError.textContent = err.message;
@@ -374,7 +623,7 @@ async function cmcpReflectGrpc(s) {
   try {
     const r = await api.cmcpGrpcReflect(s.id);
     showToast(L("cmcp.grpcReflected", { n: (r.services || []).length }), false);
-    await loadCompanyMcpPage();
+    await cmcpReload();
   } catch (e) {
     showToast(e.message, true);
   }
@@ -384,7 +633,7 @@ async function cmcpTestSystem(s) {
   try {
     const r = await api.cmcpTestSystem(s.id);
     showToast(L(r.ok ? "cmcp.testOkToast" : "cmcp.testFailedToast", { msg: r.message || "" }), !r.ok);
-    await loadCompanyMcpPage();
+    await cmcpReload();
   } catch (e) {
     showToast(e.message, true);
   }
@@ -397,7 +646,7 @@ async function cmcpDeleteSystem(s) {
   }))) return;
   try {
     await api.cmcpDeleteSystem(s.id);
-    await loadCompanyMcpPage();
+    await cmcpReload();
   } catch (e) {
     showToast(e.message, true);
   }
@@ -405,33 +654,8 @@ async function cmcpDeleteSystem(s) {
 
 // --- tools (operations) ---
 
-async function loadCompanyMcpToolsPage() {
-  if (!cmcpEl.toolRows) return;
-  try {
-    cmcpState.systems = (await api.cmcpSystems()) || [];
-  } catch (e) {
-    cmcpState.systems = [];
-  }
-  cmcpFillSystemSelects();
-  try {
-    cmcpState.tools = (await api.cmcpOperations(cmcpState.toolFilter)) || [];
-  } catch (e) {
-    showToast(e.message, true);
-    cmcpState.tools = [];
-  }
-  cmcpRenderTools();
-}
-
-function cmcpFillSystemSelects() {
-  const keep = cmcpEl.toolFilter.value;
-  cmcpEl.toolFilter.replaceChildren(new Option(L("cmcp.allSystems"), ""));
-  cmcpState.systems.forEach(s => cmcpEl.toolFilter.appendChild(new Option(s.name, s.id)));
-  cmcpEl.toolFilter.value = cmcpState.systems.some(s => s.id === keep) ? keep : (cmcpState.toolFilter || "");
-  if (!cmcpEl.toolFilter.value) cmcpEl.toolFilter.value = "";
-}
-
 function cmcpRenderTools() {
-  const names = Object.fromEntries(cmcpState.systems.map(s => [s.id, s.name]));
+  if (!cmcpEl.toolRows) return;
   cmcpEl.toolRows.replaceChildren(...cmcpState.tools.map(o => {
     const tr = document.createElement("tr");
     const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
@@ -448,27 +672,21 @@ function cmcpRenderTools() {
       linkBtn(L("common.edit"), () => cmcpOpenTool(o), "link-btn--muted"),
       linkBtn(L("common.delete"), () => cmcpDeleteTool(o), "link-btn--danger"));
     actions.appendChild(wrap);
-    tr.append(cell(o.key + (o.name && o.name !== o.key ? " · " + o.name : "")), cell(o.systemName || names[o.systemId] || ""),
+    tr.append(cell(o.key + (o.name && o.name !== o.key ? " · " + o.name : "")),
       cell(o.method), cell(o.path), cell(o.risk), status, actions);
     return tr;
   }));
   cmcpEl.toolsEmpty.hidden = cmcpState.tools.length > 0;
 }
 
-cmcpEl.toolFilter?.addEventListener("change", () => {
-  cmcpState.toolFilter = cmcpEl.toolFilter.value;
-  api.cmcpOperations(cmcpState.toolFilter).then(t => { cmcpState.tools = t || []; cmcpRenderTools(); })
-    .catch(e => showToast(e.message, true));
-});
-
 function cmcpOpenTool(o) {
   cmcpEditingTool = o || null;
   cmcpEl.toolTitle.textContent = L(o ? "cmcp.editTool" : "cmcp.addTool");
   cmcpEl.toolError.hidden = true;
-  cmcpEl.toolSystemField.hidden = !!o;
+  cmcpEl.toolSystemField.hidden = !!o || !!cmcpState.detailId;
   cmcpEl.toolSystem.replaceChildren(...cmcpState.systems.map(s => new Option(s.name, s.id)));
   if (!o) {
-    cmcpEl.toolSystem.value = cmcpState.toolFilter || (cmcpState.systems[0] || {}).id || "";
+    cmcpEl.toolSystem.value = cmcpState.detailId || (cmcpState.systems[0] || {}).id || "";
   }
   cmcpEl.toolKey.value = o ? o.key : "";
   cmcpEl.toolKey.disabled = !!o;
@@ -476,23 +694,41 @@ function cmcpOpenTool(o) {
   cmcpEl.toolDesc.value = o && o.description ? o.description : "";
   const systemId = o ? o.systemId : cmcpEl.toolSystem.value;
   const protocol = cmcpSystemProtocol(cmcpState.systems.find(s => s.id === systemId));
-  const methods = protocol === "grpc" ? ["RPC"] : protocol === "sql" ? ["SQL"] : ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  const methods = protocol === "grpc" ? ["RPC"]
+    : protocol === "sql" ? ["SQL", "SQL_QUERY", "SQL_TABLES", "SQL_DESCRIBE"]
+    : protocol === "kafka" ? ["KAFKA_TOPICS", "KAFKA_READ", "KAFKA_PRODUCE"]
+    : ["GET", "POST", "PUT", "PATCH", "DELETE"];
   [...cmcpEl.toolMethod.options].forEach(opt => {
     opt.hidden = !methods.includes(opt.value);
     opt.disabled = !methods.includes(opt.value);
   });
   cmcpEl.toolMethod.value = o ? o.method : methods[0];
   cmcpEl.toolPath.placeholder = protocol === "grpc" ? "/ticket.TicketService/Get"
-    : protocol === "sql" ? "SELECT id, name FROM tickets WHERE id = :id" : "/tickets/{id}";
+    : protocol === "sql" ? "SELECT id, name FROM tickets WHERE id = :id"
+    : protocol === "kafka" ? "" : "/tickets/{id}";
   cmcpEl.toolPath.value = o ? o.path : "";
-  [...cmcpEl.toolRisk.options].forEach(opt => { opt.disabled = protocol === "sql" && opt.value !== "read"; });
-  cmcpEl.toolRisk.value = protocol === "sql" ? "read" : (o ? o.risk : "read");
+  cmcpSyncToolRisk(protocol);
+  cmcpEl.toolRisk.value = o ? o.risk
+    : (protocol === "kafka" && cmcpEl.toolMethod.value === "KAFKA_PRODUCE" ? "write" : "read");
   cmcpEl.toolSchema.value = o && o.paramsSchema ? o.paramsSchema : "";
   cmcpEl.toolResponse.value = o && o.responseConfig ? o.responseConfig : "";
   cmcpEl.toolEnabled.checked = o ? !!o.enabled : false;
   cmcpEl.toolEnabled.dispatchEvent(new Event("change"));
   cmcpEl.toolModal.hidden = false;
 }
+
+/** Database tools are read-only; a Kafka tool is read-only unless it is the produce tool. */
+function cmcpSyncToolRisk(protocol) {
+  const method = cmcpEl.toolMethod.value;
+  const readOnly = protocol === "sql" || (protocol === "kafka" && method !== "KAFKA_PRODUCE");
+  [...cmcpEl.toolRisk.options].forEach(opt => { opt.disabled = readOnly && opt.value !== "read"; });
+  if (readOnly) cmcpEl.toolRisk.value = "read";
+  else if (cmcpEl.toolRisk.value === "read") cmcpEl.toolRisk.value = "write";
+}
+cmcpEl.toolMethod?.addEventListener("change", () => {
+  const sid = cmcpEditingTool ? cmcpEditingTool.systemId : cmcpEl.toolSystem.value;
+  cmcpSyncToolRisk(cmcpSystemProtocol(cmcpState.systems.find(s => s.id === sid)));
+});
 
 function cmcpCloseTool() {
   cmcpEl.toolModal.hidden = true;
@@ -503,7 +739,8 @@ cmcpEl.addTool?.addEventListener("click", () => cmcpOpenTool(null));
 
 cmcpEl.addCurl?.addEventListener("click", () => {
   cmcpEl.curlSystem.replaceChildren(...cmcpState.systems.map(s => new Option(s.name, s.id)));
-  if (cmcpState.toolFilter) cmcpEl.curlSystem.value = cmcpState.toolFilter;
+  cmcpEl.curlSystem.closest("label").hidden = !!cmcpState.detailId;
+  if (cmcpState.detailId) cmcpEl.curlSystem.value = cmcpState.detailId;
   cmcpEl.curlContent.value = "";
   cmcpEl.curlError.hidden = true;
   cmcpEl.curlModal.hidden = false;
@@ -513,7 +750,7 @@ cmcpEl.curlModal?.querySelectorAll("[data-close]").forEach(x => x.addEventListen
   cmcpEl.curlModal.hidden = true;
 }));
 cmcpEl.curlParse?.addEventListener("click", async () => {
-  const systemId = cmcpEl.curlSystem.value;
+  const systemId = cmcpState.detailId || cmcpEl.curlSystem.value;
   if (!systemId) return;
   cmcpEl.curlError.hidden = true;
   try {
@@ -522,7 +759,6 @@ cmcpEl.curlParse?.addEventListener("click", async () => {
     if (!op) throw new Error(L("cmcp.curlNoResult"));
     cmcpEl.curlModal.hidden = true;
     // The tool form opens filled from the example; nothing is saved until the administrator saves it.
-    cmcpState.toolFilter = systemId;
     cmcpOpenTool(null);
     cmcpEl.toolSystem.value = systemId;
     cmcpEl.toolKey.value = op.key;
@@ -556,7 +792,7 @@ cmcpEl.toolForm?.addEventListener("submit", async e => {
   try {
     await api.cmcpSaveOperation(cmcpEditingTool ? cmcpEditingTool.id : null, cmcpEl.toolSystem.value, body);
     cmcpCloseTool();
-    await loadCompanyMcpToolsPage();
+    await cmcpReload();
     showToast(L("settings.saved"));
   } catch (err) {
     cmcpEl.toolError.textContent = err.message;
@@ -571,7 +807,7 @@ async function cmcpDeleteTool(o) {
   }))) return;
   try {
     await api.cmcpDeleteOperation(o.id);
-    await loadCompanyMcpToolsPage();
+    await cmcpReload();
   } catch (e) {
     showToast(e.message, true);
   }
@@ -715,7 +951,7 @@ cmcpEl.oaImport?.addEventListener("click", async () => {
     });
     cmcpCloseOpenApi();
     showToast(L("cmcp.openapiImported", { imported: r.imported, skipped: r.skipped }));
-    await loadCompanyMcpToolsPage();
+    await cmcpReload();
   } catch (e) {
     cmcpEl.oaError.textContent = e.message;
     cmcpEl.oaError.hidden = false;
@@ -931,42 +1167,10 @@ cmcpEl.dbgApplyFix?.addEventListener("click", async () => {
   }
 });
 
-// --- call log ---
+// --- list / detail actions ---
 
-async function loadCompanyMcpCallsPage() {
-  if (!cmcpEl.callRows) return;
-  await cmcpLoadCalls();
-}
-
-async function cmcpLoadCalls() {
-  const params = { size: "200" };
-  if (cmcpEl.callTool.value.trim()) params.tool = cmcpEl.callTool.value.trim();
-  if (cmcpEl.callStatus.value) params.status = cmcpEl.callStatus.value;
-  try {
-    const res = await api.cmcpCalls(params);
-    cmcpState.calls = (res && res.items) || [];
-  } catch (e) {
-    showToast(e.message, true);
-    cmcpState.calls = [];
-  }
-  cmcpRenderCalls();
-}
-
-function cmcpRenderCalls() {
-  cmcpEl.callRows.replaceChildren(...cmcpState.calls.map(c => {
-    const tr = document.createElement("tr");
-    const cell = text => { const td = document.createElement("td"); td.textContent = text == null ? "" : text; return td; };
-    const status = document.createElement("td");
-    const badge = document.createElement("span");
-    badge.className = "status-badge " + (c.status === "ok" ? "is-model-ok" : "is-model-unready");
-    badge.textContent = c.status + (c.httpStatus != null ? " · " + c.httpStatus : "");
-    status.appendChild(badge);
-    tr.append(cell(c.createdAt ? new Date(c.createdAt).toLocaleString() : "—"), cell(c.tool), cell(c.userId || "—"),
-      cell(c.runKind || "—"), status, cell(c.confirmedBy || "—"), cell(String(c.durationMs)),
-      cell(c.paramsDigest || "—"), cell(c.reason || ""));
-    return tr;
-  }));
-  cmcpEl.callsEmpty.hidden = cmcpState.calls.length > 0;
-}
-
-cmcpEl.callRefresh?.addEventListener("click", () => cmcpLoadCalls());
+cmcpEl.back?.addEventListener("click", () => cmcpShowList());
+cmcpEl.detailTest?.addEventListener("click", () => { const s = cmcpDetailSystem(); if (s) cmcpTestSystem(s); });
+cmcpEl.detailReflect?.addEventListener("click", () => { const s = cmcpDetailSystem(); if (s) cmcpReflectGrpc(s); });
+cmcpEl.detailOpenApi?.addEventListener("click", () => { const s = cmcpDetailSystem(); if (s) cmcpOpenOpenApi(s); });
+cmcpEl.detailEdit?.addEventListener("click", () => { const s = cmcpDetailSystem(); if (s) cmcpOpenSystem(s); });

@@ -7,18 +7,16 @@ import com.superagent.core.org.DepartmentMember;
 import com.superagent.core.org.OrgStore;
 import com.superagent.core.org.OrgSyncRun;
 import com.superagent.core.org.OrgSyncRunStore;
-import com.superagent.core.org.PendingMember;
-import com.superagent.core.org.PendingMemberStore;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.PhoneNumbers;
 import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentity;
 import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.integration.IntegrationService;
 import com.superagent.platform.org.OrgSuiteService;
-import com.superagent.platform.org.OrgSyncConflictService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,7 +25,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,8 +34,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Pulls the chosen office suite's address book into the current company: departments, people and their managers.
- * It only adds and updates what it owns (departments and users that came from the suite) and disables people who
- * have left the suite; hand-kept departments, memberships and managers are left alone, and nothing is deleted.
+ * The directory is the source: accounts matched on a strong identifier (directory id, bound identity, phone or
+ * email) have their placement overwritten (administrator accounts are left untouched), new people get an account,
+ * and people who have left are disabled.
  */
 @Service
 public class OrgSyncService {
@@ -51,35 +49,26 @@ public class OrgSyncService {
     private final OrgStore store;
     private final UserStore users;
     private final OrgSyncRunStore runs;
-    private final PendingMemberStore pending;
     private final SystemSettingStore settings;
     private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
-    private OrgSyncConflictService conflicts; // null in tests: nothing to detect
     private UserIdentityStore identities; // null in tests: no bound-identity matching
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
     OrgSyncService(List<DirectoryClient> clients, IntegrationService integrations, OrgSuiteService suite,
-                   OrgStore store, UserStore users, OrgSyncRunStore runs, PendingMemberStore pending,
-                   SystemSettingStore settings) {
+                   OrgStore store, UserStore users, OrgSyncRunStore runs, SystemSettingStore settings) {
         this.clients = clients;
         this.integrations = integrations;
         this.suite = suite;
         this.store = store;
         this.users = users;
         this.runs = runs;
-        this.pending = pending;
         this.settings = settings;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setAudit(com.superagent.core.audit.AuditRecorder audit) {
         this.audit = audit;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setConflicts(OrgSyncConflictService conflicts) {
-        this.conflicts = conflicts;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -90,6 +79,13 @@ public class OrgSyncService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setEvents(org.springframework.context.ApplicationEventPublisher events) {
         this.events = events;
+    }
+
+    private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(com.superagent.core.sandbox.SandboxOwners sandboxes) {
+        this.sandboxes = sandboxes;
     }
 
     /** Whether this company's scheduled sync should run now. */
@@ -189,9 +185,6 @@ public class OrgSyncService {
     /** @return {added, updated, disabled} people */
     private int[] apply(String provider, DirectorySnapshot snapshot) {
         Instant now = Instant.now();
-        if (conflicts != null) {
-            conflicts.clearOpen(provider);
-        }
         Map<String, Department> mine = new HashMap<>();
         store.departments().stream().filter(d -> provider.equals(d.provider()))
                 .forEach(d -> mine.put(d.externalId(), d));
@@ -205,9 +198,6 @@ public class OrgSyncService {
                     d.parentId() == null ? null : deptIds.get(d.parentId()), order += 10,
                     old == null ? null : old.managerUserId(), old == null ? now : old.createdAt(), now));
         }
-        Set<String> syncedDepartments = new HashSet<>(deptIds.values());
-        mine.values().forEach(d -> syncedDepartments.add(d.id()));
-
         String prefix = provider + ":";
         List<User> everyone = users.listUsers();
         Map<String, User> byExternal = new HashMap<>();
@@ -215,18 +205,8 @@ public class OrgSyncService {
                 .forEach(u -> byExternal.put(u.externalId(), u));
         Map<String, List<DepartmentMember>> memberships = new HashMap<>();
         store.memberships().forEach(m -> memberships.computeIfAbsent(m.userId(), k -> new ArrayList<>()).add(m));
-        Map<String, User> byName = new HashMap<>();
-        everyone.stream().filter(u -> u.displayName() != null && !u.displayName().isBlank())
-                .forEach(u -> byName.putIfAbsent(u.displayName().strip().toLowerCase(java.util.Locale.ROOT), u));
-        Set<String> activePeople = new HashSet<>();
-        snapshot.people().stream().filter(DirectorySnapshot.Person::active).forEach(p -> activePeople.add(p.id()));
-
         int added = 0;
         int updated = 0;
-        Map<String, PendingMember> waiting = new LinkedHashMap<>();
-        pending.deleteExceptProvider(provider);
-        pending.list().stream().filter(p -> provider.equals(p.provider()))
-                .forEach(p -> waiting.put(p.externalId(), p));
         Map<String, String> userByExternal = new HashMap<>();
         Set<String> seen = new HashSet<>();
         for (DirectorySnapshot.Person p : snapshot.people()) {
@@ -245,19 +225,13 @@ public class OrgSyncService {
             if (u == null && identities != null) {
                 u = identities.find(provider, p.id()).flatMap(id -> users.findById(id.userId())).orElse(null);
             }
-            detect(provider, p, phone, u, byName, activePeople, deptIds);
+            boolean isNewUser = false;
             if (u == null) {
-                // No account: the directory only puts them on the waiting list; an administrator activates them.
-                PendingMember waitingAlready = waiting.remove(p.id());
-                pending.save(new PendingMember(waitingAlready == null ? UUID.randomUUID().toString() : waitingAlready.id(),
-                        provider, p.id(), p.name(), phone, p.title(), p.departmentIds(), p.managerId(),
-                        waitingAlready == null ? now : waitingAlready.addedAt(), now));
-                if (waitingAlready == null) {
-                    added++;
-                }
-                continue;
+                // The directory is the source: a person it has is an account straight away, with the status it reports.
+                u = createUser(provider, p, phone, now);
+                isNewUser = true;
+                added++;
             }
-            waiting.remove(p.id());
             boolean changed = false;
             if (u.source() == UserSource.DIRECTORY && (!u.enabled() || u.leftAt() != null)) {
                 u = users.save(u.withEnabled(true).withLeftAt(null));
@@ -265,23 +239,30 @@ public class OrgSyncService {
             }
             seen.add(u.id());
             userByExternal.put(p.id(), u.id());
-            if (syncMemberships(u.id(), p, deptIds, syncedDepartments, memberships.getOrDefault(u.id(), List.of()))) {
+            // Never let synced placement or manager changes touch an administrator account automatically.
+            if (!u.isAdmin()
+                    && syncMemberships(u.id(), p, deptIds, memberships.getOrDefault(u.id(), List.of()))) {
                 changed = true;
             }
-            if (changed && !isNew(u, now)) {
+            if (changed && !isNewUser && !isNew(u, now)) {
                 updated++;
             }
         }
-        // What the directory no longer has, or now has an account for, leaves the waiting list.
-        waiting.values().forEach(p -> pending.delete(p.id()));
+        // The directory overwrites the direct manager too: cleared when it has none, set to the resolved person.
         for (DirectorySnapshot.Person p : snapshot.people()) {
-            String userId = userByExternal.get(p.id());
-            String managerId = p.managerId() == null ? null : userByExternal.get(p.managerId());
-            if (userId == null || managerId == null || managerId.equals(userId)) {
+            if (!p.active()) {
                 continue;
             }
+            String userId = userByExternal.get(p.id());
+            if (userId == null) {
+                continue;
+            }
+            String managerId = p.managerId() == null ? null : userByExternal.get(p.managerId());
+            if (userId.equals(managerId)) {
+                managerId = null;
+            }
             User u = users.findById(userId).orElse(null);
-            if (u != null && (u.managerUserId() == null || u.managerUserId().isBlank())) {
+            if (u != null && !u.isAdmin() && !Objects.equals(u.managerUserId(), managerId)) {
                 users.save(u.withManager(managerId));
             }
         }
@@ -300,61 +281,54 @@ public class OrgSyncService {
         return new int[]{added, updated, disabled};
     }
 
-    /**
-     * A person with no account is left for an administrator either way; what makes it a conflict is the directory
-     * disagreeing with the existing company data, so they can decide instead of guessing.
-     */
-    private void detect(String provider, DirectorySnapshot.Person p, String phone, User matched,
-                        Map<String, User> byName, Set<String> activePeople, Map<String, String> deptIds) {
-        if (conflicts == null) {
-            return;
+    /** A directory person the company has no account for yet: created here, with what the directory reports. */
+    private User createUser(String provider, DirectorySnapshot.Person p, String phone, Instant now) {
+        String name = p.name() == null || p.name().isBlank() ? p.id() : p.name();
+        String storedPhone = phone != null && !users.phoneInUse(phone, null) ? phone : null;
+        String externalId = provider + ":" + p.id();
+        User created = users.save(new User(UUID.randomUUID().toString(), username(provider, p.id()), name,
+                Set.of("USER"), true, null, storedPhone, externalId, UserSource.DIRECTORY, now, now));
+        if (sandboxes != null) {
+            sandboxes.assignPersonal(created.id());
         }
-        User same = matched != null || p.name() == null || p.name().isBlank()
-                ? null : byName.get(p.name().strip().toLowerCase(java.util.Locale.ROOT));
-        if (same != null) {
-            String label = same.displayName() == null || same.displayName().isBlank()
-                    ? same.username() : same.displayName();
-            if (phone != null && same.phone() != null && !same.phone().equals(phone)) {
-                conflicts.record(provider, OrgSyncConflictService.PHONE_MISMATCH, p.id(), p.name(),
-                        "现有账号「" + label + "」的手机号与通讯录不一致");
-            } else {
-                conflicts.record(provider, OrgSyncConflictService.SAME_NAME, p.id(), p.name(),
-                        "已有同名账号「" + label + "」，请确认是否是同一个人");
-            }
-        }
-        if (p.managerId() != null && !activePeople.contains(p.managerId())) {
-            conflicts.record(provider, OrgSyncConflictService.MANAGER_MISSING, p.id(), p.name(),
-                    "通讯录里没有其直接上级");
-        }
-        for (String dept : p.departmentIds()) {
-            if (!deptIds.containsKey(dept)) {
-                conflicts.record(provider, OrgSyncConflictService.DEPARTMENT_MISSING, p.id(), p.name(),
-                        "部门 " + dept + " 不在通讯录的部门树里");
-                break;
-            }
-        }
+        bindIdentity(created, provider, p, now);
+        return created;
     }
 
-    /** Replaces only the rows in departments this sync owns; hand-made rows stay. */
+    /** Binds the directory person to an existing account so later syncs find it without guessing again. */
+    private void bindIdentity(User user, String provider, DirectorySnapshot.Person p, Instant now) {
+        if (identities == null || identities.find(provider, p.id()).isPresent()
+                || identities.listByUser(user.id()).stream().anyMatch(i -> i.provider().equals(provider))) {
+            return;
+        }
+        String name = p.name() == null || p.name().isBlank() ? p.id() : p.name();
+        identities.save(new UserIdentity(user.id(), provider, p.id(), name, now, now));
+    }
+
+    private String username(String provider, String externalId) {
+        String base = provider + "_" + externalId.replaceAll("[^A-Za-z0-9_.-]", "");
+        String name = base;
+        for (int i = 2; users.findByUsername(name).isPresent(); i++) {
+            name = base + "_" + i;
+        }
+        return name;
+    }
+
+    /** Replaces the person's placement with the directory's: departments, primary department and title. */
     private boolean syncMemberships(String userId, DirectorySnapshot.Person p, Map<String, String> deptIds,
-                                    Set<String> synced, List<DepartmentMember> current) {
-        List<DepartmentMember> keep = current.stream().filter(m -> !synced.contains(m.departmentId())).toList();
-        boolean keepsPrimary = keep.stream().anyMatch(DepartmentMember::primary);
-        String title = p.title() != null && !p.title().isBlank() ? p.title()
-                : current.stream().map(DepartmentMember::title).filter(Objects::nonNull).findFirst().orElse(null);
-        List<DepartmentMember> rows = new ArrayList<>(keep);
-        boolean first = true;
+                                    List<DepartmentMember> current) {
+        String title = p.title() == null || p.title().isBlank() ? null : p.title().strip();
+        List<DepartmentMember> rows = new ArrayList<>();
         for (String ext : p.departmentIds()) {
             String id = deptIds.get(ext);
             if (id != null && rows.stream().noneMatch(m -> m.departmentId().equals(id))) {
-                rows.add(new DepartmentMember(userId, id, first && !keepsPrimary, title));
-                first = false;
+                rows.add(new DepartmentMember(userId, id, rows.isEmpty(), title));
             }
         }
         Set<String> before = new HashSet<>();
-        current.forEach(m -> before.add(m.departmentId() + m.primary()));
+        current.forEach(m -> before.add(m.departmentId() + "|" + m.primary() + "|" + m.title()));
         Set<String> after = new HashSet<>();
-        rows.forEach(m -> after.add(m.departmentId() + m.primary()));
+        rows.forEach(m -> after.add(m.departmentId() + "|" + m.primary() + "|" + m.title()));
         if (before.equals(after)) {
             return false;
         }

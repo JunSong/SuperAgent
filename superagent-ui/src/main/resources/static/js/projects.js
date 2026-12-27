@@ -77,9 +77,7 @@ const pjel = {
   headAgent: document.getElementById("pjHeadAgent"),
   headFaces: document.getElementById("pjHeadFaces"),
   settingsBtn: document.getElementById("pjSettingsBtn"),
-  panelTabs: document.getElementById("pjTabs"),
   panelBody: document.getElementById("pjPanelBody"),
-  settings: document.getElementById("pjSettings"),
   detailView: document.getElementById("projDetailView"),
   name: document.getElementById("projName"),
   state: document.getElementById("projState"),
@@ -122,8 +120,9 @@ let projectList = [];
 let pjCurrent = null;     // the project the page shows
 let pjTasks = [];         // its tasks (the panel, the sidebar and the search use them)
 let pjAutoTaskIds = new Set(); // its tasks that automations started (they place an automation in the project)
-let pjPanelTab = remembered("superagent.projects.tab", "tasks");
+let pjPanelTab = "overview"; // the right panel opens on the overview; the submenu under the project switches it
 let pjArchivedOpen = false;
+let pjSubCollapsed = remembered("superagent.projects.submenuCollapsed", "0") === "1"; // the open project's submenu folded
 let pjMineCount = 0;      // the "my tasks" badge: what this project assigned to this person
 let pjReviewCount = 0;    // the "review queue" badge: deliveries waiting for a merge
 let pjCountsFor = null;   // the project those two were counted for
@@ -233,9 +232,58 @@ function pjSideItem(p) {
     row.appendChild(b);
   }
   row.addEventListener("click", () => openProject(p));
+  if (open) {
+    const caret = document.createElement("span");
+    caret.className = "pj-item__caret" + (pjSubCollapsed ? " is-folded" : "");
+    caret.setAttribute("aria-hidden", "true");
+    caret.addEventListener("click", e => {
+      e.stopPropagation();
+      pjSubCollapsed = !pjSubCollapsed;
+      remember("superagent.projects.submenuCollapsed", pjSubCollapsed ? "1" : "0");
+      renderProjectSide();
+    });
+    row.appendChild(caret);
+  }
   li.appendChild(row);
+  if (open && !pjSubCollapsed) {
+    const sub = document.createElement("ul");
+    sub.className = "pj-submenu";
+    sub.setAttribute("role", "tablist");
+    PJ_TABS.forEach(t => {
+      const sli = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pj-subtab" + (pjPanelTab === t.tab ? " is-active" : "");
+      b.dataset.pjtab = t.tab;
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(pjPanelTab === t.tab));
+      const label = document.createElement("span");
+      label.textContent = L(t.label);
+      const count = document.createElement("b");
+      b.append(label, count);
+      if (t.tab === "reviews" && !pjCanReview(p)) b.hidden = true;
+      b.addEventListener("click", () => showPanelTab(t.tab));
+      sli.appendChild(b);
+      sub.appendChild(sli);
+    });
+    li.appendChild(sub);
+  }
   return li;
 }
+
+/** The panel sections under the open project in the left list (what the right panel shows). */
+const PJ_TABS = [
+  { tab: "overview", label: "proj.tabOverview" },
+  { tab: "tasks", label: "proj.tabTasks" },
+  { tab: "inbox", label: "proj.tabInbox" },
+  { tab: "commands", label: "proj.tabCommands" },
+  { tab: "mine", label: "proj.tabMine" },
+  { tab: "reviews", label: "proj.tabReviews" },
+  { tab: "outputs", label: "proj.tabOutputs" },
+  { tab: "materials", label: "proj.tabFiles" },
+  { tab: "requirements", label: "nav.requirements" },
+  { tab: "automations", label: "proj.tabAutomations" },
+];
 
 pjel.archivedToggle.addEventListener("click", () => { pjArchivedOpen = !pjArchivedOpen; renderProjectSide(); });
 
@@ -264,6 +312,8 @@ function showNoProject() {
   pjel.headFaces.replaceChildren();
   pjel.settingsBtn.hidden = true;
   pjEmptyChat(L("proj.emptyIntro"), L("proj.new"), () => openProjectModal(null));
+  if (pjel.detailView) pjel.detailView.hidden = true;
+  pjel.panelBody.hidden = false;
   pjel.panelBody.replaceChildren(pjNote(L("proj.panelNone")));
   pjPaintTabCounts({});
 }
@@ -286,7 +336,7 @@ async function openProject(p) {
   if (switching) pjTasks = [];
   if (switching) {
     rqClose();
-    if (pjPanelTab === "requirements") renderProjectPanel();
+    pjPanelTab = "overview"; // each project opens on its overview; the submenu switches the right panel only
   }
   renderProjectHead(p);
   renderProjectSide();
@@ -296,7 +346,6 @@ async function openProject(p) {
   if (!pjCurrent || pjCurrent.id !== p.id) return;
   renderProjectSide();
   renderProjectPanel();
-  if (projOpen && projOpen.id === p.id && !pjel.settings.hidden) renderProjectSettings(p);
 }
 
 /** Its tasks, read again (the panel, the side list and the tab counts all use them). */
@@ -395,21 +444,27 @@ function pjEmptyChat(text, actionLabel, action) {
 
 // ---------- the panel on the right ----------
 
-pjel.panelTabs.addEventListener("click", e => {
-  const t = e.target.closest(".pj-tab");
-  if (t) showPanelTab(t.dataset.pjtab);
-});
+function pjTabButtons() {
+  return pjel.list ? pjel.list.querySelectorAll(".pj-subtab") : [];
+}
+
+function pjPaintActiveTab() {
+  pjTabButtons().forEach(x => {
+    const on = x.dataset.pjtab === pjPanelTab;
+    x.classList.toggle("is-active", on);
+    x.setAttribute("aria-selected", String(on));
+  });
+}
 
 function showPanelTab(tab) {
   if (pjPanelTab === "requirements" && tab !== pjPanelTab) rqClose();
   pjPanelTab = tab;
-  remember("superagent.projects.tab", pjPanelTab);
-  pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === tab));
+  pjPaintActiveTab();
   renderProjectPanel();
 }
 
 function pjPaintTabCounts(counts) {
-  pjel.panelTabs.querySelectorAll(".pj-tab").forEach(t => {
+  pjTabButtons().forEach(t => {
     const n = counts[t.dataset.pjtab];
     const b = t.querySelector("b");
     b.textContent = n || "";
@@ -427,19 +482,24 @@ function pjNote(text) {
 async function renderProjectPanel() {
   const p = pjCurrent;
   if (!p) return;
-  // The review queue is the owner's and its reviewers': anyone else has no tab for it.
+  // The review queue is the owner's and its reviewers': anyone else has no entry for it.
   const canReview = pjCanReview(p);
-  const reviewsTab = pjel.panelTabs.querySelector('[data-pjtab="reviews"]');
+  const reviewsTab = pjel.list ? pjel.list.querySelector('.pj-subtab[data-pjtab="reviews"]') : null;
   if (reviewsTab) reviewsTab.hidden = !canReview;
   if (!canReview && pjPanelTab === "reviews") {
-    pjPanelTab = "tasks";
-    remember("superagent.projects.tab", pjPanelTab);
+    pjPanelTab = "overview";
   }
   if (pjCountsFor !== p.id) { pjCountsFor = p.id; pjMineCount = 0; pjReviewCount = 0; }
   pjPaintCounts(p);
-  pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === pjPanelTab));
-  if (pjPanelTab === "overview") await renderPanelOverview(p);
-  else if (pjPanelTab === "tasks") renderPanelTasks(p);
+  pjPaintActiveTab();
+  const basic = pjPanelTab === "overview";
+  if (pjel.detailView) pjel.detailView.hidden = !basic;
+  pjel.panelBody.hidden = basic;
+  if (basic) {
+    renderProjectSettings(p);
+    return;
+  }
+  if (pjPanelTab === "tasks") renderPanelTasks(p);
   else if (pjPanelTab === "inbox") await renderPanelInbox(p);
   else if (pjPanelTab === "commands") await renderPanelCommands(p);
   else if (pjPanelTab === "mine") await renderPanelMine(p);
@@ -474,91 +534,7 @@ function pjPaintTabCount(tab, n) {
   if (pjCurrent) pjPaintCounts(pjCurrent);
 }
 
-// ---------- overview and inbox ----------
-
-const money = n => "$" + (Number(n) || 0).toFixed(2);
-
-async function renderPanelOverview(p) {
-  const body = pjel.panelBody;
-  let o;
-  try { o = await api.projectOverview(p.id); } catch (e) { body.replaceChildren(pjNote(e.message)); return; }
-  if (pjCurrent !== p || pjPanelTab !== "overview") return;
-  const box = document.createElement("div");
-  box.className = "pj-overview";
-  const head = document.createElement("div");
-  head.className = "pj-summary";
-  const h = document.createElement("h3");
-  h.textContent = L("proj.overviewTitle");
-  const sub = document.createElement("p");
-  sub.textContent = L("proj.overviewSpend", { spend: money(o.monthSpend), budget: o.budget == null ? L("proj.noBudget") : money(o.budget) });
-  head.append(h, sub);
-  box.appendChild(head);
-
-  const counts = document.createElement("div");
-  counts.className = "pj-overview__counts";
-  [[L("proj.metricTasks"), o.tasksTotal, o.tasksRunning, o.tasksDone, o.tasksFailed],
-   [L("proj.metricRequirements"), o.requirementsTodo + o.requirementsDoing + o.requirementsDone, o.requirementsTodo, o.requirementsDoing, o.requirementsDone]]
-    .forEach(([label, total, running, done, failed]) => {
-      const c = document.createElement("div");
-      c.className = "pj-metric";
-      const b = document.createElement("b");
-      b.textContent = total;
-      const n = document.createElement("span");
-      n.textContent = label;
-      const d = document.createElement("em");
-      d.textContent = L("proj.metricBreak", { running, done, failed });
-      c.append(b, n, d);
-      counts.appendChild(c);
-    });
-  box.appendChild(counts);
-
-  if (p.mine && !projArchived(p)) {
-    const row = document.createElement("div");
-    row.className = "pj-budget";
-    const label = document.createElement("span");
-    label.textContent = L("proj.budgetLabel");
-    const input = document.createElement("input");
-    input.type = "number";
-    input.min = "0";
-    input.step = "1";
-    input.placeholder = L("proj.noBudget");
-    input.value = o.budget == null ? "" : o.budget;
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "btn btn--sm";
-    save.textContent = L("common.save");
-    save.addEventListener("click", async () => {
-      try {
-        await api.setProjectBudget(p.id, input.value === "" ? null : Number(input.value));
-        showToast(L("proj.budgetSaved"));
-        renderProjectPanel();
-      } catch (e) { showToast(e.message, true); }
-    });
-    row.append(label, input, save);
-    box.appendChild(row);
-  }
-
-  const section = (title, rows, fmt) => {
-    if (!rows || !rows.length) return;
-    const sec = document.createElement("section");
-    sec.className = "pj-overview__sec";
-    const t = document.createElement("h4");
-    t.textContent = title;
-    sec.appendChild(t);
-    const ul = document.createElement("ul");
-    rows.slice(0, 10).forEach(r => {
-      const li = document.createElement("li");
-      li.textContent = fmt(r);
-      ul.appendChild(li);
-    });
-    sec.appendChild(ul);
-    box.appendChild(sec);
-  };
-  section(L("proj.costByDay"), o.days, r => r.day + " · " + money(r.spend));
-  section(L("proj.costByAgent"), o.agents, r => (r.agentName || r.agentId) + " · " + money(r.spend));
-  section(L("proj.costByTask"), o.tasks, r => (r.title || r.taskId) + " · " + money(r.spend));
-  body.replaceChildren(box);
-}
+// ---------- basic info and inbox ----------
 
 async function renderPanelCommands(p) {
   const body = pjel.panelBody;
@@ -1037,8 +1013,7 @@ async function renderPanelAutomations(p) {
 
 // ---------- settings (who and which agents, repositories, brief and memory) ----------
 
-pjel.settingsBtn.addEventListener("click", () => { if (pjCurrent) { projTab = "agents"; renderProjectSettings(pjCurrent); pjel.settings.hidden = false; } });
-pjel.settings.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { pjel.settings.hidden = true; }));
+pjel.settingsBtn.addEventListener("click", () => { if (pjCurrent) showPanelTab("overview"); });
 
 function renderProjectSettings(p) {
   projOpen = p;
@@ -1054,7 +1029,7 @@ function renderProjectSettings(p) {
   pjel.editBtn.hidden = !p.mine;
   pjel.inviteBtn.hidden = !p.mine || archived;
   pjel.archiveBtn.hidden = !p.mine || !archived; // archiving is in the edit dialog; reopening is right here
-  const counts = { agents: p.leadAgentId ? 1 : 0, members: (p.members || []).length };
+  const counts = { members: (p.members || []).length };
   pjel.detailTabs.querySelectorAll(".model-tab").forEach(t => {
     t.classList.toggle("is-active", t.dataset.tab === projTab);
     t.querySelector("b").textContent = counts[t.dataset.tab] || "";
@@ -1105,9 +1080,6 @@ async function renderProjectTab() {
     if (!projArchived(p)) projTabButtons([[L("proj.addMemory"), () => editProjectMemory(null)]]);
     rows = (memory || []).map(projectMemoryRow);
     pjel.rowsEmpty.textContent = L("proj.noMemory");
-  } else if (projTab === "reqsource") {
-    await renderProjectRequirementSource(p);
-    return;
   } else if (projTab === "channels") {
     const list = await api.projectChannels(p.id).catch(e => { showToast(e.message, true); return []; });
     if (projOpen !== p) return;
@@ -1120,107 +1092,6 @@ async function renderProjectTab() {
   if (projOpen !== p) return; // switched away while loading
   pjel.rows.replaceChildren(...rows);
   pjel.rowsEmpty.hidden = rows.length > 0;
-}
-
-/** Which of the external tool's projects this one corresponds to; only the project's owner can change it. */
-async function renderProjectRequirementSource(p) {
-  const board = await api.rqBoard(p.id).catch(e => { showToast(e.message, true); return null; });
-  if (projOpen !== p) return;
-  pjel.brief.hidden = false;
-  const box = document.createElement("div");
-  box.className = "rqsrc-project";
-  const title = document.createElement("h4");
-  title.className = "proj-subhead";
-  title.textContent = L("rqsrc.projectTitle");
-  box.appendChild(title);
-  if (!board || board.sourceState === "builtin") {
-    const note = document.createElement("p");
-    note.className = "field-hint";
-    note.textContent = L("rqsrc.projectBuiltin");
-    box.appendChild(note);
-    pjel.brief.replaceChildren(box);
-    return;
-  }
-  const state = document.createElement("p");
-  state.className = "field-hint";
-  state.textContent = board.sourceState === "unbound" ? L("rqsrc.projectUnbound") : L("rqsrc.projectBound");
-  box.appendChild(state);
-
-  let binding = null;
-  let options = [];
-  let authNote = null;
-  try { binding = await api.projectRequirementSource(p.id); } catch (e) { /* say it below */ }
-  try { options = await api.projectExternalProjects(p.id) || []; } catch (e) { authNote = e.message; }
-  if (projOpen !== p) return;
-
-  const current = binding && binding.externalProject;
-  if (!p.mine || projArchived(p)) {
-    const now = document.createElement("p");
-    now.textContent = (binding && (binding.externalProjectLabel || binding.externalProject)) || L("rqsrc.projectNone");
-    box.appendChild(now);
-    pjel.brief.replaceChildren(box);
-    return;
-  }
-
-  let pick = null;
-  if (options.length) {
-    const field = document.createElement("label");
-    field.className = "field";
-    const caption = document.createElement("span");
-    caption.textContent = L("rqsrc.projectPick");
-    pick = document.createElement("select");
-    pick.appendChild(new Option(L("rqsrc.projectNone"), ""));
-    options.forEach(o => pick.appendChild(new Option(o.name || o.key, o.key)));
-    if (current && !options.some(o => o.key === current)) pick.appendChild(new Option(current, current));
-    pick.value = current || "";
-    field.append(caption, pick);
-    box.appendChild(field);
-  } else {
-    if (authNote) {
-      const note = document.createElement("p");
-      note.className = "field-hint is-warn";
-      note.textContent = authNote;
-      box.appendChild(note);
-    }
-    for (const [key, value] of [["rqsrc.projectKey", current], ["rqsrc.projectLabel", binding && binding.externalProjectLabel]]) {
-      const field = document.createElement("label");
-      field.className = "field";
-      const caption = document.createElement("span");
-      caption.textContent = L(key);
-      const input = document.createElement("input");
-      input.type = "text";
-      input.value = value || "";
-      input.dataset.rqsrc = key;
-      field.append(caption, input);
-      box.appendChild(field);
-    }
-  }
-  const save = document.createElement("button");
-  save.type = "button";
-  save.className = "btn btn--primary btn--sm";
-  save.textContent = L("common.save");
-  save.addEventListener("click", async () => {
-    save.disabled = true;
-    try {
-      let externalProject;
-      let externalProjectLabel = null;
-      if (pick) {
-        externalProject = pick.value || null;
-        externalProjectLabel = pick.selectedOptions[0] && pick.value ? pick.selectedOptions[0].textContent : null;
-      } else {
-        externalProject = (box.querySelector('[data-rqsrc="rqsrc.projectKey"]') || {}).value || null;
-        externalProjectLabel = (box.querySelector('[data-rqsrc="rqsrc.projectLabel"]') || {}).value || null;
-      }
-      await api.setProjectRequirementSource(p.id, { externalProject, externalProjectLabel });
-      showToast(L("rqsrc.projectSaved"), false);
-      renderProjectTab();
-    } catch (e) {
-      showToast(e.message, true);
-      save.disabled = false;
-    }
-  });
-  box.appendChild(save);
-  pjel.brief.replaceChildren(box);
 }
 
 /** A table row: a main cell (title + small line), a meta cell, and actions. */
@@ -1258,18 +1129,44 @@ function projRow(title, sub, meta, actions, onOpen) {
   return tr;
 }
 
+/** The project's SuperAgent: its avatar, name and persona, with Edit at the top right (its owner's). */
 function projectAgentRow(a) {
-  const mineAgent = isOwner(a);
-  const actions = [[L("proj.openChat"), () => openAgentFromProject(a)]];
-  return projRow([(a.avatar || "🙂") + " " + a.name], a.persona ? a.persona.split("\n")[0] : "",
-    mineAgent ? L("proj.yourAgent") : L("proj.ownedBy", { name: agentOwnerName(a) }), actions,
-    () => openAgentFromProject(a));
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = 3;
+  const box = document.createElement("div");
+  box.className = "pj-agent";
+  const head = document.createElement("div");
+  head.className = "pj-agent__head";
+  const avatar = document.createElement("span");
+  avatar.className = "pj-agent__avatar";
+  avatar.textContent = a.avatar || "🙂";
+  const name = document.createElement("b");
+  name.textContent = a.name;
+  head.append(avatar, name);
+  if (isOwner(a)) {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "link-btn pj-agent__edit";
+    edit.textContent = L("common.edit");
+    edit.addEventListener("click", () => openAgentModal(a));
+    head.appendChild(edit);
+  }
+  box.appendChild(head);
+  if (a.persona) {
+    const persona = document.createElement("p");
+    persona.className = "pj-agent__persona";
+    persona.textContent = a.persona;
+    box.appendChild(persona);
+  }
+  td.appendChild(box);
+  tr.appendChild(td);
+  return tr;
 }
 
 const agentOwnerName = a => ((a.members || []).find(m => m.username === a.owner) || {}).displayName || personName(a.owner);
 
 async function openAgentFromProject(a) {
-  pjel.settings.hidden = true;
   await loadAgents();
   const fresh = agents.find(x => x.id === a.id);
   if (!fresh || !pjCurrent) return;
@@ -1552,8 +1449,8 @@ async function removeProjectMember(username) {
 
 async function reloadOpenProject() {
   await Promise.all([refreshProjects(), loadAgents()]);
-  const fresh = projectList.find(p => p.id === projOpen.id);
-  if (fresh) { renderProjectSettings(fresh); openProject(fresh); } else { pjel.settings.hidden = true; loadProjects(); }
+  const fresh = projOpen ? projectList.find(p => p.id === projOpen.id) : null;
+  if (fresh) openProject(fresh); else loadProjects();
 }
 
 async function setProjectArchived(p, archiving) {

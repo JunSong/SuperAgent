@@ -9,9 +9,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Which office suite the company's organisation follows. It is the same integration the Connections page configures:
- * choosing one enables it and switches the organisation to read-only ({@code org.sync.mode=auto}); choosing none
- * gives the organisation back to hand-keeping.
+ * Which office suite the company's organisation follows and whether sync is on. It is the same integration the
+ * Connections page configures: with sync on the organisation is read-only ({@code org.sync.mode=auto}); with sync
+ * off (or no source) it is kept by hand ({@code manual}). Only one source is configured at a time.
  */
 @Service
 public class OrgSuiteService {
@@ -24,7 +24,8 @@ public class OrgSuiteService {
     /** Consecutive failed automatic syncs and when the next attempt is due; both are cleared by a good one. */
     public static final String SYNC_FAILURES = "org.sync.failures";
     public static final String SYNC_RETRY_AT = "org.sync.retryAt";
-    public static final Set<String> SUITES = Set.copyOf(IntegrationService.suiteKeys());
+    /** The suites whose address book can feed the organisation; other office suites (Slack) have no directory. */
+    public static final Set<String> SUITES = Set.copyOf(IntegrationService.directorySuiteKeys());
 
     private final SystemSettingStore settings;
     private final IntegrationService integrations;
@@ -60,7 +61,7 @@ public class OrgSuiteService {
         boolean auto = request.autoSync() != null ? request.autoSync() : "true".equals(settings.all().get(AUTO_SYNC));
         settings.put(PROVIDER, raw);
         settings.put(AUTO_SYNC, auto ? "true" : "false");
-        settings.put(OrgService.SYNC_MODE, "auto");
+        settings.put(OrgService.SYNC_MODE, auto ? "auto" : "manual");
         return get();
     }
 

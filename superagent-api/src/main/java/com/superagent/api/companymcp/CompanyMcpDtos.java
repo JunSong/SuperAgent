@@ -16,7 +16,9 @@ public final class CompanyMcpDtos {
     public record System(String id, String name, String description, String category, String baseUrl,
                          String authMethod, boolean credentialSet, String configJson, boolean enabled,
                          int operationCount, int enabledOperationCount, String updatedBy, Instant updatedAt,
-                         int connectedCount, SystemTestResult lastTest) {
+                         int connectedCount, SystemTestResult lastTest,
+                         /** Resource type: http | grpc | mysql | postgresql | kafka | sql. */
+                         String type) {
     }
 
     /** The result of "测试连接" (also the latest one shown on the systems list). */
@@ -40,9 +42,18 @@ public final class CompanyMcpDtos {
                              Instant updatedAt, boolean oauthConfigured) {
     }
 
-    /** A blank credential keeps the stored one while the address and authentication method stay the same. */
+    /**
+     * A blank credential keeps the stored one while the address and authentication method stay the same.
+     * {@code type}: the resource type an administrator picked (http / grpc / mysql / postgresql / kafka); null keeps
+     * the protocol the config states (older callers).
+     */
     public record SystemInput(String name, String description, String category, String baseUrl, String authMethod,
-                              String credential, String configJson, Boolean enabled) {
+                              String credential, String configJson, Boolean enabled, String type) {
+
+        public SystemInput(String name, String description, String category, String baseUrl, String authMethod,
+                           String credential, String configJson, Boolean enabled) {
+            this(name, description, category, baseUrl, authMethod, credential, configJson, enabled, null);
+        }
     }
 
     /** An operation (in the first version, a tool). */

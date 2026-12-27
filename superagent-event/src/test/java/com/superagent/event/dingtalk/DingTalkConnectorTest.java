@@ -54,7 +54,8 @@ class DingTalkConnectorTest {
                 mock(com.superagent.core.user.UserStore.class),
                 mock(com.superagent.event.InboxService.class),
                 mock(com.superagent.event.channel.ChannelMediaService.class),
-                mock(com.superagent.event.channel.ChannelChatBindingService.class),
+                new com.superagent.event.channel.ChannelAddressing(
+                        mock(com.superagent.event.channel.ChannelChatBindingService.class)),
                 "http://127.0.0.1:1", "http://127.0.0.1:1");
     }
 
@@ -95,7 +96,8 @@ class DingTalkConnectorTest {
                 new com.superagent.event.channel.ChannelIdentityService(mock(com.superagent.core.inbox.EventSourceStore.class)),
                 mock(com.superagent.core.user.UserStore.class), mock(com.superagent.event.InboxService.class),
                 mock(com.superagent.event.channel.ChannelMediaService.class),
-                mock(com.superagent.event.channel.ChannelChatBindingService.class),
+                new com.superagent.event.channel.ChannelAddressing(
+                        mock(com.superagent.event.channel.ChannelChatBindingService.class)),
                 "http://127.0.0.1:1", "http://127.0.0.1:1");
 
         TenantContext.run("acme", c::reconnect);

@@ -122,7 +122,7 @@ superagent:
     quota:
       max-users: ${SUPERAGENT_QUOTA_MAX_USERS:0}
       max-running-tasks: ${SUPERAGENT_QUOTA_MAX_RUNNING_TASKS:0}
-      monthly-tokens: ${SUPERAGENT_QUOTA_MONTHLY_TOKENS:0}
+      monthly-budget-usd: ${SUPERAGENT_QUOTA_MONTHLY_BUDGET_USD:0}
   # Deploy-wide defaults for company system settings; a value the company saved always wins.
   quota:
     # Each person's monthly limit (USD) until an admin sets another; 0 = no limit.

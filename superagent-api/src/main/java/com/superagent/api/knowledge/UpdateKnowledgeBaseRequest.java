@@ -7,9 +7,16 @@ public record UpdateKnowledgeBaseRequest(
         String config,
         Boolean enabled,
         String authMode,
-        KnowledgeOAuthSettings oauth) {
+        KnowledgeOAuthSettings oauth,
+        /** For an MCP base: the MCP-list server it searches with each employee's own authorization. */
+        String connectorId) {
 
     public UpdateKnowledgeBaseRequest(String name, String endpoint, String config, Boolean enabled, String authMode) {
-        this(name, endpoint, config, enabled, authMode, null);
+        this(name, endpoint, config, enabled, authMode, null, null);
+    }
+
+    public UpdateKnowledgeBaseRequest(String name, String endpoint, String config, Boolean enabled, String authMode,
+                                      KnowledgeOAuthSettings oauth) {
+        this(name, endpoint, config, enabled, authMode, oauth, null);
     }
 }

@@ -15,6 +15,14 @@ import java.util.Set;
 public final class GatewayRoutePolicy {
 
     private static final Set<String> ANTHROPIC_PATHS = Set.of("/v1/messages", "/v1/messages/count_tokens");
+    /** CodeBuddy's product chat protocol (OpenAI Chat Completions under {@code /v2}). */
+    private static final Set<String> CODEBUDDY_PATHS = Set.of("/v2/chat/completions");
+    /** MiniMax Code's Anthropic-compatible Messages API. */
+    private static final Set<String> MINIMAX_PATHS = Set.of("/v1/messages", "/v1/messages/count_tokens");
+    /** Qoder's Responses-style gateway API. */
+    private static final Set<String> QODER_PATHS = Set.of("/api/v1/responses");
+    /** Qoder's model catalogue: the CLI reads it through the same base URL before a run. */
+    private static final Set<String> QODER_MODEL_LIST_PATHS = Set.of("/api/v3/model/list");
     /**
      * OpenAI-compatible bases often already end in {@code /v1} ({@code api.openai.com/v1}).
      * Accept both {@code /v1/...} (CLI appended full path) and {@code /chat/completions} style suffixes.
@@ -77,6 +85,10 @@ public final class GatewayRoutePolicy {
                                      java.util.Set<String> allowedModels, byte[] body) {
         String path = normalizeSuffix(suffix);
         String m = method == null ? "POST" : method.toUpperCase(Locale.ROOT);
+        // Qoder CLI reads its model catalogue before a run through the same base URL; that is a metadata GET.
+        if (UpstreamProxy.PROTOCOL_QODER.equals(protocol) && "GET".equals(m) && QODER_MODEL_LIST_PATHS.contains(path)) {
+            return;
+        }
         if (!"POST".equals(m)) {
             throw new ForbiddenException("受管网关仅允许 POST");
         }
@@ -91,6 +103,18 @@ public final class GatewayRoutePolicy {
         } else if (UpstreamProxy.PROTOCOL_GEMINI.equals(protocol)) {
             if (!GEMINI_PATH.matcher(path).matches()) {
                 throw new ForbiddenException("未授权的 Gemini 路径: " + path);
+            }
+        } else if (UpstreamProxy.PROTOCOL_CODEBUDDY.equals(protocol)) {
+            if (!CODEBUDDY_PATHS.contains(path)) {
+                throw new ForbiddenException("未授权的 CodeBuddy 路径: " + path);
+            }
+        } else if (UpstreamProxy.PROTOCOL_MINIMAX.equals(protocol)) {
+            if (!MINIMAX_PATHS.contains(path)) {
+                throw new ForbiddenException("未授权的 MiniMax 路径: " + path);
+            }
+        } else if (UpstreamProxy.PROTOCOL_QODER.equals(protocol)) {
+            if (!QODER_PATHS.contains(path)) {
+                throw new ForbiddenException("未授权的 Qoder 路径: " + path);
             }
         } else {
             throw new ForbiddenException("unknown protocol");

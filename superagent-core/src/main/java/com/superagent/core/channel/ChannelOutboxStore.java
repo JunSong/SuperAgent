@@ -17,9 +17,6 @@ public interface ChannelOutboxStore {
 
     List<ChannelOutboxMessage> recent(String owner, int limit);
 
-    /** Proactive messages waiting for approval, oldest first. */
-    List<ChannelOutboxMessage> proposed(int limit);
-
     Optional<ChannelOutboxMessage> find(String id);
 
     /** The message the channel posted under this id, when it is known: a read / delivery event points back here. */
@@ -27,7 +24,7 @@ public interface ChannelOutboxStore {
         return Optional.empty();
     }
 
-    /** Drops finished rows older than {@code cutoff} (sent, rejected, failed); returns how many. */
+    /** Drops finished rows older than {@code cutoff} (sent, failed); returns how many. */
     default int deleteBefore(java.time.Instant cutoff) {
         return 0;
     }

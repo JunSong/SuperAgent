@@ -176,3 +176,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .sso-box__hint { margin: 0 0 9px; font-size: 12px; color: var(--muted); }
 .sso-box__buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .sso-btn { flex: 1 1 auto; text-align: center; text-decoration: none; }
+
+/* Authenticator enrollment QR. */
+.mfa-qr { display: flex; justify-content: center; margin: 4px 0 2px; }
+.mfa-qr svg { width: 220px; height: 220px; display: block; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }

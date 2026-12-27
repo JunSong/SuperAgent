@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * One outgoing message waiting for its channel. The queue owns delivery state; {@code idempotencyKey} keeps a
- * repeated enqueue from sending twice, and {@code approved} is what the send policy checks for a proactive send.
+ * repeated enqueue from sending twice.
  */
 public record ChannelOutboxMessage(
         String id,
@@ -14,7 +14,6 @@ public record ChannelOutboxMessage(
         String channel,
         String body,
         ChannelSendOrigin origin,
-        boolean approved,
         String idempotencyKey,
         String status,
         int attempts,
@@ -36,11 +35,9 @@ public record ChannelOutboxMessage(
         String destination) {
 
     public static final String PENDING = "pending";
-    public static final String PROPOSED = "proposed";
     public static final String SENDING = "sending";
     public static final String SENT = "sent";
     public static final String FAILED = "failed";
-    public static final String REJECTED = "rejected";
     public static final String TEXT = "text";
     public static final String MARKDOWN = "markdown";
     /** A native card: Feishu interactive, DingTalk / WeCom markdown with a title. */
@@ -49,52 +46,36 @@ public record ChannelOutboxMessage(
     public static final String EMPLOYEE = "employee";
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
-                                               boolean approved, String idempotencyKey) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, TEXT, BOT, null, null);
+                                               String idempotencyKey) {
+        return pending(owner, channel, body, origin, idempotencyKey, TEXT, BOT, null, null);
     }
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
-                                               boolean approved, String idempotencyKey, String format) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, format, BOT, null, null);
+                                               String idempotencyKey, String format) {
+        return pending(owner, channel, body, origin, idempotencyKey, format, BOT, null, null);
     }
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
-                                               boolean approved, String idempotencyKey, String format,
-                                               String senderIdentity) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, null, null);
+                                               String idempotencyKey, String format, String senderIdentity) {
+        return pending(owner, channel, body, origin, idempotencyKey, format, senderIdentity, null, null);
     }
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
-                                               boolean approved, String idempotencyKey, String format,
-                                               String senderIdentity, String attachments) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, attachments, null);
+                                               String idempotencyKey, String format, String senderIdentity,
+                                               String attachments) {
+        return pending(owner, channel, body, origin, idempotencyKey, format, senderIdentity, attachments, null);
     }
 
-    /** An unapproved proactive message waits as {@link #PROPOSED} until someone approves it. */
+    /** Every outbound message goes out on the next tick; there is no approval step. */
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
-                                               boolean approved, String idempotencyKey, String format,
-                                               String senderIdentity, String attachments, String destination) {
+                                               String idempotencyKey, String format, String senderIdentity,
+                                               String attachments, String destination) {
         Instant now = Instant.now();
         String text = body == null ? "" : body;
         return new ChannelOutboxMessage(UUID.randomUUID().toString(), owner, channel,
-                text.length() > 4000 ? text.substring(0, 4000) : text, origin, approved, idempotencyKey,
-                approved || origin != ChannelSendOrigin.PROACTIVE ? PENDING : PROPOSED, 0, now, null, null, now, now,
-                format == null ? TEXT : format, senderIdentity == null ? BOT : senderIdentity, attachments,
-                blank(destination));
-    }
-
-    /** Approves a proposal: it goes out on the next tick. */
-    public ChannelOutboxMessage approve() {
-        return new ChannelOutboxMessage(id, owner, channel, body, origin, true, idempotencyKey, PENDING,
-                attempts, Instant.now(), externalId, null, createdAt, Instant.now(), format, senderIdentity, attachments,
-                destination);
-    }
-
-    /** A proposal nobody approved: kept as a record, never sent. */
-    public ChannelOutboxMessage rejected(String why) {
-        return new ChannelOutboxMessage(id, owner, channel, body, origin, false, idempotencyKey, REJECTED,
-                attempts, nextAt, externalId, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments,
-                destination);
+                text.length() > 4000 ? text.substring(0, 4000) : text, origin, idempotencyKey, PENDING, 0, now, null,
+                null, now, now, format == null ? TEXT : format, senderIdentity == null ? BOT : senderIdentity,
+                attachments, blank(destination));
     }
 
     /** The Files ids this message carries. */
@@ -104,27 +85,27 @@ public record ChannelOutboxMessage(
     }
 
     public ChannelOutboxMessage sent(String channelMessageId) {
-        return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, SENT,
+        return new ChannelOutboxMessage(id, owner, channel, body, origin, idempotencyKey, SENT,
                 attempts, nextAt, channelMessageId, null, createdAt, Instant.now(), format, senderIdentity, attachments,
                 destination);
     }
 
     /** The channel is pacing its sends: stays pending, not counted as a failed attempt. */
     public ChannelOutboxMessage deferred(Instant next) {
-        return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, PENDING,
+        return new ChannelOutboxMessage(id, owner, channel, body, origin, idempotencyKey, PENDING,
                 attempts, next, externalId, error, createdAt, Instant.now(), format, senderIdentity, attachments,
                 destination);
     }
 
     /** Back to the queue for another try; {@code attempts} counts the try that just failed. */
     public ChannelOutboxMessage retryAfter(Instant next, String why) {
-        return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, PENDING,
+        return new ChannelOutboxMessage(id, owner, channel, body, origin, idempotencyKey, PENDING,
                 attempts + 1, next, null, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments,
                 destination);
     }
 
     public ChannelOutboxMessage failed(String why) {
-        return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, FAILED,
+        return new ChannelOutboxMessage(id, owner, channel, body, origin, idempotencyKey, FAILED,
                 attempts + 1, nextAt, null, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments,
                 destination);
     }

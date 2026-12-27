@@ -9,7 +9,7 @@ import java.util.List;
  * @param configured whether vectors are on: a model resolves and an API key is available
  * @param model the model vectors run on (the chosen one, else the default)
  * @param chosen the admin's pick; null when the default is used
- * @param defaultModel the default: the standard tier's recommended model; null when none can run
+ * @param defaultModel the default: the first embedding model the company's keys list; null when none
  * @param models the models the admin may choose from
  * @param textIndexed whether Chinese text search uses its 2-gram index (pg_bigm); false still answers, unindexed
  * @param chunks chunks in the built-in index

@@ -12,8 +12,9 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * The company's document standard for system prompts and checks: the skill picked in the settings (default: the
- * plain-writing standard) boiled down to {@link #MAX_CHARS} characters, and its word list. Per company, switchable.
+ * The company's document standard for system prompts and checks: the text set in the settings (or the built-in
+ * plain-writing standard when it is blank), cut to {@link #MAX_CHARS} characters; Markdown checks always use the
+ * built-in word list. Per company, switchable.
  */
 @Service
 public class StyleGuideService implements StyleGuideSource {
@@ -37,28 +38,49 @@ public class StyleGuideService implements StyleGuideSource {
             return Optional.empty();
         }
         List<Skill> company = skills.companySkills();
-        Skill main = StyleLexicon.pick(company, all.get(StyleGuideSource.SKILL_KEY));
-        if (main == null) {
-            return Optional.empty();
+        String custom = all.get(StyleGuideSource.TEXT_KEY);
+        custom = custom == null || custom.isBlank() ? null : custom.strip();
+        Skill main = null;
+        String head;
+        String body;
+        if (custom != null) {
+            head = "## 文档写作规范（所有文档都遵守）\n";
+            body = custom;
+        } else {
+            main = StyleLexicon.pick(company, null);
+            if (main == null) {
+                return Optional.empty();
+            }
+            head = "## 文档写作规范（所有文档都遵守；来自公司的「" + main.name() + "」）\n";
+            body = main.content();
         }
-        String head = "## 文档写作规范（所有文档都遵守；来自公司的「" + main.name() + "」）\n";
         StringBuilder extras = new StringBuilder();
         if (technical) {
             for (String name : List.of(GenreSeeds.DIAGRAMS)) {
                 Skill s = StyleLexicon.pick(company, name);
-                if (s != null && !s.id().equals(main.id())) {
+                if (s != null && (main == null || !s.id().equals(main.id()))) {
                     extras.append("\n\n### 技术文档：").append(s.name()).append("\n").append(condense(s.content(), EXTRA_CHARS));
                 }
             }
         }
-        int budget = MAX_CHARS - head.length() - extras.length();
-        String out = head + condense(main.content(), budget) + extras;
+        int budget = Math.max(0, MAX_CHARS - head.length() - extras.length());
+        String out = head + (custom != null ? clip(body, budget) : condense(body, budget)) + extras;
         return Optional.of(out.length() > MAX_CHARS ? out.substring(0, MAX_CHARS) : out);
     }
 
     @Override
     public StyleLexicon lexicon() {
-        return StyleLexicon.of(skills.companySkills(), settings.all().get(StyleGuideSource.SKILL_KEY));
+        return StyleLexicon.of(skills.companySkills(), null);
+    }
+
+    /** The company's own text, cut at a line to fit {@code budget}. */
+    private static String clip(String text, int budget) {
+        String t = text == null ? "" : text.strip();
+        if (t.length() <= budget) {
+            return t;
+        }
+        int cut = t.lastIndexOf('\n', budget);
+        return t.substring(0, cut > budget / 2 ? cut : budget).stripTrailing();
     }
 
     /** The skill's text without its word list and examples, cut at a line to fit {@code budget}. */

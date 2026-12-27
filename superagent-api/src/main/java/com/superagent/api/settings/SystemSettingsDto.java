@@ -30,8 +30,8 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                 String codebuddyInternetEnvironment,
                                 /** Document standard in every system prompt and file check (null on a save keeps it; default on). */
                                 Boolean docStyleOn,
-                                /** The skill (id or name) the standard is made from; blank = 去 AI 味写作规范 (null on a save keeps it). */
-                                String docStyleSkill,
+                                /** The company document standard and limits; blank uses the default standard (null on a save keeps it). */
+                                String docStyleText,
                                 /**
                                  * One chat reply stops after this many tool calls and suggests a task instead: every call
                                  * re-reads the whole conversation (0 = no limit; null on a save keeps it).
@@ -76,11 +76,6 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                  * advance scheduler (1-5, default 2; null on a save keeps it).
                                  */
                                 Integer requirementChildConcurrencyLimit,
-                                /**
-                                 * Whether a CLI the model gateway does not proxy may be handed the company's API
-                                 * Key directly (single-machine installs only; default off; null on a save keeps it).
-                                 */
-                                Boolean allowCliCompanyKey,
                                 /** One task step stops after this much spend in USD (0 = no limit; null on a save keeps it). */
                                 Double stepBudgetUsd,
                                 /** …or after this many minutes (0 = no limit; null on a save keeps it). */
@@ -92,76 +87,59 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,
                              java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
-                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
-                             Double userMonthlyQuotaUsd, String displayCurrency, java.math.BigDecimal cnyExchangeRate,
-                             java.math.BigDecimal qoderCreditPriceCny, Integer chatTurnMaxMinutes,
-                             String companyTimezone, Integer securityRetentionDays, Double spendAnomalyFactor,
-                             Double spendAnomalyMinUsd, Integer requirementChildConcurrencyLimit,
-                             Boolean allowCliCompanyKey) {
-        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
-                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
-                userMonthlyQuotaUsd, displayCurrency, cnyExchangeRate, qoderCreditPriceCny, chatTurnMaxMinutes,
-                companyTimezone, securityRetentionDays, spendAnomalyFactor, spendAnomalyMinUsd,
-                requirementChildConcurrencyLimit, allowCliCompanyKey, null, null, null);
-    }
-
-    /** The shape before {@code allowCliCompanyKey}. */
-    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
-                             java.util.List<String> backupModels, Boolean taskFixedModelsOn,
-                             java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
-                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Boolean docStyleOn, String docStyleText, Integer chatTurnMaxToolCalls,
                              Double userMonthlyQuotaUsd, String displayCurrency, java.math.BigDecimal cnyExchangeRate,
                              java.math.BigDecimal qoderCreditPriceCny, Integer chatTurnMaxMinutes,
                              String companyTimezone, Integer securityRetentionDays, Double spendAnomalyFactor,
                              Double spendAnomalyMinUsd, Integer requirementChildConcurrencyLimit) {
         this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
-                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleText, chatTurnMaxToolCalls,
                 userMonthlyQuotaUsd, displayCurrency, cnyExchangeRate, qoderCreditPriceCny, chatTurnMaxMinutes,
                 companyTimezone, securityRetentionDays, spendAnomalyFactor, spendAnomalyMinUsd,
-                requirementChildConcurrencyLimit, null);
+                requirementChildConcurrencyLimit, null, null, null);
     }
 
     /** The previous shape of the record, without the reporting, security or requirement settings. */
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,
                              java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
-                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Boolean docStyleOn, String docStyleText, Integer chatTurnMaxToolCalls,
                              Double userMonthlyQuotaUsd, String displayCurrency, java.math.BigDecimal cnyExchangeRate,
                              java.math.BigDecimal qoderCreditPriceCny, Integer chatTurnMaxMinutes) {
         this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
-                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleText, chatTurnMaxToolCalls,
                 userMonthlyQuotaUsd, displayCurrency, cnyExchangeRate, qoderCreditPriceCny, chatTurnMaxMinutes,
-                null, null, null, null, null, null);
+                null, null, null, null, null);
     }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,
                              java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
-                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Boolean docStyleOn, String docStyleText, Integer chatTurnMaxToolCalls,
                              Double userMonthlyQuotaUsd, String displayCurrency, java.math.BigDecimal cnyExchangeRate,
                              java.math.BigDecimal qoderCreditPriceCny) {
         this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
-                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleText, chatTurnMaxToolCalls,
                 userMonthlyQuotaUsd, displayCurrency, cnyExchangeRate, qoderCreditPriceCny, null);
     }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,
                              java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
-                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Boolean docStyleOn, String docStyleText, Integer chatTurnMaxToolCalls,
                              Double userMonthlyQuotaUsd, String displayCurrency, java.math.BigDecimal cnyExchangeRate) {
         this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
-                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleText, chatTurnMaxToolCalls,
                 userMonthlyQuotaUsd, displayCurrency, cnyExchangeRate, null, null);
     }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,
                              java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
-                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Boolean docStyleOn, String docStyleText, Integer chatTurnMaxToolCalls,
                              Double userMonthlyQuotaUsd) {
         this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
-                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleText, chatTurnMaxToolCalls,
                 userMonthlyQuotaUsd, null, null);
     }
 

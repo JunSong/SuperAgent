@@ -15,7 +15,23 @@ public record InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean 
                                List<String> importantPeople, List<String> urgentWords, String dndStart, String dndEnd,
                                Double actionThreshold, Integer notifyPerHour, Boolean modelDecide,
                                Integer modelDecideMax, String modelDecideModel, Boolean semanticMerge,
-                               Integer mergeWindowDays, Integer autoTaskProjectMax) {
+                               Integer mergeWindowDays, Integer autoTaskProjectMax, Integer retentionDays) {
+
+    /** The shape before the message retention, so older callers and tests keep compiling. */
+    public InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean digestPush, Boolean upgradeNotify,
+                            Boolean upgradeTodo, List<String> blockedKeywords, List<String> blockedSources,
+                            Boolean autoTask, Boolean autoTaskCreate, List<String> autoTaskKeywords,
+                            Integer autoTaskMax, Integer clusterRetentionDays, Integer notificationRetentionDays,
+                            List<String> importantPeople, List<String> urgentWords, String dndStart, String dndEnd,
+                            Double actionThreshold, Integer notifyPerHour, Boolean modelDecide,
+                            Integer modelDecideMax, String modelDecideModel, Boolean semanticMerge,
+                            Integer mergeWindowDays, Integer autoTaskProjectMax) {
+        this(quietMinutes, digestTime, digestPush, upgradeNotify, upgradeTodo, blockedKeywords, blockedSources,
+                autoTask, autoTaskCreate, autoTaskKeywords, autoTaskMax, clusterRetentionDays,
+                notificationRetentionDays, importantPeople, urgentWords, dndStart, dndEnd, actionThreshold,
+                notifyPerHour, modelDecide, modelDecideMax, modelDecideModel, semanticMerge, mergeWindowDays,
+                autoTaskProjectMax, null);
+    }
 
     /** The shape before the per-project quota, so older callers and tests keep compiling. */
     public InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean digestPush, Boolean upgradeNotify,
@@ -29,7 +45,8 @@ public record InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean 
         this(quietMinutes, digestTime, digestPush, upgradeNotify, upgradeTodo, blockedKeywords, blockedSources,
                 autoTask, autoTaskCreate, autoTaskKeywords, autoTaskMax, clusterRetentionDays,
                 notificationRetentionDays, importantPeople, urgentWords, dndStart, dndEnd, actionThreshold,
-                notifyPerHour, modelDecide, modelDecideMax, modelDecideModel, semanticMerge, mergeWindowDays, null);
+                notifyPerHour, modelDecide, modelDecideMax, modelDecideModel, semanticMerge, mergeWindowDays, null,
+                null);
     }
 
     /** The shape before the semantic-merge fields, so older callers and tests keep compiling. */

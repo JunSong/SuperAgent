@@ -20,8 +20,8 @@ import java.util.Optional;
 /**
  * The embedding model behind the built-in knowledge base's vectors: an OpenAI-compatible
  * {@code POST {base}/embeddings} call on the company's API key pool (the same endpoint and key the CLIs run on).
- * The admin only picks the model — by default the standard tier's recommended one — and vectors are on as soon as
- * both a model and a key are there; without them the built-in base is searched by text only.
+ * The admin only picks the model — by default the first embedding model the company's keys list — and vectors are on
+ * as soon as both a model and a key are there; without them the built-in base is searched by text only.
  *
  * <p>A company may instead name an embedding service of its own ({@link KnowledgeEmbeddingEndpoint}): then the address,
  * model and key all come from there and the pool is not asked. With neither that nor a key in the pool, the model that
@@ -30,10 +30,8 @@ import java.util.Optional;
 @Component
 public class KnowledgeEmbeddingService {
 
-    /** The system setting holding the chosen model id; absent or blank: the default (standard tier's recommended). */
+    /** The system setting holding the chosen model id; absent or blank: the default (the first embedding model). */
     static final String SETTING = "knowledge.embedding";
-    /** The tier whose recommended model is the default, as it is for the other defaults. */
-    static final String DEFAULT_TIER = "standard";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     /** For one request of up to {@link #PER_REQUEST} passages; a self-hosted model on a few CPU cores needs most of it. */
@@ -108,9 +106,9 @@ public class KnowledgeEmbeddingService {
         return clean;
     }
 
-    /** The default model: the standard tier's recommended one; null when none can run. */
+    /** The default model: the first embedding model the company's keys list; null when none. */
     public String defaultModel() {
-        return models == null ? null : models.recommendedModel(DEFAULT_TIER).orElse(null);
+        return availableModels().stream().findFirst().orElse(null);
     }
 
     /** The model vectors run on: the own service's, else the chosen one, else the default; null when there is none. */
@@ -128,9 +126,9 @@ public class KnowledgeEmbeddingService {
         return chosen != null ? chosen : defaultModel();
     }
 
-    /** The models the admin may choose from: the ones a conversation may run on now. */
+    /** The models the admin may choose from: the embedding models the company's API keys list. */
     public List<String> availableModels() {
-        return models == null ? List.of() : models.chatModels();
+        return models == null ? List.of() : models.embeddingModels();
     }
 
     /** Vectors are on when there is a model and an API key an embedding call could use. */

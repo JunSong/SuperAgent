@@ -3,9 +3,11 @@ package com.superagent.web.settings;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.settings.LoginSettingsDto;
+import com.superagent.api.settings.RequirementSettingsDto;
 import com.superagent.api.settings.SystemSettingsDto;
 import com.superagent.platform.settings.BrandingService;
 import com.superagent.platform.settings.LoginSettingsService;
+import com.superagent.platform.settings.RequirementSettingsService;
 import com.superagent.platform.settings.SettingsService;
 import com.superagent.platform.tenant.CompanyStatusService;
 import com.superagent.runtime.attachment.ImageAttachmentStore;
@@ -16,6 +18,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,12 +31,15 @@ import java.util.Map;
 public class SettingsController {
 
     private final SettingsService settingsService;
+    private final RequirementSettingsService requirementSettings;
     private final BrandingService branding;
     private final LoginSettingsService loginSettings;
     private final CompanyStatusService companyStatus;
-    public SettingsController(SettingsService settingsService, BrandingService branding, LoginSettingsService loginSettings,
+    public SettingsController(SettingsService settingsService, RequirementSettingsService requirementSettings,
+                              BrandingService branding, LoginSettingsService loginSettings,
                               CompanyStatusService companyStatus) {
         this.settingsService = settingsService;
+        this.requirementSettings = requirementSettings;
         this.branding = branding;
         this.loginSettings = loginSettings;
         this.companyStatus = companyStatus;
@@ -74,6 +80,19 @@ public class SettingsController {
         return ApiResponse.ok(settingsService.updateInbox(actor(authentication), request));
     }
 
+    /** Where the company manages its requirements: built in, or an external platform (Jira / Confluence). */
+    @GetMapping(ApiPaths.SETTINGS + "/requirement")
+    public ApiResponse<RequirementSettingsDto> requirement() {
+        return ApiResponse.ok(requirementSettings.get());
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(ApiPaths.SETTINGS + "/requirement")
+    public ApiResponse<RequirementSettingsDto> updateRequirement(@RequestBody RequirementSettingsDto request,
+                                                                 Authentication authentication) {
+        return ApiResponse.ok(requirementSettings.update(actor(authentication), request));
+    }
+
     private static String actor(Authentication authentication) {
         return authentication == null ? "admin" : authentication.getName();
     }
@@ -91,6 +110,15 @@ public class SettingsController {
             @RequestBody LoginSettingsDto request, Authentication authentication) {
         String actor = authentication == null ? "admin" : authentication.getName();
         return ApiResponse.ok(loginSettings.update(request, actor));
+    }
+
+    /** Sends one test SMS through the saved SMS provider: phone sign-in can only be turned on once this succeeds. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping(ApiPaths.LOGIN_SMS_VERIFY)
+    public ApiResponse<LoginSettingsDto> verifySms(@RequestBody java.util.Map<String, String> body,
+                                                   Authentication authentication) {
+        String actor = authentication == null ? "admin" : authentication.getName();
+        return ApiResponse.ok(loginSettings.verifySms(body == null ? null : body.get("phone"), actor));
     }
 
     /** Whether a company logo replaces SuperAgent's. */

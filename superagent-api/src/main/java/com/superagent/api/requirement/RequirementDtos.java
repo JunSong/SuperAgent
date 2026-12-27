@@ -37,20 +37,15 @@ public final class RequirementDtos {
     }
 
     /**
-     * A project's board: its cards, tag vocabulary (most used first), source, and how many agents are at work.
-     * {@code sourceState}: builtin / active / needs-review / unbound — what the page should say about the external
-     * source; {@code sourceNote}: why the answer is only the last one fetched, if it is; {@code truncated}: the
-     * source had more than one page.
+     * A project's board: its cards, tag vocabulary (most used first), and how many agents are at work.
+     * {@code mode}: builtin, or external when the company keeps its requirements in another platform;
+     * {@code connectorName}: that platform's connector, for the page to say where requirements live.
      */
-    public record Board(String projectId, String source, String sourceLabel, boolean writable, List<Card> cards,
-                        List<TagCount> tags, int agentsWorking, Capabilities capabilities, String projectName,
-                        String sourceState, String sourceNote, boolean truncated) {
+    public record Board(String projectId, boolean writable, List<Card> cards, List<TagCount> tags, int agentsWorking,
+                        String projectName, String mode, String connectorName) {
     }
 
     public record TagCount(String tag, int count) {
-    }
-
-    public record Capabilities(boolean create, boolean edit, boolean approval, boolean autonomous) {
     }
 
     /** A task done for the requirement. */
@@ -127,39 +122,4 @@ public final class RequirementDtos {
     public record Action(String note) {
     }
 
-    public record Source(String key, String label, boolean available, Capabilities capabilities) {
-    }
-
-    /** Which of the requirement source's projects this project corresponds to (the source is one per company). */
-    public record Binding(String externalProject, String externalProjectLabel) {
-    }
-
-    /** One of the external tool's projects, for a project owner to choose. */
-    public record ExternalOption(String key, String name) {
-    }
-
-    /**
-     * The company's external requirement source as the administrator's page shows it. {@code state}: builtin (not
-     * configured), draft, active, needs-review; {@code mappingJson}: the mapping as stored or being edited.
-     */
-    public record AdminSource(String sourceKey, String connectorId, String connectorName, String state,
-                              String mappingJson, String confirmedBy, Instant confirmedAt, Instant updatedAt) {
-    }
-
-    /** What an administrator saves while editing; nothing takes effect until confirm. */
-    public record SourceDraft(String connectorId, String mappingJson) {
-    }
-
-    /** {@code mappingJson}: what the model proposed; {@code excluded}: tools left out because they delete. */
-    public record Discovered(String mappingJson, List<String> excluded, List<String> warnings, int tools) {
-    }
-
-    public record Trial(String connectorId, String mappingJson, String externalProject) {
-    }
-
-    public record TrialItem(String key, String title, String status, String priority, String externalStatus) {
-    }
-
-    public record TrialResult(List<TrialItem> items, List<String> warnings) {
-    }
 }

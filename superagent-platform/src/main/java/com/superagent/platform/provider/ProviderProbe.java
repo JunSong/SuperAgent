@@ -27,6 +27,8 @@ import java.util.regex.Pattern;
 public class ProviderProbe {
 
     private static final Pattern SEMVER = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)");
+    /** A launcher's notice about a newer release (grok prints one to stderr): names that release, not the installed one. */
+    private static final Pattern UPDATE_NOTICE = Pattern.compile("(?i)update available");
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final CliPaths paths;
@@ -282,8 +284,16 @@ public class ProviderProbe {
         if (text == null) {
             return Optional.empty();
         }
-        Matcher m = SEMVER.matcher(text);
-        return m.find() ? Optional.of(m.group(0)) : Optional.empty();
+        for (String line : text.split("\\R")) {
+            if (UPDATE_NOTICE.matcher(line).find()) {
+                continue;
+            }
+            Matcher m = SEMVER.matcher(line);
+            if (m.find()) {
+                return Optional.of(m.group(0));
+            }
+        }
+        return Optional.empty();
     }
 
     private static String expandHome(String p) {

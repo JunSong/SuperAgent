@@ -23,6 +23,12 @@ public class KnowledgeCredentialService {
     private final SecretCipher cipher;
     private final KnowledgeOAuthService oauth;
     private final KnowledgeAdapters adapters;
+    private KnowledgeMcpConnectors mcpConnectors;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMcpConnectors(KnowledgeMcpConnectors mcpConnectors) {
+        this.mcpConnectors = mcpConnectors;
+    }
 
     public KnowledgeCredentialService(KnowledgeBaseStore store, SecretCipher cipher, KnowledgeOAuthService oauth,
                                       KnowledgeAdapters adapters) {
@@ -101,8 +107,15 @@ public class KnowledgeCredentialService {
         return auth.status();
     }
 
-    /** An adapter over a connector: the person's own authorisation of it on the Connectors page, nothing stored here. */
+    /**
+     * A base over a connector: an adapter's connector authorisation, or (an MCP base) the person's own authorisation
+     * of that server on the MCP list — nothing stored here.
+     */
     private boolean connectorAuthorised(KnowledgeBase base, String owner) {
+        String connectorId = KnowledgeMcpConnectors.idOf(base.config());
+        if (connectorId != null) {
+            return mcpConnectors != null && mcpConnectors.authorised(connectorId, owner);
+        }
         return adapters.of(base).map(a -> a.authorised(owner)).orElse(false);
     }
 }

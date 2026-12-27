@@ -29,6 +29,19 @@ class KnowledgeCredentialServiceTest {
     }
 
     @Test
+    void anMcpListBaseUsesThePersonsOwnAuthorizationOfThatServer() {
+        KnowledgeMcpConnectors connectors = mock(KnowledgeMcpConnectors.class);
+        credentials.setMcpConnectors(connectors);
+        KnowledgeBase base = new KnowledgeBase("kb-list", "内部", KnowledgeBaseKind.MCP, null,
+                "{\"connector\":\"kb-mcp\"}", true, KnowledgeAuthMode.CONNECTOR, "unknown", null, null, NOW, NOW);
+        when(connectors.authorised("kb-mcp", "ada")).thenReturn(true);
+        assertThat(credentials.canSearch("ada", base)).isTrue();
+        assertThat(credentials.status(base, "ada")).isEqualTo(KnowledgeBaseAuth.OK);
+        assertThat(credentials.canSearch("bob", base)).isFalse();
+        assertThat(credentials.status(base, "bob")).isEqualTo(KnowledgeBaseAuth.NEEDS_AUTH);
+    }
+
+    @Test
     void aPerPersonBaseNeedsALiveAuthorisation() {
         KnowledgeBase base = base(KnowledgeAuthMode.PER_USER_KEY);
         assertThat(credentials.canSearch("ada", base)).isFalse();

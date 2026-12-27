@@ -6,7 +6,9 @@ import com.superagent.core.mfa.Totp;
 import com.superagent.core.security.SecretCipher;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserSource;
+import com.superagent.api.settings.SystemSettingsDto;
 import com.superagent.core.user.UserStore;
+import com.superagent.platform.settings.SettingsService;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -19,6 +21,8 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** Two-step verification: enroll, confirm, one code per step, recovery codes once, and a code to turn it off. */
 class MfaServiceTest {
@@ -50,6 +54,21 @@ class MfaServiceTest {
         assertThat(service.verify("u1", Totp.code(enrollment.secret(), STEP), T0)).isFalse();
         assertThat(service.verify("u1", Totp.code(enrollment.secret(), STEP + 1), T0)).isTrue();
         assertThat(service.verify("u1", notACode(enrollment.secret(), STEP), T0)).isFalse();
+    }
+
+    @Test
+    void theAppShowsTheCompanyNameAndLogo() {
+        SettingsService settings = mock(SettingsService.class);
+        when(settings.get()).thenReturn(new SystemSettingsDto(null, "Acme", "AC", null));
+        when(settings.publicUrl()).thenReturn("https://ai.acme.com/");
+        MfaService branded = new MfaService(new FakeStore(), cipher(), new FakeUsers());
+        branded.setSettings(settings);
+
+        MfaService.Enrollment enrollment = branded.start("u1");
+
+        assertThat(enrollment.otpauthUri()).contains("otpauth://totp/Acme%3Aada")
+                .contains("issuer=Acme")
+                .contains("image=https%3A%2F%2Fai.acme.com%2Fapi%2Fv1%2Fbranding%2Flogo");
     }
 
     @Test

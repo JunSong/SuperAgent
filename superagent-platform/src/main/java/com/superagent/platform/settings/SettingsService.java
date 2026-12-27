@@ -33,7 +33,7 @@ public class SettingsService {
     static final String USER_MONTHLY_QUOTA = "quota.user.monthly-usd";
     /** Each person's monthly quota (USD) until an admin sets another; 0 = no limit. */
     public static final double DEFAULT_USER_MONTHLY_QUOTA = 500;
-    static final String DOC_STYLE_ON = "doc-style.on", DOC_STYLE_SKILL = "doc-style.skill";
+    static final String DOC_STYLE_ON = "doc-style.on", DOC_STYLE_TEXT = "doc-style.text";
     /** The same key the CodeBuddy runner and probe read. */
     static final String CODEBUDDY_INTERNET_ENV = "codebuddy.internet-environment";
     private static final java.util.Set<String> CODEBUDDY_INTERNET_ENVS =
@@ -46,8 +46,6 @@ public class SettingsService {
     static final String COMPANY_TIMEZONE = "company.timezone";
     static final String SECURITY_RETENTION_DAYS = "security.retention-days";
     static final String SPEND_ANOMALY_FACTOR = "security.spend-anomaly-factor";
-    /** Whether a CLI the model gateway doesn't proxy may hold the company API Key: off unless the company says so. */
-    public static final String ALLOW_CLI_COMPANY_KEY = "model.allow-cli-company-key";
     static final String SPEND_ANOMALY_MIN_USD = "security.spend-anomaly-min-usd";
     static final String STEP_BUDGET_USD = "security.step-budget-usd";
     static final String STEP_BUDGET_MINUTES = "security.step-budget-minutes";
@@ -71,6 +69,8 @@ public class SettingsService {
     private String defaultDisplayCurrency = USD;
     @org.springframework.beans.factory.annotation.Value("${superagent.usage.default-cny-rate:7.2}")
     private java.math.BigDecimal defaultCnyRate = DEFAULT_CNY_RATE;
+    @org.springframework.beans.factory.annotation.Value("${superagent.inbox.retention-days:30}")
+    private int defaultRetentionDays = com.superagent.core.inbox.InboxSettings.DEFAULT_RETENTION_DAYS;
     @org.springframework.beans.factory.annotation.Value("${superagent.inbox.cluster-retention-days:180}")
     private int defaultClusterRetentionDays = com.superagent.core.inbox.InboxSettings.DEFAULT_CLUSTER_RETENTION_DAYS;
     @org.springframework.beans.factory.annotation.Value("${superagent.inbox.notification-retention-days:90}")
@@ -117,13 +117,12 @@ public class SettingsService {
                 trimToNull(all.get(COMPANY_SHORT_NAME)), trimToNull(all.get(PUBLIC_URL)), list(all, BACKUP_MODELS),
                 "true".equals(all.get(TASK_FIXED_ON)), list(all, TASK_FIXED_MODELS),
                 trimToNull(all.get(CODEBUDDY_INTERNET_ENV)) == null ? "internal" : all.get(CODEBUDDY_INTERNET_ENV).strip(),
-                !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
+                !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_TEXT)),
                 number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, userMonthlyDefault()),
                 currency(all), cnyRate(all), positive(all.get(QODER_CREDIT_CNY)),
                 number(all, CHAT_TURN_MAX_MINUTES, DEFAULT_CHAT_TURN_MAX_MINUTES),
                 trimToNull(all.get(COMPANY_TIMEZONE)), securityRetentionDays(all),
                 spendAnomalyFactor(all), spendAnomalyMinUsd(all), childConcurrencyLimit(all),
-                "true".equals(all.get(ALLOW_CLI_COMPANY_KEY)),
                 stepBudgetUsd(all), number(all, STEP_BUDGET_MINUTES, 0), number(all, STEP_BUDGET_TOOL_CALLS, 0));
     }
 
@@ -180,11 +179,6 @@ public class SettingsService {
     }
 
     /** Spend is only flagged anomalous once it reaches this many USD in a day (default 20). */
-    /** Whether a CLI the model gateway doesn't proxy may hold the company API Key directly (default off). */
-    public boolean allowCliCompanyKey() {
-        return "true".equals(store.all().get(ALLOW_CLI_COMPANY_KEY));
-    }
-
     public double spendAnomalyMinUsd() {
         return spendAnomalyMinUsd(store.all());
     }
@@ -407,8 +401,8 @@ public class SettingsService {
         if (request.docStyleOn() != null) {
             store.put(DOC_STYLE_ON, String.valueOf(request.docStyleOn()));
         }
-        if (request.docStyleSkill() != null) {
-            store.put(DOC_STYLE_SKILL, request.docStyleSkill().strip());
+        if (request.docStyleText() != null) {
+            store.put(DOC_STYLE_TEXT, request.docStyleText().strip());
         }
         if (currency != null) {
             store.put(DISPLAY_CURRENCY, currency);
@@ -434,9 +428,6 @@ public class SettingsService {
         if (anomalyMin != null) {
             store.put(SPEND_ANOMALY_MIN_USD, String.valueOf(anomalyMin));
         }
-        if (request.allowCliCompanyKey() != null) {
-            store.put(ALLOW_CLI_COMPANY_KEY, String.valueOf(request.allowCliCompanyKey()));
-        }
         if (stepUsd != null) {
             store.put(STEP_BUDGET_USD, String.valueOf(stepUsd));
         }
@@ -448,9 +439,8 @@ public class SettingsService {
         }
         diff(actor, "company", before, AGENT_DEFAULT_MODEL, COMPANY_NAME, COMPANY_SHORT_NAME, BACKUP_MODELS,
                 TASK_FIXED_MODELS, TASK_FIXED_ON, PUBLIC_URL, USER_MONTHLY_QUOTA, CHAT_TURN_MAX_TOOL_CALLS,
-                CHAT_TURN_MAX_MINUTES, REQUIREMENT_CHILD_CONCURRENCY_LIMIT, DOC_STYLE_ON, DOC_STYLE_SKILL,
-                DISPLAY_CURRENCY, CNY_RATE, QODER_CREDIT_CNY, CODEBUDDY_INTERNET_ENV, COMPANY_TIMEZONE,
-                ALLOW_CLI_COMPANY_KEY);
+                CHAT_TURN_MAX_MINUTES, REQUIREMENT_CHILD_CONCURRENCY_LIMIT, DOC_STYLE_ON, DOC_STYLE_TEXT,
+                DISPLAY_CURRENCY, CNY_RATE, QODER_CREDIT_CNY, CODEBUDDY_INTERNET_ENV, COMPANY_TIMEZONE);
         diff(actor, "security", before, SECURITY_RETENTION_DAYS, SPEND_ANOMALY_FACTOR, SPEND_ANOMALY_MIN_USD,
                 STEP_BUDGET_USD, STEP_BUDGET_MINUTES, STEP_BUDGET_TOOL_CALLS);
         return get();
@@ -530,7 +520,8 @@ public class SettingsService {
                 com.superagent.core.inbox.InboxSettings.modelDecideModel(all),
                 com.superagent.core.inbox.InboxSettings.semanticMerge(all),
                 com.superagent.core.inbox.InboxSettings.mergeWindowDays(all),
-                com.superagent.core.inbox.InboxSettings.autoTaskProjectMax(all));
+                com.superagent.core.inbox.InboxSettings.autoTaskProjectMax(all),
+                com.superagent.core.inbox.InboxSettings.retentionDays(all, Math.max(1, defaultRetentionDays)));
     }
 
     /**
@@ -653,11 +644,19 @@ public class SettingsService {
             }
             store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK_PROJECT_MAX, String.valueOf(max));
         }
+        if (request.retentionDays() != null) {
+            int days = request.retentionDays();
+            if (days < 1 || days > 3650) {
+                throw new IllegalArgumentException("消息保留天数要在 1 到 3650 之间");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.RETENTION_DAYS, String.valueOf(days));
+        }
         diff(actor, "inbox", before, com.superagent.core.inbox.InboxSettings.QUIET_MINUTES,
                 com.superagent.core.inbox.InboxSettings.DIGEST_TIME, com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY,
                 com.superagent.core.inbox.InboxSettings.UPGRADE_TODO,
                 com.superagent.core.inbox.InboxSettings.BLOCKED_KEYWORDS,
-                com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES);
+                com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES,
+                com.superagent.core.inbox.InboxSettings.RETENTION_DAYS);
         return inboxSettings();
     }
 

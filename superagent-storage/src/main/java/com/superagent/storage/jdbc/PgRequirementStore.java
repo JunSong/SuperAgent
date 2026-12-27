@@ -117,24 +117,6 @@ public class PgRequirementStore implements RequirementStore {
         return number == null ? 1 : number;
     }
 
-    @Override
-    public Optional<RequirementSource.SourceBinding> binding(String projectId) {
-        return jdbc.query("SELECT project_id, external_proj, external_proj_label FROM requirement_binding"
-                        + " WHERE company_id = ? AND project_id = ?",
-                (rs, i) -> new RequirementSource.SourceBinding(rs.getString(1), rs.getString(2), rs.getString(3)),
-                TenantSchema.company(), projectId).stream().findFirst();
-    }
-
-    @Override
-    public void saveBinding(RequirementSource.SourceBinding b) {
-        jdbc.update("INSERT INTO requirement_binding (company_id, project_id, external_proj, external_proj_label,"
-                        + " next_number, updated_at) VALUES (?, ?, ?, ?, 1, ?)"
-                        + " ON CONFLICT (company_id, project_id) DO UPDATE SET external_proj = EXCLUDED.external_proj,"
-                        + " external_proj_label = EXCLUDED.external_proj_label, updated_at = EXCLUDED.updated_at",
-                TenantSchema.company(), b.projectId(), b.externalProject(), b.externalProjectLabel(),
-                PgTime.ts(Instant.now()));
-    }
-
     private static Object[] concat(Object[] a, Object... b) {
         Object[] out = java.util.Arrays.copyOf(a, a.length + b.length);
         System.arraycopy(b, 0, out, a.length, b.length);

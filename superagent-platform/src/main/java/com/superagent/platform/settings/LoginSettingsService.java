@@ -4,6 +4,8 @@ import com.superagent.api.auth.LoginOptionsDto;
 import com.superagent.api.settings.LoginSettingsDto;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.sms.SmsConfig;
+import com.superagent.core.sms.SmsSender;
+import com.superagent.core.user.PhoneNumbers;
 import com.superagent.core.verification.LoginPolicy;
 import com.superagent.core.verification.LoginSettings;
 import com.superagent.platform.sms.SmsProviders;
@@ -66,7 +68,46 @@ public class LoginSettingsService implements LoginPolicy {
                 LoginSettings.mfaForced(all),
                 smsProviders.fieldsFor(provider),
                 smsProviders.providerOptions(),
-                null);
+                null,
+                verified());
+    }
+
+    /** Whether the saved SMS settings went through a test send and haven't changed since. */
+    public boolean verified() {
+        SmsConfig sms = smsService.config().orElse(null);
+        if (sms == null) {
+            return false;
+        }
+        String stored = store.all().get(LoginSettings.SMS_VERIFIED);
+        return stored != null && stored.equals(sms.fingerprint());
+    }
+
+    /**
+     * Sends one test message (the login-code template) to {@code rawPhone} through the saved SMS settings and, when the
+     * provider accepts it, records that they are verified. Refused with what is missing when they aren't complete.
+     */
+    public LoginSettingsDto verifySms(String rawPhone, String actor) {
+        SmsConfig sms = smsService.config().orElseThrow(() -> new IllegalArgumentException(
+                "还没有配置短信服务商：请先保存服务商、签名、模板和凭据，再发送测试短信"));
+        if (sms.signName() == null || sms.signName().isBlank()) {
+            throw new IllegalArgumentException("请先填写短信签名并保存");
+        }
+        if (sms.loginTemplateCode() == null || sms.loginTemplateCode().isBlank()) {
+            throw new IllegalArgumentException("请先填写登录验证码模板 Code 并保存");
+        }
+        smsProviders.fieldsFor(sms.provider()).stream()
+                .filter(f -> f.required() && !notBlank(sms.credentials().get(f.id())))
+                .findFirst()
+                .ifPresent(f -> { throw new IllegalArgumentException("短信服务商 " + sms.provider() + " 缺少必填凭证：" + f.id()); });
+        String phone = PhoneNumbers.normalize(rawPhone);
+        // The same template and variable a real sign-in code uses, so what's tested is what will run.
+        smsService.send(phone, SmsSender.LOGIN_CODE, Map.of("code", "123456"));
+        boolean was = verified();
+        store.put(LoginSettings.SMS_VERIFIED, sms.fingerprint());
+        if (!was) {
+            audit.recordChange(actor, "login", "smsVerified", false, true);
+        }
+        return get();
     }
 
     public LoginOptionsDto options() {
@@ -134,6 +175,19 @@ public class LoginSettingsService implements LoginPolicy {
                     .ifPresent(f -> { throw new IllegalArgumentException("短信服务商 " + nextProvider + " 缺少必填凭证：" + f.id()); });
         }
 
+        boolean signChanged = request.signName() != null && !Objects.equals(nextSign, oldSign);
+        boolean tplChanged = request.loginTemplateCode() != null && !Objects.equals(nextTpl, oldTpl);
+        boolean credsChanged = !nextCreds.equals(oldCreds);
+        boolean providerChanged = !Objects.equals(nextProvider, oldProvider);
+        // Phone sign-in sends through the SMS provider: it may only be on while the saved settings are verified, and
+        // changing them means verifying again (switch phone sign-in off first, verify, then turn it back on).
+        if (nextPh && (signChanged || tplChanged || credsChanged || providerChanged)) {
+            throw new IllegalArgumentException("修改短信配置后需要重新验证：请先关闭手机验证码登录并保存，发送测试短信验证通过后再开启");
+        }
+        if (nextPh && !verified()) {
+            throw new IllegalArgumentException("开启手机验证码登录前，请先在「短信供应商」里配置服务商、签名、模板和凭据，并发送测试短信验证通过");
+        }
+
         if (request.passwordEnabled() != null && nextPw != oldPw) {
             store.put(LoginSettings.PASSWORD_ENABLED, String.valueOf(nextPw));
         }
@@ -159,10 +213,6 @@ public class LoginSettingsService implements LoginPolicy {
             store.put(LoginSettings.DAILY_LIMIT, String.valueOf(nextDaily));
         }
 
-        boolean signChanged = request.signName() != null && !Objects.equals(nextSign, oldSign);
-        boolean tplChanged = request.loginTemplateCode() != null && !Objects.equals(nextTpl, oldTpl);
-        boolean credsChanged = !nextCreds.equals(oldCreds);
-        boolean providerChanged = !Objects.equals(nextProvider, oldProvider);
         if (signChanged || tplChanged || credsChanged || providerChanged) {
             smsService.save(new SmsConfig(nextProvider, nextSign, nextTpl, nextCreds, Map.of()));
         }
@@ -192,6 +242,11 @@ public class LoginSettingsService implements LoginPolicy {
     /** Whether a second factor is required for everyone in this company. */
     public boolean mfaForced() {
         return LoginSettings.mfaForced(store.all());
+    }
+
+    /** Whether password and phone sign-in are refused for everyone in this company: only SSO gets in. */
+    public boolean ssoForced() {
+        return LoginSettings.ssoForced(store.all());
     }
 
     @Override

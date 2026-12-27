@@ -76,8 +76,15 @@ public final class Totp {
     }
 
     public static String otpauthUri(String issuer, String account, String secretBase32) {
-        return "otpauth://totp/" + URLEncoder.encode(issuer + ":" + account, StandardCharsets.UTF_8)
+        return otpauthUri(issuer, account, secretBase32, null);
+    }
+
+    public static String otpauthUri(String issuer, String account, String secretBase32, String imageUrl) {
+        String uri = "otpauth://totp/" + URLEncoder.encode(issuer + ":" + account, StandardCharsets.UTF_8)
                 + "?secret=" + secretBase32 + "&issuer=" + URLEncoder.encode(issuer, StandardCharsets.UTF_8)
                 + "&algorithm=SHA1&digits=" + DIGITS + "&period=" + STEP_SECONDS;
+        return imageUrl == null || imageUrl.isBlank()
+                ? uri
+                : uri + "&image=" + URLEncoder.encode(imageUrl.strip(), StandardCharsets.UTF_8);
     }
 }

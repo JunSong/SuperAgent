@@ -149,7 +149,7 @@ li{margin:3px 0}
 <tr><td><code>superagent.operator.password-file</code></td><td><code>SUPERAGENT_OPERATOR_PASSWORD_FILE</code></td><td><code>./data/operator-admin-password</code></td><td>平台运营方（内置公司 <code>superagent</code>，管理 Worker）的管理员初始密码写在这里，只有服务用户可读；登录后改密并删除文件</td></tr>
 <tr><td><code>superagent.tenant.quota.max-users</code></td><td><code>SUPERAGENT_QUOTA_MAX_USERS</code></td><td>0（不限）</td><td>每家公司的默认上限；公司表里的上限覆盖它</td></tr>
 <tr><td><code>superagent.tenant.quota.max-running-tasks</code></td><td><code>SUPERAGENT_QUOTA_MAX_RUNNING_TASKS</code></td><td>0（不限）</td><td>同上</td></tr>
-<tr><td><code>superagent.tenant.quota.monthly-tokens</code></td><td><code>SUPERAGENT_QUOTA_MONTHLY_TOKENS</code></td><td>0（不限）</td><td>同上</td></tr>
+<tr><td><code>superagent.tenant.quota.monthly-budget-usd</code></td><td><code>SUPERAGENT_QUOTA_MONTHLY_BUDGET_USD</code></td><td>0（不限）</td><td>同上（美元）</td></tr>
 </tbody>
 </table></div>
 
@@ -177,7 +177,7 @@ li{margin:3px 0}
 <tr><td><code>superagent.cost.catalog-check-seconds</code></td><td>—</td><td>600</td><td>价格目录检查间隔（有未定价模型时每小时重读）</td></tr>
 </tbody>
 </table></div>
-<p class="note">「模型 → API Keys」里每把 Key 有<b>用途</b>（<code>cli_target</code>，见公司迁移 <code>V42__api_key_cli_target.sql</code>）：默认「通用」按 OpenAI / Anthropic 网关池使用，填 OpenAI / Anthropic 兼容地址；选「CodeBuddy CLI（腾讯）」则只供 CodeBuddy 使用，可另填 <code>codebuddy_base</code>（CodeBuddy 服务地址，可选，走 <code>CODEBUDDY_BASE_URL</code>）。CodeBuddy 没有 <code>/models</code> 端点，Key 由真实 CLI 轮次探测校验，可用模型取自其内置目录（<code>auto</code> / <code>glm-5.2</code> / <code>kimi-k2.6</code> / <code>kimi-k2.7-code</code> / <code>minimax-m3</code> / <code>deepseek-v4-flash</code> / <code>deepseek-v4-pro</code> 等，见 <code>ProviderModelFetcher.CODEBUDDY_MODELS</code>）并写入 <code>api_key_model</code>，API Key 详情页的模型列表与「模型列表」页的可选模型 / 来源 Key 都据此展示（<code>ApiKeyService.fetchKeyModels</code>）；管理员在池里显式配了 CodeBuddy Key 即视为授权把它交给该 CLI，无需再开 <code>model.allow-cli-company-key</code>（见 <code>CliKeyPolicy</code>）。<b>多厂商 Key 共存时的选择：</b>共享池按协议通用（OpenAI / Anthropic），池里可能同时放着不同厂商的 Key（例如一把 DeepSeek Key 和一把 aiping.cn Key）。带模型名的运行（对话、任务、系统小调用）会先在池里找<b>模型清单（<code>api_key_model</code>）里列了这个模型</b>且协议匹配的 Key（大小写不敏感，如 <code>Qwen3.5-Plus</code> 与 <code>qwen3.5-plus</code> 等价），用它；没有 Key 列出该模型时才退回池子原有顺序（先按健康状态，再按优先级）。失败换 Key 重试也一样：先换下一个列了这个模型的 Key，再退回池子的下一个。<b>Codex 例外</b>：没有列了该模型的 Key 时不会退回，而是报无可用 Key（除非本机已登录 Codex 且允许用登录态）。</p>
+<p class="note">「模型 → API Keys」里每把 Key 有<b>用途</b>（<code>cli_target</code>，见公司迁移 <code>V45__api_key_cli_target.sql</code>）：默认「通用」按 OpenAI / Anthropic 网关池使用，填 OpenAI / Anthropic 兼容地址；选「CodeBuddy CLI（腾讯）」则只供 CodeBuddy 使用，可另填 <code>codebuddy_base</code>（CodeBuddy 服务地址，可选，走 <code>CODEBUDDY_BASE_URL</code>）。CodeBuddy 没有 <code>/models</code> 端点，Key 由真实 CLI 轮次探测校验，可用模型取自其内置目录（<code>auto</code> / <code>glm-5.2</code> / <code>kimi-k2.6</code> / <code>kimi-k2.7-code</code> / <code>minimax-m3</code> / <code>deepseek-v4-flash</code> / <code>deepseek-v4-pro</code> 等，见 <code>ProviderModelFetcher.CODEBUDDY_MODELS</code>）并写入 <code>api_key_model</code>，API Key 详情页的模型列表与「模型列表」页的可选模型 / 来源 Key 都据此展示（<code>ApiKeyService.fetchKeyModels</code>）；CodeBuddy 协议由模型网关代理，受管运行拿到的是短期运行令牌（见 <code>CliKeyPolicy</code>）。<b>多厂商 Key 共存时的选择：</b>共享池按协议通用（OpenAI / Anthropic），池里可能同时放着不同厂商的 Key（例如一把 DeepSeek Key 和一把 aiping.cn Key）。带模型名的运行（对话、任务、系统小调用）会先在池里找<b>模型清单（<code>api_key_model</code>）里列了这个模型</b>且协议匹配的 Key（大小写不敏感，如 <code>Qwen3.5-Plus</code> 与 <code>qwen3.5-plus</code> 等价），用它；没有 Key 列出该模型时才退回池子原有顺序（先按健康状态，再按优先级）。失败换 Key 重试也一样：先换下一个列了这个模型的 Key，再退回池子的下一个。<b>Codex 例外</b>：没有列了该模型的 Key 时不会退回，而是报无可用 Key（除非本机已登录 Codex 且允许用登录态）。</p>
 
 <h3>2.8 Agent 与 CLI 运行时</h3>
 <div class="table-wrap"><table>
@@ -362,7 +362,7 @@ li{margin:3px 0}
 <tr><td><code>agent.default-model</code> / <code>agent.backup-models</code></td><td>空 / 空</td><td>对话默认模型与备用顺序</td></tr>
 <tr><td><code>task.fixed-models.on</code> / <code>task.fixed-models</code></td><td>false / 空</td><td>任务固定模型模式</td></tr>
 <tr><td><code>chat.turn.max-tool-calls</code></td><td>0（不限）</td><td>一轮回复最多工具调用次数</td></tr>
-<tr><td><code>doc-style.on</code> / <code>doc-style.skill</code></td><td>true / 空</td><td>写作规范</td></tr>
+<tr><td><code>doc-style.on</code> / <code>doc-style.text</code></td><td>true / 空</td><td>写作规范</td></tr>
 <tr><td><code>codebuddy.internet-environment</code></td><td>internal</td><td>CodeBuddy 网络环境</td></tr>
 <tr><td><code>plugin.disabled</code></td><td>空（全部启用）</td><td>按公司停用的任务插件</td></tr>
 <tr><td>插件设置 <code>plugin.coding.review-max-rounds</code> / <code>review-max-spend</code></td><td>12 / $100</td><td>系统设置 → 对话与任务</td></tr>
@@ -393,8 +393,6 @@ li{margin:3px 0}
 <tbody>
 <tr><td><code>knowledge.search</code></td><td>vectorMode=auto，maxHits=8，snippetChars=300，maxPerRound=10</td><td>检索上限与向量策略</td></tr>
 <tr><td><code>knowledge.embedding</code></td><td>空（标准档推荐模型）</td><td>向量模型</td></tr>
-<tr><td><code>knowledge.vision</code></td><td>未配置（不读图片 / 扫描件）</td><td>图片与扫描件识别</td></tr>
-<tr><td><code>knowledge.doc-sync</code></td><td>空（不同步）</td><td>外部文档同步</td></tr>
 <tr><td><code>media.transcribe</code></td><td>autoChannel=false，maxMinutes=60，indexFiles=false</td><td>语音转写</td></tr>
 <tr><td><code>files.storage.active</code></td><td>local</td><td>文件存储后端（系统设置 → 文件存储）</td></tr>
 </tbody>

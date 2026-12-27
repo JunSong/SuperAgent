@@ -68,6 +68,14 @@ public class KnowledgeBaseService {
     // Who may view and manage which knowledge base: the company's permissions, on top of the role checks.
     private KnowledgeBasePermissions access;
 
+    // The MCP-list servers a connector-backed base may search through (absent in unit tests without connectors).
+    private KnowledgeMcpConnectors mcpConnectors;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMcpConnectors(KnowledgeMcpConnectors mcpConnectors) {
+        this.mcpConnectors = mcpConnectors;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setAccess(KnowledgeBasePermissions access) {
         this.access = access;
@@ -99,7 +107,8 @@ public class KnowledgeBaseService {
                 .filter(b -> access.permits(user, b.id(), KnowledgeBasePermissions.VIEW))
                 .map(b -> new com.superagent.api.knowledge.KnowledgeBaseSummaryDto(b.id(), b.name(),
                         b.kind().name().toLowerCase(Locale.ROOT), b.enabled(),
-                        b.authMode().name().toLowerCase(Locale.ROOT), b.kind() == KnowledgeBaseKind.BUILTIN))
+                        b.authMode().name().toLowerCase(Locale.ROOT), b.kind() == KnowledgeBaseKind.BUILTIN,
+                        KnowledgeMcpConnectors.idOf(b.config())))
                 .toList();
     }
 
@@ -145,7 +154,9 @@ public class KnowledgeBaseService {
             throw new ConflictException("这个知识库用 OAuth 登录授权，不填 Key");
         }
         if (base.authMode() == KnowledgeAuthMode.CONNECTOR) {
-            throw new ConflictException("这个知识库用你在「连接」页的授权，请到那里授权");
+            throw new ConflictException(KnowledgeMcpConnectors.idOf(base.config()) != null
+                    ? "这个知识库用你在「MCP 列表」页的授权，请到那里授权"
+                    : "这个知识库用你在「连接」页的授权，请到那里授权");
         }
         if (request == null || request.token() == null || request.token().isBlank()) {
             throw new IllegalArgumentException("需要填写这个知识库的 Key");
@@ -162,7 +173,9 @@ public class KnowledgeBaseService {
             throw new ConflictException("这个知识库不需要授权");
         }
         if (base.authMode() == KnowledgeAuthMode.CONNECTOR) {
-            throw new ConflictException("这个知识库用你在「连接」页的授权，请到那里撤销");
+            throw new ConflictException(KnowledgeMcpConnectors.idOf(base.config()) != null
+                    ? "这个知识库用你在「MCP 列表」页的授权，请到那里撤销"
+                    : "这个知识库用你在「连接」页的授权，请到那里撤销");
         }
         credentials.revoke(base, owner);
     }
@@ -180,9 +193,14 @@ public class KnowledgeBaseService {
         Instant now = Instant.now();
         String name = name(request.name());
         KnowledgeAdapter adapter = kind == KnowledgeBaseKind.ADAPTER ? adapter(request.adapter()) : null;
-        String endpoint = endpoint(kind, adapter, request.endpoint());
-        KnowledgeAuthMode mode = mode(adapter, auth(request.authMode()));
-        String config = config(request.config(), null, request.oauth(), mode);
+        String connector = null;
+        if (kind == KnowledgeBaseKind.MCP && blankToNull(request.connectorId()) != null) {
+            connector = request.connectorId().strip();
+            requireConnector(connector);
+        }
+        String endpoint = connector != null ? null : endpoint(kind, adapter, request.endpoint());
+        KnowledgeAuthMode mode = connector != null ? KnowledgeAuthMode.CONNECTOR : mode(adapter, auth(request.authMode()));
+        String config = config(request.config(), null, request.oauth(), mode, connector);
         if (adapter != null) {
             config = KnowledgeAdapters.withType(config, adapter.type());
         }
@@ -201,16 +219,26 @@ public class KnowledgeBaseService {
         Instant now = Instant.now();
         String adapterType = base.kind() == KnowledgeBaseKind.ADAPTER ? KnowledgeAdapters.typeOf(base.config()) : null;
         KnowledgeAdapter adapter = adapterType == null ? null : adapters.find(adapterType).orElse(null);
-        KnowledgeAuthMode mode = request.authMode() == null ? base.authMode() : mode(adapter, auth(request.authMode()));
-        String config = request.config() == null && request.oauth() == null && mode == base.authMode() ? base.config()
-                : config(request.config() == null ? base.config() : request.config(), base.config(), request.oauth(), mode);
+        String oldConnector = KnowledgeMcpConnectors.idOf(base.config());
+        String connector = base.kind() != KnowledgeBaseKind.MCP ? null
+                : request.connectorId() == null ? oldConnector : blankToNull(request.connectorId());
+        if (connector != null) {
+            requireConnector(connector);
+        }
+        KnowledgeAuthMode mode = connector != null ? KnowledgeAuthMode.CONNECTOR
+                : request.authMode() == null ? base.authMode() : mode(adapter, auth(request.authMode()));
+        String config = request.config() == null && request.oauth() == null && mode == base.authMode()
+                && Objects.equals(connector, oldConnector) ? base.config()
+                : config(request.config() == null ? base.config() : request.config(), base.config(), request.oauth(), mode,
+                        connector);
         if (adapterType != null) {
             config = KnowledgeAdapters.withType(config, adapterType); // a base keeps its adapter; add another instead
         }
         KnowledgeBase next = new KnowledgeBase(base.id(),
                 request.name() == null || request.name().isBlank() ? base.name() : request.name().strip(),
                 base.kind(),
-                request.endpoint() == null ? base.endpoint() : endpoint(base.kind(), adapter, request.endpoint()),
+                connector != null ? null
+                        : request.endpoint() == null ? base.endpoint() : endpoint(base.kind(), adapter, request.endpoint()),
                 config,
                 request.enabled() == null ? base.enabled() : request.enabled(),
                 mode,
@@ -291,14 +319,22 @@ public class KnowledgeBaseService {
                 app.tokenUrl(), app.clientId(), null, app.scopes(), app.clientSecretCipher() != null);
         return new KnowledgeBaseDto(b.id(), b.name(), b.kind().name().toLowerCase(Locale.ROOT), b.endpoint(),
                 b.enabled(), b.authMode().name().toLowerCase(Locale.ROOT), b.health(), b.lastError(), b.lastOkAt(),
-                b.kind() == KnowledgeBaseKind.BUILTIN, oauth, KnowledgeAdapters.typeOf(b.config()));
+                b.kind() == KnowledgeBaseKind.BUILTIN, oauth, KnowledgeAdapters.typeOf(b.config()),
+                KnowledgeMcpConnectors.idOf(b.config()));
+    }
+
+    private void requireConnector(String connectorId) {
+        if (mcpConnectors == null || !mcpConnectors.allowed(connectorId)) {
+            throw new IllegalArgumentException("请选择一个支持个人授权的 MCP 服务");
+        }
     }
 
     /**
      * The stored configuration: the administrator's own settings, plus the OAuth app ({@code oauth} on its own key,
      * never taken from the free-form JSON). A blank secret keeps the saved one; an OAuth base must have a usable app.
      */
-    private String config(String raw, String previous, KnowledgeOAuthSettings oauth, KnowledgeAuthMode mode) {
+    private String config(String raw, String previous, KnowledgeOAuthSettings oauth, KnowledgeAuthMode mode,
+                          String connectorId) {
         KnowledgeOAuthApp old = KnowledgeOAuthApp.of(previous);
         KnowledgeOAuthApp app = old;
         if (oauth != null) {
@@ -314,7 +350,7 @@ public class KnowledgeBaseService {
             throw new IllegalArgumentException("OAuth 知识库需要填写授权地址、Token 地址和 Client ID");
         }
         String own = KnowledgeOAuthApp.into(blankToNull(raw), null); // an "oauth" typed into the JSON is ignored
-        return KnowledgeOAuthApp.into(own, app);
+        return KnowledgeMcpConnectors.withId(KnowledgeOAuthApp.into(own, app), connectorId);
     }
 
     /** https only; the token URL is called by this server, so it must also be a public address. */
@@ -396,7 +432,7 @@ public class KnowledgeBaseService {
             return KnowledgeAuthMode.CONNECTOR;
         }
         if (asked == KnowledgeAuthMode.CONNECTOR) {
-            throw new IllegalArgumentException("只有连接器类的适配器用「连接」页的授权");
+            throw new IllegalArgumentException("只有连接器类的适配器或用「MCP 列表」服务的知识库用个人授权");
         }
         return asked;
     }

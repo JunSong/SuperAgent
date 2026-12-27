@@ -8,8 +8,11 @@ import com.superagent.core.mfa.MfaSetting;
 import com.superagent.core.mfa.MfaStore;
 import com.superagent.core.mfa.Totp;
 import com.superagent.core.security.SecretCipher;
+import com.superagent.api.ApiPaths;
+import com.superagent.api.settings.SystemSettingsDto;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
+import com.superagent.platform.settings.SettingsService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -37,6 +40,7 @@ public class MfaService {
     private final SecretCipher cipher;
     private final UserStore users;
     private AuditRecorder audit; // null in tests: nothing to record
+    private SettingsService settings; // null in tests: issuer defaults to SuperAgent, no logo
 
     public MfaService(MfaStore store, SecretCipher cipher, UserStore users) {
         this.store = store;
@@ -47,6 +51,11 @@ public class MfaService {
     @Autowired(required = false)
     void setAudit(AuditRecorder audit) {
         this.audit = audit;
+    }
+
+    @Autowired(required = false)
+    void setSettings(SettingsService settings) {
+        this.settings = settings;
     }
 
     public record Status(boolean enabled, boolean pending) {
@@ -67,6 +76,11 @@ public class MfaService {
 
     /** Starts an enrollment: a fresh secret the person adds to their app; not yet a second factor until confirmed. */
     public Enrollment start(String userId) {
+        return start(userId, null);
+    }
+
+    /** {@code baseUrl} is how this request reached the server, used for the logo link when no public address is set. */
+    public Enrollment start(String userId, String baseUrl) {
         User user = users.findById(userId).orElseThrow(() -> new NotFoundException("User not found: " + userId));
         MfaSetting current = store.find(userId).orElse(null);
         if (current != null && current.enabled()) {
@@ -74,7 +88,38 @@ public class MfaService {
         }
         String secret = Totp.newSecret();
         store.save(new MfaSetting(userId, cipher.encrypt(secret), false, List.of(), Instant.now(), null));
-        return new Enrollment(secret, Totp.otpauthUri(ISSUER, user.username(), secret));
+        return new Enrollment(secret,
+                Totp.otpauthUri(issuer(), user.username(), secret, logoUrl(baseUrl)));
+    }
+
+    /** The company name shown in the authenticator app; SuperAgent when the company has no name set. */
+    private String issuer() {
+        if (settings != null) {
+            SystemSettingsDto s = settings.get();
+            if (s.companyName() != null && !s.companyName().isBlank()) {
+                return s.companyName().strip();
+            }
+            if (s.companyShortName() != null && !s.companyShortName().isBlank()) {
+                return s.companyShortName().strip();
+            }
+        }
+        return ISSUER;
+    }
+
+    /** A publicly reachable logo URL for the authenticator app; null when no base address is known. */
+    private String logoUrl(String baseUrl) {
+        String base = settings == null ? null : settings.publicUrl();
+        if (base == null || base.isBlank()) {
+            base = baseUrl;
+        }
+        if (base == null || base.isBlank()) {
+            return null;
+        }
+        base = base.strip();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + ApiPaths.BRANDING_LOGO;
     }
 
     /** Confirms with a code from the app and returns the recovery codes — shown once, only their hashes are kept. */

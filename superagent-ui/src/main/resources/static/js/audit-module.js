@@ -1,13 +1,17 @@
-// SuperAgent UI — Admin Audit module: sign-ins and MCP calls in one page, newest first, a page at a time.
+// SuperAgent UI — Admin Audit module: sign-ins, MCP calls and outbound messages, one sub-page each, newest first.
 // Admins see the whole company; a member sees only their own sign-ins (the server narrows them). Classic script.
 "use strict";
 
 let auditSigninPageNo = 1;
 let auditMcpPageNo = 1;
+let auditOutboundPageNo = 1;
+let auditMessagesPageNo = 1;
 const AUDIT_MODULE_SIZE = 20;
 
 const amEl = {
   mcpNav: document.getElementById("navAuditMcp"),
+  outboundNav: document.getElementById("navAuditOutbound"),
+  messagesNav: document.getElementById("navAuditMessages"),
   signin: {
     period: document.getElementById("auditSigninPeriod"),
     actor: document.getElementById("auditSigninActor"),
@@ -33,6 +37,31 @@ const amEl = {
     prev: document.getElementById("auditMcpPrev"),
     next: document.getElementById("auditMcpNext"),
     search: document.getElementById("auditMcpSearch"),
+  },
+  outbound: {
+    period: document.getElementById("auditOutboundPeriod"),
+    actor: document.getElementById("auditOutboundActor"),
+    actorField: document.getElementById("auditOutboundActorField"),
+    rows: document.getElementById("auditOutboundRows"),
+    empty: document.getElementById("auditOutboundEmpty"),
+    pager: document.getElementById("auditOutboundPager"),
+    pagerInfo: document.getElementById("auditOutboundPagerInfo"),
+    prev: document.getElementById("auditOutboundPrev"),
+    next: document.getElementById("auditOutboundNext"),
+    search: document.getElementById("auditOutboundSearch"),
+    exportBtn: document.getElementById("auditOutboundExport"),
+  },
+  messages: {
+    period: document.getElementById("auditMessagesPeriod"),
+    owner: document.getElementById("auditMessagesOwner"),
+    rows: document.getElementById("auditMessagesRows"),
+    empty: document.getElementById("auditMessagesEmpty"),
+    pager: document.getElementById("auditMessagesPager"),
+    pagerInfo: document.getElementById("auditMessagesPagerInfo"),
+    prev: document.getElementById("auditMessagesPrev"),
+    next: document.getElementById("auditMessagesNext"),
+    search: document.getElementById("auditMessagesSearch"),
+    exportBtn: document.getElementById("auditMessagesExport"),
   },
 };
 
@@ -64,6 +93,26 @@ function amMethodLabel(method) {
 /** The detail without the method (it has its own column): the reason or second-factor note. */
 function amDetail(detail) {
   return (detail || "").replace(/(?:^|;\s*)method=[^;]+/, "").replace(/^;\s*/, "").trim();
+}
+
+/** "origin=proactive; format=text; text=hi" → "proactive". */
+function amOrigin(detail) {
+  const m = /(?:^|;\s*)origin=([^;]+)/.exec(detail || "");
+  return m ? m[1].trim() : "";
+}
+
+function amOriginLabel(origin) {
+  if (!origin) return "—";
+  if (origin === "system") return L("auditPage.origin.system");
+  if (origin === "passive_reply") return L("auditPage.origin.reply");
+  if (origin === "proactive") return L("auditPage.origin.proactive");
+  return origin;
+}
+
+/** The outbound detail without origin/format (they have their own columns): the message text and any error. */
+function amOutboundText(detail) {
+  const m = /(?:^|;\s*)text=(.*)$/.exec(detail || "");
+  return m ? m[1].trim() : (detail || "").trim();
 }
 
 async function loadAuditSignins() {
@@ -136,25 +185,106 @@ async function loadAuditMcpCalls() {
   amEl.mcp.next.disabled = data.page >= pages;
 }
 
-const AUDIT_MODULE_PANELS = ["signins", "mcp"];
+async function loadAuditOutbound() {
+  const params = new URLSearchParams({
+    action: "channel.outbound", page: String(auditOutboundPageNo), size: String(AUDIT_MODULE_SIZE),
+  });
+  if (amEl.outbound.period.value) params.set("from", amFrom(amEl.outbound.period.value));
+  if (amEl.outbound.actor.value.trim()) params.set("actor", amEl.outbound.actor.value.trim());
+  let data;
+  try {
+    const res = await fetch("/api/v1/audit?" + params).then(r => r.json());
+    data = res && res.data;
+  } catch (e) {
+    data = null;
+  }
+  if (!data) return;
+  auditOutboundPageNo = data.page;
+  amEl.outbound.empty.hidden = data.items.length > 0;
+  amEl.outbound.rows.replaceChildren(...data.items.map(e => {
+    const tr = document.createElement("tr");
+    const result = document.createElement("span");
+    result.className = "audit-result" + (e.result === "failure" ? " is-failure" : "");
+    result.textContent = e.result === "failure" ? L("au.resultFailure") : L("au.resultSuccess");
+    tr.append(amCell(e.at ? new Date(e.at).toLocaleString() : "—"),
+      amCell(e.actorName || e.actor || "—"),
+      amCell(e.targetName || "—"),
+      amCell(amOriginLabel(amOrigin(e.detail))),
+      amCell(result),
+      amCell(amOutboundText(e.detail) || "—"));
+    return tr;
+  }));
+  const pages = Math.max(1, Math.ceil(data.total / data.size));
+  amEl.outbound.pager.hidden = pages <= 1;
+  amEl.outbound.pagerInfo.textContent = L("auditPage.outboundPager", { total: data.total, page: data.page, pages });
+  amEl.outbound.prev.disabled = data.page <= 1;
+  amEl.outbound.next.disabled = data.page >= pages;
+}
+
+async function loadAuditMessages() {
+  const params = new URLSearchParams({
+    page: String(auditMessagesPageNo), size: String(AUDIT_MODULE_SIZE),
+  });
+  if (amEl.messages.period.value) params.set("from", amFrom(amEl.messages.period.value));
+  if (amEl.messages.owner.value.trim()) params.set("owner", amEl.messages.owner.value.trim());
+  let data;
+  try {
+    const res = await fetch("/api/v1/admin/inbox/messages?" + params).then(r => r.json());
+    data = res && res.data;
+  } catch (e) {
+    data = null;
+  }
+  if (!data) return;
+  auditMessagesPageNo = data.page;
+  amEl.messages.empty.hidden = data.items.length > 0;
+  amEl.messages.rows.replaceChildren(...data.items.map(m => {
+    const tr = document.createElement("tr");
+    tr.append(amCell(m.receivedAt ? new Date(m.receivedAt).toLocaleString() : "—"),
+      amCell(amChannelLabel(m.channel)),
+      amCell(m.chatName || "—"),
+      amCell(m.senderName || "—"),
+      amCell(m.text || ""),
+      amCell(m.owner || "—"),
+      amCell(m.projectId || "—"));
+    return tr;
+  }));
+  const pages = Math.max(1, Math.ceil(data.total / data.size));
+  amEl.messages.pager.hidden = pages <= 1;
+  amEl.messages.pagerInfo.textContent = L("auditPage.messagesPager", { total: data.total, page: data.page, pages });
+  amEl.messages.prev.disabled = data.page <= 1;
+  amEl.messages.next.disabled = data.page >= pages;
+}
+
+/** The channel key as people read it; falls back to the raw key. */
+function amChannelLabel(key) {
+  const label = L("chan.name." + key);
+  return label === "chan.name." + key ? (key || "—") : label;
+}
+
+const AUDIT_MODULE_PANELS = ["signins", "mcp", "outbound", "messages"];
 let auditModulePanel = "signins";
 
-/** One of the two Audit sub-pages: the sidebar sub-item (#audit/signins, #audit/mcp) picks the panel. */
+/** One of the Audit sub-pages: the sidebar sub-item (#audit/signins, #audit/mcp, #audit/outbound) picks the panel. */
 function showAuditModulePanel(panel) {
   if (!AUDIT_MODULE_PANELS.includes(panel)) panel = "signins";
-  if (!isAdmin && panel === "mcp") panel = "signins"; // a member sees their own sign-ins only
+  if (!isAdmin && panel !== "signins") panel = "signins"; // a member sees their own sign-ins only
   auditModulePanel = panel;
   if (currentView === "audit") setDetailHash("audit", panel);
   document.querySelectorAll('[data-pane="audit"] [data-audit-panel]').forEach(p => {
     p.hidden = p.dataset.auditPanel !== panel;
   });
-  if (panel === "signins") loadAuditSignins(); else loadAuditMcpCalls();
+  if (panel === "signins") loadAuditSignins();
+  else if (panel === "mcp") loadAuditMcpCalls();
+  else if (panel === "outbound") loadAuditOutbound();
+  else loadAuditMessages();
 }
 
 /** Entered the Audit page: members only have sign-ins, and no person filter (the server narrows them). */
 function loadAuditModule(detail) {
   if (amEl.signin.actorField) amEl.signin.actorField.hidden = !isAdmin;
   if (amEl.mcpNav) amEl.mcpNav.hidden = !isAdmin;
+  if (amEl.outboundNav) amEl.outboundNav.hidden = !isAdmin;
+  if (amEl.messagesNav) amEl.messagesNav.hidden = !isAdmin;
   const fromHash = hashState().view === "audit" ? hashState().detail : null;
   showAuditModulePanel(detail || fromHash || auditModulePanel);
 }
@@ -188,4 +318,32 @@ if (amEl.mcp.period) {
   amSearchOnEnter(amEl.mcp.user, () => { auditMcpPageNo = 1; loadAuditMcpCalls(); });
   amEl.mcp.prev.addEventListener("click", () => { auditMcpPageNo--; loadAuditMcpCalls(); });
   amEl.mcp.next.addEventListener("click", () => { auditMcpPageNo++; loadAuditMcpCalls(); });
+}
+
+if (amEl.messages.period) {
+  amEl.messages.period.addEventListener("change", () => { auditMessagesPageNo = 1; loadAuditMessages(); });
+  amEl.messages.search.addEventListener("click", () => { auditMessagesPageNo = 1; loadAuditMessages(); });
+  amSearchOnEnter(amEl.messages.owner, () => { auditMessagesPageNo = 1; loadAuditMessages(); });
+  amEl.messages.prev.addEventListener("click", () => { auditMessagesPageNo--; loadAuditMessages(); });
+  amEl.messages.next.addEventListener("click", () => { auditMessagesPageNo++; loadAuditMessages(); });
+  amEl.messages.exportBtn.addEventListener("click", () => {
+    const params = new URLSearchParams({ limit: "5000" });
+    if (amEl.messages.period.value) params.set("from", amFrom(amEl.messages.period.value));
+    if (amEl.messages.owner.value.trim()) params.set("owner", amEl.messages.owner.value.trim());
+    window.location = "/api/v1/admin/inbox/messages/export?" + params;
+  });
+}
+
+if (amEl.outbound.period) {
+  amEl.outbound.period.addEventListener("change", () => { auditOutboundPageNo = 1; loadAuditOutbound(); });
+  amEl.outbound.search.addEventListener("click", () => { auditOutboundPageNo = 1; loadAuditOutbound(); });
+  amSearchOnEnter(amEl.outbound.actor, () => { auditOutboundPageNo = 1; loadAuditOutbound(); });
+  amEl.outbound.prev.addEventListener("click", () => { auditOutboundPageNo--; loadAuditOutbound(); });
+  amEl.outbound.next.addEventListener("click", () => { auditOutboundPageNo++; loadAuditOutbound(); });
+  amEl.outbound.exportBtn.addEventListener("click", () => {
+    const params = new URLSearchParams({ action: "channel.outbound", format: "csv", limit: "1000" });
+    if (amEl.outbound.period.value) params.set("from", amFrom(amEl.outbound.period.value));
+    if (amEl.outbound.actor.value.trim()) params.set("actor", amEl.outbound.actor.value.trim());
+    window.location = "/api/v1/audit/export?" + params;
+  });
 }

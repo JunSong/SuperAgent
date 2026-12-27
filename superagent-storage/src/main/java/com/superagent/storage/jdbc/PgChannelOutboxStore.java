@@ -21,7 +21,7 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
 
     private final RowMapper<ChannelOutboxMessage> mapper = (rs, i) -> new ChannelOutboxMessage(
             rs.getString("id"), rs.getString("owner"), rs.getString("channel"), rs.getString("body"),
-            ChannelSendOrigin.valueOf(rs.getString("origin")), rs.getBoolean("approved"),
+            ChannelSendOrigin.valueOf(rs.getString("origin")),
             rs.getString("idempotency_key"), rs.getString("status"), rs.getInt("attempts"),
             PgTime.instant(rs, "next_at"), rs.getString("external_id"), rs.getString("error"),
             PgTime.instant(rs, "created_at"), PgTime.instant(rs, "updated_at"), rs.getString("format"),
@@ -29,11 +29,11 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
 
     @Override
     public boolean enqueue(ChannelOutboxMessage m) {
-        return jdbc.update("INSERT INTO channel_outbox (company_id, id, owner, channel, body, origin, approved, "
+        return jdbc.update("INSERT INTO channel_outbox (company_id, id, owner, channel, body, origin, "
                         + "idempotency_key, status, attempts, next_at, external_id, error, created_at, updated_at, format, "
                         + "sender_identity, attachments, destination) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                TenantSchema.company(), m.id(), m.owner(), m.channel(), m.body(), m.origin().name(), m.approved(),
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                TenantSchema.company(), m.id(), m.owner(), m.channel(), m.body(), m.origin().name(),
                 m.idempotencyKey(), m.status(), m.attempts(), PgTime.ts(m.nextAt()), m.externalId(), m.error(),
                 PgTime.ts(m.createdAt()), PgTime.ts(m.updatedAt()), m.format(), m.senderIdentity(), m.attachments(),
                 m.destination()) > 0;
@@ -72,12 +72,6 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
     }
 
     @Override
-    public List<ChannelOutboxMessage> proposed(int limit) {
-        return jdbc.query("SELECT * FROM channel_outbox WHERE company_id = ? AND status = 'proposed' "
-                + "ORDER BY created_at LIMIT ?", mapper, TenantSchema.company(), limit);
-    }
-
-    @Override
     public java.util.Optional<ChannelOutboxMessage> find(String id) {
         return jdbc.query("SELECT * FROM channel_outbox WHERE company_id = ? AND id = ?", mapper,
                 TenantSchema.company(), id).stream().findFirst();
@@ -96,7 +90,7 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
     @Override
     public int deleteBefore(Instant cutoff) {
         return jdbc.update("DELETE FROM channel_outbox WHERE company_id = ? AND updated_at < ? "
-                        + "AND status IN ('sent', 'rejected', 'failed')",
+                        + "AND status IN ('sent', 'failed')",
                 TenantSchema.company(), PgTime.ts(cutoff));
     }
 

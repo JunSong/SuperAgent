@@ -9,6 +9,10 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
   getInboxSettings: () => fetch("/api/v1/settings/inbox").then(r => r.json()),
+  getRequirementSettings: () => fetch("/api/v1/settings/requirement").then(kbJson),
+  updateRequirementSettings: body => fetch("/api/v1/settings/requirement", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
   getInboxSuggestions: () => fetch("/api/v1/inbox/rule-suggestions").then(r => r.json()),
   getPersonalWorkers: () => fetch("/api/v1/settings/personal-workers").then(r => r.json()),
   putPersonalWorkers: body => fetch("/api/v1/settings/personal-workers", {
@@ -185,6 +189,11 @@ const sel = {
   chatSave: document.getElementById("sfChatSave"),
   tasksSave: document.getElementById("sfTasksSave"),
   inboxSave: document.getElementById("sfInboxSave"),
+  reqMode: document.getElementById("sfReqMode"),
+  reqConnector: document.getElementById("sfReqConnector"),
+  reqConnectorField: document.getElementById("sfReqConnectorField"),
+  reqError: document.getElementById("sfReqError"),
+  reqSave: document.getElementById("sfReqSave"),
   companyName: document.getElementById("sfCompanyName"),
   logoPreview: document.getElementById("sfLogoPreview"),
   logoInput: document.getElementById("sfLogoInput"),
@@ -197,7 +206,6 @@ const sel = {
   qoderCredit: document.getElementById("sfQoderCredit"),
   publicUrl: document.getElementById("sfPublicUrl"),
   companyTimezone: document.getElementById("sfCompanyTimezone"),
-  allowCliCompanyKey: document.getElementById("sfAllowCliCompanyKey"),
   chatMaxToolCalls: document.getElementById("sfChatMaxToolCalls"),
   chatMaxMinutes: document.getElementById("sfChatMaxMinutes"),
   reqChildConcurrency: document.getElementById("sfReqChildConcurrency"),
@@ -223,10 +231,13 @@ const sel = {
   inboxModelDecideModel: document.getElementById("sfInboxModelDecideModel"),
   inboxSemanticMerge: document.getElementById("sfInboxSemanticMerge"),
   inboxMergeWindowDays: document.getElementById("sfInboxMergeWindowDays"),
+  inboxRetentionDays: document.getElementById("sfInboxRetentionDays"),
   inboxSuggestions: document.getElementById("sfInboxSuggestions"),
   inboxSuggestionList: document.getElementById("sfInboxSuggestionList"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
-  docStyleSkill: document.getElementById("sfDocStyleSkill"),
+  docStyleText: document.getElementById("sfDocStyleText"),
+  docStyleCount: document.getElementById("sfDocStyleCount"),
+  docStyleSave: document.getElementById("sfDocStyleSave"),
   mediaAuto: document.getElementById("sfMediaAuto"),
   mediaIndex: document.getElementById("sfMediaIndex"),
   mediaMaxMinutes: document.getElementById("sfMediaMaxMinutes"),
@@ -280,6 +291,7 @@ bindPageTabs("alertsTabs", "data-alert-tab", "data-alert-panel", "alerts");
 bindPageTabs("workerTabs", "data-worker-tab", "data-worker-panel", "workers");
 bindPageTabs("sandboxTabs", "data-sandbox-tab", "data-sandbox-panel", "sandboxes");
 bindPageTabs("mcTabs", "data-mc-tab", "data-mc-panel", "computers");
+bindPageTabs("fsTabs", "data-fs-tab", "data-fs-panel", "file-storage");
 function showSettingsTab(tab) {
   showPageTab("companyTabs", "data-company-tab", "data-company-panel", "settings", tab);
   if (tab === "memory") loadCompanyMemoryPage();
@@ -302,17 +314,33 @@ async function loadSystemSettings() {
   try { const res = await api.getSettings(); systemSettings = (res && res.data) || {}; } catch (e) { systemSettings = {}; }
 }
 
-// ---------- company page: name, logo, public address, quota, company memory ----------
+// ---------- company page: name, logo, public address, company memory ----------
 async function loadCompanyPage() {
   sel.status.textContent = "";
   await loadSystemSettings();
   sel.companyName.value = systemSettings.companyName || "";
   sel.companyShortName.value = systemSettings.companyShortName || "";
   sel.publicUrl.value = systemSettings.publicUrl || "";
-  if (sel.companyTimezone) sel.companyTimezone.value = systemSettings.companyTimezone || "";
-  if (sel.allowCliCompanyKey) sel.allowCliCompanyKey.checked = !!systemSettings.allowCliCompanyKey;
+  fillCompanyTimezones(systemSettings.companyTimezone || "");
   refreshLogo();
-  loadCompanyQuota();
+}
+
+// A fixed IANA list; an empty choice follows each viewer's browser time zone.
+function fillCompanyTimezones(selected) {
+  if (!sel.companyTimezone) return;
+  let zones = [];
+  try { zones = Intl.supportedValuesOf("timeZone"); } catch (e) { /* keep the fallback list */ }
+  if (!zones.length) zones = ["Asia/Shanghai", "Asia/Hong_Kong", "Asia/Singapore", "Asia/Tokyo", "UTC",
+    "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles"];
+  const opts = [["", L("settings.companyTimezoneFollow")]].concat(zones.map(z => [z, z]));
+  if (selected && !opts.some(o => o[0] === selected)) opts.push([selected, selected]);
+  sel.companyTimezone.replaceChildren(...opts.map(([value, label]) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    return o;
+  }));
+  sel.companyTimezone.value = selected;
 }
 
 // ---------- model settings page: chat models, task models, voice transcription, the gateway ----------
@@ -340,6 +368,7 @@ async function loadQuotaPage() {
   await loadSystemSettings();
   sel.userQuota.value = systemSettings.userMonthlyQuotaUsd ?? 500;
   fillDisplayCurrency();
+  loadCompanyQuota();
 }
 
 // ---------- conversations & tasks page ----------
@@ -349,7 +378,8 @@ async function loadChatTasksPage() {
   sel.chatMaxMinutes.value = systemSettings.chatTurnMaxMinutes ?? 10;
   sel.reqChildConcurrency.value = Math.min(5, Math.max(1, systemSettings.requirementChildConcurrencyLimit ?? 2));
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
-  fillDocStyleSkills(systemSettings.docStyleSkill || "");
+  sel.docStyleText.value = systemSettings.docStyleText || "";
+  renderDocStyleCount();
   loadPluginSettings();
 }
 
@@ -380,9 +410,58 @@ async function loadInboxSettingsPage() {
     sel.inboxModelDecideModel.value = s.modelDecideModel || "";
     sel.inboxSemanticMerge.checked = s.semanticMerge !== false;
     sel.inboxMergeWindowDays.value = s.mergeWindowDays ?? 7;
+    sel.inboxRetentionDays.value = s.retentionDays ?? 30;
     renderInboxSuggestions();
   } catch (e) { /* keep the defaults */ }
 }
+
+// ---------- requirement settings page ----------
+/** Only Jira (Cloud / Data Center) and Confluence connectors can be the external requirement platform. */
+function reqPlatformConnector(c) {
+  return c.id === "confluence" || /^jira-(cloud|dc)-/.test(c.id || "");
+}
+
+function syncReqConnectorField() {
+  sel.reqConnectorField.hidden = sel.reqMode.value !== "external";
+}
+
+async function loadRequirementSettingsPage() {
+  sel.reqError.hidden = true;
+  try {
+    const [settings, connectors] = await Promise.all([
+      api.getRequirementSettings(),
+      api.listConnectors().catch(() => []),
+    ]);
+    const platforms = (connectors || []).filter(c => c.kind === "mcp" && c.enabled && reqPlatformConnector(c));
+    sel.reqConnector.replaceChildren(...platforms.map(c => new Option(c.name, c.id)));
+    const current = settings && settings.connectorId;
+    if (current && !platforms.some(c => c.id === current)) {
+      sel.reqConnector.appendChild(new Option((settings && settings.connectorName) || current, current));
+    }
+    sel.reqMode.value = settings && settings.mode === "external" ? "external" : "builtin";
+    if (current) sel.reqConnector.value = current;
+    syncReqConnectorField();
+  } catch (e) {
+    sel.reqError.hidden = false;
+    sel.reqError.textContent = e.message;
+  }
+}
+
+sel.reqMode.addEventListener("change", syncReqConnectorField);
+sel.reqSave.addEventListener("click", async () => {
+  sel.reqSave.disabled = true;
+  sel.reqError.hidden = true;
+  try {
+    const mode = sel.reqMode.value;
+    await api.updateRequirementSettings({ mode, connectorId: mode === "external" ? sel.reqConnector.value : null });
+    showToast(L("settings.reqSaved"), false);
+  } catch (e) {
+    sel.reqError.hidden = false;
+    sel.reqError.textContent = e.message;
+  } finally {
+    sel.reqSave.disabled = false;
+  }
+});
 
 // ---------- company memory / alerts pages (their own scripts load the data) ----------
 function loadCompanyMemoryPage() {
@@ -691,8 +770,7 @@ sel.form.addEventListener("submit", async e => {
       companyName: sel.companyName.value.trim(),
       companyShortName: sel.companyShortName.value.trim(),
       publicUrl: sel.publicUrl.value.trim(), // "" clears it
-      companyTimezone: sel.companyTimezone ? sel.companyTimezone.value.trim() : null, // "" clears it
-      allowCliCompanyKey: sel.allowCliCompanyKey ? sel.allowCliCompanyKey.checked : null,
+      companyTimezone: sel.companyTimezone ? sel.companyTimezone.value : null, // "" clears it
     });
     if (currentMe) {
       currentMe.companyName = systemSettings.companyName;
@@ -782,13 +860,37 @@ sel.chatSave.addEventListener("click", async () => {
     await patchSettings({
       chatTurnMaxToolCalls: sel.chatMaxToolCalls.value === "" ? null : Number(sel.chatMaxToolCalls.value),
       chatTurnMaxMinutes: sel.chatMaxMinutes.value === "" ? null : Number(sel.chatMaxMinutes.value),
-      docStyleOn: sel.docStyleOn.checked,
-      docStyleSkill: sel.docStyleSkill.value,
       requirementChildConcurrencyLimit: Math.min(5, Math.max(1, Number(sel.reqChildConcurrency.value) || 2)),
     });
     showToast(L("common.saved"));
   } catch (e) { showToast(e.message, true); }
   finally { sel.chatSave.disabled = false; }
+});
+
+function renderDocStyleCount() {
+  sel.docStyleCount.textContent = L("settings.docStyleCount", { n: sel.docStyleText.value.length });
+}
+sel.docStyleText.addEventListener("input", renderDocStyleCount);
+document.getElementById("sfDocStylePresets").addEventListener("click", e => {
+  const button = e.target.closest("[data-doc-preset]");
+  if (!button) return;
+  const text = L("settings.docStylePreset." + button.dataset.docPreset + ".text");
+  if (sel.docStyleText.value.trim() && sel.docStyleText.value !== text
+      && !window.confirm(L("settings.docStylePresetReplace"))) return;
+  sel.docStyleText.value = text;
+  renderDocStyleCount();
+  sel.docStyleText.focus();
+});
+sel.docStyleSave.addEventListener("click", async () => {
+  sel.docStyleSave.disabled = true;
+  try {
+    await patchSettings({
+      docStyleOn: sel.docStyleOn.checked,
+      docStyleText: sel.docStyleText.value,
+    });
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.docStyleSave.disabled = false; }
 });
 
 sel.tasksSave.addEventListener("click", async () => {
@@ -827,6 +929,7 @@ sel.inboxSave.addEventListener("click", async () => {
       modelDecideModel: sel.inboxModelDecideModel.value.trim(),
       semanticMerge: sel.inboxSemanticMerge.checked,
       mergeWindowDays: Number(sel.inboxMergeWindowDays.value) || 7,
+      retentionDays: Number(sel.inboxRetentionDays.value) || 30,
     });
     if (inbox && inbox.data) {
       sel.inboxQuiet.value = inbox.data.quietMinutes;
@@ -1000,27 +1103,8 @@ sel.logoReset.addEventListener("click", async () => {
   catch (e) { showToast(e.message, true); }
 });
 
-/** The select lists the company's skills; an empty value is the default standard (去 AI 味写作规范). */
-function fillDocStyleSkills(current) {
-  const select = sel.docStyleSkill;
-  select.innerHTML = "";
-  const def = document.createElement("option");
-  def.value = "";
-  def.textContent = "去 AI 味写作规范";
-  select.appendChild(def);
-  fetch("/api/v1/skills").then(r => r.json()).then(res => {
-    ((res && res.data) || []).filter(s => s.space === "company" && s.name !== "去 AI 味写作规范").forEach(s => {
-      const o = document.createElement("option");
-      o.value = s.id;
-      o.textContent = s.name;
-      select.appendChild(o);
-    });
-    select.value = current;
-  }).catch(() => { select.value = ""; });
-}
-
 // A "?" inside a label must only explain, not tick the checkbox or focus the field it labels.
-["settings", "model-settings", "quota-settings", "chat-tasks", "inbox-settings"].forEach(pane =>
+["settings", "model-settings", "quota-settings", "chat-tasks", "inbox-settings", "requirement-settings"].forEach(pane =>
   document.querySelectorAll('[data-pane="' + pane + '"] .tip').forEach(t => t.addEventListener("click", e => e.preventDefault())));
 
 
@@ -1133,20 +1217,6 @@ async function savePluginSettings() {
   }
 }
 
-// Office suite card: saved on change (it is the Connections integration plus the organisation's sync mode).
-async function suiteCall(path, options) {
-  const res = await fetch("/api/v1/org" + path, options).then(r => r.json().catch(() => null));
-  if (!res || res.code !== "ok") throw new Error((res && res.message) || L("org.failed"));
-  return res.data;
-}
-
-async function loadOrgSuite() {
-  try {
-    const [suite, org] = await Promise.all([suiteCall("/suite"), suiteCall("")]);
-    renderOrgSuite(suite, org);
-  } catch (e) { /* not an administrator: the card stays as it is */ }
-}
-
 // Company quota card: the company's own limits, set by its administrators (0 = unlimited).
 async function loadCompanyQuota() {
   try {
@@ -1155,9 +1225,9 @@ async function loadCompanyQuota() {
     if (!s) return;
     document.getElementById("sfQuotaUsers").value = s.maxUsers;
     document.getElementById("sfQuotaTasks").value = s.maxRunningTasks;
-    document.getElementById("sfQuotaTokens").value = s.monthlyTokens;
+    document.getElementById("sfQuotaBudget").value = s.monthlyBudgetUsd;
     document.getElementById("sfQuotaUsage").textContent = L("settings.quotaUsage", {
-      accounts: s.users, tasks: s.runningTasks, tokens: s.tokensThisMonth.toLocaleString(),
+      accounts: s.users, tasks: s.runningTasks, spent: "$" + Number(s.spentThisMonthUsd || 0).toFixed(2),
     });
   } catch (e) { /* not an administrator: the card stays as it is */ }
 }
@@ -1171,7 +1241,7 @@ document.getElementById("sfQuotaSave")?.addEventListener("click", async () => {
       body: JSON.stringify({
         maxUsers: Number(document.getElementById("sfQuotaUsers").value || 0),
         maxRunningTasks: Number(document.getElementById("sfQuotaTasks").value || 0),
-        monthlyTokens: Number(document.getElementById("sfQuotaTokens").value || 0),
+        monthlyBudgetUsd: Number(document.getElementById("sfQuotaBudget").value || 0),
       }),
     }).then(r => r.json());
     if (!res || !res.data) throw new Error((res && res.message) || "no data");
@@ -1180,30 +1250,6 @@ document.getElementById("sfQuotaSave")?.addEventListener("click", async () => {
   } catch (e) { showToast(e.message, true); }
   finally { btn.disabled = false; }
 });
-
-function renderOrgSuite(suite, org) {
-  document.getElementById("sfSuite").value = suite.provider || "";
-  document.getElementById("sfSuiteAutoField").hidden = !suite.provider;
-  document.getElementById("sfSuiteAuto").checked = !!suite.autoSync;
-  const status = document.getElementById("sfSuiteStatus");
-  status.textContent = !suite.provider ? "" : !org || !org.lastSyncAt ? L("org.neverSynced")
-    : org.lastSyncStatus === "failed" ? L("suite.failed", { time: new Date(org.lastSyncAt).toLocaleString(), error: org.lastSyncError || "" })
-    : L("org.lastSync", { time: new Date(org.lastSyncAt).toLocaleString(), added: org.lastSyncAdded || 0, updated: org.lastSyncUpdated || 0 });
-}
-
-async function saveOrgSuite() {
-  const body = { provider: document.getElementById("sfSuite").value, autoSync: document.getElementById("sfSuiteAuto").checked };
-  try {
-    const suite = await suiteCall("/suite", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    renderOrgSuite(suite, await suiteCall(""));
-    showToast(L("org.saved"), false);
-  } catch (e) {
-    showToast(e.message, true);
-    loadOrgSuite();
-  }
-}
-document.getElementById("sfSuite").addEventListener("change", saveOrgSuite);
-document.getElementById("sfSuiteAuto").addEventListener("change", saveOrgSuite);
 
 // ---------- company memory (admin) ----------
 // What every agent of the company is told at the start of each new conversation. Administrators curate it here;

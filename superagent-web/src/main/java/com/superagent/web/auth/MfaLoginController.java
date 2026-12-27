@@ -10,6 +10,7 @@ import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.mfa.MfaService;
 import com.superagent.platform.settings.AuditService;
+import com.superagent.web.integration.AppUrl;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -45,10 +46,12 @@ public class MfaLoginController {
     private final AuditService audit;
     private final SessionRegistry sessionRegistry;
     private final SessionDirectory sessions;
+    private final AppUrl appUrl;
     private final SecurityContextRepository contextRepository = new HttpSessionSecurityContextRepository();
 
     public MfaLoginController(MfaService mfa, MfaAttempts attempts, MfaChallenges challenges, UserStore users,
-                              AuditService audit, SessionRegistry sessionRegistry, SessionDirectory sessions) {
+                              AuditService audit, SessionRegistry sessionRegistry, SessionDirectory sessions,
+                              AppUrl appUrl) {
         this.mfa = mfa;
         this.attempts = attempts;
         this.challenges = challenges;
@@ -56,6 +59,7 @@ public class MfaLoginController {
         this.audit = audit;
         this.sessionRegistry = sessionRegistry;
         this.sessions = sessions;
+        this.appUrl = appUrl;
     }
 
     /** Whether this browser is half-way through a sign-in, and who it is waiting for. */
@@ -86,7 +90,7 @@ public class MfaLoginController {
                     .body(new ApiResponse<>("mfa_locked", "尝试次数过多，请稍后再试", null));
         }
         MfaService.Enrollment enrollment = TenantContext.call(pending.companyId(),
-                () -> mfa.start(pending.userId()));
+                () -> mfa.start(pending.userId(), appUrl.base(request)));
         return ResponseEntity.ok(ApiResponse.ok(
                 new MfaEnrollmentDto(enrollment.secret(), enrollment.otpauthUri())));
     }

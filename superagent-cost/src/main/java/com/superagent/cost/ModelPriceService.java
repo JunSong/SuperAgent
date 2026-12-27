@@ -1,5 +1,6 @@
 package com.superagent.cost;
 
+import com.superagent.api.apikey.ApiKeyDto;
 import com.superagent.api.provider.ModelPricesDto;
 import com.superagent.core.provider.ModelCliSetting;
 import com.superagent.core.provider.ModelRouter;
@@ -576,6 +577,19 @@ public class ModelPriceService implements ModelRouter {
         setUpList();
         List<Listed> all = listed();
         return Optional.ofNullable(recommendedByTier(all, store.all()).get(tier == null ? STANDARD : tier));
+    }
+
+    /** Ids that name an embedding model (text-embedding-v4, bge-m3 …): an /embeddings call only takes those. */
+    private static final java.util.regex.Pattern EMBEDDING_MODEL = java.util.regex.Pattern.compile("(?i)embed");
+
+    @Override
+    public List<String> embeddingModels() {
+        if (apiKeys == null) {
+            return List.of();
+        }
+        return apiKeys.discover().stream().map(ApiKeyDto.Discovered::id)
+                .filter(id -> EMBEDDING_MODEL.matcher(id).find())
+                .distinct().sorted().toList();
     }
 
     /** The recommended model in each tier: the cheapest one that is on the list, switched on, runnable and open to tasks. */

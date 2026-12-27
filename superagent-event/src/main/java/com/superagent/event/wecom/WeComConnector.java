@@ -1,6 +1,5 @@
 package com.superagent.event.wecom;
 
-import com.superagent.core.channel.ChannelChatBinding;
 import com.superagent.core.inbox.EventPriority;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.inbox.EventSourceStore;
@@ -11,7 +10,7 @@ import com.superagent.core.channel.ChannelSender;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.event.InboxService;
 import com.superagent.event.channel.ChannelCapabilities;
-import com.superagent.event.channel.ChannelChatBindingService;
+import com.superagent.event.channel.ChannelAddressing;
 import com.superagent.event.channel.ChannelConnector;
 import com.superagent.event.channel.ChannelIdentityService;
 import com.superagent.event.channel.ChannelIds;
@@ -67,7 +66,7 @@ public class WeComConnector implements ChannelConnector, ChannelWebhook, Channel
     private final ChannelIdentityService identities;
     private final InboxService inbox;
     private final ChannelMediaService media;
-    private final ChannelChatBindingService bindings;
+    private final ChannelAddressing addressing;
     private final WeComClient client;
     private final com.superagent.core.user.UserStore users;
     private FileService files; // null in tests: no outbound attachments
@@ -80,14 +79,14 @@ public class WeComConnector implements ChannelConnector, ChannelWebhook, Channel
     });
 
     public WeComConnector(IntegrationService integrations, EventSourceStore links, ChannelIdentityService identities,
-                          InboxService inbox, ChannelMediaService media, ChannelChatBindingService bindings,
+                          InboxService inbox, ChannelMediaService media, ChannelAddressing addressing,
                           WeComClient client, com.superagent.core.user.UserStore users) {
         this.integrations = integrations;
         this.links = links;
         this.identities = identities;
         this.inbox = inbox;
         this.media = media;
-        this.bindings = bindings;
+        this.addressing = addressing;
         this.client = client;
         this.users = users;
     }
@@ -203,9 +202,11 @@ public class WeComConnector implements ChannelConnector, ChannelWebhook, Channel
             boolean direct = m.chatId() == null || m.chatId().isBlank();
             String messageKey = m.msgId() == null ? m.createTime() + ":" + text : m.msgId();
             Instant occurred = m.createTime() > 0 ? Instant.ofEpochSecond(m.createTime()) : Instant.now();
-            ChannelChatBinding binding = direct ? null
-                    : bindings.find(EventSource.WECOM, m.chatId()).orElse(null);
-            String mediaOwner = binding != null ? binding.boundBy() : owner;
+            ChannelAddressing.Inbound inbound = new ChannelAddressing.Inbound(EventSource.WECOM, m.chatId(), direct,
+                    m.fromUser(), Set.of(), Set.of());
+            ChannelAddressing.Delivery delivery = addressing.address(inbound,
+                    id -> Optional.ofNullable(owners(settings).get(id)));
+            String mediaOwner = delivery.toProject() ? delivery.projectOwner() : owner;
             if (m.mediaId() != null) {
                 try {
                     byte[] bytes = client.download(settings.corpId(), settings.secret(), m.mediaId());
@@ -215,15 +216,15 @@ public class WeComConnector implements ChannelConnector, ChannelWebhook, Channel
                     log.warn("wecom: could not fetch attachment: {}", e.getMessage());
                 }
             }
-            if (binding != null) {
-                EventSource projectSource = links.find(binding.boundBy(), EventSource.WECOM).orElse(null);
+            if (delivery.toProject()) {
+                EventSource projectSource = links.find(delivery.projectOwner(), EventSource.WECOM).orElse(null);
                 if (projectSource != null && projectSource.enabled() && projectSource.linkedTo(settings.corpId())) {
                     inbox.ingest(projectSource, new InboxEvent(
                             ChannelIds.messageId(EventSource.WECOM, messageKey, projectSource.owner()),
                             projectSource.owner(), EventSource.WECOM, m.msgId(), m.chatId(), "群聊", "group", null,
                             m.fromUser(), m.fromUser(), text, true, raw, EventPriority.P2, null, false, null,
                             occurred, Instant.now(), Instant.now(),
-                            m.msgType(), m.msgId(), "user", null, null, null, null, binding.projectId()),
+                            m.msgType(), m.msgId(), "user", null, null, null, null, delivery.projectId()),
                             false, false);
                     return;
                 }

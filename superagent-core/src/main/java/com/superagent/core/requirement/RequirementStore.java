@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.IntFunction;
 
-/** The built-in source's requirements, and every project's choice of source. Scoped to the current company. */
+/** The built-in source's requirements. Scoped to the current company. */
 public interface RequirementStore {
 
     List<Requirement> list(String scopeId);
@@ -24,8 +24,4 @@ public interface RequirementStore {
 
     /** Allocates the next number and inserts the draft atomically. */
     Requirement create(String scopeId, IntFunction<Requirement> draft);
-
-    Optional<RequirementSource.SourceBinding> binding(String projectId);
-
-    void saveBinding(RequirementSource.SourceBinding binding);
 }

@@ -240,6 +240,47 @@ class CompanyMcpAdminServiceTest {
     }
 
     @Test
+    void databaseAndKafkaResourcesComeWithTheirDefaultTools() {
+        var db = admin.saveSystem(null, new CompanyMcpDtos.SystemInput("订单库", "订单数据", null,
+                "jdbc:mysql://db.example:3306/orders", "NONE", null,
+                "{\"protocol\":\"sql\",\"slug\":\"orders\"}", true, "mysql"), "root");
+        assertThat(admin.operations(db.id())).extracting(CompanyMcpOperation::key)
+                .containsExactlyInAnyOrder("orders_query", "orders_tables", "orders_describe");
+        assertThat(admin.operations(db.id())).filteredOn(o -> o.key().equals("orders_query")).singleElement()
+                .satisfies(o -> {
+                    assertThat(o.method()).isEqualTo("SQL_QUERY");
+                    assertThat(o.risk()).isEqualTo("read");
+                    assertThat(o.enabled()).isTrue();
+                });
+        // Tool names are company-wide: the same resource id cannot be used twice.
+        assertThatThrownBy(() -> admin.saveSystem(null, new CompanyMcpDtos.SystemInput("另一个库", null, null,
+                "jdbc:mysql://db.example:3306/other", "NONE", null,
+                "{\"protocol\":\"sql\",\"slug\":\"orders\"}", true, "mysql"), "root"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("工具名已被使用");
+        // A database or Kafka resource needs its id — the tool name prefix.
+        assertThatThrownBy(() -> admin.saveSystem(null, new CompanyMcpDtos.SystemInput("无标识", null, null,
+                "jdbc:mysql://db.example:3306/x", "NONE", null, "{\"protocol\":\"sql\"}", true, "mysql"), "root"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("资源标识");
+
+        var kafka = admin.saveSystem(null, new CompanyMcpDtos.SystemInput("事件流", null, null,
+                "kafka://broker.example:9092", "NONE", null,
+                "{\"protocol\":\"kafka\",\"slug\":\"events\"}", true, "kafka"), "root");
+        assertThat(admin.operations(kafka.id())).extracting(CompanyMcpOperation::key)
+                .containsExactlyInAnyOrder("events_topics", "events_read", "events_produce");
+        assertThat(admin.operations(kafka.id())).filteredOn(o -> o.key().equals("events_produce")).singleElement()
+                .satisfies(o -> {
+                    assertThat(o.risk()).isEqualTo("write");
+                    assertThat(o.enabled()).isFalse(); // a write tool: off until an administrator turns it on
+                });
+        assertThatThrownBy(() -> admin.saveSystem(null, new CompanyMcpDtos.SystemInput("k", null, null,
+                "https://broker.example:9092", "NONE", null, "{\"protocol\":\"kafka\",\"slug\":\"k2\"}", true,
+                "kafka"), "root"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("kafka://");
+        // The type round-trips in the exported configuration document.
+        assertThat(admin.exportConfig("json").content()).contains("events_produce").contains("orders_query");
+    }
+
+    @Test
     void badDocumentsAreRefusedWithAReason() {
         assertThatThrownBy(() -> admin.previewConfig("not: [valid"))
                 .isInstanceOf(IllegalArgumentException.class);

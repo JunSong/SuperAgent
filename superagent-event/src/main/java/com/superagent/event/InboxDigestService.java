@@ -88,7 +88,7 @@ public class InboxDigestService {
             throw new IllegalStateException("出站渠道不可用");
         }
         var message = outbox.enqueue(owner, e.source(), body,
-                com.superagent.core.channel.ChannelSendOrigin.PASSIVE_REPLY, true,
+                com.superagent.core.channel.ChannelSendOrigin.PASSIVE_REPLY,
                 "reply:" + e.id() + ":" + Integer.toHexString(body.hashCode()), "text",
                 com.superagent.core.channel.ChannelOutboxMessage.EMPLOYEE, null, e.externalId());
         return new Reply(message.id(), message.status());

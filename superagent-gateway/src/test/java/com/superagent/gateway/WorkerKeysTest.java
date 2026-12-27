@@ -143,4 +143,43 @@ class WorkerKeysTest {
 
         assertThatThrownBy(() -> keys.key("w1", lease.token(), "call", null, null)).isInstanceOf(ForbiddenException.class);
     }
+
+    @Test
+    void newProtocolsUseTheirVendorsDefaultEndpointWhenTheKeyHasNoAddress() {
+        assertThat(keyFor("minimax", new RunCredential("k1", null, "sk-m", false)).baseUrl())
+                .isEqualTo("https://api.minimaxi.com/anthropic");
+        assertThat(keyFor("qoder", new RunCredential("k1", null, "pat", false)).baseUrl())
+                .isEqualTo("https://gateway.qoder.com.cn/qsvr");
+        assertThat(keyFor("codebuddy", new RunCredential("k1", null, "sk-c", false)).baseUrl())
+                .isEqualTo("https://copilot.tencent.com");
+    }
+
+    @Test
+    void dedicatedQoderInstanceAndCodeBuddyPublicRegionMapToTheirGatewayAddresses() {
+        assertThat(keyFor("qoder", new RunCredential("k1", "https://acme.vpc.qoder.com.cn", "pat", false)).baseUrl())
+                .isEqualTo("https://acme-gateway.vpc.qoder.com.cn");
+        keys.setSettings(new com.superagent.core.settings.SystemSettingStore() {
+            private final Map<String, String> values = Map.of("codebuddy.internet-environment", "public");
+
+            @Override
+            public Map<String, String> all() {
+                return values;
+            }
+
+            @Override
+            public void put(String key, String value) {
+            }
+        });
+        assertThat(keyFor("codebuddy", new RunCredential("k1", null, "sk-c", false)).baseUrl())
+                .isEqualTo("https://www.codebuddy.ai");
+    }
+
+    private WorkerGateway.Key keyFor(String cli, RunCredential company) {
+        when(credentials.current(cli, "m")).thenReturn(new CredentialService.Choice(company));
+        ModelRunLease lease = TenantContext.call("acme",
+                () -> grants.issue("turn-" + cli, "run-" + cli, "alice", cli, "m", Duration.ofMinutes(5)));
+        TenantContext.run("acme", () -> keys.sentTo("w1", LaunchSpec.of(List.of(cli), Path.of("/w"))
+                .env(Map.of("K", lease.token()))));
+        return keys.key("w1", lease.token(), "call-" + cli, null, null).orElseThrow();
+    }
 }

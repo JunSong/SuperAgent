@@ -2,6 +2,7 @@ package com.superagent.requirement;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.requirement.RequirementDtos;
+import com.superagent.api.settings.RequirementSettingsDto;
 import com.superagent.core.agent.AgentStore;
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.ChatStore;
@@ -19,6 +20,7 @@ import com.superagent.core.task.TaskStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
+import com.superagent.platform.settings.RequirementSettingsService;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.storage.jdbc.PgTestDb;
 import com.superagent.storage.jdbc.PgRequirementStore;
@@ -62,7 +64,7 @@ class RequirementServiceTest {
         ProjectItemStore items = mock(ProjectItemStore.class); // no lead agent: a person confirms it's done
         when(items.items(org.mockito.ArgumentMatchers.any(), anyString())).thenReturn(List.of());
         users = mock(UserStore.class);
-        service = new RequirementService(new RequirementSources(List.of(new BuiltinRequirementSource(store))), store,
+        service = new RequirementService(new BuiltinRequirementSource(store), store,
                 new PgRequirementTrailStore(jdbc), tasks, runs, items, users, mock(AgentStore.class));
     }
 
@@ -82,6 +84,27 @@ class RequirementServiceTest {
                 Instant.now(), null));
         service.onTaskStatus(new NoticeEvents.TaskStatusChanged(id, "ada", "t", "web_chat", status.name().toLowerCase(),
                 null, null, null, false));
+    }
+
+    @Test
+    void whenRequirementsLiveInAnExternalPlatformTheBuiltInBoardIsOff() {
+        RequirementSettingsService settings = mock(RequirementSettingsService.class);
+        when(settings.external()).thenReturn(true);
+        when(settings.get()).thenReturn(new RequirementSettingsDto("external", "jira-cloud-default", "Jira Cloud"));
+        service.setRequirementSettings(settings);
+        var tools = new RequirementMcpTools(service);
+        tools.setRequirementSettings(settings);
+        var grant = new McpGrants.Grant("unused", McpGrants.Kind.CHAT, "ada", null, "a1", "s1", null, null);
+
+        RequirementDtos.Board board = service.board("p1", "ada");
+        assertThat(board.mode()).isEqualTo("external");
+        assertThat(board.connectorName()).isEqualTo("Jira Cloud");
+        assertThat(board.cards()).isEmpty();
+        assertThat(board.writable()).isFalse();
+        assertThat(tools.offeredTo(grant)).isFalse();
+        assertThat(service.forAgent("a1", "ada")).hasValueSatisfying(p -> assertThat(p).contains("Jira Cloud").contains("MCP"));
+        assertThatThrownBy(() -> write("p1", "不能建", false, List.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("外部软件");
     }
 
     @Test

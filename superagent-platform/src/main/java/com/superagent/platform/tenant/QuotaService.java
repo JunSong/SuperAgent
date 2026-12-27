@@ -13,36 +13,45 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Each company's limits: how many users, how many tasks running at once, how many model tokens a month. A
+ * Each company's limits: how many users, how many tasks running at once, how much model spend a month (USD). A
  * company's own setting wins over the configured default; 0 means unlimited (the default for all three).
  */
 @Service
 public class QuotaService {
 
-    /** Token use is summed from the usage records, so it is re-read at most this often per company. */
-    private static final Duration TOKENS_FRESH = Duration.ofMinutes(1);
+    /** Spend is summed from the usage records, so it is re-read at most this often per company. */
+    private static final Duration SPENT_FRESH = Duration.ofMinutes(1);
 
-    public record Limits(int maxUsers, int maxRunningTasks, long monthlyTokens) {
+    public record Limits(int maxUsers, int maxRunningTasks, double monthlyBudgetUsd) {
     }
 
-    private record Used(YearMonth month, long tokens, Instant at) {
+    private record Spent(YearMonth month, double usd, Instant at) {
     }
 
     private final CompanyStore companies;
     private final UsageStore usage;
     private final Limits defaults;
-    private final Map<String, Used> used = new ConcurrentHashMap<>();
+    private final Map<String, Spent> spent = new ConcurrentHashMap<>();
+
+    /** Prices the month the way the usage page does; absent (tests): records as stored. */
+    private org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.UsageSpend> pricedSpend;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPricedSpend(org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.UsageSpend> pricedSpend) {
+        this.pricedSpend = pricedSpend;
+    }
 
     public QuotaService(CompanyStore companies, UsageStore usage,
                         @Value("${superagent.tenant.quota.max-users:0}") int maxUsers,
                         @Value("${superagent.tenant.quota.max-running-tasks:0}") int maxRunningTasks,
-                        @Value("${superagent.tenant.quota.monthly-tokens:0}") long monthlyTokens) {
+                        @Value("${superagent.tenant.quota.monthly-budget-usd:0}") double monthlyBudgetUsd) {
         this.companies = companies;
         this.usage = usage;
-        this.defaults = new Limits(maxUsers, maxRunningTasks, monthlyTokens);
+        this.defaults = new Limits(maxUsers, maxRunningTasks, monthlyBudgetUsd);
     }
 
     /** The current company's limits. */
@@ -53,7 +62,7 @@ public class QuotaService {
         }
         return new Limits(c.maxUsers() != null ? c.maxUsers() : defaults.maxUsers(),
                 c.maxRunningTasks() != null ? c.maxRunningTasks() : defaults.maxRunningTasks(),
-                c.monthlyTokens() != null ? c.monthlyTokens() : defaults.monthlyTokens());
+                c.monthlyBudgetUsd() != null ? c.monthlyBudgetUsd() : defaults.monthlyBudgetUsd());
     }
 
     /** Before adding a user: {@code users} is how many the company has now. */
@@ -70,29 +79,33 @@ public class QuotaService {
         return max <= 0 || running < max;
     }
 
-    /** Before new model work (a task, a conversation turn): the month's tokens must not be used up. */
-    public void checkTokens() {
-        long max = limits().monthlyTokens();
-        if (max > 0 && tokensThisMonth() >= max) {
-            throw new QuotaExceededException("公司本月的模型用量已到上限（" + max + " tokens），下月恢复或请管理员调整额度");
+    /** Before new model work (a task, a conversation turn): the month's budget must not be used up. */
+    public void checkBudget() {
+        double max = limits().monthlyBudgetUsd();
+        if (max > 0 && spentThisMonthUsd() >= max) {
+            throw new QuotaExceededException(String.format(
+                    "公司本月的模型花费已到预算（$%.2f），下月恢复或请管理员调整预算", max));
         }
     }
 
-    public long tokensThisMonth() {
+    /** The company's model spend this month (USD), all its people and the system's own checks together. */
+    public double spentThisMonthUsd() {
         String company = TenantContext.require();
         YearMonth month = YearMonth.now(ZoneOffset.UTC);
         Instant now = Instant.now();
-        Used u = used.get(company);
-        if (u == null || !u.month().equals(month) || u.at().plus(TOKENS_FRESH).isBefore(now)) {
+        Spent s = spent.get(company);
+        if (s == null || !s.month().equals(month) || s.at().plus(SPENT_FRESH).isBefore(now)) {
             Instant from = month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
-            // Gateway shadow rows are for reconciliation only — counting them would double-bill the company.
-            long total = usage.between(null, from, now).stream()
+            com.superagent.core.usage.UsageSpend priced = pricedSpend == null ? null : pricedSpend.getIfAvailable();
+            double usd = priced != null ? priced.spend(null, from, now)
+                    : usage.between(null, from, now).stream()
+                    // Gateway shadow rows are for reconciliation only — counting them would double-bill the company.
                     .filter(r -> !com.superagent.core.usage.UsageContext.SOURCE_GATEWAY.equals(r.source()))
                     .filter(r -> !r.localAccount()) // on an employee's own sign-in: not the company's
-                    .mapToLong(UsageRecord::total).sum();
-            u = new Used(month, total, now);
-            used.put(company, u);
+                    .map(UsageRecord::costUsd).filter(Objects::nonNull).mapToDouble(Double::doubleValue).sum();
+            s = new Spent(month, usd, now);
+            spent.put(company, s);
         }
-        return u.tokens();
+        return s.usd();
     }
 }

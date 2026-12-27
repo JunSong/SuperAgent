@@ -5,7 +5,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 /**
- * Extra text for a file the document reader cannot read — media transcribed to words, a scan described. Implemented
+ * Extra text for a file the document reader cannot read — media transcribed to words. Implemented
  * by the module that owns the call (e.g. media transcription), so Files need not know it. Empty when the module does
  * not handle the file, the company switch is off, or nothing readable came out.
  */

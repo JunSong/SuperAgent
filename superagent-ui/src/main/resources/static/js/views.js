@@ -10,9 +10,9 @@ const connectorsPane = document.querySelector('[data-pane="connectors"]');
 const tasksPane = document.querySelector('[data-pane="tasks"]');
 const usersPane = document.querySelector('[data-pane="users"]');
 const orgPane = document.querySelector('[data-pane="org"]');
+const orgSettingsPane = document.querySelector('[data-pane="org-settings"]');
 const apiKeysPane = document.querySelector('[data-pane="api-keys"]');
 const apiTokensPane = document.querySelector('[data-pane="api-tokens"]');
-const reqSourcePane = document.querySelector('[data-pane="req-source"]');
 const settingsPane = document.querySelector('[data-pane="settings"]');
 const modelSettingsPane = document.querySelector('[data-pane="model-settings"]');
 const modelGatewayPane = document.querySelector('[data-pane="model-gateway"]');
@@ -21,13 +21,13 @@ const workerTokensPane = document.querySelector('[data-pane="worker-tokens"]');
 const quotaPane = document.querySelector('[data-pane="quota-settings"]');
 const chatTasksPane = document.querySelector('[data-pane="chat-tasks"]');
 const inboxSettingsPane = document.querySelector('[data-pane="inbox-settings"]');
+const requirementSettingsPane = document.querySelector('[data-pane="requirement-settings"]');
 const alertsPane = document.querySelector('[data-pane="alerts"]');
 const loginConfigPane = document.querySelector('[data-pane="login-config"]');
 const smsProviderPane = document.querySelector('[data-pane="sms-provider"]');
 const permissionPane = document.querySelector('[data-pane="permission"]');
 const companyMcpPane = document.querySelector('[data-pane="company-mcp"]');
-const companyMcpToolsPane = document.querySelector('[data-pane="company-mcp-tools"]');
-const companyMcpCallsPane = document.querySelector('[data-pane="company-mcp-calls"]');
+const mcpListPane = document.querySelector('[data-pane="mcp-list"]');
 const integrationsPane = document.querySelector('[data-pane="integrations"]');
 const officeSuitesPane = document.querySelector('[data-pane="office-suites"]');
 const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
@@ -48,16 +48,16 @@ const placeholderLabels = {
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
-  "users", "org", "settings", "login-config", "sms-provider", "permission", "company-mcp", "company-mcp-tools", "company-mcp-calls", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "sandboxes", "cluster", "analytics", "usage",
+  "users", "org", "org-settings", "settings", "login-config", "sms-provider", "permission", "company-mcp", "mcp-list", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "sandboxes", "cluster", "analytics", "usage",
   "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "api-tokens", "proxy-confirm", "account", "dashboard", "usage-analytics", "security-analytics",
-  "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "alerts"]);
+  "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "requirement-settings", "alerts"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
-const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors"]);
+const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors", "mcp-list"]);
 // Two top-level entries split the admin area: 管理 (company: users, analytics) and 运维 (models, cluster, settings).
 const MANAGE_VIEWS = new Set(["users", "org", "dashboard", "usage-analytics", "security-analytics", "observability", "audit"]);
 const OPS_VIEWS = new Set(["api-keys", "api-tokens", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "sandboxes",
-  "settings", "login-config", "sms-provider", "permission", "company-mcp", "company-mcp-tools", "company-mcp-calls", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases",
-  "office-suites", "integrations", "req-source", "file-storage"]);
+  "settings", "login-config", "org-settings", "sms-provider", "permission", "company-mcp", "mcp-list", "quota-settings", "chat-tasks", "inbox-settings", "requirement-settings", "alerts", "knowledge-bases",
+  "office-suites", "integrations", "file-storage"]);
 const ADMIN_VIEWS = new Set([...MANAGE_VIEWS, ...OPS_VIEWS]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
@@ -104,9 +104,17 @@ function initialView() {
     history.replaceState(null, document.title, window.location.pathname + window.location.search + "#" + to);
     return to.split("/")[0];
   }
+  if (view === "company-mcp-tools") { // tools belong to each system now: open the systems list
+    history.replaceState(null, document.title, window.location.pathname + window.location.search + "#company-mcp");
+    return "company-mcp";
+  }
+  if (view === "company-mcp-calls") { // the call log moved to Manage → Audit → MCP calls
+    history.replaceState(null, document.title, window.location.pathname + window.location.search + "#audit/mcp");
+    return "audit";
+  }
   if (!KNOWN_VIEWS.has(view)) return DEFAULT_VIEW;
-  // A member has one admin page: the audit module, where they see their own sign-ins only.
-  if (ADMIN_VIEWS.has(view) && !isAdmin && view !== "audit") return DEFAULT_VIEW;
+  // A member has the audit module (their own sign-ins) and the MCP list, where they authorize MCP servers.
+  if (ADMIN_VIEWS.has(view) && !isAdmin && view !== "audit" && view !== "mcp-list") return DEFAULT_VIEW;
   return view;
 }
 
@@ -157,12 +165,14 @@ function setView(view) {
   document.getElementById("workspaceCurrent").textContent = wsItem ? " · " + wsItem.textContent.trim() : "";
   const inManage = MANAGE_VIEWS.has(view);
   const inOps = OPS_VIEWS.has(view);
+  // The MCP list is a workspace page for a member (its admin sidebar entry is for administrators only).
+  const withAdminSide = inAdmin && (isAdmin || view === "audit");
   document.getElementById("adminTopNav").classList.toggle("is-active", inManage);
   document.getElementById("opsTopNav").classList.toggle("is-active", inOps);
-  document.getElementById("adminSide").hidden = !inAdmin;
-  document.querySelector(".layout").classList.toggle("layout--admin", inAdmin);
-  document.querySelector(".layout").classList.toggle("layout--admin-collapsed", inAdmin && adminSideCollapsed);
-  if (inAdmin) {
+  document.getElementById("adminSide").hidden = !withAdminSide;
+  document.querySelector(".layout").classList.toggle("layout--admin", withAdminSide);
+  document.querySelector(".layout").classList.toggle("layout--admin-collapsed", withAdminSide && adminSideCollapsed);
+  if (withAdminSide) {
     renderNavGroups();
     const section = inOps ? "ops" : "manage";
     // A member only has the audit page here: the other admin groups would bounce them back anyway.
@@ -177,6 +187,7 @@ function setView(view) {
   const isTasks = view === "tasks";
   const isUsers = view === "users";
   const isOrg = view === "org";
+  const isOrgSettings = view === "org-settings";
   const isApiKeys = view === "api-keys";
   const isApiTokens = view === "api-tokens";
   const isModelPrices = view === "model-prices";
@@ -186,14 +197,13 @@ function setView(view) {
   const isQuotaSettings = view === "quota-settings";
   const isChatTasks = view === "chat-tasks";
   const isInboxSettings = view === "inbox-settings";
+  const isRequirementSettings = view === "requirement-settings";
   const isAlerts = view === "alerts";
-  const isReqSource = view === "req-source";
   const isLoginConfig = view === "login-config";
   const isSmsProvider = view === "sms-provider";
   const isPermission = view === "permission";
   const isCompanyMcp = view === "company-mcp";
-  const isCompanyMcpTools = view === "company-mcp-tools";
-  const isCompanyMcpCalls = view === "company-mcp-calls";
+  const isMcpList = view === "mcp-list";
   const isOfficeSuites = view === "office-suites";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
@@ -246,6 +256,7 @@ function setView(view) {
   tasksPane.hidden = !isTasks;
   usersPane.hidden = !isUsers;
   orgPane.hidden = !isOrg;
+  if (orgSettingsPane) orgSettingsPane.hidden = !isOrgSettings;
   if (apiKeysPane) apiKeysPane.hidden = !isApiKeys;
   if (apiTokensPane) apiTokensPane.hidden = !isApiTokens;
   document.querySelector('[data-pane="model-prices"]').hidden = !isModelPrices;
@@ -255,14 +266,13 @@ function setView(view) {
   if (quotaPane) quotaPane.hidden = !isQuotaSettings;
   if (chatTasksPane) chatTasksPane.hidden = !isChatTasks;
   if (inboxSettingsPane) inboxSettingsPane.hidden = !isInboxSettings;
+  if (requirementSettingsPane) requirementSettingsPane.hidden = !isRequirementSettings;
   if (alertsPane) alertsPane.hidden = !isAlerts;
-  if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
   if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
   if (smsProviderPane) smsProviderPane.hidden = !isSmsProvider;
   if (permissionPane) permissionPane.hidden = !isPermission;
   if (companyMcpPane) companyMcpPane.hidden = !isCompanyMcp;
-  if (companyMcpToolsPane) companyMcpToolsPane.hidden = !isCompanyMcpTools;
-  if (companyMcpCallsPane) companyMcpCallsPane.hidden = !isCompanyMcpCalls;
+  if (mcpListPane) mcpListPane.hidden = !isMcpList;
   if (officeSuitesPane) officeSuitesPane.hidden = !isOfficeSuites;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
@@ -278,9 +288,9 @@ function setView(view) {
   if (isChat && !activeAgentId && typeof openDefaultAgent === "function") openDefaultAgent();
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModelPrices
-    || isSettings || isReqSource || isLoginConfig || isSmsProvider || isPermission || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isDashboard || isUsageAnalytics || isSecurityAnalytics || isAuditModule || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isWorkers || isWorkerTokens || isSandboxes || isCluster || isComputers || isApiKeys || isApiTokens || isCompanyMcp || isCompanyMcpTools || isCompanyMcpCalls
-    || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isAlerts || isAccount;
+    || isSettings || isRequirementSettings || isLoginConfig || isSmsProvider || isPermission || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
+    || isSkills || isProjects || isDashboard || isUsageAnalytics || isSecurityAnalytics || isAuditModule || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isWorkers || isWorkerTokens || isSandboxes || isCluster || isComputers || isApiKeys || isApiTokens || isCompanyMcp || isMcpList
+    || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isAlerts || isAccount || isOrgSettings;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
   if (isConnectors) loadConnectors().then(() => {
@@ -289,6 +299,7 @@ function setView(view) {
   });
   if (isUsers) loadUsers();
   if (isOrg) orgShow();
+  if (isOrgSettings && typeof orgSettingsShow === "function") orgSettingsShow();
   if (isApiKeys) {
     // Like the other list/detail pages: entering shows the list, and only a refresh reopens the key in the hash.
     akDetailId = null;
@@ -320,27 +331,30 @@ function setView(view) {
     loadInboxSettingsPage();
     if (pendingDetail && document.querySelector('[data-inbox-tab="' + pendingDetail + '"]')) showInboxTab(pendingDetail);
   }
+  if (isRequirementSettings) loadRequirementSettingsPage();
   if (isAlerts) {
     loadAlertsPage();
     if (pendingDetail && document.querySelector('[data-alert-tab="' + pendingDetail + '"]')) showAlertsTab(pendingDetail);
   }
-  if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
   if (isSmsProvider && typeof loadSmsProviderPage === "function") loadSmsProviderPage();
-  if (isCompanyMcp && typeof loadCompanyMcpPage === "function") loadCompanyMcpPage();
-  if (isCompanyMcpTools && typeof loadCompanyMcpToolsPage === "function") loadCompanyMcpToolsPage();
-  if (isCompanyMcpCalls && typeof loadCompanyMcpCallsPage === "function") loadCompanyMcpCallsPage();
+  if (isCompanyMcp && typeof loadCompanyMcpPage === "function") loadCompanyMcpPage(pendingDetail);
+  if (isMcpList && typeof loadMcpList === "function") loadMcpList().then(() => {
+    const c = pendingDetail && (typeof mcpListFind === "function" ? mcpListFind(pendingDetail) : null);
+    if (c) openConnTools(c);
+  });
   if (isPermission && typeof loadPermissionPage === "function") {
     loadPermissionPage();
     if (pendingDetail && document.querySelector('[data-perm-tab="' + pendingDetail + '"]'))
       showPageTab("permTabs", "data-perm-tab", "data-perm-panel", "permission", pendingDetail);
   }
   if (isIntegrations) loadIntegrations();
-  if (isOfficeSuites) {
-    if (typeof loadOfficeSuites === "function") loadOfficeSuites();
-    if (typeof loadOrgSuite === "function") loadOrgSuite();
+  if (isOfficeSuites && typeof loadOfficeSuites === "function") loadOfficeSuites();
+  if (isFileStorage) {
+    loadFileStorage();
+    if (pendingDetail && document.querySelector('[data-fs-tab="' + pendingDetail + '"]'))
+      showPageTab("fsTabs", "data-fs-tab", "data-fs-panel", "file-storage", pendingDetail);
   }
-  if (isFileStorage) loadFileStorage();
   if (isApiTokens) loadApiTokens();
   if (isKnowledge) loadKnowledge().then(() => { if (pendingDetail) openFile(pendingDetail); });
   if (isKnowledgeBases) loadKnowledgeBases();

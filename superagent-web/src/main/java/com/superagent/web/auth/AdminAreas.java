@@ -25,7 +25,7 @@ public class AdminAreas {
     /** Areas outside {@code /api/v1/admin/}; those inside are named by their first path segment. */
     static final List<String> KNOWN = List.of("users", "org", "settings", "providers", "connectors", "workers",
             "api-keys", "api-tokens", "model-prices", "integrations", "file-storage", "cluster", "usage", "handover",
-            "channels", "requirement-source", "channel-chat-bindings", "company-mcp");
+            "channels", "inbox", "company-mcp");
 
     @Bean
     ResourceType adminAreaResourceType() {

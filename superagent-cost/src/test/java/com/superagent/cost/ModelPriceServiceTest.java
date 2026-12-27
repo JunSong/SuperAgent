@@ -225,6 +225,12 @@ class ModelPriceServiceTest {
                 .map(com.superagent.api.provider.ModelPricesDto.Model::id)
                 .findFirst().orElse(null);
     }
+
+    @Test
+    void embeddingModelsAreTheOnesTheKeysListAsEmbeddingModels() {
+        keysList("gpt-big", "text-embedding-v4", "text-embedding-3-small", "bge-m3");
+        assertThat(prices.embeddingModels()).containsExactly("text-embedding-3-small", "text-embedding-v4");
+    }
     @Test
     void gatewayAliasesUseClearlyMarkedReferencePricesOnlyForMatchingFamilyAndVersion() {
         prices.setPrice("claude-opus-5-5", 4.0, 20.0, null, null);

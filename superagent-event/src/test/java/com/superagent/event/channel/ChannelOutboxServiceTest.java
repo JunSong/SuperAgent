@@ -14,10 +14,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
-/** The queue: send on a tick, retry transient failures with backoff, and stop a proactive send until approved. */
+/** The queue: send on a tick, retry transient failures with backoff, and record every outbound message in the audit. */
 class ChannelOutboxServiceTest {
 
     private final Map<String, ChannelOutboxMessage> rows = new ConcurrentHashMap<>();
@@ -43,13 +42,6 @@ class ChannelOutboxServiceTest {
         @Override
         public List<ChannelOutboxMessage> recent(String owner, int limit) {
             return rows.values().stream().filter(m -> m.owner().equals(owner)).limit(limit).toList();
-        }
-
-        @Override
-        public List<ChannelOutboxMessage> proposed(int limit) {
-            return rows.values().stream()
-                    .filter(m -> ChannelOutboxMessage.PROPOSED.equals(m.status()))
-                    .limit(limit).toList();
         }
 
         @Override
@@ -82,7 +74,7 @@ class ChannelOutboxServiceTest {
 
     @Test
     void aQueuedMessageIsSentOnTheNextTick() {
-        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, true, null);
+        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, null);
 
         service.tick(Instant.now());
 
@@ -93,7 +85,7 @@ class ChannelOutboxServiceTest {
 
     @Test
     void aTransientFailureGoesBackToTheQueue() {
-        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, true, null);
+        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, null);
         sender.failure = new ChannelSendException("down", true);
         Instant now = Instant.now();
 
@@ -107,7 +99,7 @@ class ChannelOutboxServiceTest {
 
     @Test
     void aPermanentFailureEndsTheMessageWithItsReason() {
-        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, true, null);
+        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, null);
         sender.failure = new ChannelSendException("not linked", false);
 
         service.tick(Instant.now());
@@ -117,36 +109,58 @@ class ChannelOutboxServiceTest {
     }
 
     @Test
-    void aProactiveSendWaitsAsAProposalUntilApproved() {
-        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.PROACTIVE, false, null);
-        assertThat(m.status()).isEqualTo(ChannelOutboxMessage.PROPOSED);
-        assertThat(service.proposed(10)).extracting(ChannelOutboxMessage::id).containsExactly(m.id());
+    void aProactiveSendGoesOutDirectly() {
+        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.PROACTIVE, null);
+        assertThat(m.status()).isEqualTo(ChannelOutboxMessage.PENDING);
 
         service.tick(Instant.now());
-        assertThat(sender.sent).isNull(); // not sent while it waits
 
-        service.approve(m.id());
-        service.tick(Instant.now());
         assertThat(rows.get(m.id()).status()).isEqualTo(ChannelOutboxMessage.SENT);
     }
 
     @Test
-    void aProposalCanBeTurnedDown() {
-        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.PROACTIVE, false, null);
+    void everyOutboundMessageIsRecordedInTheAudit() {
+        java.util.List<String> events = new java.util.ArrayList<>();
+        service.setAudit(new com.superagent.core.audit.AuditRecorder() {
+            @Override
+            public void record(String actor, String action, String targetType, String targetId, String targetName,
+                               String detail) {
+                events.add(actor + "|" + action + "|" + targetType + "|" + targetId + "|" + targetName + "|success|"
+                        + detail);
+            }
 
-        service.reject(m.id(), "not now");
+            @Override
+            public void recordOutcome(String actor, String action, String targetType, String targetId,
+                                      String targetName, String result, String detail) {
+                events.add(actor + "|" + action + "|" + targetType + "|" + targetId + "|" + targetName + "|" + result
+                        + "|" + detail);
+            }
+        });
+        ChannelOutboxMessage sent = service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.PROACTIVE, null);
+        service.tick(Instant.now());
 
-        assertThat(rows.get(m.id()).status()).isEqualTo(ChannelOutboxMessage.REJECTED);
-        assertThat(rows.get(m.id()).error()).contains("not now");
-        assertThatThrownBy(() -> service.approve(m.id()))
-                .isInstanceOf(com.superagent.core.error.ConflictException.class);
+        ChannelOutboxMessage failed = service.enqueue("u2", "feishu", "again", ChannelSendOrigin.SYSTEM, null);
+        sender.failure = new ChannelSendException("not linked", false);
+        service.tick(Instant.now());
+        sender.failure = null;
+
+        ChannelOutboxMessage retried = service.enqueue("u3", "feishu", "ok", ChannelSendOrigin.PASSIVE_REPLY, null);
+        service.tick(Instant.now());
+
+        assertThat(events).hasSize(3);
+        assertThat(events.get(0)).startsWith("u1|channel.outbound|channel|" + sent.id() + "|飞书|success|")
+                .contains("origin=proactive").contains("text=hi");
+        assertThat(events.get(1)).startsWith("u2|channel.outbound|channel|" + failed.id() + "|飞书|failure|")
+                .contains("error=not linked");
+        assertThat(events.get(2)).startsWith("u3|channel.outbound|channel|" + retried.id() + "|飞书|success|")
+                .contains("origin=passive_reply");
     }
 
     @Test
     void aChannelIsPacedWithinItsPerMinuteBudget() {
         service.setPerMinute(1);
-        service.enqueue("u1", "feishu", "1", ChannelSendOrigin.SYSTEM, true, null);
-        service.enqueue("u1", "feishu", "2", ChannelSendOrigin.SYSTEM, true, null);
+        service.enqueue("u1", "feishu", "1", ChannelSendOrigin.SYSTEM, null);
+        service.enqueue("u1", "feishu", "2", ChannelSendOrigin.SYSTEM, null);
 
         Instant now = Instant.now();
         service.tick(now);
@@ -160,13 +174,13 @@ class ChannelOutboxServiceTest {
 
     @Test
     void aPassiveReplyNeedsNoApproval() {
-        service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.PASSIVE_REPLY, false, null);
+        service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.PASSIVE_REPLY, null);
         assertThat(rows).hasSize(1);
     }
 
     @Test
     void theRequestedFormatReachesTheSender() {
-        service.enqueue("u1", "feishu", "**周报**", ChannelSendOrigin.SYSTEM, true, null,
+        service.enqueue("u1", "feishu", "**周报**", ChannelSendOrigin.SYSTEM, null,
                 ChannelOutboxMessage.MARKDOWN);
 
         service.tick(Instant.now());
@@ -177,7 +191,7 @@ class ChannelOutboxServiceTest {
 
     @Test
     void aReplyKeepsItsDestinationThroughTheQueue() {
-        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "已收到", ChannelSendOrigin.PASSIVE_REPLY, false,
+        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "已收到", ChannelSendOrigin.PASSIVE_REPLY,
                 null, ChannelOutboxMessage.TEXT, ChannelOutboxMessage.BOT, null, "1699999.000200");
 
         service.tick(Instant.now());
@@ -202,7 +216,7 @@ class ChannelOutboxServiceTest {
                 return List.copyOf(log.values());
             }
         });
-        service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, true, "notif:" + row.id());
+        service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, "notif:" + row.id());
 
         service.tick(Instant.now());
         assertThat(log.get(row.id()).status()).isEqualTo(com.superagent.core.notify.NotificationLog.SENT);
@@ -211,7 +225,7 @@ class ChannelOutboxServiceTest {
         com.superagent.core.notify.NotificationLog second =
                 com.superagent.core.notify.NotificationLog.pending("u1", "feishu", "again");
         log.put(second.id(), second);
-        service.enqueue("u1", "feishu", "again", ChannelSendOrigin.SYSTEM, true, "notif:" + second.id());
+        service.enqueue("u1", "feishu", "again", ChannelSendOrigin.SYSTEM, "notif:" + second.id());
         sender.failure = new ChannelSendException("not linked", false);
 
         service.tick(Instant.now());

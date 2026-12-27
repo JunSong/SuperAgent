@@ -578,6 +578,9 @@ class PhoneLoginControllerTest {
             loginSettings.update(
                     new com.superagent.api.settings.LoginSettingsDto(true, false, "aliyun", "Acme", "SMS_001", "ak", "sk", null, 5, 60, 10),
                     "u-admin");
+            if (!loginSettings.get().smsVerified()) {
+                loginSettings.verifySms("13800138001", "u-admin");
+            }
             users.findByUsername("admin").ifPresentOrElse(u -> {}, () ->
                     users.save(new User("u-admin", "admin", "Alice Admin", Set.of("ADMIN", "USER"),
                             true, encoder.encode("Secret123!"), "+8613800138001", null,
@@ -591,6 +594,7 @@ class PhoneLoginControllerTest {
                             false, encoder.encode("DisPass123!"), "+8613800138003", null,
                             UserSource.LOCAL, Instant.now(), Instant.now(), false)));
         });
+        smsSpy.sent.clear(); // the test message that verified the SMS settings isn't part of what each test sends
     }
 
     @Test
@@ -616,7 +620,27 @@ class PhoneLoginControllerTest {
                 .andReturn();
         JsonNode data = json.readTree(ok.getResponse().getContentAsString()).get("data");
         assertThat(data.get("phoneEnabled").asBoolean()).isTrue();
+        assertThat(data.get("smsVerified").asBoolean()).isTrue();
         assertThat(data.get("dailyLimit").asInt()).isEqualTo(3);
+
+        // Changing the SMS settings while phone sign-in is on means verifying them again first.
+        mvc.perform(put("/api/v1/settings/login").session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"signName\":\"Acme2\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.message")
+                        .value(org.hamcrest.Matchers.containsString("重新验证")));
+        // The test send is for admins only, and a successful one marks the saved settings verified.
+        mvc.perform(post("/api/v1/settings/login/sms/verify").session(memberSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"13800138001\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/settings/login/sms/verify").session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"13800138001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.smsVerified").value(true));
+        assertThat(smsSpy.sent).extracting(SentSms::phone).contains("+8613800138001");
     }
 
     @Test

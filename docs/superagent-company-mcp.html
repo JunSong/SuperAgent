@@ -24,7 +24,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>公司内置 MCP（Company Built-in MCP Server）技术方案</h1>
-<blockquote>版本：2026-12-22 · 修订 7 · 状态：开发中（后端第一版已落地：<code>superagent-company-mcp</code> 模块、<code>V20__company_mcp.sql</code>、管理接口 <code>/api/v1/admin/company-mcp/**</code>、<code>company_mcp.tool</code> 权限资源类型、HTTP 执行器与身份透传、<code>McpToolProvider</code>、调用记录、管理员页「公司 MCP」；OpenAPI 3.x / Swagger 2.0 导入（JSON / YAML，粘贴或地址拉取，按方法给默认风险，已有工具名跳过）与调试面板（按参数 schema 生成表单，与线上同一执行路径，调用记录标「调试」）已做；AI 自动配置（按文档 / 当前草稿生成或调整工具、调试失败时诊断给修复建议并一键应用重试、生成示例参数；只回填草稿不落库，模型走系统设置，记入用量来源 <code>company_mcp_ai</code>）已做；写 / 高危确认流（写 / 高危调用等发起人确认：聊天和任务页确认卡、同轮相同参数不重复确认、任务 / 后台运行 <code>write</code> 可走「代我确认」而 <code>destructive</code> 永不代确认、取消或超时即不发出请求、调用记录记确认人、调试面板写 / 高危每次须点「确认执行」）已做；个人凭据（个人令牌 / 公司凭据 + 个人令牌；员工在连接器页连接 / 断开自己的令牌，加密存储，调用时取发起人的；管理员看已连接人数）已做；限流（每员工 / 每工具 / 每系统滑动窗口，系统配置 <code>configJson.rateLimit</code> 可调，超限在请求前拦下并记被拒；调试同样受限）已做；测试连通性（HEAD 探活，同一套网络与凭据检查，结果存档并在系统列表显示）已做；YAML / JSON 配置导入导出（不含凭据，导入先看 diff 再确认，保留已有凭据与启用开关）已做；从 curl 示例创建操作已做；员工 OAuth（系统认证方式 <code>OAUTH</code>，管理员在 <code>configJson.oauth</code> 配应用、客户端密钥加密保存且导出不带；员工在连接器页 PKCE 授权，访问 / 刷新令牌加密存 <code>company_mcp_credential</code>（<code>V28</code>），过期前自动续期，续期被拒即清掉并请本人重新授权；调用时取发起人的令牌）已做；gRPC（系统配置 <code>grpc.descriptor</code> 为 base64 FileDescriptorSet，支持从服务反射拉取（v1 优先、回退 v1alpha）；一个一元 RPC = 一个操作（method <code>RPC</code>、path <code>/包.Service/方法</code>），参数按 protobuf JSON 映射，认证放 metadata，超时 / 大小限制与 HTTP 相同）已做；数据库只读（系统地址为 <code>jdbc:postgresql:</code> / <code>jdbc:mysql:</code> / <code>jdbc:h2:</code>，Basic 凭据为只读账号 <code>用户名:密码</code>；一个操作 = 一条参数化 SQL 模板（method <code>SQL</code>、path 为模板，<code>:name</code> 只绑定值），仅 <code>read</code> 风险级别，连接只读 + 事务回滚，强制行数上限 <code>database.maxRows</code> 与查询超时 <code>queryTimeoutSeconds</code>，拒绝写语句 / 多语句）已做）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
+<blockquote>版本：2026-12-27 · 修订 8 · 状态：开发中（后端第一版已落地：<code>superagent-company-mcp</code> 模块、<code>V20__company_mcp.sql</code>、管理接口 <code>/api/v1/admin/company-mcp/**</code>、<code>company_mcp.tool</code> 权限资源类型、HTTP 执行器与身份透传、<code>McpToolProvider</code>、调用记录、管理员页「公司 MCP」；OpenAPI 3.x / Swagger 2.0 导入（JSON / YAML，粘贴或地址拉取，按方法给默认风险，已有工具名跳过）与调试面板（按参数 schema 生成表单，与线上同一执行路径，调用记录标「调试」）已做；AI 自动配置（按文档 / 当前草稿生成或调整工具、调试失败时诊断给修复建议并一键应用重试、生成示例参数；只回填草稿不落库，模型走系统设置，记入用量来源 <code>company_mcp_ai</code>）已做；写 / 高危确认流（写 / 高危调用等发起人确认：聊天和任务页确认卡、同轮相同参数不重复确认、任务 / 后台运行 <code>write</code> 可走「代我确认」而 <code>destructive</code> 永不代确认、取消或超时即不发出请求、调用记录记确认人、调试面板写 / 高危每次须点「确认执行」）已做；个人凭据（个人令牌 / 公司凭据 + 个人令牌；员工在连接器页连接 / 断开自己的令牌，加密存储，调用时取发起人的；管理员看已连接人数）已做；限流（每员工 / 每工具 / 每系统滑动窗口，系统配置 <code>configJson.rateLimit</code> 可调，超限在请求前拦下并记被拒；调试同样受限）已做；测试连通性（HEAD 探活，同一套网络与凭据检查，结果存档并在系统列表显示）已做；YAML / JSON 配置导入导出（不含凭据，导入先看 diff 再确认，保留已有凭据与启用开关）已做；从 curl 示例创建操作已做；员工 OAuth（系统认证方式 <code>OAUTH</code>，管理员在 <code>configJson.oauth</code> 配应用、客户端密钥加密保存且导出不带；员工在连接器页 PKCE 授权，访问 / 刷新令牌加密存 <code>company_mcp_credential</code>（<code>V28</code>），过期前自动续期，续期被拒即清掉并请本人重新授权；调用时取发起人的令牌）已做；gRPC（系统配置 <code>grpc.descriptor</code> 为 base64 FileDescriptorSet，支持从服务反射拉取（v1 优先、回退 v1alpha）；一个一元 RPC = 一个操作（method <code>RPC</code>、path <code>/包.Service/方法</code>），参数按 protobuf JSON 映射，认证放 metadata，超时 / 大小限制与 HTTP 相同）已做；数据库只读（系统地址为 <code>jdbc:postgresql:</code> / <code>jdbc:mysql:</code> / <code>jdbc:h2:</code>，Basic 凭据为只读账号 <code>用户名:密码</code>；一个操作 = 一条参数化 SQL 模板（method <code>SQL</code>、path 为模板，<code>:name</code> 只绑定值），仅 <code>read</code> 风险级别，连接只读 + 事务回滚，强制行数上限 <code>database.maxRows</code> 与查询超时 <code>queryTimeoutSeconds</code>，拒绝写语句 / 多语句）已做）；<b>资源管理与统一工具面</b>（MCP 管理下「资源管理」：MySQL / PostgreSQL / Kafka / ES / Grafana 等资源类型、连接信息与 CRUD、默认工具、挂在 SuperAgent 内置 MCP 上、Agent 如何选资源，见第十七节，2026-12-27 草案）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
 
 <p>公司内置 MCP 是 OryxWork 内置的一个 MCP Server：管理员通过配置把公司内部系统（第一版 HTTP JSON，后续 gRPC、数据库）的接口定义成操作，平台把这些操作以标准 MCP 工具的形式交给 Agent 调用。它是给<b>没有现成 MCP</b> 的公司的方案；公司已有 MCP 的，继续按「连接器」配置外部 MCP 即可，两者并存。</p>
 <p>它不是一个代理多条 MCP 流量的网关（区别于内部模型网关）：它自己就是 MCP Server，底下接的是公司自己的系统。名字用「公司内置 MCP」，和「SuperAgent 自带 MCP」正好是一对：一个是平台自己的工具，一个是公司自己的系统工具。</p>
@@ -52,6 +52,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tr><td><b>工具（Tool）</b></td><td>暴露给 Agent 的一个 MCP 工具：名字、说明、参数 schema。第一版操作和工具 1:1，管理员只配「操作」，工具是它对 Agent 的暴露形态。</td><td>由操作生成</td><td><code>company_ticket_get</code></td></tr>
 </tbody>
 </table></div>
+<p class="note">演进（2026-12-27，见第十七节）：这里的「系统」统一升级为<b>资源</b>——除 HTTP / gRPC 之外，还包括 MySQL / PostgreSQL / Kafka / ES / Grafana 等。MCP 管理下是「MCP 列表」+「资源管理」（原「系统接入」）；资源自带默认工具，录入连接后 Agent 即可使用，不再都要手工定义操作。</p>
 
 <h3>2.2 两类使用者</h3>
 <div class="scroll"><table>
@@ -634,6 +635,103 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>调试调用记录带配置版本号；线上某个工具报错时，管理员可以从调用记录点进去，看到当前配置和当时的判定链，再在同一个调试面板里复现。</li>
 <li>所有系统配置可导出为 YAML / JSON（不含凭据原文，只含凭据引用），开发 / 运维可以在 Git 里 review，再导入；导入时按「系统 + 工具 key」diff，不会静默覆盖线上已启用配置。</li>
 </ul>
+
+<h2>十七、资源管理与统一工具面（2026-12-27 草案）</h2>
+<p>前面几节把「内部系统」接成 MCP 工具的逻辑讲清楚了（系统 / 操作 / 工具，HTTP / gRPC / 数据库只读）。这一节把范围扩大、入口统一：<b>一块数据库（MySQL / PostgreSQL）、一个 Kafka 集群、一个 ES、一个 Grafana、一个 HTTP 服务，都是「资源」</b>。管理员在运维的 MCP 管理里录入连接信息，平台按资源类型把它变成工具，挂在 <b>SuperAgent 内置 MCP</b> 上交给 Agent。Agent 永远只连平台，平台去连资源。</p>
+
+<h3>17.1 MCP 管理的统一视图</h3>
+<div class="scroll"><table>
+<thead><tr><th>菜单（运维 → MCP 管理）</th><th>是什么</th><th>谁用</th></tr></thead>
+<tbody>
+<tr><td><b>MCP 列表</b></td><td>已经会说 MCP 的服务：SuperAgent 内置 MCP（平台自己的工具），以及公司自己添加的 MCP server（远程 / 本地命令）。每个服务可以由员工个人授权。</td><td>管理员维护；员工在同一页授权</td></tr>
+<tr><td><b>资源管理</b>（原「系统接入」升级改名）</td><td>不会说 MCP 的内部资源：HTTP / gRPC 服务、MySQL / PostgreSQL、Kafka，后续 ES、Grafana 等。录入连接信息 → 平台按类型适配 → 变成 MCP 工具。现有的「系统」就是类型为 HTTP / gRPC 的资源。</td><td>管理员维护；员工不配置（个人授权按现有方式）</td></tr>
+</tbody>
+</table></div>
+<p><b>原则：</b>资源不再各自生成一个 MCP server，也不让 Agent 直连资源。<b>Agent 只连平台 MCP 端点（SuperAgent 内置 MCP），平台持有连接、按类型适配、代为执行</b>；凭据、权限、确认、调用记录、限流都留在平台这一层。资源实时访问，不复制数据（不是同步 / 搬运）。</p>
+
+<h3>17.2 资源类型（第一版 + 后续）</h3>
+<div class="scroll"><table>
+<thead><tr><th>类型</th><th>连接信息（表单字段）</th><th>存储地址 / 执行器</th><th>默认工具（录入即生成）</th></tr></thead>
+<tbody>
+<tr><td><b>HTTP</b></td><td>base URL、认证方式、密钥 / 个人令牌、网络配置</td><td>https URL；现有 HTTP 执行器</td><td>无固定默认工具：操作来自 OpenAPI 导入 / curl / 手填（现有）</td></tr>
+<tr><td><b>gRPC</b></td><td>host:port、TLS、描述符（上传或反射拉取）、认证</td><td><code>grpc://</code> / <code>grpcs://</code>；现有 gRPC 执行器</td><td>无固定默认工具：来自反射 / proto 的操作（现有）</td></tr>
+<tr><td><b>MySQL</b></td><td>主机、端口（默认 3306）、数据库名、用户名、密码、允许内网、行数上限 / 超时</td><td><code>jdbc:mysql://host:3306/db</code>；<code>CompanyMcpDatabase</code>（只读）</td><td><code>&lt;res&gt;_query</code>（只读 SQL）、<code>&lt;res&gt;_tables</code>（表 / 视图）、<code>&lt;res&gt;_describe</code>（表结构）</td></tr>
+<tr><td><b>PostgreSQL</b></td><td>同上（端口默认 5432）</td><td><code>jdbc:postgresql://host:5432/db</code>；同上</td><td>同上</td></tr>
+<tr><td><b>Kafka</b></td><td>Broker 地址（<code>host:port</code>，逗号分隔）、SASL（无 / PLAIN / SCRAM-SHA-256 / SCRAM-SHA-512）、用户名、密码、TLS</td><td><code>kafka://broker1:9092,broker2:9092</code>；新增 Kafka 执行器</td><td><code>&lt;res&gt;_topics</code>（列 topic）、<code>&lt;res&gt;_read</code>（读最近 N 条 / 某时间之后，只读）、<code>&lt;res&gt;_produce</code>（发消息，写风险）</td></tr>
+<tr><td><b>Elasticsearch</b>（后续）</td><td>URL、认证、默认索引</td><td>HTTP 客户端</td><td><code>&lt;res&gt;_indices</code>、<code>&lt;res&gt;_search</code>、<code>&lt;res&gt;_get</code></td></tr>
+<tr><td><b>Grafana</b>（后续）</td><td>URL、API token</td><td>HTTP 客户端</td><td><code>&lt;res&gt;_dashboards</code>、<code>&lt;res&gt;_query</code> 等</td></tr>
+</tbody>
+</table></div>
+<p>管理员新建资源时先选类型，表单按类型渲染（字段由后端 <code>GET /api/v1/admin/company-mcp/types</code> 描述，前端不写死；后续加类型 = 加一个适配器 + 一份字段描述）。URL / JDBC 地址 / Kafka brokers 都由表单字段拼出来，管理员不用手拼。<b>MySQL 第一版只读</b>（查询工具只放行只读语句，配只读账号兜底；写 SQL 以后单列为高风险类型）。Kafka 的 <code>read</code> 用临时随机 group、不提交 offset，不影响业务消费组；<code>produce</code> 标为写风险，走现有发起人确认。</p>
+
+<h3>17.3 存储与 CRUD</h3>
+<ul>
+<li><b>存储</b>：沿用现有 <code>company_mcp_system</code> 表（语义升级为「资源」，不重复建表）。新增 <code>type</code> 列：<code>http | grpc | mysql | postgresql | kafka | elasticsearch | grafana</code>；<code>base_url</code> 按类型规范化（https URL / <code>grpc://</code> / <code>jdbc:mysql://…</code> / <code>kafka://…</code>）；类型自己的非敏感配置（端口、TLS、SASL 机制、<code>allowPrivate</code>、<code>maxRows</code>、超时等）放 <code>config_json</code>；公司凭据（MySQL 用户名 / 密码、Kafka SASL 用户名 / 密码、API token 等）加密存 <code>credential_cipher</code>，任何接口不回显原文；个人凭据仍走现有 <code>company_mcp_credential</code>（员工在 MCP 列表 / 连接页授权）。</li>
+<li><b>工具落库</b>：默认工具在创建资源时生成为 <code>company_mcp_operation</code> 行（加一个 <code>builtin</code> 标记，区分自动生成的默认工具和自定义操作），key 为 <code>&lt;资源标识&gt;_&lt;动作&gt;</code>；可在资源详情里停用、改说明 / 权限，走现有工具列表、<code>company_mcp.tool</code> 权限、确认流、限流和调用记录。管理员另加的命名操作（固定 SQL 模板等）和默认工具并存。</li>
+<li><b>迁移</b>：存量系统按现有协议回填 <code>type</code>（<code>http</code> / <code>grpc</code>；<code>sql</code> 按 JDBC URL 分到 <code>mysql</code> / <code>postgresql</code>）。其它字段、调用记录、权限规则不变。</li>
+<li><b>接口</b>：<code>/api/v1/admin/company-mcp/resources</code>（列表、详情、新建、修改、删除、测试连接、启用 / 停用；现有 <code>/systems</code> 路径保留为别名），<code>/types</code>（类型表单字段与默认工具描述）。全部公司级、管理员可用；<code>TenantContext</code> 隔离。导出 / 导入与现有系统配置一致（不含凭据原文）。</li>
+</ul>
+
+<h3>17.4 运维入口与页面</h3>
+<ul>
+<li><b>菜单</b>：运维 → MCP 管理 → 「MCP 列表」+「资源管理」。不再另起一个「资源」入口；现有「系统接入」升级改名为「资源管理」（HTTP / gRPC 系统就是 HTTP / gRPC 资源）。</li>
+<li><b>资源列表</b>：列 = 名称（类型标签）、连接地址（脱敏展示 host / 库名 / brokers）、状态（启用 / 停用）、工具数（启用 / 总数）、最近测试结果；按类型筛选。主按钮「+ 接入资源」→ 先选类型 → 类型表单 → 测试连接 → 保存。编辑、停用、删除、导出 / 导入。</li>
+<li><b>资源详情</b>：连接信息（同类型表单，凭据只写不回显）+ 工具列表（默认工具 + 自定义操作，可启停 / 编辑 / 调试）+ 调用记录入口（管理 → 审计 → MCP 调用记录）。</li>
+<li><b>员工侧</b>不变：资源不单独给员工页面；需要个人授权的资源，员工在「MCP 列表」/「连接配置」里授权，调用时用本人的凭据。</li>
+</ul>
+
+<h3>17.5 Agent 侧：暴露哪些 MCP server，Agent 怎么用</h3>
+<p><b>结论：资源工具全部放在 SuperAgent 内置 MCP 里</b>（MCP 列表里那张内置卡片「SuperAgent」，即平台 <code>/mcp</code> 端点，每轮运行带 grant token 挂给 Agent）。不新增 MCP server；外部 MCP 服务仍是 MCP 列表里各自的 server（经平台代理转发）。理由：Agent 每次运行只连平台这一个 MCP 端点，工具可见性、权限、确认、调用记录、凭据都在同一条链路上；Worker 上不用为每种资源装依赖；后续加资源类型不动 Agent 侧。</p>
+<ul>
+<li><b>工具命名</b>：<code>&lt;资源标识&gt;_&lt;动作&gt;</code>，如 <code>orders_query</code>、<code>orders_tables</code>、<code>events_read</code>、<code>events_produce</code>。资源标识是管理员创建时起的 slug（小写字母数字下划线，公司内唯一），创建后固定（改资源显示名不改工具 key，保证权限和调用记录稳定）。</li>
+<li><b>工具说明</b>：带资源名、类型和说明，例如「查询 MySQL 数据库「订单库」（只读）。返回行数受上限约束」。描述由管理员写，模型看到的就是它。</li>
+<li><b>Agent 怎么知道连哪个数据库</b>：① 每轮 <code>tools/list</code> 拿到的工具名和描述已经标了资源（<code>orders_*</code> → 订单库）；② 资源描述写清用途（「订单库」「用户库」），管理员可加业务化名称 / 说明；③ 提供只读的资源清单工具 <code>resources_list</code>（列当前发起人可用的资源：名称、类型、说明、可用工具），SuperAgent 的系统提示在首次涉及数据 / 业务操作时先看清单再选工具；④ 权限过滤后只看到有权限的资源工具。</li>
+<li><b>工具示例</b>：<code>orders_query</code>（参数 <code>sql</code>、可选 <code>limit</code>，只读 SQL，运行时校验只读、行数上限、超时、结果截断）、<code>orders_tables</code>（无参数）、<code>orders_describe</code>（<code>table</code>）；<code>events_topics</code>（无参数）、<code>events_read</code>（<code>topic</code>、<code>maxMessages</code>、可选 <code>since</code>）、<code>events_produce</code>（<code>topic</code>、<code>key</code>、<code>value</code>，写风险需确认）。</li>
+<li><b>工具很多怎么办</b>：第一版按资源生成工具，靠「启用开关 + 权限」控制数量；后续可像知识库一样给 Agent / 对话选择启用哪些资源，或按需检索资源清单。</li>
+<li><b>MCP 列表 → SuperAgent 能力</b>：内置卡片的「工具」视图要能看到平台暴露的全部工具（SuperAgent 自带工具 + 资源工具），管理员在一个地方看全 SuperAgent 这个 MCP server 暴露了什么。</li>
+</ul>
+
+<h3>17.6 调用链路</h3>
+<pre><code>Agent CLI（对话 / 任务 / SuperAgent 的一轮运行）
+  │  MCP 调用（运行 grant token；只连 SuperAgent 内置 MCP）
+  ▼
+平台 MCP 端点 /mcp（SuperAgent 内置 MCP）
+  ├─ 工具可见性：本轮 grant + 发起人权限（按工具 / 资源前缀）
+  ├─ 确认：写 / 高危（如 kafka produce）
+  ├─ 凭据：公司凭据 / 发起人个人凭据
+  ├─ ResourceAdapter（按资源类型：HTTP / gRPC / MySQL / PostgreSQL / Kafka / ES / Grafana）
+  │     → EgressGuard / 白名单 / 超时 / 限流 → 连资源（实时，不复制数据）
+  ├─ 结果整理：字段裁剪、截断、脱敏
+  └─ 调用记录 / 审计
+  ▼
+工具结果返回 Agent
+
+外部 MCP server（MCP 列表）
+  Agent → 平台代理 /mcp/connector/&lt;id&gt; → 外部 MCP server（同样只连平台）
+</code></pre>
+<p class="note">资源适配器统一接口（对应第十六节的 <code>ServiceAdapter</code>）：<code>fields()</code> 表单字段描述、<code>validate(config)</code>、<code>test(connection)</code>、<code>defaultTools()</code>、<code>invoke(op, args, caller)</code>。新类型 = 一个适配器 + 一份字段描述，工具面、权限、确认、记录都复用。</p>
+
+<h3>17.7 范围与待确认</h3>
+<div class="scroll"><table>
+<thead><tr><th>项</th><th>第一版</th><th>后续</th></tr></thead>
+<tbody>
+<tr><td>资源类型</td><td>HTTP、gRPC（现有）+ MySQL、PostgreSQL（只读）+ Kafka（topics / read / produce）</td><td>Elasticsearch、Grafana、Redis、MQ 等；写 SQL（单列高风险）；业务命名操作 / 审批流</td></tr>
+<tr><td>管理</td><td>MCP 管理 → 资源管理（原系统接入改名）：CRUD、测试连接、类型表单、默认工具生成、导出导入</td><td>资源级权限、按 Agent 选择资源、资源负责人委托</td></tr>
+<tr><td>Agent 侧</td><td>工具挂 SuperAgent 内置 MCP；工具名 <code>&lt;资源&gt;_&lt;动作&gt;</code>；<code>resources_list</code> 清单工具；MCP 列表 → SuperAgent 能力展示资源工具</td><td>按需检索资源清单、按对话选择资源</td></tr>
+<tr><td>安全</td><td>沿用现有：凭据加密、只读默认、写 / 高危确认、EgressGuard / 白名单、限流、调用记录（后续再强化）</td><td>参数级 / 数据级策略、审计增强</td></tr>
+</tbody>
+</table></div>
+<div class="scroll"><table>
+<thead><tr><th>待确认</th><th>建议</th></tr></thead>
+<tbody>
+<tr><td>菜单命名</td><td>把「系统接入」升级改名为「资源管理」（推荐，与原定位一致，不另起入口）；或保留「系统接入」并新增「资源管理」两页</td></tr>
+<tr><td>默认工具落库方式</td><td>创建资源时生成为 <code>company_mcp_operation</code> 行（推荐，复用权限 / 停用 / 记录 / 调试）</td></tr>
+<tr><td>MySQL 默认工具</td><td>默认开 <code>query</code>（只读 SQL）+ <code>tables</code> + <code>describe</code>；写 SQL 不做</td></tr>
+<tr><td>Kafka 默认工具</td><td>默认开 <code>topics</code>、<code>read</code>；<code>produce</code> 生成但默认停用 / 需显式授权（写风险）</td></tr>
+<tr><td>工具 key</td><td><code>&lt;资源标识&gt;_&lt;动作&gt;</code>，资源改显示名不改 key</td></tr>
+<tr><td>资源清单工具</td><td>提供 <code>resources_list</code>（只读、列出当前人可用资源与工具）</td></tr>
+</tbody>
+</table></div>
 
 </div><script src="nav.js"></script>
 </body></html>

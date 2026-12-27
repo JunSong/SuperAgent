@@ -105,12 +105,13 @@
       <!-- Forced MFA: the company requires a second factor and this person has none; set one up before continuing. -->
       <div id="mfaEnrollView" hidden>
         <h2 class="reg__title" data-i18n="login.mfaEnrollTitle">Set up two-step verification</h2>
-        <p class="reg__lead" data-i18n="login.mfaEnrollLead">Your company requires a second factor. Add this secret to your authenticator app, then enter the code it shows.</p>
+        <p class="reg__lead" data-i18n="login.mfaEnrollLead">Your company requires a second factor. Scan this QR code with your authenticator app, or enter the secret manually, then enter the 6-digit code it shows.</p>
+        <div class="mfa-qr" id="mfaEnrollQr" hidden></div>
+        <p class="field-hint" data-i18n="login.mfaEnrollManual">Can't scan? Copy this secret into your authenticator app:</p>
         <div class="token-row token-row--secret">
           <input type="text" readonly id="mfaEnrollSecret" class="token-row__secret" />
           <button type="button" class="btn btn--sm" id="mfaEnrollCopy" data-i18n="account.copy">Copy</button>
         </div>
-        <p class="field-hint" id="mfaEnrollUri" style="word-break:break-all"></p>
         <form class="form" id="mfaEnrollForm" novalidate>
           <label class="field">
             <span class="field__label" data-i18n="login.mfaCode">Code</span>
@@ -216,6 +217,7 @@
   </main>
 
   <script src="/js/i18n.js"></script>
+  <script src="/js/qr.js"></script>
   <script src="/login.js"></script>
 </body>
 </html>

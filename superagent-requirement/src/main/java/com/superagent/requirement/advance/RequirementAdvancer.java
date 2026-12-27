@@ -9,6 +9,8 @@ import com.superagent.core.notice.NoticeStore;
 import com.superagent.core.requirement.NeedsYou;
 import com.superagent.core.requirement.Requirement;
 import com.superagent.core.requirement.RequirementStore;
+import com.superagent.platform.settings.RequirementSettingsService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -32,10 +34,16 @@ public class RequirementAdvancer implements WorkItemAdvancer {
 
     private final RequirementStore requirements;
     private final NoticeStore notices;
+    private RequirementSettingsService requirementSettings; // null in tests: built-in requirements
 
     public RequirementAdvancer(RequirementStore requirements, NoticeStore notices) {
         this.requirements = requirements;
         this.notices = notices;
+    }
+
+    @Autowired(required = false)
+    void setRequirementSettings(RequirementSettingsService requirementSettings) {
+        this.requirementSettings = requirementSettings;
     }
 
     @Override
@@ -45,6 +53,9 @@ public class RequirementAdvancer implements WorkItemAdvancer {
 
     @Override
     public List<AdvanceCandidate> waiting() {
+        if (requirementSettings != null && requirementSettings.external()) {
+            return List.of();
+        }
         String day = String.valueOf(Instant.now().getEpochSecond() / 86_400);
         List<Requirement> needing = requirements.needingYou(LIMIT).stream()
                 .filter(r -> r.owner() != null && !r.owner().isBlank() && r.needsYou() != null).toList();

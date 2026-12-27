@@ -1215,7 +1215,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private TaskDto create(CreateTaskRequest request, String owner, String agentId, String sessionId, String messageId,
                            String parentId, String handedFrom) {
         if (quotas != null) {
-            quotas.checkTokens();
+            quotas.checkBudget();
         }
         String id = UUID.randomUUID().toString();
         String who = owner == null || owner.isBlank() ? defaultOwner : owner;

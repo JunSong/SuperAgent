@@ -19,7 +19,7 @@ public class JdbcCompanyStore implements CompanyStore {
     private static final RowMapper<Company> MAPPER = (rs, n) -> new Company(rs.getString("id"), rs.getString("name"),
             rs.getBoolean("enabled"), emptyToNull(rs.getString("data_key_cipher")),
             rs.getObject("max_users", Integer.class), rs.getObject("max_running_tasks", Integer.class),
-            rs.getObject("monthly_tokens", Long.class),
+            rs.getObject("monthly_budget_usd", Double.class),
             rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
 
     private final JdbcTemplate jdbc;
@@ -42,17 +42,17 @@ public class JdbcCompanyStore implements CompanyStore {
     public Company save(Company c) {
         Instant now = Instant.now();
         Company row = new Company(c.id(), c.name(), c.enabled(), c.dataKeyCipher(), c.maxUsers(), c.maxRunningTasks(),
-                c.monthlyTokens(), c.createdAt() == null ? now : c.createdAt(), now);
+                c.monthlyBudgetUsd(), c.createdAt() == null ? now : c.createdAt(), now);
         jdbc.update("""
-                INSERT INTO company (id, name, enabled, data_key_cipher, max_users, max_running_tasks, monthly_tokens,
-                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO company (id, name, enabled, data_key_cipher, max_users, max_running_tasks,
+                  monthly_budget_usd, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, enabled = EXCLUDED.enabled,
                   data_key_cipher = EXCLUDED.data_key_cipher, max_users = EXCLUDED.max_users,
-                  max_running_tasks = EXCLUDED.max_running_tasks, monthly_tokens = EXCLUDED.monthly_tokens,
+                  max_running_tasks = EXCLUDED.max_running_tasks, monthly_budget_usd = EXCLUDED.monthly_budget_usd,
                   created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at
                 """, row.id(), row.name(),
                 row.enabled(), row.dataKeyCipher(), row.maxUsers(), row.maxRunningTasks(),
-                row.monthlyTokens(), Timestamp.from(row.createdAt()), Timestamp.from(row.updatedAt()));
+                row.monthlyBudgetUsd(), Timestamp.from(row.createdAt()), Timestamp.from(row.updatedAt()));
         return row;
     }
 

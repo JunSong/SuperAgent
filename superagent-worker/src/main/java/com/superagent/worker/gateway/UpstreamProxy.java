@@ -38,12 +38,16 @@ public final class UpstreamProxy {
     public static final String PROTOCOL_ANTHROPIC = "anthropic";
     public static final String PROTOCOL_OPENAI = "openai";
     public static final String PROTOCOL_GEMINI = "gemini";
+    public static final String PROTOCOL_CODEBUDDY = "codebuddy";
+    public static final String PROTOCOL_MINIMAX = "minimax";
+    public static final String PROTOCOL_QODER = "qoder";
 
     private static final Set<String> HOP_BY_HOP = Set.of(
             "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
             "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length");
     /** Only these go to the vendor: never the run token, a cookie or anything else the CLI sent. */
-    private static final Set<String> FORWARD_HEADERS = Set.of("content-type", "accept", "anthropic-beta", "openai-beta");
+    private static final Set<String> FORWARD_HEADERS = Set.of("content-type", "accept", "anthropic-beta", "openai-beta",
+            "cosy-clienttype", "cosy-version", "x-request-id", "x-session-id", "x-request-set-id");
     /** Extra room on the JDK's own request timeout, so the deadline and idle watch here fire first. */
     static final Duration JDK_REQUEST_TIMEOUT_SLACK = Duration.ofMillis(250);
     /** Keys tried for one call before its failure goes to the CLI. */
@@ -332,6 +336,21 @@ public final class UpstreamProxy {
     private static void applyKey(HttpRequest.Builder req, String protocol, Keys.Key key) {
         if (PROTOCOL_GEMINI.equals(protocol)) {
             req.header("x-goog-api-key", key.apiKey()); // Gemini's own header; never forwarded from the CLI
+            return;
+        }
+        if (PROTOCOL_CODEBUDDY.equals(protocol)) {
+            // The CLI sends the key as both headers; the product gateway accepts either.
+            req.header("Authorization", "Bearer " + key.apiKey());
+            req.header("X-API-Key", key.apiKey());
+            return;
+        }
+        if (PROTOCOL_QODER.equals(protocol)) {
+            req.header("Authorization", "Bearer " + key.apiKey()); // personal access token
+            return;
+        }
+        if (PROTOCOL_MINIMAX.equals(protocol)) {
+            req.header("x-api-key", key.apiKey());
+            req.header("anthropic-version", "2023-06-01");
             return;
         }
         if (key.bearer() || PROTOCOL_OPENAI.equals(protocol)) {

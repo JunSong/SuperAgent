@@ -251,10 +251,9 @@ class SkillServiceTest {
         assertThat(technical).contains("画图").doesNotContain("证据与引用规范").hasSizeLessThanOrEqualTo(StyleGuideSource.MAX_CHARS);
         assertThat(guide.lexicon().banned()).contains("赋能");
 
-        svc.create(new SkillRequest("另一套规范", "x", null, "只写人话，别写套话。", true, "company"), "root");
-        settings.put(StyleGuideSource.SKILL_KEY, "另一套规范");
+        settings.put(StyleGuideSource.TEXT_KEY, "只写人话，别写套话。");
         assertThat(guide.compactGuide(false).orElseThrow()).contains("只写人话").doesNotContain("结论先行");
-        assertThat(guide.lexicon()).isEqualTo(StyleLexicon.FALLBACK); // that skill has no list
+        assertThat(guide.lexicon().banned()).contains("赋能"); // checks keep the built-in word list
 
         settings.put(StyleGuideSource.ON_KEY, "false");
         assertThat(guide.compactGuide(false)).isEmpty();

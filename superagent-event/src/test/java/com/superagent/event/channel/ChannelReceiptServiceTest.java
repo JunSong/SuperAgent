@@ -26,7 +26,6 @@ class ChannelReceiptServiceTest {
         @Override public List<ChannelOutboxMessage> claimDue(Instant now, int limit) { return List.of(); }
         @Override public void save(ChannelOutboxMessage m) { outbox.put(m.id(), m); }
         @Override public List<ChannelOutboxMessage> recent(String owner, int limit) { return List.of(); }
-        @Override public List<ChannelOutboxMessage> proposed(int limit) { return List.of(); }
         @Override public Optional<ChannelOutboxMessage> find(String id) { return Optional.ofNullable(outbox.get(id)); }
         @Override public Optional<ChannelOutboxMessage> findByExternal(String channel, String externalId) {
             return outbox.values().stream()
@@ -45,7 +44,7 @@ class ChannelReceiptServiceTest {
 
     private void posted(String channelId, String idempotencyKey) {
         outbox.put(channelId, new ChannelOutboxMessage("o-" + channelId, "ada", "feishu", "hi",
-                ChannelSendOrigin.SYSTEM, true, idempotencyKey, ChannelOutboxMessage.SENT, 1, Instant.now(), channelId,
+                ChannelSendOrigin.SYSTEM, idempotencyKey, ChannelOutboxMessage.SENT, 1, Instant.now(), channelId,
                 null, Instant.now(), Instant.now(), ChannelOutboxMessage.TEXT, ChannelOutboxMessage.BOT, null, null));
     }
 
