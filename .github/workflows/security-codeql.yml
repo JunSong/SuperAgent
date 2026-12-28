@@ -33,7 +33,7 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
           build-mode: manual
@@ -41,6 +41,6 @@ jobs:
         run: mvn -B -ntp -DskipTests clean install
       - name: Analyze
         continue-on-error: true
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: /language:java-kotlin
