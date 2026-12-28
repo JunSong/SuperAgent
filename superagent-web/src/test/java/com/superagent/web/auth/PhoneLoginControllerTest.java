@@ -469,6 +469,12 @@ class PhoneLoginControllerTest {
             return new SettingsService(store, null);
         }
 
+        /** SettingsController requires this service; the login test does not exercise requirement settings. */
+        @Bean
+        com.superagent.platform.settings.RequirementSettingsService requirementSettingsService() {
+            return org.mockito.Mockito.mock(com.superagent.platform.settings.RequirementSettingsService.class);
+        }
+
         /** The settings page reads the company's status; this test never exercises that page. */
         @Bean
         com.superagent.platform.tenant.CompanyStatusService companyStatusService() {
