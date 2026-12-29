@@ -27,6 +27,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
+import java.nio.file.FileStore;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -56,6 +60,8 @@ public class NotifyDetectors {
     private final UsageStore usage;
     private final ChannelOutboxStore outbox;
     private final SettingsService settings;
+    private Path diskPath = Path.of("./data");
+    private DiskProbe diskProbe = NotifyDetectors::filesystemDisk;
 
     public NotifyDetectors(NotificationStore store, NotificationPublisher publisher, WorkerStore workers,
                            TaskStore tasks, CompanyStore companies, NotifyProperties props, UsageStore usage,
@@ -77,6 +83,17 @@ public class NotifyDetectors {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setCluster(com.superagent.cluster.ClusterJobService cluster) {
         this.cluster = cluster;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${superagent.notify.disk-path:./data}")
+    void setDiskPath(String path) {
+        if (path != null && !path.isBlank()) {
+            this.diskPath = Path.of(path);
+        }
+    }
+
+    void setDiskProbe(DiskProbe probe) {
+        this.diskProbe = probe;
     }
 
     @Scheduled(fixedDelayString = "${superagent.notify.detector-ms:60000}")
@@ -103,6 +120,7 @@ public class NotifyDetectors {
         tasksBacklogged();
         tokenSurge();
         outboxBacklog();
+        diskUsage();
     }
 
     /** A Worker that stopped connecting: what would run on it waits until it is back. */
@@ -229,6 +247,57 @@ public class NotifyDetectors {
             publisher.resolve(fingerprint, "渠道出站队列已恢复正常（等待 " + pending + " 条）。");
         }
         record("outbox_backlog", pending + " pending" + (oldest == null ? "" : ", oldest " + oldestMinutes + " min"));
+    }
+
+    /** The disk where the server's data lives: warning past {@code warn}%, critical past {@code critical}%. */
+    private void diskUsage() {
+        if (!enabled("disk_usage")) {
+            return;
+        }
+        double warn = thresholdDouble("disk_usage", "warn", 85.0);
+        double critical = thresholdDouble("disk_usage", "critical", 95.0);
+        DiskSnapshot snapshot;
+        try {
+            snapshot = diskProbe.read(diskPath);
+        } catch (Exception e) {
+            log.warn("disk usage check for {} failed: {}", diskPath, e.getMessage());
+            return;
+        }
+        double used = snapshot.usedPercent();
+        String fingerprint = "capacity:disk";
+        if (used > warn) {
+            boolean urgent = used > critical;
+            double gib = 1024.0 * 1024 * 1024;
+            publisher.publish(NotificationMessage.alert("capacity",
+                    urgent ? NotificationSeverity.CRITICAL : NotificationSeverity.MINOR,
+                    String.format(Locale.ROOT, "数据目录磁盘使用率 %.1f%%", used),
+                    String.format(Locale.ROOT, "%s 所在磁盘：可用 %.1f GB / 共 %.1f GB（阈值：告警 %.0f%%、严重 %.0f%%）。"
+                                    + "清理旧日志、工作区、附件，或扩容。", diskPath, snapshot.usableBytes() / gib,
+                            snapshot.totalBytes() / gib, warn, critical), fingerprint));
+        } else {
+            publisher.resolve(fingerprint, String.format(Locale.ROOT, "数据目录磁盘使用率已恢复正常（%.1f%%）。", used));
+        }
+        record("disk_usage", String.format(Locale.ROOT, "%.1f%% used", used));
+    }
+
+    @FunctionalInterface
+    interface DiskProbe {
+        DiskSnapshot read(Path path) throws IOException;
+    }
+
+    record DiskSnapshot(double usedPercent, long usableBytes, long totalBytes) {
+    }
+
+    private static DiskSnapshot filesystemDisk(Path path) throws IOException {
+        Path existing = path.toAbsolutePath().normalize();
+        while (existing != null && !Files.exists(existing)) {
+            existing = existing.getParent();
+        }
+        FileStore store = Files.getFileStore(existing == null ? Path.of(".").toAbsolutePath().normalize() : existing);
+        long total = store.getTotalSpace();
+        long usable = store.getUsableSpace();
+        double used = total <= 0 ? 0 : (1.0 - (double) usable / total) * 100.0;
+        return new DiskSnapshot(used, usable, total);
     }
 
     private boolean enabled(String key) {

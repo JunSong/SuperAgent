@@ -58,7 +58,7 @@ class NotifyDetectorsTest {
         when(settings.reportingZone(any())).thenReturn(ZoneId.of("UTC"));
         when(outbox.backlog()).thenReturn(new ChannelOutboxStore.Backlog(0, null));
         detectors(disabled("worker_offline"), disabled("task_backlog"), disabled("token_surge"),
-                disabled("outbox_backlog"));
+                disabled("outbox_backlog"), disabled("disk_usage"));
     }
 
     @AfterEach
@@ -180,6 +180,46 @@ class NotifyDetectorsTest {
 
         verify(publisher, never()).publish(any());
         verify(publisher).resolve("channel:outbox:backlog", "渠道出站队列已恢复正常（等待 0 条）。");
+    }
+
+    @Test
+    void diskUsageRaisesACriticalAlertAboveTheCriticalThreshold() {
+        detectors(enabled("disk_usage", "{\"warn\":85,\"critical\":95}"));
+        long gib = 1024L * 1024 * 1024;
+        detectors.setDiskProbe(path -> new NotifyDetectors.DiskSnapshot(96.0, 4 * gib, 100 * gib));
+
+        run();
+
+        ArgumentCaptor<NotificationMessage> sent = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(publisher).publish(sent.capture());
+        assertThat(sent.getValue().source()).isEqualTo("capacity");
+        assertThat(sent.getValue().severity()).isEqualTo(NotificationSeverity.CRITICAL);
+        assertThat(sent.getValue().fingerprint()).isEqualTo("capacity:disk");
+        assertThat(sent.getValue().title()).contains("96.0%");
+    }
+
+    @Test
+    void diskUsageRaisesAWarningBetweenTheThresholds() {
+        detectors(enabled("disk_usage", "{\"warn\":85,\"critical\":95}"));
+        detectors.setDiskProbe(path -> new NotifyDetectors.DiskSnapshot(86.5, 1, 2));
+
+        run();
+
+        ArgumentCaptor<NotificationMessage> sent = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(publisher).publish(sent.capture());
+        assertThat(sent.getValue().severity()).isEqualTo(NotificationSeverity.MINOR);
+        assertThat(sent.getValue().title()).contains("86.5%");
+    }
+
+    @Test
+    void diskUsageResolvesWhenBackUnderTheWarningThreshold() {
+        detectors(enabled("disk_usage", "{\"warn\":85,\"critical\":95}"));
+        detectors.setDiskProbe(path -> new NotifyDetectors.DiskSnapshot(70.0, 1, 2));
+
+        run();
+
+        verify(publisher, never()).publish(any());
+        verify(publisher).resolve("capacity:disk", "数据目录磁盘使用率已恢复正常（70.0%）。");
     }
 
     private static UsageBucket bucket(LocalDate day, long tokens) {
