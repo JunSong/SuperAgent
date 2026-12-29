@@ -164,7 +164,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="eyebrow">技术方案 · v0.5</div>
     <h1>告警与通知</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.5 · P0 与 P1 大部分已实现（独立模块 <code>superagent-notify</code>：统一模型与六张表、投递队列含多实例抢占、站内 / 群机器人 / Webhook / 短信 / 邮件 / MCP、路由 / 静默 / 重复 / 限流 / 聚合摘要、10 个检测器、保留清理、通知类外发、管理接口与设置页）；手动确认、Webhook 回调自动确认与飞书已读回写已有；外部告警入站（Alertmanager 兼容推送 + 通用 JSON，令牌按公司签发、只存哈希）、Alertmanager 出站渠道、部门负责人路由与代码级渠道插件 SPI 都已实现；token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽检测器已补；清单外还剩存储不可用、CLI 不可用等剩余检测器</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.5 · P0 与 P1 大部分已实现（独立模块 <code>superagent-notify</code>：统一模型与六张表、投递队列含多实例抢占、站内 / 群机器人 / Webhook / 短信 / 邮件 / MCP、路由 / 静默 / 重复 / 限流 / 聚合摘要、11 个检测器、保留清理、通知类外发、管理接口与设置页）；手动确认、Webhook 回调自动确认与飞书已读回写已有；外部告警入站（Alertmanager 兼容推送 + 通用 JSON，令牌按公司签发、只存哈希）、Alertmanager 出站渠道、部门负责人路由与代码级渠道插件 SPI 都已实现；token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽、文件存储不可用检测器已补；清单外还剩 CLI 不可用等剩余检测器</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
       <div><dt>范围</dt><dd>通知与告警的统一模型、出站渠道、用量与容量异常检测、路由与配置页、可靠性、安全、模块落位</dd></div>
       <div><dt>边界</dt><dd>到「产生、投递、记录」为止；不做值班表、电话升级与自动止损；公司监控系统的告警接入列为 P2</dd></div>
@@ -230,7 +230,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <p><b>消息从哪来、谁收到。</b>本人收到：任务等你确认或执行失败、SuperAgent 提交的计划、需求待批准 / 请你确认做完 / 卡住（都进待确认）；任务完成进已完成，带结果摘要；从消息里提取的待办进待执行；项目任务派给本人时进待执行，接受 / 拒绝 / 阻塞 / 完成直接在条目上操作，做完进已完成；编码任务开启合并门禁后停在待合并、不交付，发起人收到「等你合并」（待确认）；协作邀请和代确认的回执进通知；本月额度到 50 / 80 / 90 / 100% 时进通知，只报这次跨过的最高档，每月每档一次。派出去的项目任务被拒绝、阻塞或完成时，发起人在通知里看到结果。管理员另外收到：某个办公软件渠道连接异常、默认模型不可用或已恢复（同一条）。</p>
       <p><b>怎么关掉。</b>已完成与通知可以「标为已读」，任何条目可以「忽略」，忽略的能从「已忽略」里「恢复」；「全部标为已读」只收掉已完成与通知，待确认和待执行不动。待确认类的源头办掉以后（在对话或任务页确认完、计划批准），条目自己就转成已完成或离开列表，不用再点。忽略一条从消息里提取的待办，会同步把它在收件箱里标为忽略。条目不自动过期，一直留到处理为止。</p>
       <p><b>系统设置 → 告警与通知。</b>五个块：<b>渠道</b>——站内、飞书 / 钉钉 / 企业微信的群机器人、通用 Webhook、短信，逐个「测试」；<b>路由</b>——按类型 / 来源 / 级别决定发给哪些渠道，可设重复提醒间隔；<b>记录</b>——每条通知的每次投递、失败原因与重试；<b>检测器</b>——Worker 离线、任务积压、token 日消耗突增、出站队列积压的阈值与开关；<b>静默</b>——维护窗口内暂缓发送，结束后补发。额度到档时，站内仍由待办页承接，外部渠道走这里。</p>
-      <p><b>还没做的部分。</b>清单里的 23 项都已实现；token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽检测器已补；清单外还剩存储不可用、CLI 不可用等检测器，以及 HMAC 防重放这类加固项。通知类默认只到站内，外发要管理员在规则页加路由（已实现）。</p>
+      <p><b>还没做的部分。</b>清单里的 23 项都已实现；token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽、文件存储不可用检测器已补；清单外还剩 CLI 不可用等检测器，以及 HMAC 防重放这类加固项。通知类默认只到站内，外发要管理员在规则页加路由（已实现）。</p>
     </div>
 
     <h3>2.2 怎么验证</h3>
@@ -288,12 +288,12 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>MCP 服务端调用</td><td><span class="pill pill--hi">已实现范式</span></td><td>连接器的 MCP 调用 + <code>McpClient</code></td><td>告警可以照这个模式调公司内部告警平台</td></tr>
         <tr><td>指标暴露</td><td><span class="pill pill--hi">已实现</span></td><td><code>/actuator/prometheus</code> 已开放</td><td>指标有了，告警事件还没有</td></tr>
         <tr><td>额度提醒</td><td><span class="pill pill--hi">已实现</span></td><td><code>UserQuotaService</code> + <code>QuotaAlertListener</code>：50 / 80 / 90 / 100%，每月各一次</td><td>站内仍由 <code>NoticeService</code> 承接，外部渠道走统一投递</td></tr>
-        <tr><td>检测器</td><td><span class="pill pill--hi">已实现</span></td><td>Worker 离线、任务积压、渠道连续失败、额度、token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽</td><td>存储不可用、CLI 不可用等留给 P1</td></tr>
+        <tr><td>检测器</td><td><span class="pill pill--hi">已实现</span></td><td>Worker 离线、任务积压、渠道连续失败、额度、token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽、文件存储不可用</td><td>CLI 不可用等留给 P1</td></tr>
         <tr><td>统一模型、级别、fingerprint、路由、配置页</td><td><span class="pill pill--hi">已实现（P0）</span></td><td><code>superagent-notify</code>，独立模块</td><td>邮件 / MCP / Alertmanager / 聚合限流 / 保留清理留在 P1、P2</td></tr>
       </tbody>
     </table></div>
     <div class="note" id="progress">
-      <b>实现进度</b>：按本文能力清单 23 项计，<b>23 已实现 / 0 部分 / 0 未做</b>，约 <b>100%</b>（与首页一致）。已实现：统一模型与六张表、发布入口、路由（页面可配 labels）、静默、重复提醒、投递队列与重试、多实例投放抢占（租约）、记录与重试、站内 / 飞书 / 钉钉 / 企微群机器人 / Webhook / 短信 / 邮件 / MCP、10 个检测器、限流、窗口聚合摘要、保留清理。回执 ack 已实现（手动、Webhook 回调自动确认、飞书已读回写）；通知类统一投递已收口（默认只记录、不外发；管理员在规则页给来源加路由后才外发到 IM / 邮件；站内条目仍由 <code>NoticeService</code> 承接，按设计）；外部告警入站已实现（每公司可签发多个令牌、只存哈希，接受 Alertmanager webhook 与通用 JSON，fingerprint 缺失时按 labels 推导）；Alertmanager 出站渠道已实现（v2 alerts API，恢复带 <code>endsAt</code>）；部门负责人路由已实现（路由可写 <code>ADMIN</code> / <code>OWNER</code> / <code>USER:&lt;id&gt;</code> / <code>DEPT:&lt;部门 id&gt;</code>，站内、短信、邮件按人各投一次）；代码级渠道插件 SPI 已实现（<code>NotifyChannelPlugin</code> 注册成 Bean，渠道类型 <code>plugin</code> 按名字选用）。token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽检测器已补；清单外仍留存储不可用、CLI 不可用等剩余检测器。
+      <b>实现进度</b>：按本文能力清单 23 项计，<b>23 已实现 / 0 部分 / 0 未做</b>，约 <b>100%</b>（与首页一致）。已实现：统一模型与六张表、发布入口、路由（页面可配 labels）、静默、重复提醒、投递队列与重试、多实例投放抢占（租约）、记录与重试、站内 / 飞书 / 钉钉 / 企微群机器人 / Webhook / 短信 / 邮件 / MCP、11 个检测器、限流、窗口聚合摘要、保留清理。回执 ack 已实现（手动、Webhook 回调自动确认、飞书已读回写）；通知类统一投递已收口（默认只记录、不外发；管理员在规则页给来源加路由后才外发到 IM / 邮件；站内条目仍由 <code>NoticeService</code> 承接，按设计）；外部告警入站已实现（每公司可签发多个令牌、只存哈希，接受 Alertmanager webhook 与通用 JSON，fingerprint 缺失时按 labels 推导）；Alertmanager 出站渠道已实现（v2 alerts API，恢复带 <code>endsAt</code>）；部门负责人路由已实现（路由可写 <code>ADMIN</code> / <code>OWNER</code> / <code>USER:&lt;id&gt;</code> / <code>DEPT:&lt;部门 id&gt;</code>，站内、短信、邮件按人各投一次）；代码级渠道插件 SPI 已实现（<code>NotifyChannelPlugin</code> 注册成 Bean，渠道类型 <code>plugin</code> 按名字选用）。token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽、文件存储不可用检测器已补；清单外仍留 CLI 不可用等剩余检测器。
     </div>
   </section>
 
@@ -766,7 +766,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <span class="ph">P1</span>
         <div>
           <b>像一套告警系统</b>
-          <span>邮件、MCP 工具、按 source / labels 的路由、限流、保留清理与通知类外发已补；token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽检测器已补；还差存储不可用、CLI 不可用等剩余检测器、飞书已读回执。短信、重复提醒、静默、检测器阈值页与多实例投放抢占已在 P0 / 本轮完成。</span>
+          <span>邮件、MCP 工具、按 source / labels 的路由、限流、保留清理与通知类外发已补；token 日消耗突增、出站队列积压、Worker 容量满、磁盘使用率、单轮调用异常、额度即将用尽、文件存储不可用检测器已补；还差 CLI 不可用等剩余检测器、飞书已读回执。短信、重复提醒、静默、检测器阈值页与多实例投放抢占已在 P0 / 本轮完成。</span>
         </div>
       </li>
       <li>

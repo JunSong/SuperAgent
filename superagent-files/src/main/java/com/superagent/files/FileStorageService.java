@@ -177,6 +177,11 @@ public class FileStorageService {
         probe(p.open(decrypted(p, merged(p, values, base(p, values)))));
     }
 
+    /** Writes, reads back and removes a small probe through the active channel; throws when it fails. */
+    public void verifyActive() {
+        probe(active());
+    }
+
     /**
      * Checks the settings work, then makes them where new files go: the channel at that location if there is one
      * (its credentials updated), else a new channel. Existing files stay in their own channels.

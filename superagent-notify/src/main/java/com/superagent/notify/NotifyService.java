@@ -470,6 +470,7 @@ public class NotifyService implements NotificationPublisher {
         seedDetector("disk_usage", true, "{\"warn\":85,\"critical\":95}", 60);
         seedDetector("run_anomaly", true, "{\"ratio\":0.1,\"minUsd\":0.5,\"windowMinutes\":10}", 60);
         seedDetector("quota_runout", true, "{\"days\":3}", 60);
+        seedDetector("storage_health", true, "{}", 300);
         // Security rules (docs/superagent-agent-security.html §6.1): thresholds are read by SecurityDetectors.
         seedDetector("security_egress", true, "{}", 60);
         seedDetector("security_isolation", true, "{}", 60);
