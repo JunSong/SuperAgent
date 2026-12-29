@@ -406,6 +406,7 @@ img { max-width: 100%; }
 /* Suggestions from corrections: each one is a click away from the blocked-sources field. */
 .settings-suggest { margin: 4px 0 10px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; }
 .settings-suggest__title { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.settings-suggest__weekly { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
 .settings-suggest__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .settings-suggest__list li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px; }
 /* The daily digest, read in place. */

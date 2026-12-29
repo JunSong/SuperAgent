@@ -33,6 +33,9 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class InboxServiceTest {
 
@@ -274,5 +277,31 @@ class InboxServiceTest {
 
         inbox.tick(eight.plusSeconds(3600 + 120));
         assertThat(pushed).hasSize(1); // once a day
+    }
+
+    @Test
+    void aMondayDigestCarriesTheWeeklyRuleSuggestions() {
+        Events events = new Events();
+        Sources sources = new Sources();
+        sources.save(source());
+        Map<String, String> values = new HashMap<>();
+        values.put(com.superagent.core.inbox.InboxSettings.DIGEST_PUSH, "true");
+        Instant monday = ZonedDateTime.of(2026, 11, 9, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai")).toInstant();
+        InboxService inbox = inboxWithDigest(events, sources, values, monday);
+        InboxRuleSuggestions suggestions = mock(InboxRuleSuggestions.class);
+        when(suggestions.weekly("ada")).thenReturn(new com.superagent.api.inbox.RuleSuggestionWeeklyDto(
+                monday.minusSeconds(7 * 24 * 3600), monday, 2,
+                List.of(new com.superagent.api.inbox.RuleSuggestionDto("source", "feishu", 3, "建议屏蔽飞书")),
+                "【规则建议 · 本周】\n近 7 天收到 2 次更正。"));
+        inbox.setRuleSuggestions(suggestions);
+        List<String> pushed = new ArrayList<>();
+        inbox.registerNotifier(EventSource.FEISHU, (s, text) -> pushed.add(text));
+        inbox.ingest(sources.rows.get("ada"), msg("c", "group", false, "同事", "周五团建"), false, false);
+
+        inbox.tick(monday.plusSeconds(3600 + 60));
+
+        verify(suggestions).weekly("ada");
+        assertThat(pushed).hasSize(1);
+        assertThat(pushed.get(0)).contains("今日简报").contains("规则建议").contains("近 7 天收到 2 次更正");
     }
 }

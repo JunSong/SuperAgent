@@ -1,6 +1,7 @@
 package com.superagent.event;
 
 import com.superagent.api.inbox.RuleSuggestionDto;
+import com.superagent.api.inbox.RuleSuggestionWeeklyDto;
 import com.superagent.core.inbox.EventCluster;
 import com.superagent.core.inbox.EventClusterStore;
 import com.superagent.core.inbox.EventDecision;
@@ -40,6 +41,9 @@ public class InboxRuleSuggestions {
     static final int CLUSTERS = 300;
     private static final Duration WINDOW = Duration.ofDays(30);
     private static final int THRESHOLD = 3;
+    /** Machine decisions that the action threshold can suppress; ignore already filters and is not a false action. */
+    private static final Set<String> THRESHOLD_ACTIONS = Set.of(EventDecision.NOTIFY, EventDecision.RECORD,
+            EventDecision.TODO, EventDecision.REQUIREMENT);
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final LocalTime WORK_START = LocalTime.of(9, 0);
     private static final LocalTime WORK_END = LocalTime.of(19, 0);
@@ -76,8 +80,11 @@ public class InboxRuleSuggestions {
         Map<String, Integer> noiseBySource = new LinkedHashMap<>();
         Map<String, Integer> noiseByWord = new LinkedHashMap<>();
         int nightNoise = 0;
+        int thresholdNoise = 0;
+        double highestWrongConfidence = -1;
         for (EventCluster cluster : clusters.byOwner(owner, CLUSTERS)) {
-            List<EventDecision> noise = decisions.byCluster(cluster.id(), 200).stream()
+            List<EventDecision> all = decisions.byCluster(cluster.id(), 200);
+            List<EventDecision> noise = all.stream()
                     .filter(d -> EventDecision.BY_HUMAN.equals(d.by()) && "noise".equals(d.action()))
                     .filter(d -> d.createdAt() == null || !d.createdAt().isBefore(since))
                     .toList();
@@ -92,6 +99,19 @@ public class InboxRuleSuggestions {
                 noiseByWord.merge(word, 1, Integer::sum);
             }
             nightNoise += noise.stream().filter(d -> d.createdAt() != null && offHours(d.createdAt())).count();
+            double machine = all.stream()
+                    .filter(d -> EventDecision.BY_MODEL.equals(d.by()) && "decide".equals(d.stage()))
+                    .filter(d -> THRESHOLD_ACTIONS.contains(d.action()))
+                    .filter(d -> d.reason() == null || !d.reason().contains("低于门槛"))
+                    .mapToDouble(EventDecision::confidence)
+                    .filter(c -> c > 0 && c < 1)
+                    .max().orElse(-1);
+            if (machine > highestWrongConfidence) {
+                highestWrongConfidence = machine;
+            }
+            if (machine >= 0) {
+                thresholdNoise += noise.size();
+            }
         }
         List<RuleSuggestionDto> out = new ArrayList<>();
         noiseBySource.forEach((source, count) -> {
@@ -111,8 +131,48 @@ public class InboxRuleSuggestions {
             out.add(new RuleSuggestionDto("dnd", "19:00-09:00", nightNoise,
                     "近 30 天有 " + nightNoise + " 次标为噪音发生在 19:00–09:00，可以考虑设置免打扰时段"));
         }
+        if (thresholdNoise >= THRESHOLD && highestWrongConfidence > 0) {
+            double suggested = Math.min(1.0, Math.ceil((highestWrongConfidence + 0.0001) / 0.05) * 0.05);
+            if (suggested > currentThreshold() + 0.0001) {
+                String confidence = String.format(Locale.ROOT, "%.2f", highestWrongConfidence);
+                String value = String.format(Locale.ROOT, "%.2f", suggested);
+                out.add(new RuleSuggestionDto("threshold", value, thresholdNoise,
+                        "近 30 天有 " + thresholdNoise + " 次机器判断被标为噪音（最高置信度 " + confidence
+                                + "），可以考虑把动作门槛提高到 " + value));
+            }
+        }
         out.sort((a, b) -> Integer.compare(b.count(), a.count()));
         return out;
+    }
+
+    /** Last seven days' corrections plus the rules currently worth considering, with text ready to send. */
+    public RuleSuggestionWeeklyDto weekly(String owner) {
+        Instant now = clock.get();
+        Instant since = now.minus(Duration.ofDays(7));
+        int corrections = 0;
+        for (EventCluster cluster : clusters.byOwner(owner, CLUSTERS)) {
+            corrections += (int) decisions.byCluster(cluster.id(), 200).stream()
+                    .filter(d -> EventDecision.BY_HUMAN.equals(d.by()))
+                    .filter(d -> d.createdAt() == null || !d.createdAt().isBefore(since))
+                    .count();
+        }
+        List<RuleSuggestionDto> list = list(owner);
+        StringBuilder text = new StringBuilder("【规则建议 · 本周】\n");
+        text.append(corrections == 0 ? "近 7 天没有收到更正。" : "近 7 天收到 " + corrections + " 次更正。");
+        if (list.isEmpty()) {
+            text.append("\n目前没有新的规则建议。");
+        } else {
+            text.append("\n以下规则值得考虑：");
+            for (RuleSuggestionDto s : list) {
+                text.append("\n- ").append(s.suggestion()).append("（").append(s.count()).append(" 次）");
+            }
+        }
+        return new RuleSuggestionWeeklyDto(since, now, corrections, list, text.toString());
+    }
+
+    private double currentThreshold() {
+        SystemSettingStore store = settings.getIfAvailable();
+        return store == null ? 0 : InboxSettings.actionThreshold(store.all());
     }
 
     private boolean blocked(String key, String value) {

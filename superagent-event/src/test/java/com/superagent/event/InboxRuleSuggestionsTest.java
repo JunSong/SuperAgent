@@ -1,6 +1,8 @@
 package com.superagent.event;
 
 import com.superagent.api.inbox.RuleSuggestionDto;
+import com.superagent.api.inbox.RuleSuggestionWeeklyDto;
+import com.superagent.core.inbox.InboxSettings;
 import com.superagent.core.inbox.EventCluster;
 import com.superagent.core.inbox.EventClusterStore;
 import com.superagent.core.inbox.EventDecision;
@@ -115,6 +117,13 @@ class InboxRuleSuggestionsTest {
                 "text", null, "user", null, null, null, null, null));
     }
 
+    private void machine(String clusterKey, String action, double confidence, String by, String reason) {
+        EventCluster cluster = clusters.values().stream()
+                .filter(c -> clusterKey.equals(c.clusterKey())).findFirst().orElseThrow();
+        decisions.add(new EventDecision("m" + cluster.id(), cluster.id(), "decide", action, confidence, reason, by,
+                NOW.minusSeconds(1800)));
+    }
+
     @Test
     void threeNoiseCorrectionsOnASourceSuggestBlockingIt() {
         noise("1", EventSource.FEISHU);
@@ -196,5 +205,62 @@ class InboxRuleSuggestionsTest {
         noiseAt("3", EventSource.FEISHU, lateEvening, "促销消息");
 
         assertThat(suggestions.list("ada")).extracting(RuleSuggestionDto::kind).doesNotContain("dnd");
+    }
+
+    @Test
+    void confidentModelDecisionsLaterMarkedAsNoiseSuggestRaisingTheThreshold() {
+        noise("1", EventSource.FEISHU);
+        noise("2", EventSource.FEISHU);
+        noise("3", EventSource.FEISHU);
+        machine("k1", EventDecision.NOTIFY, 0.7, EventDecision.BY_MODEL, "模型判断");
+        machine("k2", EventDecision.RECORD, 0.6, EventDecision.BY_MODEL, "模型判断");
+        machine("k3", EventDecision.TODO, 0.55, EventDecision.BY_MODEL, "模型判断");
+
+        RuleSuggestionDto threshold = suggestions.list("ada").stream()
+                .filter(s -> "threshold".equals(s.kind())).findFirst().orElseThrow();
+
+        assertThat(threshold.value()).isEqualTo("0.75");
+        assertThat(threshold.count()).isEqualTo(3);
+        assertThat(threshold.suggestion()).contains("动作门槛").contains("0.70");
+    }
+
+    @Test
+    void aThresholdAlreadyHighEnoughIsNotSuggestedAgain() {
+        settings.put(InboxSettings.ACTION_THRESHOLD, "0.9");
+        noise("1", EventSource.FEISHU);
+        noise("2", EventSource.FEISHU);
+        noise("3", EventSource.FEISHU);
+        machine("k1", EventDecision.NOTIFY, 0.7, EventDecision.BY_MODEL, "模型判断");
+        machine("k2", EventDecision.NOTIFY, 0.7, EventDecision.BY_MODEL, "模型判断");
+        machine("k3", EventDecision.NOTIFY, 0.7, EventDecision.BY_MODEL, "模型判断");
+
+        assertThat(suggestions.list("ada")).extracting(RuleSuggestionDto::kind).doesNotContain("threshold");
+    }
+
+    @Test
+    void ignoreOrAlreadyFallenBackDecisionsDoNotRaiseTheThreshold() {
+        noise("1", EventSource.FEISHU);
+        noise("2", EventSource.FEISHU);
+        noise("3", EventSource.FEISHU);
+        machine("k1", EventDecision.IGNORE, 0.9, EventDecision.BY_MODEL, "模型判断");
+        machine("k2", EventDecision.NOTIFY, 0.9, EventDecision.BY_MODEL, "置信度 0.9 低于门槛 0.95，按优先级兜底");
+        machine("k3", EventDecision.RECORD, 0.6, EventDecision.BY_RULE, "规则兜底");
+
+        assertThat(suggestions.list("ada")).extracting(RuleSuggestionDto::kind).doesNotContain("threshold");
+    }
+
+    @Test
+    void weeklySummaryCountsRecentCorrectionsAndCarriesTheSuggestions() {
+        noise("1", EventSource.FEISHU);
+        noise("2", EventSource.FEISHU);
+        noise("3", EventSource.FEISHU);
+
+        RuleSuggestionWeeklyDto weekly = suggestions.weekly("ada");
+
+        assertThat(weekly.since()).isEqualTo(NOW.minusSeconds(7 * 24 * 3600));
+        assertThat(weekly.until()).isEqualTo(NOW);
+        assertThat(weekly.corrections()).isEqualTo(3);
+        assertThat(weekly.suggestions()).extracting(RuleSuggestionDto::kind).contains("source", "keyword");
+        assertThat(weekly.text()).contains("规则建议 · 本周").contains("3 次更正").contains("屏蔽来源");
     }
 }
