@@ -54,9 +54,9 @@ class DoubaoCliAgentRunnerTest {
     }
 
     /**
-     * Doubao has no allowlist: a read-only turn, and one granted nothing, get {@code ask_risky} (its file-writing
-     * tools are then dropped in headless mode; reads still run); a working turn and the full pass get
-     * {@code always_allow}, the only mode in which headless work gets done.
+     * Doubao has no allowlist: a read-only turn, and one granted nothing, get {@code ask_risky} (its own Write and
+     * Edit are then dropped in headless mode; reads and shell commands still run, so it is not read-only); a working
+     * turn and the full pass get {@code always_allow}, the only mode in which headless work gets done.
      */
     @Test
     void aReadOnlyTurnAsksBeforeRiskyToolsAndSoDoesOneGrantedNothing() {

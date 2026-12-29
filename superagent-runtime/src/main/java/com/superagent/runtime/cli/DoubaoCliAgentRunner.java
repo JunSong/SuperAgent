@@ -27,10 +27,11 @@ import java.util.Set;
  * so the run's credential is ignored and no environment is set. Token usage is not reported by the CLI (a
  * subscription covers it), so a run books no tokens.
  *
- * <p>What Doubao can't be told, and so isn't enforced here: which tools a turn may use. {@link #permissionMode} is
- * the closest its two modes come, and the platform's MCP tools have no {@code -p} flag to ride (its ACP mode is the
- * way, as for grok). Doubao also keeps a workspace of its own under the account's directory, which a run can still
- * read: {@code -C} says where files go, not where the model may look.
+ * <p>What Doubao can't be told, and so isn't enforced here: which tools a turn may use, and where a run may read
+ * and write. {@link #permissionMode} is the closest its two modes come, and neither confines anything (probed on
+ * 2.42.1); the platform's MCP tools have no {@code -p} flag to ride (its ACP mode is the way, as for grok). Doubao
+ * also keeps a workspace of its own under the account's directory, which a run can still read: {@code -C} says where
+ * relative paths land, not where the model may look or an absolute path may write.
  */
 @Component
 public class DoubaoCliAgentRunner extends JsonLineCliRunner {
@@ -56,10 +57,11 @@ public class DoubaoCliAgentRunner extends JsonLineCliRunner {
     protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<com.superagent.core.process.StagedFile> staged) throws IOException {
         List<String> cmd = new ArrayList<>();
         cmd.add(command());
-        // -C is where Doubao's own tools put files, and the process's working directory is not enough: without it
-        // a run writes into the account's workspace (…/doubao_cli/agent_mode/<user>/workspace), one directory for
-        // every conversation on the machine, and nothing reaches the task's workspace. With --resume the session
-        // follows this directory too rather than the one it was started in.
+        // -C is where Doubao's own tools resolve relative paths, and the process's working directory is not enough:
+        // without it a run writes into the account's workspace (…/doubao_cli/agent_mode/<user>/workspace), one
+        // directory for every conversation on the machine, and nothing reaches the task's workspace. With --resume
+        // the session follows this directory too rather than the one it was started in. It is not a boundary: an
+        // absolute path still writes wherever the account can.
         WorkspaceRef workspace = WorkspaceRef.of(request.workspaceDir());
         if (workspace != null) {
             cmd.addAll(List.of("-C", Path.of(workspace.root()).toString()));
@@ -81,11 +83,12 @@ public class DoubaoCliAgentRunner extends JsonLineCliRunner {
     /**
      * Doubao has no tool allowlist, so the platform's tiers map onto its two modes that don't wait for a person.
      * A working turn — tools granted, or the full pass — runs {@code always_allow}: the only mode in which headless
-     * work gets done; Doubao's own sandbox then scopes the files it writes to {@code -C}. A read-only turn, and an
-     * empty allowlist (which denies every tool), runs {@code ask_risky}: with nobody to approve, Doubao drops its
-     * file-writing tools where they stand and still reads. That is a best effort, not the guarantee the other CLIs
-     * give — a shell command isn't risky to Doubao and runs, so a read-only Doubao turn can still change files
-     * through the shell. The call is in the run log; nothing stops it.
+     * work gets done. A read-only turn, and an empty allowlist (which denies every tool), runs {@code ask_risky}:
+     * with nobody to approve, Doubao drops its own file-writing tools (Write, Edit) where they stand. That is all it
+     * buys. Neither mode confines anything (probed on 2.42.1, Windows): a shell command isn't risky to Doubao, so a
+     * read-only turn writes through Bash all the same, and under {@code always_allow} a shell command wrote outside
+     * {@code -C}. The platform's tiers are a convention this run doesn't hear; what would confine it is a Worker
+     * sandbox. The calls are in the run log — nothing stops them.
      */
     static String permissionMode(AgentRunRequest request) {
         return request.skipPermissions() || !readOnly(request.allowedTools()) ? ALWAYS_ALLOW : ASK_RISKY;
