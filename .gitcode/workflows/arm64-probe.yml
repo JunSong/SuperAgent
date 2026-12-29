@@ -1,0 +1,37 @@
+name: arm64 probe
+
+on:
+  push:
+    branches:
+      - ci/atomgit-arm64-probe
+  workflow_dispatch:
+
+jobs:
+  probe:
+    name: arm64 environment probe
+    runs-on: [ubuntu-latest, arm64, small]
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source code
+        uses: checkout
+      - name: Show architecture and system
+        run: |
+          uname -a
+          cat /etc/os-release
+          nproc
+          free -h
+          df -h /
+      - name: Check tooling
+        run: |
+          for c in java mvn node npm git docker curl python3; do
+            if command -v "$c" >/dev/null 2>&1; then
+              echo "== $c: $(command -v "$c")"
+              "$c" --version 2>&1 | head -2 || true
+            else
+              echo "== $c: not installed"
+            fi
+          done
+      - name: Check Docker availability
+        run: |
+          command -v docker >/dev/null 2>&1 && docker version 2>&1 | head -20 || echo "docker not installed"
+          command -v docker >/dev/null 2>&1 && docker buildx ls 2>&1 || true
