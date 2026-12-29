@@ -64,6 +64,12 @@ public class DoubaoCliAgentRunner extends JsonLineCliRunner {
         return Map.of(); // the account's login on this machine is the credential; there is no key to carry
     }
 
+    /** Doubao has no API key at all — the account's login is the credential, so a run without one starts. */
+    @Override
+    protected String precondition(AgentRunRequest request) {
+        return null;
+    }
+
     @Override
     protected LineParser newParser() {
         ClaudeStreamParser claude = new ClaudeStreamParser();
