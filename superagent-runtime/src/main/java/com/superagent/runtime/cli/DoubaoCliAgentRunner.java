@@ -32,6 +32,11 @@ import java.util.Set;
  * 2.42.1); the platform's MCP tools have no {@code -p} flag to ride (its ACP mode is the way, as for grok). Doubao
  * also keeps a workspace of its own under the account's directory, which a run can still read: {@code -C} says where
  * relative paths land, not where the model may look or an absolute path may write.
+ *
+ * <p>Runs on one machine are not independent either: the first doubao process started brings up a service every
+ * later run talks to (probed: a second run had no child processes of its own), so ending that first run ends the
+ * others — exit 3, no stream, {@code auth_unavailable}. A Worker that can cancel or time a run out has to run doubao
+ * one at a time.
  */
 @Component
 public class DoubaoCliAgentRunner extends JsonLineCliRunner {
