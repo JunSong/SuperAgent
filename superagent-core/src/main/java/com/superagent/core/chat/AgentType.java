@@ -25,7 +25,12 @@ public enum AgentType {
     /** Alibaba Qoder CN: subscription CLI, Claude-shaped stream-json; CN site brand (env prefix {@code QODERCN_}). */
     QODER("qoder"),
     /** OpenCode: open-source, provider-neutral; {@code opencode run} streams the answer. */
-    OPENCODE("opencode");
+    OPENCODE("opencode"),
+    /**
+     * ByteDance Doubao CLI: subscription CLI under a Doubao Work account ({@code doubao login} scans a QR code —
+     * there is no API key). Output is Claude Code's stream-json shape, so {@code ClaudeStreamParser} reads it.
+     */
+    DOUBAO("doubao");
 
     private final String cliName;
 

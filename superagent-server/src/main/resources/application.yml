@@ -192,6 +192,9 @@ superagent:
     deepseek:
       command: dsh
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+    doubao:
+      command: doubao
+      timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
     gemini:
       command: gemini
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
