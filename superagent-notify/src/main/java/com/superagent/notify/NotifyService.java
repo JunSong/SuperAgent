@@ -464,6 +464,8 @@ public class NotifyService implements NotificationPublisher {
     public List<DetectorDto> detectors() {
         seedDetector("worker_offline", true, "{\"minutes\":5}", 60);
         seedDetector("task_backlog", true, "{\"count\":20,\"minutes\":10}", 60);
+        seedDetector("token_surge", true, "{\"ratio\":2.0,\"minTokens\":1000000}", 60);
+        seedDetector("outbox_backlog", true, "{\"count\":50,\"minutes\":10}", 60);
         // Security rules (docs/superagent-agent-security.html §6.1): thresholds are read by SecurityDetectors.
         seedDetector("security_egress", true, "{}", 60);
         seedDetector("security_isolation", true, "{}", 60);

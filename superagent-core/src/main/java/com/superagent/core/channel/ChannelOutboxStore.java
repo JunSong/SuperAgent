@@ -28,4 +28,13 @@ public interface ChannelOutboxStore {
     default int deleteBefore(java.time.Instant cutoff) {
         return 0;
     }
+
+    /** The current company's queue backlog: messages still waiting to be sent, and when the oldest was queued. */
+    default Backlog backlog() {
+        return new Backlog(0, null);
+    }
+
+    /** Pending rows in the current company, with the oldest pending row's creation time (null when empty). */
+    record Backlog(int pending, Instant oldestCreatedAt) {
+    }
 }

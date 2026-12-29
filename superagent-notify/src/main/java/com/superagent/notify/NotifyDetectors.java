@@ -2,6 +2,8 @@ package com.superagent.notify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.core.channel.ChannelOutboxStore;
+import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.notify.NotificationDetector;
 import com.superagent.core.notify.NotificationMessage;
 import com.superagent.core.notify.NotificationPublisher;
@@ -13,8 +15,13 @@ import com.superagent.core.task.TaskStore;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.core.usage.UsageAggregateQuery;
+import com.superagent.core.usage.UsageBucket;
+import com.superagent.core.usage.UsageGroup;
+import com.superagent.core.usage.UsageStore;
 import com.superagent.core.worker.Worker;
 import com.superagent.core.worker.WorkerStore;
+import com.superagent.platform.settings.SettingsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,7 +29,12 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * The periodic checks that turn facts into alerts: a personal Worker gone offline, and tasks piling up. Each runs
@@ -41,15 +53,22 @@ public class NotifyDetectors {
     private final TaskStore tasks;
     private final CompanyStore companies;
     private final NotifyProperties props;
+    private final UsageStore usage;
+    private final ChannelOutboxStore outbox;
+    private final SettingsService settings;
 
     public NotifyDetectors(NotificationStore store, NotificationPublisher publisher, WorkerStore workers,
-                           TaskStore tasks, CompanyStore companies, NotifyProperties props) {
+                           TaskStore tasks, CompanyStore companies, NotifyProperties props, UsageStore usage,
+                           ChannelOutboxStore outbox, SettingsService settings) {
         this.store = store;
         this.publisher = publisher;
         this.workers = workers;
         this.tasks = tasks;
         this.companies = companies;
         this.props = props;
+        this.usage = usage;
+        this.outbox = outbox;
+        this.settings = settings;
     }
 
 
@@ -82,6 +101,8 @@ public class NotifyDetectors {
     void run() {
         workersOffline();
         tasksBacklogged();
+        tokenSurge();
+        outboxBacklog();
     }
 
     /** A Worker that stopped connecting: what would run on it waits until it is back. */
@@ -138,20 +159,106 @@ public class NotifyDetectors {
         record("task_backlog", waiting + " 个任务排队超过 " + minutes + " 分钟");
     }
 
+    /** Today's token use against the previous 7 days' daily average, once it is also over the absolute floor. */
+    private void tokenSurge() {
+        if (!enabled("token_surge")) {
+            return;
+        }
+        double ratio = thresholdDouble("token_surge", "ratio", 2.0);
+        long minTokens = thresholdLong("token_surge", "minTokens", 1_000_000L);
+        if (ratio <= 0) {
+            return;
+        }
+        ZoneId zone = settings.reportingZone(ZoneId.of("Asia/Shanghai").getId());
+        Instant now = Instant.now();
+        LocalDate today = LocalDate.ofInstant(now, zone);
+        Instant from = today.minusDays(7).atStartOfDay(zone).toInstant();
+        List<UsageBucket> rows = usage.aggregate(UsageAggregateQuery.of(from, now, GatewayReportMode.LEGACY,
+                zone, UsageGroup.DAY));
+        Map<LocalDate, Long> perDay = new HashMap<>();
+        for (UsageBucket row : rows) {
+            if (row.day() != null) {
+                perDay.merge(LocalDate.parse(row.day()), row.total(), Long::sum);
+            }
+        }
+        long todayTokens = perDay.getOrDefault(today, 0L);
+        long baselineTotal = 0;
+        for (int daysAgo = 1; daysAgo <= 7; daysAgo++) {
+            baselineTotal += perDay.getOrDefault(today.minusDays(daysAgo), 0L);
+        }
+        double baseline = baselineTotal / 7.0;
+        boolean surge = todayTokens > minTokens && (baseline <= 0 || todayTokens > ratio * baseline);
+        String fingerprint = "usage:tokens";
+        if (surge) {
+            String times = baseline <= 0
+                    ? "前 7 天无消耗"
+                    : String.format(Locale.ROOT, "是前 7 天日均的 %.1f 倍", todayTokens / baseline);
+            publisher.publish(NotificationMessage.alert("usage", NotificationSeverity.MINOR,
+                    "今日 token 消耗 " + todayTokens + "，" + times,
+                    String.format(Locale.ROOT, "今天已用 %d tokens，前 7 天日均 %d tokens（阈值：%.1f 倍且超过 %d）。"
+                                    + "到「用量」页按人、项目、模型看看是谁用多了。",
+                            todayTokens, Math.round(baseline), ratio, minTokens), fingerprint));
+        } else {
+            publisher.resolve(fingerprint, "今日 token 消耗已回到正常范围（" + todayTokens + "）。");
+        }
+        record("token_surge", todayTokens + " tokens today, 7d avg " + Math.round(baseline));
+    }
+
+    /** Channel sends waiting in the outbox: too many pending, or the oldest waiting past the limit. */
+    private void outboxBacklog() {
+        if (!enabled("outbox_backlog")) {
+            return;
+        }
+        int maxPending = threshold("outbox_backlog", "count", 50);
+        int maxMinutes = threshold("outbox_backlog", "minutes", 10);
+        ChannelOutboxStore.Backlog backlog = outbox.backlog();
+        int pending = backlog == null ? 0 : backlog.pending();
+        Instant oldest = backlog == null ? null : backlog.oldestCreatedAt();
+        Instant now = Instant.now();
+        long oldestMinutes = oldest == null ? 0 : Math.max(0, Duration.between(oldest, now).toMinutes());
+        boolean overCount = maxPending > 0 && pending >= maxPending;
+        boolean stale = maxMinutes > 0 && oldest != null && oldest.isBefore(now.minus(Duration.ofMinutes(maxMinutes)));
+        String fingerprint = "channel:outbox:backlog";
+        if (overCount || stale) {
+            publisher.publish(NotificationMessage.alert("channel", NotificationSeverity.MINOR,
+                    "渠道出站队列积压：等待发送 " + pending + " 条",
+                    (oldest == null ? "" : "最老的一条已等待 " + oldestMinutes + " 分钟。")
+                            + "到「系统设置 → 告警与通知」的投递记录或「系统设置 → 办公软件」看渠道健康，"
+                            + "必要时检查连接与发送限流。", fingerprint));
+        } else {
+            publisher.resolve(fingerprint, "渠道出站队列已恢复正常（等待 " + pending + " 条）。");
+        }
+        record("outbox_backlog", pending + " pending" + (oldest == null ? "" : ", oldest " + oldestMinutes + " min"));
+    }
+
     private boolean enabled(String key) {
         return store.detector(key).map(NotificationDetector::enabled).orElse(true);
     }
 
     private int threshold(String key, String field, int fallback) {
+        JsonNode node = thresholdNode(key);
+        return node != null && node.has(field) ? node.get(field).asInt(fallback) : fallback;
+    }
+
+    private long thresholdLong(String key, String field, long fallback) {
+        JsonNode node = thresholdNode(key);
+        return node != null && node.has(field) ? node.get(field).asLong(fallback) : fallback;
+    }
+
+    private double thresholdDouble(String key, String field, double fallback) {
+        JsonNode node = thresholdNode(key);
+        return node != null && node.has(field) ? node.get(field).asDouble(fallback) : fallback;
+    }
+
+    private JsonNode thresholdNode(String key) {
         String json = store.detector(key).map(NotificationDetector::thresholdJson).orElse(null);
         if (json == null || json.isBlank()) {
-            return fallback;
+            return null;
         }
         try {
-            JsonNode node = JSON.readTree(json);
-            return node.has(field) ? node.get(field).asInt(fallback) : fallback;
+            return JSON.readTree(json);
         } catch (Exception e) {
-            return fallback;
+            return null;
         }
     }
 
