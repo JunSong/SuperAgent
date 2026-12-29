@@ -17,11 +17,14 @@ import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.usage.UsageAggregateQuery;
 import com.superagent.core.usage.UsageBucket;
+import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageGroup;
+import com.superagent.core.usage.UsageRecord;
 import com.superagent.core.usage.UsageStore;
 import com.superagent.core.worker.Worker;
 import com.superagent.core.worker.WorkerStore;
 import com.superagent.platform.settings.SettingsService;
+import com.superagent.platform.tenant.QuotaService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -60,12 +63,13 @@ public class NotifyDetectors {
     private final UsageStore usage;
     private final ChannelOutboxStore outbox;
     private final SettingsService settings;
+    private final QuotaService quota;
     private Path diskPath = Path.of("./data");
     private DiskProbe diskProbe = NotifyDetectors::filesystemDisk;
 
     public NotifyDetectors(NotificationStore store, NotificationPublisher publisher, WorkerStore workers,
                            TaskStore tasks, CompanyStore companies, NotifyProperties props, UsageStore usage,
-                           ChannelOutboxStore outbox, SettingsService settings) {
+                           ChannelOutboxStore outbox, SettingsService settings, QuotaService quota) {
         this.store = store;
         this.publisher = publisher;
         this.workers = workers;
@@ -75,6 +79,7 @@ public class NotifyDetectors {
         this.usage = usage;
         this.outbox = outbox;
         this.settings = settings;
+        this.quota = quota;
     }
 
 
@@ -121,6 +126,8 @@ public class NotifyDetectors {
         tokenSurge();
         outboxBacklog();
         diskUsage();
+        runAnomaly();
+        quotaRunout();
     }
 
     /** A Worker that stopped connecting: what would run on it waits until it is back. */
@@ -278,6 +285,96 @@ public class NotifyDetectors {
             publisher.resolve(fingerprint, String.format(Locale.ROOT, "数据目录磁盘使用率已恢复正常（%.1f%%）。", used));
         }
         record("disk_usage", String.format(Locale.ROOT, "%.1f%% used", used));
+    }
+
+    /** One model run costing a tenth of the company's daily spend (or the configured floor) is worth noting. */
+    private void runAnomaly() {
+        if (!enabled("run_anomaly")) {
+            return;
+        }
+        double ratio = thresholdDouble("run_anomaly", "ratio", 0.1);
+        double minUsd = thresholdDouble("run_anomaly", "minUsd", 0.5);
+        int windowMinutes = threshold("run_anomaly", "windowMinutes", 10);
+        if (ratio <= 0 || windowMinutes <= 0) {
+            return;
+        }
+        Instant now = Instant.now();
+        ZoneId zone = settings.reportingZone(ZoneId.of("Asia/Shanghai").getId());
+        Instant dayStart = LocalDate.ofInstant(now, zone).atStartOfDay(zone).toInstant();
+        double dailySpend = spend(UsageAggregateQuery.of(dayStart, now, GatewayReportMode.LEGACY, zone,
+                UsageGroup.DAY));
+        if (dailySpend <= 0) {
+            record("run_anomaly", "0 anomalous runs (no daily spend)");
+            return;
+        }
+        double floor = Math.max(minUsd, ratio * dailySpend);
+        List<UsageRecord> recent = usage.between(null, now.minus(Duration.ofMinutes(windowMinutes)), now);
+        int anomalies = 0;
+        for (UsageRecord record : recent) {
+            if (record.localAccount() || UsageContext.SOURCE_GATEWAY.equals(record.source())
+                    || record.costUsd() == null || record.costUsd() <= floor) {
+                continue;
+            }
+            anomalies++;
+            publisher.publish(NotificationMessage.notice("usage", NotificationSeverity.INFO,
+                    String.format(Locale.ROOT, "单轮调用花费 $%.2f，超过公司日消耗的 %.0f%%",
+                            record.costUsd(), ratio * 100),
+                    String.format(Locale.ROOT, "模型 %s，用户 %s，来源 %s；今天公司已花 $%.2f，单轮阈值 $%.2f。"
+                                    + "到「用量」页查看完整记录。",
+                            record.model() == null ? "unknown" : record.model(),
+                            record.user() == null ? "unknown" : record.user(),
+                            record.source() == null ? "unknown" : record.source(), dailySpend, floor),
+                    "usage:run:" + record.id()));
+        }
+        record("run_anomaly", anomalies + " anomalous runs (daily $"
+                + String.format(Locale.ROOT, "%.2f", dailySpend) + ", threshold $"
+                + String.format(Locale.ROOT, "%.2f", floor) + ")");
+    }
+
+    /** Company budget against the recent daily pace: warn when what is left cannot cover the next few days. */
+    private void quotaRunout() {
+        if (!enabled("quota_runout")) {
+            return;
+        }
+        int days = threshold("quota_runout", "days", 3);
+        if (days <= 0) {
+            return;
+        }
+        double budget = quota.limits().monthlyBudgetUsd();
+        if (budget <= 0) {
+            publisher.resolve("usage:budget_runout", "公司没有设置月度预算。");
+            record("quota_runout", "no monthly budget");
+            return;
+        }
+        double spent = quota.spentThisMonthUsd();
+        double remaining = Math.max(0, budget - spent);
+        Instant now = Instant.now();
+        ZoneId zone = settings.reportingZone(ZoneId.of("Asia/Shanghai").getId());
+        double recentSpend = spend(UsageAggregateQuery.of(now.minus(Duration.ofDays(days)), now,
+                GatewayReportMode.LEGACY, zone, UsageGroup.DAY));
+        double average = recentSpend / days;
+        String fingerprint = "usage:budget_runout";
+        if (average > 0 && remaining < average * days) {
+            publisher.publish(NotificationMessage.alert("usage", NotificationSeverity.MINOR,
+                    String.format(Locale.ROOT, "公司月度预算预计不足 %d 天用量", days),
+                    String.format(Locale.ROOT, "本月预算 $%.2f，已用 $%.2f，剩余 $%.2f；最近 %d 天日均约 $%.2f。"
+                                    + "到「用量」页查看构成，必要时调整预算。",
+                            budget, spent, remaining, days, average), fingerprint));
+        } else {
+            publisher.resolve(fingerprint, String.format(Locale.ROOT,
+                    "公司月度预算还有余量（剩余 $%.2f，最近 %d 天日均 $%.2f）。", remaining, days, average));
+        }
+        record("quota_runout", String.format(Locale.ROOT, "remaining $%.2f, %dd avg $%.2f", remaining, days, average));
+    }
+
+    private double spend(UsageAggregateQuery query) {
+        double total = 0;
+        for (UsageBucket bucket : usage.aggregate(query)) {
+            if (bucket.costUsd() != null) {
+                total += bucket.costUsd();
+            }
+        }
+        return total;
     }
 
     @FunctionalInterface
