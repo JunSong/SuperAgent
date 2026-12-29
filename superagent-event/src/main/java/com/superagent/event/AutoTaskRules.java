@@ -15,8 +15,11 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -31,6 +34,15 @@ public class AutoTaskRules {
 
     static final String PREFIX = "可能的任务：";
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    /** Task states that still count as unfinished work when looking for the same task. */
+    private static final Set<String> UNFINISHED = Set.of("pending", "running", "needs_confirmation", "waiting");
+    /**
+     * Words that suggest code work. Auto-creation only makes a general task, so these wait for a person even when
+     * the configured risk words were changed.
+     */
+    private static final List<String> CODING_TERMS = List.of("代码", "编码", "重构", "编译", "单元测试", "仓库", "分支",
+            "bug", "code", "repo", "repository", "commit", "branch", "refactor", "compile", "deploy",
+            "pull request", "merge request");
 
     private final InboxTodoStore todos;
     private final EventClusterStore clusters;
@@ -92,12 +104,22 @@ public class AutoTaskRules {
         if (keyword == null) {
             return null;
         }
+        if (alreadyFromSameEvent(e)) {
+            return null; // the same source message already produced its proposal or task
+        }
         if (duplicate(e.owner(), e.text(), clock.get())) {
             return null; // the same message, forwarded into another conversation, already has its proposal
         }
         if (decisions.byCluster(cluster.id(), 200).stream()
                 .anyMatch(d -> "propose".equals(d.action()) || "task".equals(d.action()))) {
             return null; // this conversation already has its proposal or task
+        }
+        String openTask = openTaskDuplicate(e.owner(), e.text());
+        if (openTask != null) {
+            decisions.add(EventDecision.of(cluster.id(), "decide", EventDecision.RECORD, 0.7,
+                    "已有未完成任务「" + clip(openTask, 60) + "」，不再重复提议或建任务",
+                    EventDecision.BY_RULE, clock.get()));
+            return null;
         }
         Instant now = clock.get();
         if (project) {
@@ -115,7 +137,7 @@ public class AutoTaskRules {
         }
         if (!project && "create".equals(InboxSettings.autoTaskMode(all)) && tasks != null
                 && verifier != null && verifier.trusted(e.source(), e.senderId())
-                && !risky(InboxSettings.autoTaskRisk(all), e.text())) {
+                && !risky(InboxSettings.autoTaskRisk(all), e.text()) && !coding(e.text())) {
             return createTask(e, cluster, keyword, now);
         }
 
@@ -149,6 +171,49 @@ public class AutoTaskRules {
         return keywords.stream().filter(k -> lower.contains(k.toLowerCase(Locale.ROOT))).findFirst().orElse(null);
     }
 
+    /** Whether a proposal or task already points at this exact source message. */
+    private boolean alreadyFromSameEvent(InboxEvent e) {
+        if (e.id() == null || e.id().isBlank()) {
+            return false;
+        }
+        return todos.list(e.owner()).stream()
+                .map(InboxTodo::eventIds)
+                .filter(Objects::nonNull)
+                .flatMap(ids -> Arrays.stream(ids.split(",")))
+                .map(String::strip)
+                .anyMatch(e.id()::equals);
+    }
+
+    /** The title of an unfinished task with the same work, or null; short text is too ambiguous to match. */
+    private String openTaskDuplicate(String owner, String text) {
+        if (tasks == null || text == null || text.isBlank()) {
+            return null;
+        }
+        String target = normalize(text);
+        if (target.length() < 6) {
+            return null;
+        }
+        return tasks.list(owner).stream()
+                .filter(t -> t.status() != null && UNFINISHED.contains(t.status()))
+                .map(com.superagent.api.task.TaskDto::title)
+                .filter(Objects::nonNull)
+                .filter(title -> {
+                    String candidate = normalize(title);
+                    return candidate.length() >= 6
+                            && (target.contains(candidate) || candidate.contains(target));
+                })
+                .findFirst().orElse(null);
+    }
+
+    /** Whether the request reads as code work, which is only ever proposed here. */
+    private static boolean coding(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        return CODING_TERMS.stream().anyMatch(lower::contains);
+    }
+
     /** Whether this exact message already produced a proposal in the last day (a forward into another chat). */
     private boolean duplicate(String owner, String text, Instant now) {
         String target = normalize(text);
@@ -164,7 +229,7 @@ public class AutoTaskRules {
 
     /** Case, spaces and punctuation removed: the same sentence forwarded twice normalizes the same. */
     private static String normalize(String text) {
-        return text == null ? "" : text.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{Punct}]+", "");
+        return text == null ? "" : text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
     }
 
     /** Whether the work reaches outside or destroys something: those messages only ever get proposed. */
