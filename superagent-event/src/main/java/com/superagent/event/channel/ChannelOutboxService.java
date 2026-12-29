@@ -146,6 +146,11 @@ public class ChannelOutboxService implements SmartLifecycle {
         return next;
     }
 
+    /** The current company's most recent outbound messages for the administration page, newest first. */
+    public List<ChannelOutboxMessage> recent(int limit) {
+        return store.recentAll(Math.max(1, Math.min(limit, 200)));
+    }
+
     private com.superagent.core.observability.SpanRecorder observability; // null in tests: nothing recorded
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

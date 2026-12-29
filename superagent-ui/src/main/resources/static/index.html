@@ -2856,6 +2856,30 @@
       <div class="admin__body">
         <div class="office-suites">
           <div class="suite-grid" id="suitePanels"></div>
+          <section class="suite-outbox" aria-labelledby="suiteOutboxTitle">
+            <div class="suite-outbox__head">
+              <div>
+                <h3 class="suite-outbox__title" id="suiteOutboxTitle" data-i18n="suite.outboxTitle">Outbound delivery</h3>
+                <p class="suite-outbox__sub" data-i18n="suite.outboxSub">Recent messages queued for office channels, with the delivery status of each.</p>
+              </div>
+              <button type="button" class="btn btn--sm" id="suiteOutboxRefresh" data-i18n="suite.outboxRefresh">Refresh</button>
+            </div>
+            <div class="suite-outbox__scroll">
+              <table class="nf-table suite-outbox__table">
+                <thead>
+                  <tr>
+                    <th data-i18n="suite.outboxTime">Queued</th>
+                    <th data-i18n="suite.outboxChannel">Channel</th>
+                    <th data-i18n="suite.outboxRecipient">Recipient</th>
+                    <th data-i18n="suite.outboxStatus">Status</th>
+                    <th data-i18n="suite.outboxAttempts">Tries</th>
+                    <th data-i18n="suite.outboxContent">Content</th>
+                  </tr>
+                </thead>
+                <tbody id="suiteOutboxRows"></tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </div>
     </section>

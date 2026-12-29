@@ -789,7 +789,7 @@ table tr.grp td { background: var(--paper); font-family: var(--font-mono); font-
       <tbody>
         <tr><td>真实账号联调</td><td><span class="st">联调项 · 不计进度</span></td><td>P0</td><td>飞书 / 钉钉 Webhook、QQ Ed25519、公众号安全模式、员工身份发送、出站附件；用真实租户逐项验收，修正 mock 与真实协议的差异</td></tr>
         <tr><td>多实例实测与压测</td><td><span class="st">联调项 · 不计进度</span></td><td>P0</td><td>租约抢占 / 续约 / fencing、双连接窗口、Webhook 多实例并发；验收：旧版本持有者的发送被拒，接管后消息不重复</td></tr>
-        <tr><td>送达回执补全</td><td><span class="st st-part">部分实现</span> <span class="st">平台限制</span></td><td>P1</td><td>飞书已读已接（开发完成）；钉钉 / 企微 / 公众号没有已读 / 送达事件，属平台限制，不计入进度；outbox 送达状态在页面统一展示是开发项，待做</td></tr>
+  <tr><td>送达回执补全</td><td><span class="st st-part">部分实现</span> <span class="st">平台限制</span></td><td>P1</td><td>飞书已读已接（开发完成）；钉钉 / 企微 / 公众号没有已读 / 送达事件，属平台限制，不计入进度；outbox 送达状态已在「办公软件」页统一展示（最近 50 条：渠道、接收人、状态、尝试次数、内容 / 错误）</td></tr>
         <tr><td>出站附件补全</td><td><span class="st st-part">部分实现</span> <span class="st">平台限制</span></td><td>P1</td><td>钉钉机器人附件受平台限制（公网 photoURL / media 上传），不计入进度；公众号文件与模板消息是开发项，待做</td></tr>
         <tr><td><code>inbox_event</code> 拆 message + recipient</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>先双写再切读，分拣移出 <code>InboxService</code>；按查询与容量压力触发，不做无谓迁移</td></tr>
         <tr><td>飞书编辑事件</td><td><span class="st">SDK 依赖 · 不计进度</span></td><td>P2</td><td>等 SDK 提供消息更新事件后接入，写入 <code>revised_at</code>；当前只订阅撤回</td></tr>

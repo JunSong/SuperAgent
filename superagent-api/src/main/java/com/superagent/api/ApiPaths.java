@@ -30,6 +30,8 @@ public final class ApiPaths {
 
     /** How each messaging channel is doing (admins). */
     public static final String ADMIN_CHANNEL_HEALTH = V1 + "/admin/channels/health";
+    /** Recent outbound channel messages and their delivery status (admins). */
+    public static final String ADMIN_CHANNEL_OUTBOX = V1 + "/admin/channels/outbox";
 
     /** Received messages for the audit module: a paged list and its CSV export (admins). */
     public static final String ADMIN_INBOX_MESSAGES = V1 + "/admin/inbox/messages";

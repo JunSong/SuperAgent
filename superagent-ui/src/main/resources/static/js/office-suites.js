@@ -5,6 +5,8 @@
 "use strict";
 
 const suiteEl = { panels: document.getElementById("suitePanels") };
+const suiteOutboxRefresh = document.getElementById("suiteOutboxRefresh");
+if (suiteOutboxRefresh) suiteOutboxRefresh.addEventListener("click", () => loadSuiteOutbox());
 
 /** Simple brand-coloured marks; a new suite's real logo drops in here as another entry. */
 const SUITE_MARKS = {
@@ -98,6 +100,63 @@ function suitePanel(i, health) {
   return card;
 }
 
+const SUITE_OUTBOX_STATUS = { pending: "is-pending", sending: "is-running", sent: "is-done", failed: "is-error" };
+
+function suiteOutboxStatus(status) {
+  const st = document.createElement("span");
+  st.className = "status-badge " + (SUITE_OUTBOX_STATUS[status] || "is-pending");
+  st.textContent = L("suite.outbox.status." + status);
+  return st;
+}
+
+function suiteOutboxRow(m) {
+  const tr = document.createElement("tr");
+  const time = document.createElement("td");
+  time.textContent = m.createdAt ? new Date(m.createdAt).toLocaleString() : "";
+  const channel = document.createElement("td");
+  channel.textContent = m.channel + (m.format ? " · " + m.format : "");
+  const recipient = document.createElement("td");
+  recipient.textContent = m.owner || "—";
+  const status = document.createElement("td");
+  status.append(suiteOutboxStatus(m.status || "pending"));
+  const tries = document.createElement("td");
+  tries.textContent = m.attempts != null ? String(m.attempts) : "0";
+  const content = document.createElement("td");
+  content.className = "suite-outbox__content";
+  const text = m.body || "";
+  content.textContent = text.length > 120 ? text.slice(0, 120) + "…" : text;
+  if (m.error) {
+    const err = document.createElement("div");
+    err.className = "suite-outbox__error";
+    err.textContent = m.error;
+    content.append(err);
+  }
+  tr.append(time, channel, recipient, status, tries, content);
+  return tr;
+}
+
+async function loadSuiteOutbox() {
+  const body = document.getElementById("suiteOutboxRows");
+  if (!body) return;
+  try {
+    const list = (await api.channelOutbox(50)) || [];
+    body.replaceChildren();
+    if (!list.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "suite-outbox__empty";
+      td.textContent = L("suite.outboxEmpty");
+      tr.append(td);
+      body.append(tr);
+      return;
+    }
+    list.forEach(m => body.append(suiteOutboxRow(m)));
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
 async function loadOfficeSuites() {
   let list = [];
   try { list = (await api.listIntegrations()) || []; } catch (e) { showToast(e.message, true); }
@@ -112,4 +171,5 @@ async function loadOfficeSuites() {
     empty.textContent = L("suite.empty");
     suiteEl.panels.appendChild(empty);
   }
+  await loadSuiteOutbox();
 }

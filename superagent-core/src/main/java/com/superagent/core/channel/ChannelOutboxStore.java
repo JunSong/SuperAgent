@@ -17,6 +17,11 @@ public interface ChannelOutboxStore {
 
     List<ChannelOutboxMessage> recent(String owner, int limit);
 
+    /** The current company's most recent rows, newest first. */
+    default List<ChannelOutboxMessage> recentAll(int limit) {
+        return List.of();
+    }
+
     Optional<ChannelOutboxMessage> find(String id);
 
     /** The message the channel posted under this id, when it is known: a read / delivery event points back here. */

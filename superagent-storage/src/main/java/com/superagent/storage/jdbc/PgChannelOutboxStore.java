@@ -72,6 +72,12 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
     }
 
     @Override
+    public List<ChannelOutboxMessage> recentAll(int limit) {
+        return jdbc.query("SELECT * FROM channel_outbox WHERE company_id = ? ORDER BY created_at DESC LIMIT ?",
+                mapper, TenantSchema.company(), limit);
+    }
+
+    @Override
     public java.util.Optional<ChannelOutboxMessage> find(String id) {
         return jdbc.query("SELECT * FROM channel_outbox WHERE company_id = ? AND id = ?", mapper,
                 TenantSchema.company(), id).stream().findFirst();

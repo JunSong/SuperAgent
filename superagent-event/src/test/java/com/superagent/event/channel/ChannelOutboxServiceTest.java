@@ -15,6 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** The queue: send on a tick, retry transient failures with backoff, and record every outbound message in the audit. */
 class ChannelOutboxServiceTest {
@@ -116,6 +118,20 @@ class ChannelOutboxServiceTest {
         service.tick(Instant.now());
 
         assertThat(rows.get(m.id()).status()).isEqualTo(ChannelOutboxMessage.SENT);
+    }
+
+    @Test
+    void recentClampsThePageForTheAdminView() {
+        ChannelOutboxStore custom = mock(ChannelOutboxStore.class);
+        ChannelOutboxService admin = new ChannelOutboxService(custom, List.of(), mock(CompanyService.class));
+        when(custom.recentAll(200)).thenReturn(List.of());
+        when(custom.recentAll(1)).thenReturn(List.of());
+
+        assertThat(admin.recent(1000)).isEmpty();
+        assertThat(admin.recent(-5)).isEmpty();
+
+        verify(custom).recentAll(200);
+        verify(custom).recentAll(1);
     }
 
     @Test

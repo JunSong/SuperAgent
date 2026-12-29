@@ -2308,6 +2308,14 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .model-count__chip.is-pending { background: var(--line); color: var(--muted); }
 .model-tabs { display: flex; gap: 4px; padding: 10px 22px 0; border-bottom: 1px solid var(--line); }
 .office-suites { display: grid; gap: 16px; }
+.suite-outbox { padding: 16px 18px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+.suite-outbox__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.suite-outbox__title { margin: 0; font-size: 14px; font-weight: 600; }
+.suite-outbox__sub { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.suite-outbox__scroll { overflow-x: auto; }
+.suite-outbox__content { max-width: 360px; overflow-wrap: anywhere; }
+.suite-outbox__error { margin-top: 3px; color: #b91c1c; font-size: 11.5px; }
+.suite-outbox__empty { color: var(--muted); text-align: center; padding: 20px 0; }
 /* Login configuration: the same tab strip, one form across three views. */
 .login-tabs { margin: -8px -20px 16px; padding: 0 20px; }
 .login-panel { display: grid; gap: 16px; }
