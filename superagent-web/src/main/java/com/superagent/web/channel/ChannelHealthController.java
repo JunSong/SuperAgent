@@ -23,6 +23,6 @@ public class ChannelHealthController {
     public ApiResponse<List<ChannelHealthDto>> all() {
         return ApiResponse.ok(health.all().stream().map(h -> new ChannelHealthDto(h.channel(), h.status(),
                 h.lastError(), h.lastConnectedAt(), h.lastReceivedAt(), h.inbound(), h.outbound(), h.failures(),
-                h.verifyFailures())).toList());
+                h.verifyFailures(), h.lastSendMs())).toList());
     }
 }

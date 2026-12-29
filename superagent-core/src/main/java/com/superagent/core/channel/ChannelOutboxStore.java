@@ -39,6 +39,11 @@ public interface ChannelOutboxStore {
         return new Backlog(0, null);
     }
 
+    /** Pending rows for one channel in the current company. */
+    default Backlog backlog(String channel) {
+        return new Backlog(0, null);
+    }
+
     /** Pending rows in the current company, with the oldest pending row's creation time (null when empty). */
     record Backlog(int pending, Instant oldestCreatedAt) {
     }

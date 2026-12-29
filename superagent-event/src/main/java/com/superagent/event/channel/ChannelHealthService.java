@@ -1,6 +1,7 @@
 package com.superagent.event.channel;
 
 import com.superagent.core.channel.ChannelHealth;
+import com.superagent.core.channel.ChannelSettings;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.integration.IntegrationService;
@@ -24,6 +25,7 @@ public class ChannelHealthService {
         final AtomicLong outbound = new AtomicLong();
         final AtomicLong failures = new AtomicLong();
         final AtomicLong verifyFailures = new AtomicLong();
+        volatile long lastSendMs;
         volatile Instant lastConnectedAt;
         volatile Instant lastReceivedAt;
         volatile Instant updatedAt = Instant.now();
@@ -44,8 +46,16 @@ public class ChannelHealthService {
     }
 
     public void sent(String channel) {
+        sent(channel, -1);
+    }
+
+    /** One successful send, with how long it took; a negative latency keeps the previous reading. */
+    public void sent(String channel, long latencyMs) {
         Counters c = countersFor(channel);
         c.outbound.incrementAndGet();
+        if (latencyMs >= 0) {
+            c.lastSendMs = latencyMs;
+        }
         touch(c);
     }
 
@@ -69,7 +79,7 @@ public class ChannelHealthService {
 
     /** Every channel the platform knows, in a stable order. */
     public List<ChannelHealth> all() {
-        return List.of(EventSource.FEISHU, EventSource.DINGTALK, EventSource.WECOM).stream()
+        return ChannelSettings.CHANNELS.stream()
                 .map(this::healthOf)
                 .toList();
     }
@@ -83,6 +93,7 @@ public class ChannelHealthService {
                 c == null ? null : c.lastConnectedAt, c == null ? null : c.lastReceivedAt,
                 c == null ? 0 : c.inbound.get(), c == null ? 0 : c.outbound.get(),
                 c == null ? 0 : c.failures.get(), c == null ? 0 : c.verifyFailures.get(),
+                c == null ? 0 : c.lastSendMs,
                 c == null ? Instant.EPOCH : c.updatedAt);
     }
 

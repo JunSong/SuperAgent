@@ -4,10 +4,12 @@ import com.superagent.core.audit.AuditEvent;
 import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.channel.ChannelOutboxMessage;
 import com.superagent.core.channel.ChannelOutboxStore;
+import com.superagent.core.channel.ChannelSettings;
 import com.superagent.core.channel.ChannelSendException;
 import com.superagent.core.channel.ChannelSender;
 import com.superagent.core.channel.ChannelSendOrigin;
 import com.superagent.core.inbox.EventSource;
+import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.platform.tenant.CompanyService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,13 +49,15 @@ public class ChannelOutboxService implements SmartLifecycle {
     private AuditRecorder audit; // null in tests
     /** Rows the outbox settles when a queued notification lands or fails; null in tests. */
     private com.superagent.core.notify.NotificationLogStore notificationLog;
+    /** Per-channel pacing overrides; null in tests, where the deploy-wide rate applies. */
+    private SystemSettingStore settings;
     private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "channel-outbox");
         t.setDaemon(true);
         return t;
     });
     private volatile boolean running;
-    /** Per-channel sliding window: at most this many sends a minute; 0 turns the pacing off. */
+    /** Deploy-wide sliding window: at most this many sends a minute unless a channel overrides it; 0 turns pacing off. */
     private int perMinute = 20;
     /** Finished rows are kept this long for auditing; 0 keeps them forever. */
     private int retentionDays = 30;
@@ -84,6 +88,11 @@ public class ChannelOutboxService implements SmartLifecycle {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setAudit(AuditRecorder audit) {
         this.audit = audit;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(SystemSettingStore settings) {
+        this.settings = settings;
     }
 
     @org.springframework.beans.factory.annotation.Value("${superagent.channel.outbox.per-minute:20}")
@@ -149,6 +158,11 @@ public class ChannelOutboxService implements SmartLifecycle {
     /** The current company's most recent outbound messages for the administration page, newest first. */
     public List<ChannelOutboxMessage> recent(int limit) {
         return store.recentAll(Math.max(1, Math.min(limit, 200)));
+    }
+
+    /** Pending messages for one channel in the current company. */
+    public ChannelOutboxStore.Backlog backlog(String channel) {
+        return store.backlog(channel);
     }
 
     private com.superagent.core.observability.SpanRecorder observability; // null in tests: nothing recorded
@@ -226,7 +240,7 @@ public class ChannelOutboxService implements SmartLifecycle {
                 recordOutbound(message, true, null);
                 recordSend(message.channel());
                 if (health != null) {
-                    health.sent(message.channel());
+                    health.sent(message.channel(), Duration.between(started, Instant.now()).toMillis());
                 }
             } catch (ChannelSendException e) {
                 boolean retry = e.retryable() && message.attempts() + 1 < MAX_ATTEMPTS;
@@ -286,7 +300,8 @@ public class ChannelOutboxService implements SmartLifecycle {
 
     /** When this channel may send again: now, or the moment its oldest send leaves the one-minute window. */
     private Instant allowedAt(String channel, Instant now) {
-        if (perMinute <= 0) {
+        int limit = limitPerMinute(channel);
+        if (limit <= 0) {
             return now;
         }
         Deque<Instant> times = sentAt.computeIfAbsent(channel, k -> new ConcurrentLinkedDeque<>());
@@ -295,18 +310,26 @@ public class ChannelOutboxService implements SmartLifecycle {
             while (!times.isEmpty() && times.peekFirst().isBefore(cutoff)) {
                 times.removeFirst();
             }
-            return times.size() < perMinute ? now : times.peekFirst().plus(Duration.ofMinutes(1));
+            return times.size() < limit ? now : times.peekFirst().plus(Duration.ofMinutes(1));
         }
     }
 
     private void recordSend(String channel) {
-        if (perMinute <= 0) {
+        if (limitPerMinute(channel) <= 0) {
             return;
         }
         Deque<Instant> times = sentAt.computeIfAbsent(channel, k -> new ConcurrentLinkedDeque<>());
         synchronized (times) {
             times.addLast(Instant.now());
         }
+    }
+
+    /** The channel's saved rate, or the deploy-wide one when it has no override. */
+    private int limitPerMinute(String channel) {
+        if (settings == null) {
+            return perMinute;
+        }
+        return ChannelSettings.limits(settings.all(), channel, perMinute).perMinute();
     }
 
     @Override

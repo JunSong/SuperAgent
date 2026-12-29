@@ -5,6 +5,7 @@ import com.superagent.core.channel.ChannelOutboxStore;
 import com.superagent.core.channel.ChannelSendException;
 import com.superagent.core.channel.ChannelSendOrigin;
 import com.superagent.core.channel.ChannelSender;
+import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.platform.tenant.CompanyService;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -186,6 +189,39 @@ class ChannelOutboxServiceTest {
         ChannelOutboxMessage waiting = rows.values().stream()
                 .filter(m -> ChannelOutboxMessage.PENDING.equals(m.status())).findFirst().orElseThrow();
         assertThat(waiting.nextAt()).isAfter(now);
+    }
+
+    @Test
+    void aChannelCanOverrideTheDeployWideRateLimit() {
+        service.setSettings(new SystemSettingStore() {
+            @Override public Map<String, String> all() {
+                return Map.of("channel.feishu.per-minute", "1");
+            }
+
+            @Override public void put(String key, String value) {
+            }
+        });
+        service.enqueue("u1", "feishu", "1", ChannelSendOrigin.SYSTEM, null);
+        service.enqueue("u1", "feishu", "2", ChannelSendOrigin.SYSTEM, null);
+
+        Instant now = Instant.now();
+        service.tick(now);
+
+        assertThat(rows.values()).filteredOn(m -> ChannelOutboxMessage.SENT.equals(m.status())).hasSize(1);
+        ChannelOutboxMessage waiting = rows.values().stream()
+                .filter(m -> ChannelOutboxMessage.PENDING.equals(m.status())).findFirst().orElseThrow();
+        assertThat(waiting.nextAt()).isAfter(now);
+    }
+
+    @Test
+    void aSuccessfulSendReportsHowLongItTook() {
+        ChannelHealthService health = mock(ChannelHealthService.class);
+        service.setHealth(health);
+        service.enqueue("u1", "feishu", "hi", ChannelSendOrigin.SYSTEM, null);
+
+        service.tick(Instant.now());
+
+        verify(health).sent(eq("feishu"), anyLong());
     }
 
     @Test

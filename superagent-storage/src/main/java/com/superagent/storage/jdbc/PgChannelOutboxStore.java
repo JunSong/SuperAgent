@@ -108,4 +108,12 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
                 TenantSchema.company());
     }
 
+    @Override
+    public Backlog backlog(String channel) {
+        return jdbc.queryForObject("SELECT COUNT(*) AS pending, MIN(created_at) AS oldest FROM channel_outbox "
+                        + "WHERE company_id = ? AND channel = ? AND status = 'pending'",
+                (rs, i) -> new Backlog(rs.getInt("pending"), PgTime.instant(rs, "oldest")),
+                TenantSchema.company(), channel);
+    }
+
 }

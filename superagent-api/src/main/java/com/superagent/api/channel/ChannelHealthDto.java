@@ -12,5 +12,6 @@ public record ChannelHealthDto(
         long inbound,
         long outbound,
         long failures,
-        long verifyFailures) {
+        long verifyFailures,
+        long lastSendMs) {
 }

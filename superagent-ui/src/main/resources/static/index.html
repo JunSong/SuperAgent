@@ -2856,6 +2856,29 @@
       <div class="admin__body">
         <div class="office-suites">
           <div class="suite-grid" id="suitePanels"></div>
+          <section class="suite-outbox suite-limits" aria-labelledby="suiteLimitsTitle">
+            <div class="suite-outbox__head">
+              <div>
+                <h3 class="suite-outbox__title" id="suiteLimitsTitle" data-i18n="suite.limitsTitle">Delivery limits &amp; alert thresholds</h3>
+                <p class="suite-outbox__sub" data-i18n="suite.limitsSub">Per-channel sends per minute, failure-rate %, backlog and latency thresholds. 0 turns a limit or alert off.</p>
+              </div>
+              <button type="button" class="btn btn--sm btn--primary" id="suiteLimitsSave" data-i18n="common.save">Save</button>
+            </div>
+            <div class="suite-outbox__scroll">
+              <table class="nf-table suite-limits__table">
+                <thead>
+                  <tr>
+                    <th data-i18n="suite.limitsChannel">Channel</th>
+                    <th data-i18n="suite.limitsPerMinute">Per minute</th>
+                    <th data-i18n="suite.limitsFailureRate">Failure rate %</th>
+                    <th data-i18n="suite.limitsBacklog">Backlog</th>
+                    <th data-i18n="suite.limitsLatency">Latency ms</th>
+                  </tr>
+                </thead>
+                <tbody id="suiteLimitsRows"></tbody>
+              </table>
+            </div>
+          </section>
           <section class="suite-outbox" aria-labelledby="suiteOutboxTitle">
             <div class="suite-outbox__head">
               <div>

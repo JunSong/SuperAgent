@@ -4,7 +4,11 @@
 // only. Classic script sharing one global scope with the others; index.html loads it after integrations.js.
 "use strict";
 
-const suiteEl = { panels: document.getElementById("suitePanels") };
+const suiteEl = {
+  panels: document.getElementById("suitePanels"),
+  limitsRows: document.getElementById("suiteLimitsRows"),
+  limitsSave: document.getElementById("suiteLimitsSave"),
+};
 const suiteOutboxRefresh = document.getElementById("suiteOutboxRefresh");
 if (suiteOutboxRefresh) suiteOutboxRefresh.addEventListener("click", () => loadSuiteOutbox());
 
@@ -102,6 +106,82 @@ function suitePanel(i, health) {
 
 const SUITE_OUTBOX_STATUS = { pending: "is-pending", sending: "is-running", sent: "is-done", failed: "is-error" };
 
+function suiteLimitInput(value, max) {
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "0";
+  input.max = String(max);
+  input.step = "1";
+  input.value = value == null ? "" : String(value);
+  return input;
+}
+
+function suiteLimitCell(value, max) {
+  const td = document.createElement("td");
+  td.append(suiteLimitInput(value, max));
+  return td;
+}
+
+function suiteLimitsRow(s) {
+  const tr = document.createElement("tr");
+  tr.dataset.channel = s.channel;
+  const name = document.createElement("td");
+  name.textContent = L("chan.name." + s.channel);
+  tr.append(
+    name,
+    suiteLimitCell(s.perMinute, 1000),
+    suiteLimitCell(s.failureRate, 100),
+    suiteLimitCell(s.backlog, 100000),
+    suiteLimitCell(s.latencyMs, 600000),
+  );
+  return tr;
+}
+
+function renderSuiteSettings(channels) {
+  if (!suiteEl.limitsRows) return;
+  suiteEl.limitsRows.replaceChildren(...(channels || []).map(suiteLimitsRow));
+}
+
+async function loadSuiteSettings() {
+  if (!suiteEl.limitsRows) return;
+  try {
+    const settings = await api.channelSettings();
+    renderSuiteSettings(settings && settings.channels);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+if (suiteEl.limitsSave) {
+  suiteEl.limitsSave.addEventListener("click", async () => {
+    if (!suiteEl.limitsRows) return;
+    const numberValue = input => {
+      const n = Number(input.value);
+      return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+    };
+    const channels = [...suiteEl.limitsRows.querySelectorAll("tr")].map(tr => {
+      const inputs = [...tr.querySelectorAll("input")];
+      return {
+        channel: tr.dataset.channel,
+        perMinute: numberValue(inputs[0]),
+        failureRate: numberValue(inputs[1]),
+        backlog: numberValue(inputs[2]),
+        latencyMs: numberValue(inputs[3]),
+      };
+    });
+    suiteEl.limitsSave.disabled = true;
+    try {
+      const saved = await api.saveChannelSettings({ channels });
+      renderSuiteSettings((saved && saved.channels) || channels);
+      showToast(L("common.saved"));
+    } catch (e) {
+      showToast(e.message, true);
+    } finally {
+      suiteEl.limitsSave.disabled = false;
+    }
+  });
+}
+
 function suiteOutboxStatus(status) {
   const st = document.createElement("span");
   st.className = "status-badge " + (SUITE_OUTBOX_STATUS[status] || "is-pending");
@@ -171,5 +251,6 @@ async function loadOfficeSuites() {
     empty.textContent = L("suite.empty");
     suiteEl.panels.appendChild(empty);
   }
+  await loadSuiteSettings();
   await loadSuiteOutbox();
 }

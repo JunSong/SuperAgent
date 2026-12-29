@@ -2316,6 +2316,9 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .suite-outbox__content { max-width: 360px; overflow-wrap: anywhere; }
 .suite-outbox__error { margin-top: 3px; color: #b91c1c; font-size: 11.5px; }
 .suite-outbox__empty { color: var(--muted); text-align: center; padding: 20px 0; }
+.suite-limits__table td { vertical-align: middle; }
+.suite-limits__table td:first-child { white-space: nowrap; }
+.suite-limits__table input { width: 92px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: inherit; font: inherit; }
 /* Login configuration: the same tab strip, one form across three views. */
 .login-tabs { margin: -8px -20px 16px; padding: 0 20px; }
 .login-panel { display: grid; gap: 16px; }

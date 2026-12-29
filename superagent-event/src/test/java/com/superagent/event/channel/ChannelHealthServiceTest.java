@@ -1,6 +1,7 @@
 package com.superagent.event.channel;
 
 import com.superagent.core.channel.ChannelHealth;
+import com.superagent.core.channel.ChannelSettings;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.integration.IntegrationService;
@@ -46,7 +47,7 @@ class ChannelHealthServiceTest {
         assertThat(feishu.outbound()).isEqualTo(1);
         assertThat(feishu.failures()).isEqualTo(1);
         assertThat(feishu.lastReceivedAt()).isNotNull();
-        assertThat(all).hasSize(3);
+        assertThat(all).hasSize(ChannelSettings.CHANNELS.size());
     }
 
     @Test
@@ -58,5 +59,21 @@ class ChannelHealthServiceTest {
         health.verifyFailed(EventSource.WECOM);
         assertThat(health.all().stream().filter(h -> h.channel().equals(EventSource.WECOM)).findFirst()
                 .orElseThrow().verifyFailures()).isEqualTo(1);
+    }
+
+    @Test
+    void theLastSuccessfulSendLatencyIsKeptUntilAnotherSendReports() {
+        health.sent(EventSource.FEISHU, 123);
+        assertThat(feishu().lastSendMs()).isEqualTo(123);
+
+        health.sent(EventSource.FEISHU);
+        assertThat(feishu().lastSendMs()).isEqualTo(123);
+
+        health.sent(EventSource.FEISHU, 0);
+        assertThat(feishu().lastSendMs()).isZero();
+    }
+
+    private ChannelHealth feishu() {
+        return health.all().stream().filter(h -> h.channel().equals(EventSource.FEISHU)).findFirst().orElseThrow();
     }
 }

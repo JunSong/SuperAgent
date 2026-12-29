@@ -328,7 +328,7 @@ table tr.grp td { background: var(--paper); font-family: var(--font-mono); font-
     <div class="eyebrow">技术方案 · v0.6</div>
     <h1>消息渠道与对外连接</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.6 · 阶段一开发完成（第 4–15 节主流程，mock 验证计入进度），阶段二为 2 个开发项与联调 / 压测（联调、测试、平台与 SDK 限制不计入进度，见第 16 节）</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.6 · 阶段一开发完成（第 4–15 节主流程，mock 验证计入进度），阶段二剩 1 个开发项（inbox 拆表）与联调 / 压测（联调、测试、平台与 SDK 限制不计入进度，见第 16 节）</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>外部 IM 渠道的接入与发送：连接模型、统一消息模型、身份与路由、数据表、交付契约、附件、出站与发送策略、可靠性、安全、多实例</dd></div>
       <div><dt>边界</dt><dd>到「消息安全落库并交给归属人」为止。交付契约见第 10 节；入库之后的分拣、待办、沉淀为任务属于另一份文档，本方案不涉及</dd></div>
@@ -793,7 +793,7 @@ table tr.grp td { background: var(--paper); font-family: var(--font-mono); font-
         <tr><td>出站附件补全</td><td><span class="st st-part">部分实现</span> <span class="st">平台限制</span></td><td>P1</td><td>钉钉机器人附件受平台限制（公网 photoURL / media 上传），不计入进度；公众号文件与模板消息是开发项，待做</td></tr>
         <tr><td><code>inbox_event</code> 拆 message + recipient</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>先双写再切读，分拣移出 <code>InboxService</code>；按查询与容量压力触发，不做无谓迁移</td></tr>
         <tr><td>飞书编辑事件</td><td><span class="st">SDK 依赖 · 不计进度</span></td><td>P2</td><td>等 SDK 提供消息更新事件后接入，写入 <code>revised_at</code>；当前只订阅撤回</td></tr>
-        <tr><td>告警增强与配置页</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>从“连接 error”扩展到出站失败率、积压、延迟阈值；每渠道每分钟限流与告警阈值做成管理页配置</td></tr>
+        <tr><td>告警增强与配置页</td><td><span class="st st-done">已实现</span></td><td>P2</td><td>渠道告警从“连接 error”扩展到出站失败率（至少 3 次失败且达到阈值）、待发送积压与最近一次成功发送延迟；每渠道每分钟限流、失败率 / 积压 / 延迟阈值在「系统设置 → 办公软件」配置（0 表示关闭），ChannelHealthService 记录最近发送耗时，ChannelOutboxStore 提供按渠道积压统计</td></tr>
         <tr><td>企业微信智能机器人 / 会话存档</td><td><span class="st">未排期</span></td><td>P3</td><td>按产品需要再评估；会话存档涉及合规与额外权限</td></tr>
       </tbody>
     </table></div>
