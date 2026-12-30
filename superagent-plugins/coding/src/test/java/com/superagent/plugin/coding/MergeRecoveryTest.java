@@ -79,11 +79,15 @@ class MergeRecoveryTest {
         Path wt = Path.of(s.dir);
         new ProcessBuilder("git", "rebase", "main").directory(wt.toFile()).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(); // conflicts: stops midway
-        assertThat(Files.isDirectory(Path.of(sh(wt, "git", "rev-parse", "--absolute-git-dir").strip(), "rebase-merge"))).isTrue();
+        // The stopped rebase's state lives in rebase-merge (merge backend, git >= 2.26) or rebase-apply (older git).
+        Path rebase = Path.of(sh(wt, "git", "rev-parse", "--absolute-git-dir").strip());
+        assertThat(Files.isDirectory(rebase.resolve("rebase-merge")) || Files.isDirectory(rebase.resolve("rebase-apply")))
+                .isTrue();
 
         assertThat(new MergeRecovery(git).repair(s)).isEmpty();
 
-        assertThat(Files.exists(Path.of(sh(wt, "git", "rev-parse", "--absolute-git-dir").strip(), "rebase-merge"))).isFalse();
+        assertThat(Files.exists(rebase.resolve("rebase-merge")) || Files.exists(rebase.resolve("rebase-apply")))
+                .isFalse();
         assertThat(sh(wt, "git", "rev-parse", "--abbrev-ref", "HEAD").strip()).isEqualTo(s.branch);
     }
 
