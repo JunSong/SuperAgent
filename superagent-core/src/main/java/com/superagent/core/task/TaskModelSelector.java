@@ -47,12 +47,46 @@ public interface TaskModelSelector {
     }
 
     /**
+     * How a task's recent review rounds went, so a reviewer can be strengthened when work keeps coming back:
+     * {@code failedInARow} consecutive reviews that did not pass, {@code lastBlocking} the bug-level issues the latest
+     * one listed. Two failed reviews in a row, or one review listing two or more bug-level issues, asks for a stronger
+     * reviewer for the next round.
+     */
+    record ReviewSignal(int failedInARow, int lastBlocking) {
+        public static final ReviewSignal NONE = new ReviewSignal(0, 0);
+
+        public boolean escalate() {
+            return failedInARow >= 2 || lastBlocking >= 2;
+        }
+
+        /** Why the next review is strengthened, for the choice shown in the task. */
+        public String because() {
+            if (failedInARow >= 2 && lastBlocking >= 2) {
+                return "连续 " + failedInARow + " 次审查打回（最近一次 " + lastBlocking + " 个 bug 级问题）";
+            }
+            if (failedInARow >= 2) {
+                return "连续 " + failedInARow + " 次审查打回";
+            }
+            return "一次审查打回且列出 " + lastBlocking + " 个 bug 级问题";
+        }
+    }
+
+    /**
      * The model that looks at the work {@code task} did on its own model ({@link Task#model()}): never that one while
      * any other can run (on one of {@code runnableClis}); within the fixed models when the admin holds tasks to those.
      * The task's own model only when it is the only one, and the reason says so. Empty when nothing can be said.
      */
     default java.util.Optional<TaskModelChoice> reviewer(Task task, ReviewPurpose purpose, java.util.Set<String> runnableClis) {
         return java.util.Optional.empty();
+    }
+
+    /**
+     * As above, told how earlier review rounds went: a review that keeps being sent back (or one that found several
+     * bug-level issues) goes to a stronger reviewer. Selectors without this information keep their usual reviewer.
+     */
+    default java.util.Optional<TaskModelChoice> reviewer(Task task, ReviewPurpose purpose, java.util.Set<String> runnableClis,
+                                                         ReviewSignal review) {
+        return reviewer(task, purpose, runnableClis);
     }
 
     /** The model that checks a plain task's output: the cheapest other model (see {@link #reviewer}, CHECK). */

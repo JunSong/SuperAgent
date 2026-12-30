@@ -1530,6 +1530,73 @@ class TaskServiceTest {
         assertThat(same.reasoning()).as("said plainly").contains("评审和开发是同一个模型");
     }
 
+    /** Reviews that keep failing are counted from the end, and the next review sees why it is being strengthened. */
+    @Test
+    void aTaskSentBackFromReviewTwiceAsksForAStrongerReviewerNextRound() {
+        InMemoryTaskPhaseStore phases = new InMemoryTaskPhaseStore();
+        TaskService service = new TaskService(new InMemoryTaskStore(), phases, new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, null, null);
+        List<com.superagent.core.task.TaskModelSelector.ReviewSignal> seen = Collections.synchronizedList(new ArrayList<>());
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String f) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> reviewer(Task t, ReviewPurpose p, Set<String> clis) {
+                return reviewer(t, p, clis, com.superagent.core.task.TaskModelSelector.ReviewSignal.NONE);
+            }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> reviewer(Task t, ReviewPurpose p, Set<String> clis,
+                    com.superagent.core.task.TaskModelSelector.ReviewSignal review) {
+                seen.add(review);
+                return Optional.of(new com.superagent.core.task.TaskModelChoice(t.id(), 0, "reviewer", null, null,
+                        "gpt-6-luna", "claude", null, null, "reviewer", Instant.now()));
+            }
+        }, null);
+        Task task = new Task("t-reject", "整理", "做", TaskSource.WEB_CHAT, null, null, null, TaskStatus.RUNNING, 0,
+                BigDecimal.ZERO, null, AgentType.CLAUDE, null, "tester", null, Instant.now(), null, null, Instant.now(), null);
+        HarnessState state = new HarnessState();
+        state.reviews = new ArrayList<>(List.of(reviewRound(1, false, 1), reviewRound(2, false, 2)));
+        phases.save(task.id(), state.toJson());
+
+        service.harnessHost.reviewer(task).orElseThrow();
+
+        assertThat(seen).singleElement().isEqualTo(
+                new com.superagent.core.task.TaskModelSelector.ReviewSignal(2, 2));
+    }
+
+    @Test
+    void reviewSignalCountsOnlyTheFailedReviewsAtTheEnd() {
+        assertThat(TaskService.reviewSignal(null).escalate()).isFalse();
+        HarnessState empty = new HarnessState();
+        assertThat(TaskService.reviewSignal(empty)).isEqualTo(
+                new com.superagent.core.task.TaskModelSelector.ReviewSignal(0, 0));
+
+        // A passed review in between breaks the run; only what came after it counts.
+        HarnessState mixed = new HarnessState();
+        mixed.reviews = new ArrayList<>(List.of(reviewRound(1, false, 2), reviewRound(2, true, 0), reviewRound(3, false, 1)));
+        assertThat(TaskService.reviewSignal(mixed)).isEqualTo(
+                new com.superagent.core.task.TaskModelSelector.ReviewSignal(1, 1));
+        assertThat(TaskService.reviewSignal(mixed).escalate()).isFalse();
+
+        HarnessState twice = new HarnessState();
+        twice.reviews = new ArrayList<>(List.of(reviewRound(1, false, 1), reviewRound(2, false, 0)));
+        assertThat(TaskService.reviewSignal(twice)).isEqualTo(
+                new com.superagent.core.task.TaskModelSelector.ReviewSignal(2, 0));
+        assertThat(TaskService.reviewSignal(twice).escalate()).isTrue();
+
+        // A review that passed at the end: nothing to strengthen.
+        HarnessState passed = new HarnessState();
+        passed.reviews = new ArrayList<>(List.of(reviewRound(1, false, 3), reviewRound(2, true, 0)));
+        assertThat(TaskService.reviewSignal(passed)).isEqualTo(
+                new com.superagent.core.task.TaskModelSelector.ReviewSignal(0, 0));
+    }
+
+    private static HarnessState.ReviewRound reviewRound(int round, boolean passed, int blocking) {
+        return new HarnessState.ReviewRound(round, "review", Instant.now(), "m", passed ? "PASS" : "FAIL", passed,
+                blocking, List.of(), List.of(), List.of(), false);
+    }
+
     /** The company's pick is the doer's own CLI, another is on their computer: the review goes to that one. */
     @Test
     void aReviewOnTheirComputerGoesToAnotherCliThanTheDoersWhenOneIsThere() {

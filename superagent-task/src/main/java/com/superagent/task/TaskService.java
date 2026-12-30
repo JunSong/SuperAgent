@@ -3986,6 +3986,30 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         });
     }
 
+    /**
+     * How the task's reviews have been going, for the reviewer that looks next: the failed reviews in a row at the
+     * end, and the bug-level issues the latest one listed. No review yet (or none failed): no reason to strengthen it.
+     */
+    static com.superagent.core.task.TaskModelSelector.ReviewSignal reviewSignal(
+            com.superagent.plugin.api.HarnessState state) {
+        if (state == null || state.reviews == null || state.reviews.isEmpty()) {
+            return com.superagent.core.task.TaskModelSelector.ReviewSignal.NONE;
+        }
+        int failed = 0;
+        int lastBlocking = 0;
+        for (int i = state.reviews.size() - 1; i >= 0; i--) {
+            com.superagent.plugin.api.HarnessState.ReviewRound round = state.reviews.get(i);
+            if (failed == 0) {
+                lastBlocking = round.passed() ? 0 : round.blocking();
+            }
+            if (round.passed()) {
+                break;
+            }
+            failed++;
+        }
+        return new com.superagent.core.task.TaskModelSelector.ReviewSignal(failed, lastBlocking);
+    }
+
     private static final com.fasterxml.jackson.databind.ObjectMapper PARTS_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     private static final int TOOL_HEAD = 8_000;
@@ -4457,8 +4481,11 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     // (a gemini model on an OpenAI-compatible key) would only fail when the turn starts.
                     .filter(e -> own || credentials == null || credentials.hasOwnKey(e.getKey().cliName()))
                     .map(e -> e.getKey().cliName()).collect(java.util.stream.Collectors.toSet());
+            com.superagent.core.task.TaskModelSelector.ReviewSignal review = harnessState(now.id())
+                    .map(TaskService::reviewSignal)
+                    .orElse(com.superagent.core.task.TaskModelSelector.ReviewSignal.NONE);
             java.util.Optional<com.superagent.core.task.TaskModelChoice> picked = selector.reviewer(now,
-                    com.superagent.core.task.TaskModelSelector.ReviewPurpose.REVIEW, clis);
+                    com.superagent.core.task.TaskModelSelector.ReviewPurpose.REVIEW, clis, review);
             java.util.Optional<com.superagent.core.task.TaskModelChoice> chosen = own
                     ? ownReviewer(now, picked, there == null ? List.of() : there.stream().filter(clis::contains).toList())
                     : picked;

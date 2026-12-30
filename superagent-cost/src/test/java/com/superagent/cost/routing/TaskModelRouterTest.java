@@ -6,6 +6,7 @@ import com.superagent.core.observability.ObsExperimentStore;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.task.TaskModelSelector.ReviewPurpose;
+import com.superagent.core.task.TaskModelSelector.ReviewSignal;
 import com.superagent.core.task.TaskSource;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.cost.ModelPriceService;
@@ -219,6 +220,48 @@ class TaskModelRouterTest {
         // An advanced-tier developer: an advanced reviewer, from another vendor.
         assertThat(router.reviewer(task("x", "gpt-6-astra"), ReviewPurpose.REVIEW, any).orElseThrow().model())
                 .isEqualTo("gemini-4-argon");
+    }
+
+    @Test
+    void aTaskSentBackFromReviewTwiceGetsAStrongerReviewer() {
+        var any = java.util.Set.of("claude", "codex");
+        when(prices.candidates()).thenReturn(List.of(
+                new Candidate("claude-sonnet-5-5", "claude", 2.0, 10.0, null, null, "2026-09-28", "anthropic", false, true,
+                        ModelPriceService.BASIC),
+                new Candidate("gpt-6-sol", "codex", 2.0, 10.0, null, null, "2026-09-22", "openai", false, true,
+                        ModelPriceService.STANDARD),
+                new Candidate("gemini-4-argon", "claude", 4.0, 20.0, null, null, "2026-10-13", "google", false, true,
+                        ModelPriceService.ADVANCED),
+                new Candidate("gpt-6-astra", "codex", 10.0, 50.0, null, null, "2026-09-04", "openai", false, true,
+                        ModelPriceService.ADVANCED)));
+
+        // Without a reason to strengthen it, the basic developer's work is reviewed on the standard tier.
+        assertThat(router.reviewer(task("x", "claude-sonnet-5-5"), ReviewPurpose.REVIEW, any, ReviewSignal.NONE)
+                .orElseThrow().model()).isEqualTo("gpt-6-sol");
+
+        // Two failed reviews in a row: the next review moves to the advanced tier, and says why.
+        TaskModelChoice twice = router.reviewer(task("x", "claude-sonnet-5-5"), ReviewPurpose.REVIEW, any,
+                new ReviewSignal(2, 0)).orElseThrow();
+        assertThat(twice.model()).isEqualTo("gpt-6-astra");
+        assertThat(twice.reasoning()).contains("打回升级", "连续 2 次审查打回", "高级档");
+
+        // A single review that listed two bug-level issues counts as much as two failed reviews.
+        TaskModelChoice many = router.reviewer(task("x", "claude-sonnet-5-5"), ReviewPurpose.REVIEW, any,
+                new ReviewSignal(1, 2)).orElseThrow();
+        assertThat(many.model()).isEqualTo("gpt-6-astra");
+        assertThat(many.reasoning()).contains("打回升级", "2 个 bug 级问题");
+
+        // One failed review with one bug-level issue is not enough: the reviewer stays as it was.
+        TaskModelChoice once = router.reviewer(task("x", "claude-sonnet-5-5"), ReviewPurpose.REVIEW, any,
+                new ReviewSignal(1, 1)).orElseThrow();
+        assertThat(once.model()).isEqualTo("gpt-6-sol");
+        assertThat(once.reasoning()).doesNotContain("打回升级");
+
+        // An independent check is still the cheapest other model, whatever the reviews looked like.
+        TaskModelChoice check = router.reviewer(task("x", "claude-sonnet-5-5"), ReviewPurpose.CHECK, any,
+                new ReviewSignal(2, 2)).orElseThrow();
+        assertThat(check.model()).isEqualTo("gpt-6-sol");
+        assertThat(check.reasoning()).contains("独立检查").doesNotContain("打回升级");
     }
 
     private static Candidate model(String id, double in, double out, boolean forTasks) {

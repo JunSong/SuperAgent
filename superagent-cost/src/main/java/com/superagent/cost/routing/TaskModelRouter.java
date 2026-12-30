@@ -8,6 +8,7 @@ import com.superagent.core.observability.ObsExperimentStore;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.task.TaskModelSelector;
+import com.superagent.core.task.TaskModelSelector.ReviewSignal;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.cost.ModelPriceService;
 import com.superagent.cost.ModelPriceService.Candidate;
@@ -419,6 +420,12 @@ public class TaskModelRouter implements TaskModelSelector {
 
     @Override
     public Optional<TaskModelChoice> reviewer(Task task, ReviewPurpose purpose, java.util.Set<String> runnableClis) {
+        return reviewer(task, purpose, runnableClis, ReviewSignal.NONE);
+    }
+
+    @Override
+    public Optional<TaskModelChoice> reviewer(Task task, ReviewPurpose purpose, java.util.Set<String> runnableClis,
+                                              ReviewSignal review) {
         List<String> fixed = settings.taskFixedModels();
         List<String> excluded = new ArrayList<>();
         List<Candidate> base = fixed.isEmpty()
@@ -447,25 +454,34 @@ public class TaskModelRouter implements TaskModelSelector {
             pick = others.get(0); // cheapest first
             why = "独立检查：核对产出比做事容易，在" + within + "里排除执行模型 " + own + " 后选最便宜的 " + pick.id() + "。";
         } else {
+            boolean escalate = review != null && review.escalate();
             String vendor = ModelVendors.of(own, task.agentType() == null ? null : task.agentType().cliName());
             List<Candidate> elsewhere = others.stream().filter(c -> !ModelVendors.of(c.id(), c.cli()).equals(vendor)).toList();
             List<Candidate> vetted = elsewhere.isEmpty() ? others : elsewhere;
             // At least the standard tier, and never weaker than the model that wrote the code — but not the dearest
             // model in the catalogue either: the strongest of that very tier, so a standard task is not reviewed on a
-            // premium model, and an advanced one still gets an advanced reviewer.
+            // premium model, and an advanced one still gets an advanced reviewer. A task whose work keeps coming back
+            // from review is strengthened to the advanced tier for the next round.
             int ownRank = pool.stream().filter(c -> c.id().equals(own)).mapToInt(Candidate::rank).findFirst().orElse(0);
             int need = Math.max(ModelPriceService.TIERS.indexOf(ModelPriceService.STANDARD), ownRank);
-            List<Candidate> fitting = vetted.stream().filter(c -> c.rank() >= need).toList();
+            if (escalate) {
+                need = Math.max(need, ModelPriceService.TIERS.indexOf(ModelPriceService.ADVANCED));
+            }
+            int required = need;
+            List<Candidate> fitting = vetted.stream().filter(c -> c.rank() >= required).toList();
             if (fitting.isEmpty()) {
                 fitting = vetted; // nothing that strong can run here: the strongest there is
             }
             int at = fitting.stream().mapToInt(Candidate::rank).min().orElse(0);
             pick = strongest(fitting.stream().filter(c -> c.rank() == at).toList());
-            why = "审查和验收：要换一个模型看代码，在" + within + "里排除开发模型 " + own + "，"
+            String escalation = escalate ? "打回升级（" + review.because() + "）：本轮审查升到高级档。" : "";
+            String shortfall = escalate && !ModelPriceService.ADVANCED.equals(pick.tier())
+                    ? "（没有可用的高级档模型，退而求其次）" : "";
+            why = escalation + "审查和验收：要换一个模型看代码，在" + within + "里排除开发模型 " + own + "，"
                     + (elsewhere.isEmpty() ? "没有其他厂商的模型，在同厂商（" + vendor + "）的其余模型里"
                     : "优先其他厂商（开发模型是 " + vendor + " 的），在 " + ModelVendors.of(pick.id(), pick.cli()) + " 等其他厂商的模型里")
-                    + "按「不低于标准档、也不低于开发模型所在档」的要求，在" + tierName(pick) + "档里选能力最强（按价格最贵）的 "
-                    + pick.id() + "。";
+                    + "按「" + (escalate ? "本轮升到高级档" : "不低于标准档、也不低于开发模型所在档") + "」的要求，在"
+                    + tierName(pick) + "档里选能力最强（按价格最贵）的 " + pick.id() + shortfall + "。";
         }
         return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_REVIEWER, null, null, pick.id(), pick.cli(),
                 null, describe(pool), why, Instant.now()));
