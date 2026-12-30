@@ -72,7 +72,8 @@ class CodingOnWorkerTest {
     void aLocalRepositoryOnAWorkerIsWorkedOnAndMergedBackThere() throws Exception {
         Path code = Files.createDirectories(tmp.resolve("code"));
         Path repo = Files.createDirectories(code.resolve("app"));
-        sh(repo, "git", "init", "-q", "-b", "main");
+        sh(repo, "git", "init", "-q");
+        sh(repo, "git", "symbolic-ref", "HEAD", "refs/heads/main");
         Files.writeString(repo.resolve("README.md"), "app\n");
         sh(repo, "git", "add", "-A");
         sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");

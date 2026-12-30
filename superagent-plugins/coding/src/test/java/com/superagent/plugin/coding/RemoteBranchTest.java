@@ -26,7 +26,8 @@ class RemoteBranchTest {
 
     private void origin() throws Exception {
         Path seed = Files.createDirectories(tmp.resolve("seed"));
-        run(seed, "init", "-q", "-b", "main");
+        run(seed, "init", "-q");
+        run(seed, "symbolic-ref", "HEAD", "refs/heads/main");
         Files.writeString(seed.resolve("README.md"), "app\n");
         run(seed, "add", "-A");
         run(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");

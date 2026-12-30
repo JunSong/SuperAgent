@@ -29,7 +29,8 @@ class GeneratedFilesTest {
 
     @Test
     void whatTheChecksProducedIsLeftInTheWorktreeButNeverCommitted() throws Exception {
-        sh("git", "init", "-q", "-b", "main");
+        sh("git", "init", "-q");
+        sh("git", "symbolic-ref", "HEAD", "refs/heads/main");
         Files.writeString(repo.resolve("calc.py"), "def add(a, b):\n    return a + b\n");
         sh("git", "add", "-A");
         sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
@@ -62,7 +63,8 @@ class GeneratedFilesTest {
 
     @Test
     void cachesTheAgentMadeOrCommittedItselfLeaveTheBranch() throws Exception {
-        sh("git", "init", "-q", "-b", "main");
+        sh("git", "init", "-q");
+        sh("git", "symbolic-ref", "HEAD", "refs/heads/main");
         Files.writeString(repo.resolve("calc.py"), "def add(a, b):\n    return a + b\n");
         Files.createDirectories(repo.resolve("vendor/node_modules/x"));
         Files.writeString(repo.resolve("vendor/node_modules/x/index.js"), "kept"); // the user's own: tracked, not touched

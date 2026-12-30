@@ -202,7 +202,8 @@ class WorkspaceSnapshotTest {
     }
 
     private CodingState repo() throws Exception {
-        git.text(dir, "init", "-q", "-b", "main");
+        git.text(dir, "init", "-q");
+        git.text(dir, "symbolic-ref", "HEAD", "refs/heads/main");
         Files.writeString(dir.resolve("a.txt"), "a\n");
         Files.writeString(dir.resolve("with space.txt"), "b\n");
         git.text(dir, "add", "-A");

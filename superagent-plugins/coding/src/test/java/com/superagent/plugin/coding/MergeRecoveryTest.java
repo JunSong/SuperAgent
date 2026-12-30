@@ -200,7 +200,8 @@ class MergeRecoveryTest {
     /** {@code trackedSkill}: the repository tracks a file under the platform's .superagent/ folder. */
     private CodingState taskWithCommit(String id, boolean trackedSkill) throws Exception {
         Path root = Files.createDirectories(tmp.resolve("repo-" + id));
-        sh(root, "git", "init", "-q", "-b", "main");
+        sh(root, "git", "init", "-q");
+        sh(root, "git", "symbolic-ref", "HEAD", "refs/heads/main");
         sh(root, "git", "config", "user.name", "t");
         sh(root, "git", "config", "user.email", "t@t");
         Files.writeString(root.resolve("base.txt"), "base\n");

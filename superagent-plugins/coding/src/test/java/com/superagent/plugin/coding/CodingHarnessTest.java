@@ -1962,7 +1962,8 @@ class CodingHarnessTest {
     }
 
     private Path repo(Path repo) throws Exception {
-        git(repo, "init", "-q", "-b", "main");
+        git(repo, "init", "-q");
+        git(repo, "symbolic-ref", "HEAD", "refs/heads/main");
         Files.writeString(repo.resolve("README.md"), "demo\n");
         git(repo, "add", "-A");
         git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
