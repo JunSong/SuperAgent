@@ -1,8 +1,10 @@
 name: arm64 build
 
-# The AtomGit hosted arm64 runner ships OpenJDK 17 but no Maven or Node, so this workflow installs
-# JDK 21, Maven 3.9 and Node 20 with the official setup plugins, then runs the database-free part
-# of CI: the UI script syntax check, the fast module tests and packaging the server and worker jars.
+# The AtomGit hosted arm64 runner has OpenJDK 17 only, with no Maven or Node, and its official
+# setup-jdk plugin cannot download a JDK for this runner (the BuildTool API has no matching arm64
+# package and the fallback object-storage URL returns HTTP 403). Download the toolchains directly
+# with curl instead, then run the database-free CI steps: the UI script syntax check, the fast
+# module tests, and packaging the server and worker jars.
 on:
   workflow_dispatch:
 
@@ -26,23 +28,98 @@ jobs:
           free -h
           df -h /
 
-      - name: Setup JDK 21 and Maven 3.9
-        uses: setup-jdk
-        with:
-          jdk-version: '21'
-          maven-version: '3.9.15'
+      - name: Report download sources
+        run: |
+          env | grep -i proxy || true
+          for url in \
+            https://mirrors.tuna.tsinghua.edu.cn/Adoptium/21/jdk/aarch64/linux/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz \
+            https://mirrors.huaweicloud.com/adoptium/21/jdk/aarch64/linux/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz \
+            https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.tar.gz \
+            https://npmmirror.com/mirrors/node/v20.20.2/node-v20.20.2-linux-arm64.tar.gz; do
+            code=$(curl -sSI -o /dev/null -m 20 -w '%{http_code}' "$url" || true)
+            echo "$code $url"
+          done
 
-      - name: Setup Node.js 20
-        uses: setup-node
-        with:
-          node-version: '20'
+      - name: Install JDK 21, Maven 3.9 and Node 20
+        run: |
+          set -euo pipefail
+          TOOLS="$HOME/.toolchains"
+          mkdir -p "$TOOLS"
+
+          fetch() {
+            dest="$1"
+            shift
+            for url in "$@"; do
+              echo "== download $dest"
+              echo "   from $url"
+              if curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 20 --max-time 900 -o "$dest" "$url"; then
+                echo "   ok $(du -h "$dest" | cut -f1)"
+                return 0
+              fi
+              echo "   failed: $url"
+            done
+            echo "all download sources failed for $dest" >&2
+            return 1
+          }
+
+          fetch /tmp/jdk21.tar.gz \
+            "https://mirrors.tuna.tsinghua.edu.cn/Adoptium/21/jdk/aarch64/linux/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz" \
+            "https://mirrors.huaweicloud.com/adoptium/21/jdk/aarch64/linux/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz" \
+            "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz"
+          rm -rf "$TOOLS/jdk-21"
+          mkdir -p "$TOOLS/jdk-21"
+          tar -xzf /tmp/jdk21.tar.gz -C "$TOOLS/jdk-21" --strip-components=1
+          rm -f /tmp/jdk21.tar.gz
+
+          fetch /tmp/maven.tar.gz \
+            "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.tar.gz" \
+            "https://mirrors.huaweicloud.com/apache/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz" \
+            "https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz"
+          rm -rf "$TOOLS/maven"
+          mkdir -p "$TOOLS/maven"
+          tar -xzf /tmp/maven.tar.gz -C "$TOOLS/maven" --strip-components=1
+          rm -f /tmp/maven.tar.gz
+
+          fetch /tmp/node.tar.gz \
+            "https://npmmirror.com/mirrors/node/v20.20.2/node-v20.20.2-linux-arm64.tar.gz" \
+            "https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v20.20.2/node-v20.20.2-linux-arm64.tar.gz" \
+            "https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-arm64.tar.gz"
+          rm -rf "$TOOLS/node"
+          mkdir -p "$TOOLS/node"
+          tar -xzf /tmp/node.tar.gz -C "$TOOLS/node" --strip-components=1
+          rm -f /tmp/node.tar.gz
+
+          echo "JAVA_HOME=$TOOLS/jdk-21" >> "$ATOMGIT_ENV"
+          echo "MAVEN_HOME=$TOOLS/maven" >> "$ATOMGIT_ENV"
+          echo "$TOOLS/jdk-21/bin" >> "$ATOMGIT_PATH"
+          echo "$TOOLS/maven/bin" >> "$ATOMGIT_PATH"
+          echo "$TOOLS/node/bin" >> "$ATOMGIT_PATH"
 
       - name: Verify toolchain
         run: |
-          id
           java -version
           mvn -version
           node --version
+
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p "$HOME/.m2"
+          if curl -fsSI --max-time 15 https://maven.aliyun.com/repository/public/ >/dev/null 2>&1; then
+            cat > "$HOME/.m2/settings.xml" <<'EOF'
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>aliyun</id>
+                <mirrorOf>central</mirrorOf>
+                <url>https://maven.aliyun.com/repository/public</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+            echo "using aliyun Maven mirror"
+          else
+            echo "aliyun mirror unreachable; using Maven Central"
+          fi
 
       - name: UI script syntax
         run: |
