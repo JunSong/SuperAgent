@@ -2196,6 +2196,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         Task saved = tasks.save(t.withHumanState(HumanTaskState.ACCEPTED).withError(null));
         recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, 1, "USER");
+        auditHumanTask(user, "task.human.accept", saved, null);
         return toDto(saved);
     }
 
@@ -2220,6 +2221,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         Task saved = tasks.save(t.withHumanState(HumanTaskState.REJECTED).withError(reason));
         recordQuality(id, com.superagent.core.observability.QualityType.USER_EDIT, 1, "USER");
+        auditHumanTask(user, "task.human.reject", saved, reason);
         return toDto(saved);
     }
 
@@ -2231,7 +2233,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         if (reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("阻塞要说明原因");
         }
-        return toDto(tasks.save(t.withHumanState(HumanTaskState.BLOCKED).withError(reason)));
+        Task saved = tasks.save(t.withHumanState(HumanTaskState.BLOCKED).withError(reason));
+        auditHumanTask(user, "task.human.block", saved, reason);
+        return toDto(saved);
     }
 
     public TaskDto complete(String id, String user, String note) {
@@ -2244,7 +2248,16 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         if (memoryHook != null) {
             memoryHook.taskFinished(t.id());
         }
-        return toDto(tasks.save(done));
+        Task saved = tasks.save(done);
+        auditHumanTask(user, "task.human.complete", saved, note);
+        return toDto(saved);
+    }
+
+    private void auditHumanTask(String user, String action, Task task, String detail) {
+        if (audit != null) {
+            audit.record(user, action, "task", task.id(), task.title(),
+                    detail == null || detail.isBlank() ? null : detail.strip());
+        }
     }
 
     /** The person's open human tasks across every project, newest first. */
@@ -2561,7 +2574,32 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     throw new TaskQuestionChangedException(q == null);
                 }
             }
+            boolean confirming = task.status() == TaskStatus.NEEDS_CONFIRMATION;
+            if (confirming) {
+                requireConfirmer(task, owner);
+            }
             send(task, owner, text, uploads, fileIds);
+            if (confirming && audit != null) {
+                audit.record(owner, "task.confirm", "task", task.id(), task.title(),
+                        questionId == null ? "answered" : "question=" + questionId);
+            }
+        }
+    }
+
+    /**
+     * A project task that waits on a person is confirmed by the project owner, the member who started it, or the
+     * member it is assigned to; other members follow it but do not answer for them (docs/superagent-project.html §8).
+     */
+    private void requireConfirmer(Task task, String user) {
+        String project = projectOf(task);
+        if (project == null) {
+            return;
+        }
+        boolean related = projects.owns(project, user)
+                || (user != null && (user.equals(task.createdBy())
+                || (task.assigneeType() == AssigneeType.USER && user.equals(task.assigneeUserId()))));
+        if (!related) {
+            throw new TaskForbiddenException("只有项目负责人、任务发起人或执行人才能确认这个任务");
         }
     }
 

@@ -491,6 +491,41 @@ class TaskServiceTest {
     }
 
     @Test
+    void projectTaskConfirmationsAreAnsweredByItsCreatorItsAssigneeOrTheProjectOwner() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AtomicInteger turn = new AtomicInteger();
+        TaskService service = service(new FakeRunner(() ->
+                turn.getAndIncrement() == 0 ? "NEEDS_CONFIRMATION: 用哪个数据库？" : "已完成。"), tasks);
+        var projects = org.mockito.Mockito.mock(com.superagent.core.project.ProjectAccess.class);
+        org.mockito.Mockito.when(projects.projectOfTask(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.of("p1"));
+        for (String member : List.of("tester", "bob", "carol")) {
+            org.mockito.Mockito.when(projects.member("p1", member)).thenReturn(true);
+        }
+        org.mockito.Mockito.when(projects.owns("p1", "carol")).thenReturn(true);
+        org.mockito.Mockito.when(projects.projectArchived("p1")).thenReturn(false);
+        service.setProjects(projects);
+        java.util.List<String> audited = new java.util.ArrayList<>();
+        service.setAudit((actor, action, type, id, name, detail) -> audited.add(actor + "|" + action + "|" + id));
+
+        String id = service.create(brief("项目里的确认")).id();
+        awaitStatus(tasks, id, "NEEDS_CONFIRMATION");
+        assertThatThrownBy(() -> service.sendMessage(id, "bob", "用 PostgreSQL"))
+                .isInstanceOf(TaskForbiddenException.class).hasMessageContaining("确认");
+        assertThat(audited).isEmpty();
+
+        service.sendMessage(id, "tester", "用 PostgreSQL"); // the member who started it
+        awaitStatus(tasks, id, "DONE");
+        assertThat(audited).contains("tester|task.confirm|" + id);
+
+        turn.set(0);
+        String second = service.create(brief("项目里的第二个确认")).id();
+        awaitStatus(tasks, second, "NEEDS_CONFIRMATION");
+        service.reply(second, "carol", null, "用 MySQL", List.of(), List.of()); // the project owner
+        awaitStatus(tasks, second, "DONE");
+        assertThat(audited).contains("carol|task.confirm|" + second);
+    }
+
+    @Test
     void aFailedStepAlreadyRetriedOnceAsksForNewInformationInsteadOfTheSameReplyAgain() {
         assertThat(com.superagent.task.TaskService.bareRetry("继续")).isTrue();
         assertThat(com.superagent.task.TaskService.bareRetry("Confirmed. Go ahead as you proposed.")).isTrue();

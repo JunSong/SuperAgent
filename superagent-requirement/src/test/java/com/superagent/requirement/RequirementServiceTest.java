@@ -330,6 +330,56 @@ class RequirementServiceTest {
     }
 
     @Test
+    void aProjectRequirementIsConfirmedByItsOwnerAndMembersOnlyEditIt() {
+        var projects = mock(ProjectAccess.class);
+        when(projects.member("p1", "ada")).thenReturn(true);
+        when(projects.member("p1", "bob")).thenReturn(true);
+        when(projects.owns("p1", "bob")).thenReturn(true);
+        service.setProjects(projects);
+        service.setScopeProposals(new com.superagent.storage.jdbc.PgRequirementScopeProposalStore(jdbc));
+        java.util.List<String> audited = new java.util.ArrayList<>();
+        service.setAudit((actor, action, type, id, name, detail) -> audited.add(actor + "|" + action + "|" + id));
+
+        // Approving a proposal, keeping or changing its scope, and confirming it done are the owner's answers.
+        write("p1", "补充分页", true, List.of());
+        assertThatThrownBy(() -> service.act("p1", "#1", "ada", "approve", null))
+                .isInstanceOf(RequirementForbiddenException.class)
+                .hasMessageContaining("项目负责人");
+        service.act("p1", "#1", "bob", "approve", "可以");
+        assertThat(service.detail("p1", "#1", "ada").card().needsYou()).isNull();
+
+        write("p1", "给公开 API 加上限流", false, List.of());
+        service.link("t1", "p1", "#2", "ada");
+        task("t1", TaskStatus.ERROR);
+        service.proposeScope("p1", "#2", "ada", "system", "第一期：先限流读接口", "## 目标\n只给读接口加限流。", "范围太大");
+        assertThatThrownBy(() -> service.act("p1", "#2", "ada", "accept-scope", null))
+                .isInstanceOf(RequirementForbiddenException.class);
+        assertThatThrownBy(() -> service.act("p1", "#2", "ada", "to-todo", null))
+                .isInstanceOf(RequirementForbiddenException.class); // dragging answers the scope question too
+        service.act("p1", "#2", "bob", "accept-scope", "按这个来");
+
+        write("p1", "第三条", false, List.of());
+        service.link("t2", "p1", "#3", "ada");
+        task("t2", TaskStatus.DONE);
+        assertThat(service.detail("p1", "#3", "ada").card().needsYou()).isEqualTo("confirm_done");
+        assertThatThrownBy(() -> service.act("p1", "#3", "ada", "done", null))
+                .isInstanceOf(RequirementForbiddenException.class);
+        service.act("p1", "#3", "bob", "done", "完成了");
+
+        assertThat(audited).contains(
+                "bob|requirement.approve|1",
+                "bob|requirement.scope.accept|2",
+                "bob|requirement.done|3");
+        assertThat(audited).noneMatch(s -> s.startsWith("ada|"));
+
+        // Members still edit the requirement itself: description, priority, tags.
+        service.update("p1", "#1", "bob", "ada", new RequirementDtos.Update(null, null, null, "high", List.of("Q4")));
+        RequirementDtos.Detail edited = service.detail("p1", "#1", "ada");
+        assertThat(edited.card().priority()).isEqualTo("high");
+        assertThat(edited.card().tags()).contains("Q4");
+    }
+
+    @Test
     void aTaskServesSeveralRequirementsInTheOrderLinked() throws Exception {
         write("p1", "第一条", false, List.of());
         write("p1", "第二条", false, List.of());

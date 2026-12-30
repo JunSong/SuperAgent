@@ -91,10 +91,16 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: no to-do items
     private SettingsService settings; // null in tests: default child concurrency limit
     private RequirementSettingsService requirementSettings; // null in tests: built-in requirements
+    private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing recorded
 
     @Autowired(required = false)
     void setSettings(SettingsService settings) {
         this.settings = settings;
+    }
+
+    @Autowired(required = false)
+    void setAudit(com.superagent.core.audit.AuditRecorder audit) {
+        this.audit = audit;
     }
 
     @Autowired(required = false)
@@ -557,6 +563,10 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         String a = action == null ? "" : action.strip().toLowerCase(Locale.ROOT);
         Requirement r = require(b, key);
         requirePoolEditor(r, user);
+        boolean confirm = confirming(a, r);
+        if (confirm && !mayConfirm(r, user)) {
+            throw new RequirementForbiddenException("只有项目负责人能确认需求的范围和结果；成员可以编辑需求或给项目 SuperAgent 下指令");
+        }
         boolean parentWithKids = hasChildren(b, r);
         if (parentWithKids && statusAction(a)) {
             throw new IllegalArgumentException("父需求的状态由子需求汇总，不能直接修改；请在子需求上操作");
@@ -628,7 +638,49 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
                 yield moveByPerson(b, r, parseStatus(a.substring(3)), note, user);
             }
         };
+        if (confirm) {
+            recordConfirmAudit(r, a, user, note);
+        }
         return withTags(next);
+    }
+
+    /**
+     * Whether an action answers what a requirement waits on — approve / reject a proposal, confirm done, say it is
+     * not done, continue after being stuck, accept or keep a scope change — rather than editing the requirement.
+     * Dragging a card answers it too: a proposal counts as approved and whatever it was waiting on is cleared, and
+     * dragging to done confirms it is done. Removing a proposal or a requirement waiting on a person is answering it.
+     */
+    private static boolean confirming(String action, Requirement r) {
+        return switch (action) {
+            case "approve", "reject", "done", "not-done", "continue", "accept-scope", "reject-scope" -> true;
+            case "delete" -> !r.approved() || r.needsYou() != null;
+            default -> action.startsWith("to-")
+                    && (!r.approved() || r.needsYou() != null || "to-done".equals(action));
+        };
+    }
+
+    /** A project's requirement is confirmed by its owner; its members edit and work on it (docs/superagent-project.html §8). */
+    private boolean mayConfirm(Requirement r, String user) {
+        return r.projectId() == null || projects == null || projects.owns(r.projectId(), user);
+    }
+
+    private void recordConfirmAudit(Requirement r, String action, String user, String note) {
+        if (audit == null) {
+            return;
+        }
+        String recorded = switch (action) {
+            case "approve" -> "requirement.approve";
+            case "reject" -> "requirement.reject";
+            case "done" -> "requirement.done";
+            case "not-done" -> "requirement.not_done";
+            case "continue" -> "requirement.continue";
+            case "accept-scope" -> "requirement.scope.accept";
+            case "reject-scope" -> "requirement.scope.reject";
+            default -> "requirement.confirm";
+        };
+        String detail = (action.startsWith("to-") ? action : "")
+                + (note == null || note.isBlank() ? "" : " " + note.strip());
+        audit.record(user, recorded, "requirement", r.key(), r.title(), detail.isBlank() ? null : detail.strip());
     }
 
     /**
