@@ -104,15 +104,31 @@ class UpstreamProxyTimeoutTest {
 
         GatewayProxyTimeouts tight = new GatewayProxyTimeouts(
                 Duration.ofSeconds(5),
-                Duration.ofSeconds(2),
+                Duration.ofSeconds(5),
                 Duration.ofSeconds(10), // idle longer than request so the absolute deadline wins
-                Duration.ofMillis(400));
+                Duration.ofSeconds(1));
         UpstreamProxy proxy = proxy(stubBase, tight);
 
         assertThatThrownBy(() -> forward(proxy))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("upstream request timeout");
         assertThat(hits.get()).isEqualTo(1);
+    }
+
+    @Test
+    void whenTheRequestBudgetIsShorterThanTheFirstByteWaitItsTimeoutSaysRequest() throws Exception {
+        String stubBase = startStub((exchange, out) -> Thread.sleep(2_000));
+
+        GatewayProxyTimeouts tight = new GatewayProxyTimeouts(
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(30),
+                Duration.ofMillis(400));
+        UpstreamProxy proxy = proxy(stubBase, tight);
+
+        assertThatThrownBy(() -> forward(proxy))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("upstream request timeout");
     }
 
     private String startStub(StubHandler handler) throws IOException {

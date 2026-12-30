@@ -184,11 +184,14 @@ public final class UpstreamProxy {
 
     private HttpResponse<InputStream> sendWithFirstByteTimeout(HttpRequest request, long deadlineNanos)
             throws IOException, InterruptedException {
-        long leftMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
-        if (leftMs <= 0) { // an expired budget doesn't start a call
+        long leftNanos = deadlineNanos - System.nanoTime();
+        if (leftNanos <= 0) { // an expired budget doesn't start a call
             throw new IOException("upstream request timeout after " + timeouts.request());
         }
-        long waitMs = Math.min(timeouts.firstByte().toMillis(), leftMs);
+        // When the request budget is the shorter limit, a timeout means the request deadline, even if the wait ends a
+        // fraction of a millisecond early (a loaded machine can wake just before the deadline).
+        boolean deadlineFirst = leftNanos <= timeouts.firstByte().toNanos();
+        long waitMs = Math.max(1, TimeUnit.NANOSECONDS.toMillis(Math.min(timeouts.firstByte().toNanos(), leftNanos)));
         java.util.concurrent.CompletableFuture<HttpResponse<InputStream>> future;
         try {
             future = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
@@ -199,7 +202,7 @@ public final class UpstreamProxy {
             return future.get(waitMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             future.cancel(true);
-            if (System.nanoTime() >= deadlineNanos) {
+            if (deadlineFirst || System.nanoTime() >= deadlineNanos) {
                 throw new IOException("upstream request timeout after " + timeouts.request(), e);
             }
             throw new IOException("upstream first-byte timeout after " + timeouts.firstByte(), e);
