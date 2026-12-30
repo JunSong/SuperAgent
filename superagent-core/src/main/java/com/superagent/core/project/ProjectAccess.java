@@ -68,6 +68,16 @@ public interface ProjectAccess {
         return false;
     }
 
+    /** The project's owner (the person in charge), or null when the project is unknown. */
+    default String ownerOf(String projectId) {
+        return null;
+    }
+
+    /** Usernames of the project's active reviewers (may merge code). */
+    default List<String> reviewersOf(String projectId) {
+        return List.of();
+    }
+
     /** Who may merge a project's code: its owner or one of its reviewers. */
     default boolean canMerge(String projectId, String user) {
         return owns(projectId, user);

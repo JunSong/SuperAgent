@@ -393,7 +393,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>成员角色与评审人</td><td><b>已实现</b>：负责人用 <code>PUT /api/v1/projects/{id}/members/{username}/role</code> 把成员设成评审人；评审人能看评审队列、合并或退回编码交付；成员名单和项目设置仍然只有负责人能改。</td></tr>
         <tr><td>需求优先级与顺序</td><td><b>已实现</b>：需求带优先级（高 / 中 / 低）与 <code>sortOrder</code>，用同一个 <code>PATCH /api/v1/requirements/{key}</code> 改；看板按优先级和顺序排，可以拖拽或上下移。</td></tr>
         <tr><td>人类任务</td><td><b>已实现</b>：负责人把项目任务派给成员（SuperAgent 的派活工具以负责人的身份做同一件事）；被派的人在我的待办里接受 / 拒绝 / 标阻塞 / 完成；调度器不领人类任务。</td></tr>
-        <tr><td>合并门槛</td><td><b>已实现</b>：仓库设置里有合并门槛开关（负责人或评审人 / 只有负责人 / 只有评审人 / 关闭），新建仓库默认人合并，存量仓库保持自动交付直到手动打开；编码插件在交付前停住，任务进评审队列，负责人或评审人合并 / 退回，<code>mergedBy</code> 必须是人。</td></tr>
+        <tr><td>合并门槛</td><td><b>已实现</b>：仓库设置里有合并门槛开关（负责人或评审人 / 只有负责人 / 只有评审人 / 关闭），新建仓库默认人合并，存量仓库保持自动交付直到手动打开；编码插件在交付前停住，任务进评审队列，负责人或评审人合并 / 退回，<code>mergedBy</code> 必须是人；等合并超过时限（<code>superagent.notice.merge-wait-timeout-minutes</code>，默认 24 小时，0 关闭）时，待办页提醒项目负责人与评审人，负责人始终可以兜底合并或退回。</td></tr>
         <tr><td>项目 SuperAgent 的聊天框与多渠道指令队列</td><td><b>第一版已实现</b>：项目面板右侧的聊天框已有（对话、问答，项目 Agent 在对话里可用 create_task 自动建任务）；多渠道指令队列已做：<code>project_command</code> 表、指令入队（项目页「指令队列」标签手动添加、接口、绑定群消息自动入队，按外部 key 去重）、项目 SuperAgent 后台按轮读取（<code>ProjectSuperAgentService</code> + <code>ProjectSuperAgentLoop</code>，租约 <code>job:project-superagent-loop</code>）：汇总去重后调用 create_task 建项目任务 / requirement_* 调整需求 / project_memory_write 写记忆，成功一轮后标记已处理，并记下这轮新建的任务（队列页显示「整合成任务」）。自动入队：绑定群消息、人在需求上的变更（新建 / 修改 / 状态 / 批准等，按事件 id 去重）、项目任务结束（完成带结果 / 失败带原因，按 taskId+状态去重）；已处理指令保留 30 天后由每日清理任务删除（租约 <code>job:project-command-purge</code>）。跨入口去重：项目共同上下文带上「已有任务」清单，指令队列每轮提示词要求建任务前先对照，避免与已有任务或聊天框里建的任务重复。项目里只有一个 Agent，不创建子 Agent。</td></tr>
         <tr><td>项目沙箱（独占运行时）</td><td><b>第一版已实现</b>：强隔离部署下每个项目一个独占的常驻沙箱（Docker / microVM + 持久卷），项目 Agent 的聊天、项目 SuperAgent 的指令队列，以及新开会话（首次、换 CLI、换模型失败重试、上下文超长后重开）都落在项目沙箱（<code>placeInProject</code>），run 用 docker exec 在里面执行；管理页「沙箱」可看状态、停止、重置、删除。长期项（共享存储 / 快照 / 迁移）未做。方案见 9.1 与《运行时隔离》第 16 节「常驻沙箱」。</td></tr>
         <tr><td>项目概览、成本与预算</td><td><b>已实现</b>：项目面板「概览」显示任务 / 需求状态计数、本月花费、按天 / 按 Agent / 按任务的花费（<code>GET /api/v1/projects/{id}/overview</code>）；所有者可设月度预算（<code>PUT /api/v1/projects/{id}/budget</code>，存 <code>project.budget.&lt;id&gt;</code>），本月花费达到预算后不再新建任务（在跑的跑完），<code>ProjectAccess.budgetRefusal</code> 在 <code>TaskService.create</code> 拦截。</td></tr>
@@ -542,7 +542,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>确认</td><td>按角色：范围 / 预算 / 仓库 / 对外发送 / 归档由所有者确认；任务参数与完成由相关成员确认；代码审查结论由评审人确认</td></tr>
         <tr><td>澄清</td><td>回答 SuperAgent 的补问；补问一次问清，不猜着做</td></tr>
         <tr><td>接人类任务</td><td>被派到的人类任务出现在「我的项目待办」；可以接受、拒绝（说明原因）、标阻塞、完成；拒绝后任务停在「已拒绝」，原因留给负责人并退回项目 SuperAgent 重新安排或升级给所有者；等接受超时会提醒本人与负责人，同样退回项目 SuperAgent</td></tr>
-        <tr><td>合并代码</td><td>评审人在任务详情看分支 / PR、平台检查与独立审查结果，决定合并或退回</td></tr>
+        <tr><td>合并代码</td><td>评审人在任务详情看分支 / PR、平台检查与独立审查结果，决定合并或退回；等合并超过时限会提醒项目负责人与评审人，负责人可兜底合并或退回</td></tr>
         <tr><td>直接指挥</td><td>在项目聊天框里正常对话或下指令（排优先级、改方向、先做某件事），对话里它可以自动建任务；聊天框以外的渠道（项目群等）的指令直接进队列，由它汇总后执行或调整顺序</td></tr>
       </tbody>
     </table></div>
@@ -741,10 +741,11 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><code>ACCEPTED → BLOCKED → ACCEPTED</code></td><td>阻塞原因留在任务上，负责人从待办里看到；解除后按接受再继续</td></tr>
         <tr><td><code>ACCEPTED / BLOCKED → DONE</code></td><td>人点完成，可以附一句结果；任务完成并回写需求</td></tr>
         <tr><td><code>ASSIGNED → 超时</code></td><td>超过时限（默认 24 小时，可配）仍未接受：提醒被指派人与负责人，并发一条「人类任务」指令进项目指令队列，由项目 SuperAgent 重新安排或升级给所有者；任务停在等接受，负责人能在待办里看到</td></tr>
-        <tr><td rowspan="4">合并</td><td><code>NONE → PENDING</code></td><td>编码任务按仓库的合并门槛停在交付前（<code>NEEDS_CONFIRMATION</code>），进入评审队列</td></tr>
+        <tr><td rowspan="5">合并</td><td><code>NONE → PENDING</code></td><td>编码任务按仓库的合并门槛停在交付前（<code>NEEDS_CONFIRMATION</code>），进入评审队列</td></tr>
         <tr><td><code>PENDING → MERGED</code></td><td>所有者或评审人确认；记录 <code>mergedBy</code>，任务接着按仓库的 merge / PR 交付</td></tr>
         <tr><td><code>PENDING → REJECTED</code></td><td>退回执行 Agent，新开一轮；原因记进任务并回到它的运行记录</td></tr>
         <tr><td><code>PENDING → NONE</code></td><td>任务停在别的原因上（不是等人合并）时离开评审队列</td></tr>
+        <tr><td><code>PENDING → 等超时</code></td><td>超过时限（默认 24 小时，<code>superagent.notice.merge-wait-timeout-minutes</code>，0 关闭）还没合并：提醒项目负责人与评审人，负责人可以兜底合并或退回；任务仍停在等合并</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -799,7 +800,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <ul>
         <li><b>聊天框与指令队列的边界</b>：哪些话算指令、哪些只是闲聊；对话里自动建任务与队列汇总要去重，保证同一条指令不重复建任务。</li>
         <li><b>人类任务拖慢项目</b>：人接了不做或拒绝，SuperAgent 需要超时提醒、改派和升级；否则项目看起来在跑，实际在等人。</li>
-        <li><b>合并瓶颈</b>：评审人太少会堵；评审队列已经有了，还缺超时提醒与所有者兜底。</li>
+        <li><b>合并瓶颈</b>：评审人太少会堵；评审队列已有，等合并超过时限会提醒项目负责人与评审人（负责人可兜底合并或退回），避免卡在一个评审人身上。</li>
         <li><b>没有计划对象</b>：长期项目容易方向漂移；先把目标写进 brief、优先级落在需求上，后续再评估里程碑。</li>
         <li><b>成本归属</b>：共享运行（项目 SuperAgent 的一次调用服务多个任务）如何分摊；先按发起项目归集。</li>
         <li><b>渠道绑定的隐私</b>：群里所有人都能看到项目消息；绑定只对项目成员可见。</li>

@@ -11,6 +11,7 @@ import com.superagent.core.notice.Notice;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.notice.NoticeStore;
 import com.superagent.core.notify.NotificationMessage;
+import com.superagent.core.project.ProjectAccess;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.task.AssigneeType;
 import com.superagent.core.task.HumanTaskState;
@@ -270,8 +271,48 @@ class NoticeServiceTest {
             assertThat(n.body()).contains("dev-14");
         });
 
+        service.onMergeOverdue(new NoticeEvents.TaskMergeOverdue("t2", "ada", "登录限制", "dev-14", 26));
+        assertThat(service.list("ada")).singleElement().satisfies(n -> assertThat(n.title()).contains("26 小时"));
+
         Mockito.when(t2.mergeState()).thenReturn(MergeState.MERGED); // merged in the task page; the event never came
         assertThat(service.list("ada")).isEmpty();
+    }
+
+    @Test
+    void aMergeWaitingPastTheLimitRemindsTheProjectOwnerAndItsReviewers() {
+        Task t2 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t2")).thenReturn(Optional.of(t2));
+        Mockito.when(t2.status()).thenReturn(TaskStatus.NEEDS_CONFIRMATION);
+        Mockito.when(t2.mergeState()).thenReturn(MergeState.PENDING);
+        ProjectAccess projects = Mockito.mock(ProjectAccess.class);
+        Mockito.when(projects.projectOfTask("t2")).thenReturn(Optional.of("p1"));
+        Mockito.when(projects.ownerOf("p1")).thenReturn("carol");
+        Mockito.when(projects.reviewersOf("p1")).thenReturn(List.of("bob", "dave"));
+        service.setProjects(projects);
+
+        service.onMergeWaiting(new NoticeEvents.TaskMergeWaiting("t2", "ada", "登录限制", "dev-14"));
+        assertThat(service.list("ada")).isEmpty(); // the owner and reviewers can merge it
+        assertThat(service.list("bob")).singleElement().satisfies(n -> assertThat(n.title()).contains("等你合并"));
+        assertThat(service.list("carol")).singleElement().satisfies(n -> assertThat(n.title()).contains("等你合并"));
+        assertThat(service.list("dave")).singleElement().satisfies(n -> assertThat(n.title()).contains("等你合并"));
+
+        service.onMergeOverdue(new NoticeEvents.TaskMergeOverdue("t2", "ada", "登录限制", "dev-14", 26));
+        assertThat(service.list("ada")).isEmpty();
+        assertThat(service.list("bob")).singleElement().satisfies(n -> {
+            assertThat(n.kind()).isEqualTo("confirm");
+            assertThat(n.title()).contains("登录限制", "26 小时");
+            assertThat(n.body()).contains("dev-14");
+        });
+        assertThat(service.list("dave")).singleElement().satisfies(n -> assertThat(n.title()).contains("26 小时"));
+        assertThat(service.list("carol")).singleElement().satisfies(n -> {
+            assertThat(n.title()).contains("登录限制", "26 小时");
+            assertThat(n.body()).contains("项目负责人");
+        });
+
+        Mockito.when(t2.mergeState()).thenReturn(MergeState.MERGED);
+        assertThat(service.list("bob")).isEmpty();
+        assertThat(service.list("carol")).isEmpty();
+        assertThat(service.list("dave")).isEmpty();
     }
 
     private void human(String taskId, String assignee, String state, String reason) {

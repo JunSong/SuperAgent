@@ -72,6 +72,14 @@ public final class NoticeEvents {
     public record TaskMergeWaiting(String taskId, String owner, String title, String where) {
     }
 
+    /**
+     * A delivery has waited for its merge past the time limit: {@code owner} is who started the task, {@code where}
+     * the branch (or repository) it waits in, {@code hours} how long it has been waiting. The project owner and its
+     * reviewers are reminded so the queue cannot stall on one unavailable reviewer.
+     */
+    public record TaskMergeOverdue(String taskId, String owner, String title, String where, long hours) {
+    }
+
     /** The user's SuperAgent proposed a plan ({@code open}) or the plan was approved / replaced. */
     public record PlanChanged(String owner, String planId, String summary, boolean open) {
     }

@@ -119,6 +119,8 @@ class ProjectServiceTest {
         service.setMemberRole(pid, "ada", "bob", ProjectMemberRole.REVIEWER);
 
         assertThat(service.reviewer(pid, "bob")).isTrue();
+        assertThat(service.ownerOf(pid)).isEqualTo("ada");
+        assertThat(service.reviewersOf(pid)).containsExactly("bob");
         assertThat(service.canMerge(pid, "bob")).isTrue();
         assertThat(service.canMerge(pid, "ada")).isTrue();   // the owner
         assertThat(service.canMerge(pid, "cat")).isFalse();  // not a member at all
@@ -133,6 +135,7 @@ class ProjectServiceTest {
 
         service.setMemberRole(pid, "ada", "bob", ProjectMemberRole.MEMBER);
         assertThat(service.reviewer(pid, "bob")).isFalse();
+        assertThat(service.reviewersOf(pid)).isEmpty();
         assertThat(service.canMerge(pid, "bob")).isFalse();
     }
 

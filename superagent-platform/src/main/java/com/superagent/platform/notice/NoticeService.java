@@ -15,6 +15,7 @@ import com.superagent.core.notice.NoticeStore;
 import com.superagent.core.notify.NotificationMessage;
 import com.superagent.core.notify.NotificationPublisher;
 import com.superagent.core.notify.NotificationSeverity;
+import com.superagent.core.project.ProjectAccess;
 import com.superagent.core.proxyconfirm.ConfirmType;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.task.AssigneeType;
@@ -304,14 +305,74 @@ public class NoticeService {
         });
     }
 
-    /** A delivery that stopped for a person: it waits on them until it is merged or sent back. */
+    /** A delivery that stopped for a person: the project owner and its reviewers wait until it is merged or sent back. */
     @EventListener
     public void onMergeWaiting(NoticeEvents.TaskMergeWaiting e) {
-        guard(() -> upsertIfChanged(e.owner(), "merge:" + e.taskId(), Notice.Kind.CONFIRM,
-                "「" + e.title() + "」等你合并",
-                (e.where() == null || e.where().isBlank() ? "" : "在 " + e.where() + "，")
-                        + "检查和审查都过了，到任务里合并或退回。",
-                "编码任务", "task", e.taskId()));
+        guard(() -> {
+            for (String user : mergeAudience(e.taskId(), e.owner())) {
+                upsertIfChanged(user, "merge:" + e.taskId(), Notice.Kind.CONFIRM,
+                        "「" + e.title() + "」等你合并",
+                        mergeWhere(e.where()) + "检查和审查都过了，到任务里合并或退回。",
+                        "编码任务", "task", e.taskId());
+            }
+        });
+    }
+
+    /**
+     * A delivery that has waited for its merge past the limit: remind its project owner (who can always merge) and its
+     * reviewers so the queue cannot stall on one unavailable reviewer.
+     */
+    @EventListener
+    public void onMergeOverdue(NoticeEvents.TaskMergeOverdue e) {
+        guard(() -> {
+            java.util.Set<String> told = new java.util.LinkedHashSet<>();
+            String projectId = projects == null ? null : projects.projectOfTask(e.taskId()).orElse(null);
+            String owner = projectId == null ? null : projects.ownerOf(projectId);
+            if (owner != null) {
+                told.add(owner);
+                upsertIfChanged(owner, "merge:" + e.taskId(), Notice.Kind.CONFIRM,
+                        "「" + e.title() + "」等你合并已 " + e.hours() + " 小时",
+                        mergeWhere(e.where()) + "检查和审查都过了；评审人还没合并。你是项目负责人，可以合并或退回，或催一下评审人。",
+                        "编码任务", "task", e.taskId());
+            }
+            if (projectId != null) {
+                for (String reviewer : projects.reviewersOf(projectId)) {
+                    if (told.add(reviewer)) {
+                        upsertIfChanged(reviewer, "merge:" + e.taskId(), Notice.Kind.CONFIRM,
+                                "「" + e.title() + "」等你合并已 " + e.hours() + " 小时",
+                                mergeWhere(e.where()) + "检查和审查都过了，到任务里合并或退回。",
+                                "编码任务", "task", e.taskId());
+                    }
+                }
+            }
+            if (told.isEmpty() && e.owner() != null) {
+                upsertIfChanged(e.owner(), "merge:" + e.taskId(), Notice.Kind.CONFIRM,
+                        "「" + e.title() + "」等你合并已 " + e.hours() + " 小时",
+                        mergeWhere(e.where()) + "检查和审查都过了，到任务里合并或退回。",
+                        "编码任务", "task", e.taskId());
+            }
+        });
+    }
+
+    /** Who can merge this task: its project's owner and reviewers, else whoever started it. */
+    private Set<String> mergeAudience(String taskId, String fallback) {
+        Set<String> users = new LinkedHashSet<>();
+        String projectId = projects == null ? null : projects.projectOfTask(taskId).orElse(null);
+        if (projectId != null) {
+            String owner = projects.ownerOf(projectId);
+            if (owner != null) {
+                users.add(owner);
+            }
+            users.addAll(projects.reviewersOf(projectId));
+        }
+        if (users.isEmpty() && fallback != null) {
+            users.add(fallback);
+        }
+        return users;
+    }
+
+    private static String mergeWhere(String where) {
+        return where == null || where.isBlank() ? "" : "在 " + where + "，";
     }
 
     @EventListener
@@ -349,6 +410,7 @@ public class NoticeService {
 
     private com.superagent.core.user.UserStore users; // null in tests: no one to tell
     private NotificationPublisher notify; // null in tests: nothing to send outside
+    private ProjectAccess projects; // null in tests: no projects
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setNotificationPublisher(NotificationPublisher notify) {
@@ -358,6 +420,11 @@ public class NoticeService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsers(com.superagent.core.user.UserStore users) {
         this.users = users;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjects(ProjectAccess projects) {
+        this.projects = projects;
     }
 
     /** A person reaching 50 / 80 / 90 / 100% of this month's quota: one item per level, opening their usage. */

@@ -41,6 +41,7 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
     private final ApplicationEventPublisher events;
     private final long intervalSeconds;
     private final Duration acceptTimeout;
+    private final Duration mergeWaitTimeout;
     private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "human-task-notices");
         t.setDaemon(true);
@@ -57,12 +58,14 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
 
     public HumanTaskNoticeFeed(CompanyService companies, TaskStore tasks, ApplicationEventPublisher events,
                                @Value("${superagent.notice.human-task-interval-seconds:30}") long intervalSeconds,
-                               @Value("${superagent.notice.human-task-accept-timeout-minutes:1440}") long acceptTimeoutMinutes) {
+                               @Value("${superagent.notice.human-task-accept-timeout-minutes:1440}") long acceptTimeoutMinutes,
+                               @Value("${superagent.notice.merge-wait-timeout-minutes:1440}") long mergeWaitTimeoutMinutes) {
         this.companies = companies;
         this.tasks = tasks;
         this.events = events;
         this.intervalSeconds = Math.max(5, intervalSeconds);
         this.acceptTimeout = Duration.ofMinutes(Math.max(0, acceptTimeoutMinutes));
+        this.mergeWaitTimeout = Duration.ofMinutes(Math.max(0, mergeWaitTimeoutMinutes));
     }
 
     /** One company's rows, as the to-do page should hear them. */
@@ -84,7 +87,14 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
                 }
             }
             if (t.mergeState() == MergeState.PENDING) {
-                events.publishEvent(new NoticeEvents.TaskMergeWaiting(t.id(), t.createdBy(), t.title(), where(t)));
+                Instant since = t.mergeRequestedAt() != null ? t.mergeRequestedAt() : t.updatedAt();
+                if (mergeOverdue(since, now)) {
+                    long hours = Math.max(1, Duration.between(since, now).toHours());
+                    events.publishEvent(new NoticeEvents.TaskMergeOverdue(t.id(), t.createdBy(), t.title(), where(t),
+                            hours));
+                } else {
+                    events.publishEvent(new NoticeEvents.TaskMergeWaiting(t.id(), t.createdBy(), t.title(), where(t)));
+                }
             }
         }
     }
@@ -93,6 +103,11 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
     private boolean overdue(Task t, Instant now) {
         return !acceptTimeout.isZero() && t.humanState() == HumanTaskState.ASSIGNED
                 && t.updatedAt() != null && t.updatedAt().isBefore(now.minus(acceptTimeout));
+    }
+
+    /** A delivery waiting for its merge past the limit (a timeout of zero turns it off). */
+    private boolean mergeOverdue(Instant since, Instant now) {
+        return !mergeWaitTimeout.isZero() && since != null && since.isBefore(now.minus(mergeWaitTimeout));
     }
 
     /** Where the delivery waits: the branch it was made on, else its repository. */

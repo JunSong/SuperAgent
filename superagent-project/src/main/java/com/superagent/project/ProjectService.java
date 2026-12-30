@@ -750,6 +750,20 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public String ownerOf(String projectId) {
+        return projectId == null ? null : store.find(projectId).map(Project::owner).orElse(null);
+    }
+
+    @Override
+    public List<String> reviewersOf(String projectId) {
+        if (projectId == null) {
+            return List.of();
+        }
+        return store.members(projectId).stream().filter(ProjectMember::active).filter(ProjectMember::reviewer)
+                .map(ProjectMember::username).distinct().toList();
+    }
+
+    @Override
     public boolean canMerge(String projectId, String user) {
         return owns(projectId, user) || reviewer(projectId, user);
     }
