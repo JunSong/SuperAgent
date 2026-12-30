@@ -345,4 +345,49 @@ class LongSessionTest {
         assertThat(Compaction.overflow("Credit balance is too low")).isFalse();
         assertThat(Compaction.overflow(null)).isFalse();
     }
+
+    /** A project's agent keeps a new chat session (first, rotated or failed over) in the project's own sandbox. */
+    @Test
+    void aProjectAgentsNewChatSessionStartsInTheProjectsSandbox() {
+        ChatService onClaude = chatsWith("claude");
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.placeInProject(org.mockito.ArgumentMatchers.eq("p1"), org.mockito.ArgumentMatchers.eq("chats"),
+                anyString(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("alice"),
+                anyString())).thenReturn("worker:embedded:/data/sandboxes/A/projects/p1/work/chats/new");
+        onClaude.setPlacement(placement);
+        var projects = mock(com.superagent.core.project.ProjectAccess.class);
+        when(projects.projectOfAgent("a2")).thenReturn(java.util.Optional.of("p1"));
+        onClaude.setProjects(projects);
+        Agent lead = new Agent("a2", "Alpha Lead", null, null, null, null, AgentStatus.ACTIVE, "alice",
+                AgentKind.STANDARD, Instant.now(), Instant.now());
+
+        ChatSession fresh = TenantContext.call("A", () -> onClaude.sessionForTurn(lead, "opus"));
+
+        assertThat(fresh.workspaceDir()).isEqualTo("worker:embedded:/data/sandboxes/A/projects/p1/work/chats/new");
+        org.mockito.Mockito.verify(placement).placeInProject(org.mockito.ArgumentMatchers.eq("p1"),
+                org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq("alice"), anyString());
+        org.mockito.Mockito.verify(placement, org.mockito.Mockito.never()).place(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.any(), any(), anyString());
+    }
+
+    /** The project SuperAgent's command-queue rounds get their detached session in the project's sandbox too. */
+    @Test
+    void aProjectCommandQueueSessionStartsInTheProjectsSandbox() {
+        ChatService onClaude = chatsWith("claude");
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.placeInProject(org.mockito.ArgumentMatchers.eq("p1"), org.mockito.ArgumentMatchers.eq("chats"),
+                org.mockito.ArgumentMatchers.eq("side-1"), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq("alice"), anyString()))
+                .thenReturn("worker:embedded:/data/sandboxes/A/projects/p1/work/chats/side-1");
+        onClaude.setPlacement(placement);
+
+        ChatSession session = TenantContext.call("A", () -> onClaude.ensureDetachedSession("side-1",
+                "项目 SuperAgent · 指令队列", "alice", "p1"));
+
+        assertThat(session.workspaceDir()).contains("projects/p1");
+        org.mockito.Mockito.verify(placement).placeInProject(org.mockito.ArgumentMatchers.eq("p1"),
+                org.mockito.ArgumentMatchers.eq("chats"), org.mockito.ArgumentMatchers.eq("side-1"),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("alice"), anyString());
+    }
 }

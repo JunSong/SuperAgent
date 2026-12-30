@@ -679,8 +679,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                                      String runOn) {
         String id = UUID.randomUUID().toString();
         if (workspaceDir == null) { // the agent's first session: its workspace is made now, and later ones share it
+            String projectId = projects == null ? null : projects.projectOfAgent(agent.id()).orElse(null);
             workspaceDir = newWorkspace(id, com.superagent.worker.hub.RunLocations.MY_COMPUTER.equals(runOn) ? speaker
-                    : agent.owner(), runOn);
+                    : agent.owner(), runOn, projectId);
         }
         Instant now = Instant.now();
         ChatSession session = new ChatSession(id, agent.name(), AgentType.CLAUDE, null,
