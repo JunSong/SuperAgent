@@ -604,6 +604,7 @@ function pjCommandSource(source) {
   if (source === "channel") return L("proj.commandsSourceChannel");
   if (source === "requirement") return L("proj.commandsSourceRequirement");
   if (source === "task") return L("proj.commandsSourceTask");
+  if (source === "human") return L("proj.commandsSourceHuman");
   if (source === "api") return L("proj.commandsSourceApi");
   return source || "";
 }

@@ -58,6 +58,14 @@ public final class NoticeEvents {
     }
 
     /**
+     * A project task handed to a person was not taken within the time limit: {@code owner} is who asked for the work
+     * (the task's creator), {@code assigneeId} the person it waits on, {@code hours} how long it has been assigned.
+     * The person is reminded, the asker is told, and the project's SuperAgent gets the task back to rearrange.
+     */
+    public record HumanTaskOverdue(String taskId, String owner, String title, String assigneeId, long hours) {
+    }
+
+    /**
      * A coding task's delivery stopped for a person to merge it: {@code where} is the branch (or repository) it waits
      * in. Goes to the person the work was asked for.
      */

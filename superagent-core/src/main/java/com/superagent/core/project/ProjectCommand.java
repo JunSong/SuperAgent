@@ -18,6 +18,7 @@ public record ProjectCommand(String id, String projectId, String source, String 
     public static final String SOURCE_CHANNEL = "channel";
     public static final String SOURCE_REQUIREMENT = "requirement";
     public static final String SOURCE_TASK = "task";
+    public static final String SOURCE_HUMAN = "human";
     public static final String SOURCE_API = "api";
 
     public ProjectCommand {

@@ -466,7 +466,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>渠道绑定在管理员页面按公司维护，不是项目设置里的一项；项目页没有收件箱视图</td><td>一个项目在设置里绑定多个群/会话，消息进项目收件箱</td></tr>
         <tr><td>没有项目成本视图与预算（用量页能按项目看花费）</td><td>项目页按天/按 Agent/按任务看花费；可选预算</td></tr>
         <tr><td>确认按角色分：所有者确认需求的范围与结果（approve / reject / 改范围 / 确认做完，以及会回答确认的拖动与删除），任务由发起人、执行人或项目负责人确认，评审人确认合并；预算 / 仓库 / 归档本就只有所有者能做；所有确认写审计</td><td>按角色：所有者确认范围 / 预算，成员确认任务，评审人确认合并</td></tr>
-        <tr><td>人类任务没有超时提醒、改派与升级：拒绝后停在「已拒绝」，负责人从待办里看到原因</td><td>超时提醒；拒绝后退回 SuperAgent 重新安排或升级给所有者</td></tr>
+        <tr><td>人类任务超时提醒与退回已实现：等接受超过时限（默认 24 小时，<code>superagent.notice.human-task-accept-timeout-minutes</code>）仍未接受时，提醒被指派人与负责人，并把「人类任务」指令进项目指令队列；被拒绝或超时未接受的任务退回项目 SuperAgent 重新安排（换人、拆小、调整范围或自己接手）或升级给所有者；负责人待办能看到原因</td><td>超时提醒；拒绝后退回 SuperAgent 重新安排或升级给所有者</td></tr>
         <tr><td>旧数据：成员自己的 Agent 曾挂在项目上</td><td>不再允许；新模型只有项目的 Agent，旧数据只读保留</td></tr>
       </tbody>
     </table></div>
@@ -541,7 +541,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>提供信息</td><td>在项目聊天框里说、传文件到项目目录；项目群里的消息进项目收件箱，也直接进项目 SuperAgent 的指令队列，由它汇总利用</td></tr>
         <tr><td>确认</td><td>按角色：范围 / 预算 / 仓库 / 对外发送 / 归档由所有者确认；任务参数与完成由相关成员确认；代码审查结论由评审人确认</td></tr>
         <tr><td>澄清</td><td>回答 SuperAgent 的补问；补问一次问清，不猜着做</td></tr>
-        <tr><td>接人类任务</td><td>被派到的人类任务出现在「我的项目待办」；可以接受、拒绝（说明原因）、标阻塞、完成；拒绝后任务停在「已拒绝」，原因留给负责人，不自动改派</td></tr>
+        <tr><td>接人类任务</td><td>被派到的人类任务出现在「我的项目待办」；可以接受、拒绝（说明原因）、标阻塞、完成；拒绝后任务停在「已拒绝」，原因留给负责人并退回项目 SuperAgent 重新安排或升级给所有者；等接受超时会提醒本人与负责人，同样退回项目 SuperAgent</td></tr>
         <tr><td>合并代码</td><td>评审人在任务详情看分支 / PR、平台检查与独立审查结果，决定合并或退回</td></tr>
         <tr><td>直接指挥</td><td>在项目聊天框里正常对话或下指令（排优先级、改方向、先做某件事），对话里它可以自动建任务；聊天框以外的渠道（项目群等）的指令直接进队列，由它汇总后执行或调整顺序</td></tr>
       </tbody>
@@ -737,10 +737,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>对象</th><th>流转</th><th>说明</th></tr></thead>
       <tbody>
         <tr><td rowspan="5">人类任务</td><td><code>ASSIGNED → ACCEPTED → DONE</code></td><td>正常路径；完成时回写需求状态，产出回到项目目录</td></tr>
-        <tr><td><code>ASSIGNED → REJECTED</code></td><td>被指派的人拒绝并说明原因；原因记在任务上，任务停在「已拒绝」，发起人与负责人在待办里看到，不自动改派</td></tr>
+        <tr><td><code>ASSIGNED → REJECTED</code></td><td>被指派的人拒绝并说明原因；原因记在任务上，任务停在「已拒绝」，发起人与负责人在待办里看到；同时发一条「人类任务」指令进项目指令队列，退回项目 SuperAgent 重新安排或升级给所有者</td></tr>
         <tr><td><code>ACCEPTED → BLOCKED → ACCEPTED</code></td><td>阻塞原因留在任务上，负责人从待办里看到；解除后按接受再继续</td></tr>
         <tr><td><code>ACCEPTED / BLOCKED → DONE</code></td><td>人点完成，可以附一句结果；任务完成并回写需求</td></tr>
-        <tr><td><code>ASSIGNED → 超时</code></td><td>没有超时提醒与自动改派；任务停在等接受，负责人能在待办里看到</td></tr>
+        <tr><td><code>ASSIGNED → 超时</code></td><td>超过时限（默认 24 小时，可配）仍未接受：提醒被指派人与负责人，并发一条「人类任务」指令进项目指令队列，由项目 SuperAgent 重新安排或升级给所有者；任务停在等接受，负责人能在待办里看到</td></tr>
         <tr><td rowspan="4">合并</td><td><code>NONE → PENDING</code></td><td>编码任务按仓库的合并门槛停在交付前（<code>NEEDS_CONFIRMATION</code>），进入评审队列</td></tr>
         <tr><td><code>PENDING → MERGED</code></td><td>所有者或评审人确认；记录 <code>mergedBy</code>，任务接着按仓库的 merge / PR 交付</td></tr>
         <tr><td><code>PENDING → REJECTED</code></td><td>退回执行 Agent，新开一轮；原因记进任务并回到它的运行记录</td></tr>

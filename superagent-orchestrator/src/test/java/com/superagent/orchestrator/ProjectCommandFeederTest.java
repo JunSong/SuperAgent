@@ -72,4 +72,28 @@ class ProjectCommandFeederTest {
                 "ada", "e2"));
         // no exception: the change itself already happened
     }
+
+    @Test
+    void aRejectedHumanTaskIsSentBackToTheProjectSuperAgent() {
+        when(projects.projectOfTask("t1")).thenReturn(Optional.of("p1"));
+        feeder.onHumanTask(new NoticeEvents.HumanTaskChanged("t1", "ada", "对账", "bob", "assigned", null));
+        org.mockito.Mockito.verify(commands, never()).enqueue(eq("p1"), eq(ProjectCommand.SOURCE_HUMAN),
+                any(), anyString(), anyString());
+
+        feeder.onHumanTask(new NoticeEvents.HumanTaskChanged("t1", "ada", "对账", "bob", "rejected", "这周不在我范围"));
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(commands).enqueue(eq("p1"), eq(ProjectCommand.SOURCE_HUMAN), eq("bob"), content.capture(),
+                eq("human-rejected:t1"));
+        assertThat(content.getValue()).contains("对账", "bob", "这周不在我范围", "重新安排", "升级给所有者");
+    }
+
+    @Test
+    void aHumanTaskLeftUnacceptedTooLongIsSentBackAsWell() {
+        when(projects.projectOfTask("t2")).thenReturn(Optional.of("p1"));
+        feeder.onHumanTaskOverdue(new NoticeEvents.HumanTaskOverdue("t2", "ada", "对账", "bob", 26));
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(commands).enqueue(eq("p1"), eq(ProjectCommand.SOURCE_HUMAN), org.mockito.ArgumentMatchers.isNull(),
+                content.capture(), eq("human-overdue:t2"));
+        assertThat(content.getValue()).contains("对账", "bob", "26 小时", "重新安排", "升级给所有者");
+    }
 }

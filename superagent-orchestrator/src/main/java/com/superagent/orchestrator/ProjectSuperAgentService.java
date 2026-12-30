@@ -511,6 +511,7 @@ public class ProjectSuperAgentService {
             case ProjectCommand.SOURCE_CHANNEL -> "渠道消息";
             case ProjectCommand.SOURCE_REQUIREMENT -> "需求";
             case ProjectCommand.SOURCE_TASK -> "任务结果";
+            case ProjectCommand.SOURCE_HUMAN -> "人类任务";
             case ProjectCommand.SOURCE_API -> "接口";
             default -> source;
         };

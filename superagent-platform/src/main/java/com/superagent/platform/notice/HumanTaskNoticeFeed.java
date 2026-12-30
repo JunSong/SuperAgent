@@ -2,6 +2,7 @@ package com.superagent.platform.notice;
 
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.task.AssigneeType;
+import com.superagent.core.task.HumanTaskState;
 import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskStore;
@@ -39,6 +40,7 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
     private final TaskStore tasks;
     private final ApplicationEventPublisher events;
     private final long intervalSeconds;
+    private final Duration acceptTimeout;
     private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "human-task-notices");
         t.setDaemon(true);
@@ -54,28 +56,43 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
     }
 
     public HumanTaskNoticeFeed(CompanyService companies, TaskStore tasks, ApplicationEventPublisher events,
-                               @Value("${superagent.notice.human-task-interval-seconds:30}") long intervalSeconds) {
+                               @Value("${superagent.notice.human-task-interval-seconds:30}") long intervalSeconds,
+                               @Value("${superagent.notice.human-task-accept-timeout-minutes:1440}") long acceptTimeoutMinutes) {
         this.companies = companies;
         this.tasks = tasks;
         this.events = events;
         this.intervalSeconds = Math.max(5, intervalSeconds);
+        this.acceptTimeout = Duration.ofMinutes(Math.max(0, acceptTimeoutMinutes));
     }
 
     /** One company's rows, as the to-do page should hear them. */
     void check() {
-        Instant cutoff = Instant.now().minus(FRESH);
+        Instant now = Instant.now();
+        Instant cutoff = now.minus(FRESH);
         for (Task t : tasks.listTasks()) {
             if (t.createdBy() == null || (t.updatedAt() != null && t.updatedAt().isBefore(cutoff))) {
                 continue;
             }
             if (t.assigneeType() == AssigneeType.USER && t.humanState() != null) {
-                events.publishEvent(new NoticeEvents.HumanTaskChanged(t.id(), t.createdBy(), t.title(),
-                        t.assigneeUserId(), t.humanState().name().toLowerCase(Locale.ROOT), t.error()));
+                if (overdue(t, now)) {
+                    long hours = Math.max(1, Duration.between(t.updatedAt(), now).toHours());
+                    events.publishEvent(new NoticeEvents.HumanTaskOverdue(t.id(), t.createdBy(), t.title(),
+                            t.assigneeUserId(), hours));
+                } else {
+                    events.publishEvent(new NoticeEvents.HumanTaskChanged(t.id(), t.createdBy(), t.title(),
+                            t.assigneeUserId(), t.humanState().name().toLowerCase(Locale.ROOT), t.error()));
+                }
             }
             if (t.mergeState() == MergeState.PENDING) {
                 events.publishEvent(new NoticeEvents.TaskMergeWaiting(t.id(), t.createdBy(), t.title(), where(t)));
             }
         }
+    }
+
+    /** Handed to a person and still waiting to be accepted past the limit (a timeout of zero turns it off). */
+    private boolean overdue(Task t, Instant now) {
+        return !acceptTimeout.isZero() && t.humanState() == HumanTaskState.ASSIGNED
+                && t.updatedAt() != null && t.updatedAt().isBefore(now.minus(acceptTimeout));
     }
 
     /** Where the delivery waits: the branch it was made on, else its repository. */

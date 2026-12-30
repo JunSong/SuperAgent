@@ -70,6 +70,41 @@ public class ProjectCommandFeeder {
                 "task:" + e.taskId() + ":" + e.status());
     }
 
+    /** The person a task was handed to turned it down: the project SuperAgent rearranges it or escalates to its owner. */
+    @EventListener
+    public void onHumanTask(NoticeEvents.HumanTaskChanged e) {
+        if (!"rejected".equals(e.state()) || e.taskId() == null) {
+            return;
+        }
+        String projectId = projects.projectOfTask(e.taskId()).orElse(null);
+        if (projectId == null) {
+            return;
+        }
+        String reason = e.reason() == null || e.reason().isBlank() ? "" : "，原因：" + clip(e.reason());
+        String who = e.assigneeId() == null || e.assigneeId().isBlank() ? "对方" : e.assigneeId();
+        enqueue(projectId, ProjectCommand.SOURCE_HUMAN, e.assigneeId(),
+                "人类任务「" + e.title() + "」（任务 " + e.taskId() + "）被 " + who + " 拒绝了" + reason
+                        + "。请重新安排（换人、拆小、调整范围或自己接手），或升级给所有者。",
+                "human-rejected:" + e.taskId());
+    }
+
+    /** The person a task was handed to did not accept it in time: same return to the project SuperAgent. */
+    @EventListener
+    public void onHumanTaskOverdue(NoticeEvents.HumanTaskOverdue e) {
+        if (e.taskId() == null) {
+            return;
+        }
+        String projectId = projects.projectOfTask(e.taskId()).orElse(null);
+        if (projectId == null) {
+            return;
+        }
+        String who = e.assigneeId() == null || e.assigneeId().isBlank() ? "对方" : e.assigneeId();
+        enqueue(projectId, ProjectCommand.SOURCE_HUMAN, null,
+                "人类任务「" + e.title() + "」（任务 " + e.taskId() + "）派给 " + who + " 后超过 " + e.hours()
+                        + " 小时仍未接受。请重新安排（换人、拆小、调整范围或自己接手），或升级给所有者。",
+                "human-overdue:" + e.taskId());
+    }
+
     private void enqueue(String projectId, String source, String sender, String content, String key) {
         try {
             commands.enqueue(projectId, source, sender, content, key);

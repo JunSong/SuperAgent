@@ -204,6 +204,30 @@ class NoticeServiceTest {
     }
 
     @Test
+    void aTaskNotTakenInTimeRemindsThePersonAndTellsTheAsker() {
+        Task t1 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));
+        Mockito.when(t1.assigneeType()).thenReturn(AssigneeType.USER);
+        Mockito.when(t1.assigneeUserId()).thenReturn("bob");
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.ASSIGNED);
+
+        service.onHumanTaskOverdue(new NoticeEvents.HumanTaskOverdue("t1", "ada", "对账", "bob", 26));
+        assertThat(service.list("bob")).singleElement().satisfies(n -> {
+            assertThat(n.kind()).isEqualTo("confirm");
+            assertThat(n.title()).contains("对账", "26 小时");
+        });
+        assertThat(service.list("ada")).singleElement().satisfies(n -> {
+            assertThat(n.kind()).isEqualTo("confirm");
+            assertThat(n.title()).contains("对账", "26 小时");
+        });
+
+        // Taken: the reminders go away.
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.ACCEPTED);
+        assertThat(service.list("bob")).isEmpty();
+        assertThat(service.list("ada")).isEmpty();
+    }
+
+    @Test
     void aTaskNothingWaitsOnAnyMoreLeavesTheListEvenWithoutItsEvent() {
         Task t1 = Mockito.mock(Task.class);
         Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));

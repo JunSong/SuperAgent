@@ -28,7 +28,7 @@ class HumanTaskNoticeFeedTest {
     private final TaskStore tasks = Mockito.mock(TaskStore.class);
     private final CompanyService companies = Mockito.mock(CompanyService.class);
     private final List<Object> published = new ArrayList<>();
-    private final HumanTaskNoticeFeed feed = new HumanTaskNoticeFeed(companies, tasks, published::add, 30);
+    private final HumanTaskNoticeFeed feed = new HumanTaskNoticeFeed(companies, tasks, published::add, 30, 1440);
 
     HumanTaskNoticeFeedTest() {
         Mockito.doAnswer(call -> {
@@ -60,6 +60,25 @@ class HumanTaskNoticeFeedTest {
         assertThat(published).containsExactly(
                 new NoticeEvents.HumanTaskChanged("t1", "ada", "对账", "bob", "rejected", "这周不在我范围"),
                 new NoticeEvents.HumanTaskChanged("t2", "ada", "对账", "bob", "blocked", "等权限"));
+    }
+
+    @Test
+    void aTaskLeftUnacceptedPastTheLimitBecomesAnOverdueEvent() {
+        Mockito.when(tasks.listTasks()).thenReturn(List.of(
+                task("t1", AssigneeType.USER, "bob", HumanTaskState.ASSIGNED, MergeState.NONE, null, null,
+                        Instant.now().minus(Duration.ofHours(26))),
+                task("t2", AssigneeType.USER, "bob", HumanTaskState.ASSIGNED, MergeState.NONE, null, null,
+                        Instant.now())));
+        feed.check();
+        assertThat(published).hasSize(2);
+        assertThat(published.get(0)).isInstanceOf(NoticeEvents.HumanTaskOverdue.class);
+        NoticeEvents.HumanTaskOverdue overdue = (NoticeEvents.HumanTaskOverdue) published.get(0);
+        assertThat(overdue.taskId()).isEqualTo("t1");
+        assertThat(overdue.owner()).isEqualTo("ada");
+        assertThat(overdue.assigneeId()).isEqualTo("bob");
+        assertThat(overdue.hours()).isBetween(25L, 26L);
+        assertThat(published.get(1)).isEqualTo(new NoticeEvents.HumanTaskChanged("t2", "ada", "对账", "bob",
+                "assigned", null));
     }
 
     @Test

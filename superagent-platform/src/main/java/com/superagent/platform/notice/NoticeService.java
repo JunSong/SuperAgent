@@ -281,6 +281,29 @@ public class NoticeService {
         });
     }
 
+    /**
+     * A task handed to a person that went past the accept time: remind them, and tell whoever asked so they can nudge,
+     * reassign or take the task back (the project's SuperAgent gets the same signal as a command).
+     */
+    @EventListener
+    public void onHumanTaskOverdue(NoticeEvents.HumanTaskOverdue e) {
+        guard(() -> {
+            String who = name(e.assigneeId(), "对方");
+            String askedBy = name(e.owner(), "负责人");
+            if (e.assigneeId() != null) {
+                upsertIfChanged(e.assigneeId(), "human:" + e.taskId(), Notice.Kind.CONFIRM,
+                        "「" + e.title() + "」派给你后 " + e.hours() + " 小时还没接",
+                        "请尽快接受；做不了就拒绝，并说明原因。", askedBy, "task", e.taskId());
+            }
+            if (e.owner() == null || e.owner().equals(e.assigneeId())) {
+                return;
+            }
+            upsertIfChanged(e.owner(), "human-told:" + e.taskId(), Notice.Kind.CONFIRM,
+                    "「" + e.title() + "」派给 " + who + " 后 " + e.hours() + " 小时还没接",
+                    "可以催一下对方、换个人派，或调整范围后重新派。", who, "task", e.taskId());
+        });
+    }
+
     /** A delivery that stopped for a person: it waits on them until it is merged or sent back. */
     @EventListener
     public void onMergeWaiting(NoticeEvents.TaskMergeWaiting e) {
@@ -506,6 +529,7 @@ public class NoticeService {
         }
         boolean waits = mine ? n.owner().equals(task.assigneeUserId()) && task.humanState() == HumanTaskState.ASSIGNED
                 : told ? task.humanState() == HumanTaskState.REJECTED || task.humanState() == HumanTaskState.BLOCKED
+                        || task.humanState() == HumanTaskState.ASSIGNED
                 : task.mergeState() == MergeState.PENDING;
         return waits ? n : save(n.with(Notice.Kind.TRACK, Notice.State.OPEN, n.title(), null, n.actor()));
     }
