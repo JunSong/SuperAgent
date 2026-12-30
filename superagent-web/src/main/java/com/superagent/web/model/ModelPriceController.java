@@ -26,7 +26,7 @@ public class ModelPriceController {
     private com.superagent.cost.ModelCapabilities capabilities;
     /** Optional: proposals to change those profiles from what tasks actually showed. */
     private com.superagent.cost.ModelCapabilityProposals proposals;
-    /** Optional: the fixed evaluation set a proposal must pass before it can be approved. */
+    /** Optional: the smoke-check prompts a model can be run against by hand; proposals do not wait for them. */
     private com.superagent.cost.ModelEvaluations evaluations;
     /** Optional: the router, for the company's ability-vs-price weighting. */
     private com.superagent.cost.routing.TaskModelRouter router;
@@ -112,7 +112,7 @@ public class ModelPriceController {
                 router.saveAbilityWeight(req.abilityWeight())));
     }
 
-    /** The company's own yardstick per kind of work: prompts a model must answer before a proposal can pass. */
+    /** The company's optional smoke-check prompts per kind of work; approving a proposal does not wait for them. */
     @GetMapping(ApiPaths.ADMIN_MODEL_PRICES + "/capability/eval-set")
     public ApiResponse<java.util.Map<String, java.util.List<com.superagent.cost.ModelEvaluations.Prompt>>> evalSet() {
         return ApiResponse.ok(evaluations == null ? java.util.Map.of() : evaluations.set());
@@ -124,7 +124,7 @@ public class ModelPriceController {
         return ApiResponse.ok(evaluations.saveSet(req == null ? java.util.Map.of() : req));
     }
 
-    /** Runs a model against its tag's prompts now; approving a proposal for that tag waits for a pass. */
+    /** Runs a model against its tag's prompts now for a quick check; approving a proposal does not wait for it. */
     @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/capability/evaluate")
     public ApiResponse<com.superagent.cost.ModelEvaluations.Result> evaluate(
             @RequestParam String model, @RequestParam String tag) {

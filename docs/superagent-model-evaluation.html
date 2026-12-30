@@ -7,7 +7,7 @@
 @media(max-width:700px){.page{padding:30px 18px 54px}h1{font-size:26px}h2{font-size:21px}.toc nav{grid-template-columns:1fr}.lead{font-size:16px}.toplink{display:none}}
 @media print{body{background:white;color:#111}.page{padding:0;max-width:none}.toc{display:none}a{color:inherit}a.toplink{display:none}}
 </style></head>
-<body><main class="page" id="top"><header><div class="eyebrow">ORYXWORK / MODEL EVALUATION</div><h1>模型评测：评什么，做到哪一步</h1><p class="lead">OryxWork 不训练模型，也不是模型评测平台。它交付的是“模型 + CLI + Harness + 工具”跑完一件工作的结果。评测要服务这个结果：一是我们自己的改动不能让平台变差，二是给客户选的模型要在他们自己的工作上站得住。</p><p class="meta">核对日期：2026-12-20 · 代码基线：<code>4c61da0e</code> + 当前工作树 · 文档状态：结论 + 方案（待实施）</p></header>
+<body><main class="page" id="top"><header><div class="eyebrow">ORYXWORK / MODEL EVALUATION</div><h1>模型评测：评什么，做到哪一步</h1><p class="lead">OryxWork 不训练模型，也不是模型评测平台。它交付的是“模型 + CLI + Harness + 工具”跑完一件工作的结果。评测要服务这个结果：一是我们自己的改动不能让平台变差，二是给客户选的模型要在他们自己的工作上站得住。</p><p class="meta">核对日期：2026-12-30 · 代码基线：<code>a807c7e9</code> + 当前工作树 · 文档状态：结论 + 方案（部分实施：6.2、第 7 节已完成；5、6.1、6.3 待做）</p></header>
 
 <div class="verdict">
 <p><strong>结论：</strong>不做通用的模型评测平台，也不让客户写评测题。做两件事：</p>
@@ -15,7 +15,7 @@
 <li><strong>平台回归评测</strong>（研发用，优先级最高）：一组固定的真实任务，在真实 Worker 沙箱里用真实 CLI 跑完整流程，按终态判分，每晚和发版前跑，和上一版比较。它防的是我们自己的改动和 CLI 升级把平台弄坏。</li>
 <li><strong>按真实结果评模型</strong>（客户侧，已有八成）：模型好不好，以这家公司近 30 天任务的成功率、返工、人工介入为准；新模型先进 A/B 小流量，样本够了再由提案调分。</li>
 </ol>
-<p>现有的“固定评测集门槛”（每标签 10 题、答案包含某段文字即通过）测错了对象，从提案转正的门槛降为可选的冒烟检查。</p>
+<p>现有的“固定评测集门槛”（每标签 10 题、答案包含某段文字即通过）测错了对象，现已从提案转正的门槛降为可选的冒烟检查，提案只认真实任务结果。</p>
 </div>
 
 <details class="toc" open><summary>本文目录</summary><nav aria-label="本文目录"><a href="#s1">1. 业界怎么做模型评测</a><a href="#s2">2. OryxWork 要评的是什么</a><a href="#s3">3. 为什么不做通用评测平台</a><a href="#s4">4. 现有代码</a><a href="#s5">5. 方案一：平台回归评测</a><a href="#s6">6. 方案二：按真实结果评模型</a><a href="#s7">7. 固定评测集怎么处理</a><a href="#s8">8. 分阶段与验收</a><a href="#s9">9. 不做的事</a></nav></details>
@@ -59,7 +59,7 @@
 <tr><td>能力档案</td><td><span class="badge done">已有</span></td><td>每个模型在 coding / writing / reasoning / chinese / speed / tools 六个标签上的分数，带来源、置信度、复核到期；路由按“能力 0.6 + 价格 0.4”确定性打分，低于 0.5 排除</td><td><code>ModelCapability</code>、<code>ModelCapabilities</code>、<code>TaskModelRouter</code></td></tr>
 <tr><td>结果提案</td><td><span class="badge done">已有</span></td><td>近 30 天按任务流程统计各模型成功占比（成功 /（成功 + 返工 + 人工介入）），至少 20 个结论、变化至少 10% 才提案；模型发版时提复核；每周一自动跑；管理员审批，通过写档案（版本 +1、可回滚）</td><td><code>ModelCapabilityProposals</code></td></tr>
 <tr><td>对照实验</td><td><span class="badge done">已有</span></td><td>按任务 id 稳定分到 A/B，路由直接用该组模型，失败不升档以免污染对比；按组统计每次成功成本与失败率，给出结论（样本不足 &lt;10 / 打平 / A 或 B 更好 / 便宜但更差）</td><td><code>ObsExperimentService</code>、<code>TaskModelRouter.experiment</code></td></tr>
-<tr><td>固定评测集</td><td><span class="badge partial">测错对象</span></td><td>每标签最多 10 题，题干 + 答案须包含的文字；通过 <code>ModelCall.ask</code> 直接问模型 API，全部包含即通过；只用于拦截提案转正。有接口，前端没有入口</td><td><code>ModelEvaluations</code>、<code>ModelCapabilityProposals.approve</code></td></tr>
+<tr><td>固定评测集</td><td><span class="badge done">可选冒烟检查</span></td><td>每标签最多 10 题，题干 + 答案须包含的文字；通过 <code>ModelCall.ask</code> 直接问模型 API，全部包含即通过；已不再拦截提案转正，保留为可选的冒烟检查。有接口，前端没有入口</td><td><code>ModelEvaluations</code></td></tr>
 <tr><td>平台回归评测</td><td><span class="badge plan">没有</span></td><td>—</td><td>仅有零散的单元测试与网关的二进制往返测试（<code>ManagedCliBinaryGatewayE2ETest</code>），没有跑完整任务的回归</td></tr>
 </tbody></table></div>
 <p>固定评测集的问题在于它和 OryxWork 交付的东西脱节：</p>
@@ -113,18 +113,18 @@
 <li>实验沿用现有结论规则（每组至少 10 个、成本差 10% 以上才算有差别、失败率差 10 个百分点以上判“便宜但更差”）；结论出来后提议结束实验，并生成能力提案。</li>
 <li>没开实验的新模型照常可用，只是能力档案为空（路由视为中性 0.5），不被排除也不被优先。</li>
 </ul>
-<h3 id="s6-2">6.2 提案只认真实结果<span class="badge plan">待开发</span></h3>
+<h3 id="s6-2">6.2 提案只认真实结果<span class="badge done">已实现</span></h3>
 <ul>
-<li>提案转正不再要求通过固定评测集；样本门槛（20 个结论、10% 变化）保留。</li>
-<li>提案页显示样本构成：哪些工作类型、成功/返工/人工介入各多少，便于管理员判断样本是否有代表性。</li>
-<li>质量信号里用户采纳、用户修改目前没进提案计算，加入作为辅助指标（只展示，不直接改分）。</li>
+<li><code>ModelCapabilityProposals.approve</code> 不再检查固定评测集；样本门槛（20 个结论、10% 变化）保留。</li>
+<li>提案页显示样本构成：工作类型（标签）、成功 / 返工 / 人工介入各多少，便于管理员判断样本是否有代表性。</li>
+<li>质量信号里的用户采纳、用户修改进入提案页的样本构成作为辅助指标，只展示，不直接改分。</li>
 </ul>
 <h3 id="s6-3">6.3 管理员能看到什么</h3>
 <p>“模型列表 → 能力档案”里每个模型显示：近 30 天各工作类型的成功率与每次成功成本、正在进行的实验、待审批的提案。管理员不需要懂评测，只看“这个模型在我们公司的活上表现怎样”。</p>
 
-<h2 id="s7">7. 固定评测集怎么处理<span class="badge plan">待开发</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
+<h2 id="s7">7. 固定评测集怎么处理<span class="badge done">已实现</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
 <ul>
-<li><strong>从门槛降为冒烟检查：</strong>去掉 <code>ModelCapabilityProposals.approve</code> 里“未通过评测集不能转正”的限制。评测集保留为可选工具：管理员想快速确认一个模型能否按格式回答、有没有被中转降配时手动跑。</li>
+<li><strong>从门槛降为冒烟检查：</strong>已去掉 <code>ModelCapabilityProposals.approve</code> 里“未通过评测集不能转正”的限制。评测集保留为可选工具：管理员想快速确认一个模型能否按格式回答、有没有被中转降配时手动跑。</li>
 <li><strong>不做界面投入：</strong>维持接口，不专门做评测题编辑页。</li>
 <li><strong>以后若要客户侧评测，用历史任务重放：</strong>从这家公司已完成、已验收的任务里挑几条，用候选模型在沙箱里重跑，按原任务的验证步骤判分。它评的是完整工作且题目不需要人写，比手写题有意义。是否要做，看客户在 6.1 的 A/B 之外是否还有“上线前就想知道”的需求，目前不排期。</li>
 </ul>
@@ -133,7 +133,7 @@
 <div class="table-wrap"><table><thead><tr><th>阶段</th><th>内容</th><th>验收</th></tr></thead><tbody>
 <tr><td>E1 回归评测最小版</td><td><code>superagent-eval</code> 驱动器；首批 12 个用例（编码 4、写作 3、对话工具 3、安全 2）；便宜参考模型；手动触发；文本报告</td><td>对当前 main 跑出基线；人为引入一个已知回归（如回退 413 修复）能被标出</td></tr>
 <tr><td>E2 回归评测完整版</td><td>扩到 24 个用例；两个参考模型；每晚定时 + 发版前；成本与轮数对比；失败链接到 X-ray</td><td>连续一周每晚出报告；发版清单里有评测结果一项</td></tr>
-<tr><td>E3 客户侧串联</td><td>新模型提议 A/B；实验结论生成提案；提案去掉评测集门槛；能力档案页展示近 30 天结果与实验</td><td>新加模型后能一键开实验；实验结论出来后出现提案；管理员在档案页能看到各工作类型的成功率与成本</td></tr>
+<tr><td>E3 客户侧串联（进行中）</td><td>已完成：提案去掉评测集门槛、提案页显示样本构成；待做：新模型提议 A/B、实验结论生成提案、能力档案页展示近 30 天结果与实验</td><td>提案页能看样本构成、通过不依赖评测集（已满足）；新加模型后能一键开实验；实验结论出来后出现提案；管理员在档案页能看到各工作类型的成功率与成本</td></tr>
 </tbody></table></div>
 <p>E1 不依赖 E3，可以先做；E3 改动小，可与 E1 并行。</p>
 

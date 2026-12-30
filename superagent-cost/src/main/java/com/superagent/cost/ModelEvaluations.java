@@ -17,9 +17,9 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * A small fixed evaluation set per kind of work, and the record of which model passed it. A proposal to change a
- * model's score cannot be approved until that model has passed the set: the set is the company's own yardstick, and
- * running it costs a few calls, so it is run explicitly rather than on every proposal.
+ * A small optional evaluation set per kind of work, and the record of which model passed it. It is a quick smoke
+ * check, not a gate: approving a capability proposal no longer waits for it, and an admin runs it by hand when they
+ * want to confirm a model answers in the expected format.
  */
 @Service
 public class ModelEvaluations {
@@ -149,7 +149,7 @@ public class ModelEvaluations {
         return out;
     }
 
-    /** Whether this model passed its tag's set, when the company keeps one; false until it has been run and passed. */
+    /** Whether this model has passed its tag's set, when the company keeps one; false until it has been run and passed. */
     public boolean passed(String model, String tag) {
         if (set().getOrDefault(tag, List.of()).isEmpty()) {
             return true;

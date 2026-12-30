@@ -52,17 +52,11 @@ public class ModelCapabilityProposals {
     }
     private ObsStatsStore stats; // null in tests: nothing to propose from
     private CompanyStore companies; // null in tests: no weekly run
-    private ModelEvaluations evaluations; // null in tests: no gate
     private ModelPriceService prices; // null in tests: no release check
 
     @Autowired(required = false)
     void setPrices(ModelPriceService prices) {
         this.prices = prices;
-    }
-
-    @Autowired(required = false)
-    void setEvaluations(ModelEvaluations evaluations) {
-        this.evaluations = evaluations;
     }
 
     public ModelCapabilityProposals(SystemSettingStore store, ModelCapabilities capabilities) {
@@ -80,9 +74,19 @@ public class ModelCapabilityProposals {
         this.companies = companies;
     }
 
+    /**
+     * {@code success}, {@code rework} and {@code human} are the outcome signals behind the score; {@code userAccept}
+     * and {@code userEdit} are shown beside them, never folded into the score.
+     */
     public record Proposal(String id, String model, String tag, double score, int runs, double confidence,
-                           String source, String status, Instant createdAt) {
+                           String source, String status, Instant createdAt, int success, int rework, int human,
+                           int userAccept, int userEdit) {
         public static final String PENDING = "PENDING", APPROVED = "APPROVED", REJECTED = "REJECTED";
+
+        Proposal withStatus(String next) {
+            return new Proposal(id, model, tag, score, runs, confidence, source, next, createdAt, success, rework, human,
+                    userAccept, userEdit);
+        }
     }
 
     /** Monday morning, per company: what the last month says about the models' scores. */
@@ -120,8 +124,10 @@ public class ModelCapabilityProposals {
         }
         Instant now = Instant.now();
         Instant from = now.minus(WINDOW);
-        Map<String, int[]> byModel = new LinkedHashMap<>(); // model -> [success, reaches a verdict]
-        Map<String, String> tagOf = new LinkedHashMap<>();
+        // (model, tag) -> [success, reaches a verdict, rework, human, user accept, user edit]
+        record Work(String model, String tag) {
+        }
+        Map<Work, int[]> byWork = new LinkedHashMap<>();
         for (ObsStatsStore.QualityRow q : stats.quality(from, now, true)) {
             if (q.model() == null || q.model().isBlank()) {
                 continue;
@@ -130,23 +136,32 @@ public class ModelCapabilityProposals {
             if (tag == null || !ModelCapability.TAGS.contains(tag)) {
                 continue;
             }
-            int[] n = byModel.computeIfAbsent(q.model(), k -> new int[2]);
-            tagOf.put(q.model(), tag);
+            int[] n = byWork.computeIfAbsent(new Work(q.model(), tag), k -> new int[6]);
             if (com.superagent.core.observability.QualityType.SUCCESS.name().equals(q.type())) {
                 n[0] += q.count();
                 n[1] += q.count();
             } else if (com.superagent.core.observability.QualityType.REWORK.name().equals(q.type())
                     || com.superagent.core.observability.QualityType.HUMAN_INTERVENTION.name().equals(q.type())) {
                 n[1] += q.count();
+                if (com.superagent.core.observability.QualityType.REWORK.name().equals(q.type())) {
+                    n[2] += q.count();
+                } else {
+                    n[3] += q.count();
+                }
+            } else if (com.superagent.core.observability.QualityType.USER_ACCEPT.name().equals(q.type())) {
+                n[4] += q.count();
+            } else if (com.superagent.core.observability.QualityType.USER_EDIT.name().equals(q.type())) {
+                n[5] += q.count();
             }
         }
         List<Proposal> all = new ArrayList<>(readAll());
         List<Proposal> created = new ArrayList<>();
-        byModel.forEach((model, n) -> {
+        byWork.forEach((work, n) -> {
             if (n[1] < MIN_RUNS) {
                 return;
             }
-            String tag = tagOf.get(model);
+            String model = work.model();
+            String tag = work.tag();
             double score = Math.round((double) n[0] / n[1] * 100) / 100.0;
             double current = capabilities.get(model).map(c -> c.scores().getOrDefault(tag, 0.5)).orElse(0.5);
             if (Math.abs(score - current) < MIN_MOVE) {
@@ -158,7 +173,7 @@ public class ModelCapabilityProposals {
                 return;
             }
             Proposal p = new Proposal(UUID.randomUUID().toString(), model, tag, score, n[1],
-                    Math.min(1, n[1] / 100.0), "近 30 天任务结果", Proposal.PENDING, now);
+                    Math.min(1, n[1] / 100.0), "近 30 天任务结果", Proposal.PENDING, now, n[0], n[2], n[3], n[4], n[5]);
             all.add(p);
             created.add(p);
         });
@@ -196,7 +211,7 @@ public class ModelCapabilityProposals {
                     continue;
                 }
                 Proposal p = new Proposal(UUID.randomUUID().toString(), model, tag, score, 0, 0,
-                        "模型发版：" + was + " → " + release, Proposal.PENDING, Instant.now());
+                        "模型发版：" + was + " → " + release, Proposal.PENDING, Instant.now(), 0, 0, 0, 0, 0);
                 all.add(p);
                 created.add(p);
             }
@@ -234,11 +249,6 @@ public class ModelCapabilityProposals {
             if (!p.id().equals(id) || !Proposal.PENDING.equals(p.status())) {
                 continue;
             }
-            // The company's yardstick: when it keeps an evaluation set for this tag, the model must have passed it.
-            if (evaluations != null && !evaluations.passed(p.model(), p.tag())) {
-                throw new com.superagent.core.error.ConflictException(
-                        "「" + p.model() + "」还没通过「" + p.tag() + "」的评测集，先评测再通过这条提案");
-            }
             ModelCapability current = capabilities.get(p.model()).orElse(null);
             Map<String, Double> scores = new LinkedHashMap<>();
             if (current != null) {
@@ -250,8 +260,7 @@ public class ModelCapabilityProposals {
                     current == null ? null : current.maxContextTokens(), current == null ? "" : current.note(),
                     "提案通过（" + p.source() + "）", p.confidence(), null,
                     Instant.now().plus(java.time.Duration.ofDays(90)));
-            Proposal done = new Proposal(p.id(), p.model(), p.tag(), p.score(), p.runs(), p.confidence(), p.source(),
-                    Proposal.APPROVED, p.createdAt());
+            Proposal done = p.withStatus(Proposal.APPROVED);
             all.set(i, done);
             writeAll(all);
             return Optional.of(done);
@@ -266,8 +275,7 @@ public class ModelCapabilityProposals {
             if (!p.id().equals(id) || !Proposal.PENDING.equals(p.status())) {
                 continue;
             }
-            Proposal done = new Proposal(p.id(), p.model(), p.tag(), p.score(), p.runs(), p.confidence(), p.source(),
-                    Proposal.REJECTED, p.createdAt());
+            Proposal done = p.withStatus(Proposal.REJECTED);
             all.set(i, done);
             writeAll(all);
             return Optional.of(done);
@@ -287,7 +295,9 @@ public class ModelCapabilityProposals {
                         node.path("tag").asText(""), node.path("score").asDouble(), node.path("runs").asInt(),
                         node.path("confidence").asDouble(), node.path("source").asText(""),
                         node.path("status").asText(Proposal.PENDING),
-                        Instant.ofEpochMilli(node.path("createdAt").asLong(0))));
+                        Instant.ofEpochMilli(node.path("createdAt").asLong(0)),
+                        node.path("success").asInt(0), node.path("rework").asInt(0), node.path("human").asInt(0),
+                        node.path("userAccept").asInt(0), node.path("userEdit").asInt(0)));
             }
         } catch (Exception e) {
             log.warn("skipping malformed capability proposals: {}", e.getMessage());
@@ -308,6 +318,11 @@ public class ModelCapabilityProposals {
             row.put("source", p.source());
             row.put("status", p.status());
             row.put("createdAt", p.createdAt().toEpochMilli());
+            row.put("success", p.success());
+            row.put("rework", p.rework());
+            row.put("human", p.human());
+            row.put("userAccept", p.userAccept());
+            row.put("userEdit", p.userEdit());
             rows.add(row);
         }
         try {

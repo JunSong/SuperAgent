@@ -156,7 +156,16 @@ async function mpRenderCapabilities() {
   document.getElementById("mpCapProposalsTitle").textContent = L("mp.capProposals", { n: pending.length });
   document.getElementById("mpCapProposalRows").replaceChildren(...pending.map(p => {
     const tr = document.createElement("tr");
-    [p.model, p.tag + " → " + p.score, String(p.runs)].forEach(v => {
+    const sample = p.runs > 0
+      ? L("mp.capSampleText", {
+          ok: p.success || 0,
+          rework: p.rework || 0,
+          human: p.human || 0,
+          accept: p.userAccept || 0,
+          edit: p.userEdit || 0,
+        })
+      : "—";
+    [p.model, p.tag + " → " + p.score, String(p.runs), sample].forEach(v => {
       const td = document.createElement("td");
       td.textContent = v;
       tr.append(td);
