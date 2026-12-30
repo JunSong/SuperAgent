@@ -1,0 +1,60 @@
+name: arm64 build
+
+# The AtomGit hosted arm64 runner ships OpenJDK 17 but no Maven or Node, so this workflow installs
+# JDK 21, Maven 3.9 and Node 20 with the official setup plugins, then runs the database-free part
+# of CI: the UI script syntax check, the fast module tests and packaging the server and worker jars.
+on:
+  workflow_dispatch:
+
+env:
+  FAST_MODULES: superagent-core,superagent-api,superagent-plugin-api,superagent-worker-protocol,superagent-permission,superagent-runtime,superagent-company-mcp,superagent-cost,superagent-embedding,superagent-worker,superagent-worker-remote,superagent-worker-hub,superagent-worker-tck,superagent-plugins/coding,superagent-plugins/complex,superagent-plugins/writing
+
+jobs:
+  build:
+    name: arm64 build and fast tests
+    runs-on: [ubuntu-latest, arm64, small]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source code
+        uses: checkout
+
+      - name: Show architecture and system
+        run: |
+          uname -a
+          cat /etc/os-release
+          nproc
+          free -h
+          df -h /
+
+      - name: Setup JDK 21 and Maven 3.9
+        uses: setup-jdk
+        with:
+          jdk-version: '21'
+          maven-version: '3.9.15'
+
+      - name: Setup Node.js 20
+        uses: setup-node
+        with:
+          node-version: '20'
+
+      - name: Verify toolchain
+        run: |
+          id
+          java -version
+          mvn -version
+          node --version
+
+      - name: UI script syntax
+        run: |
+          for f in superagent-ui/src/main/resources/static/js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Build fast modules and dependencies
+        run: mvn -B -ntp -pl "$FAST_MODULES" -am install -Dmaven.test.skip=true
+
+      - name: Test fast modules
+        run: mvn -B -ntp -pl "$FAST_MODULES" test
+
+      - name: Package server and worker
+        run: mvn -B -ntp -pl superagent-server,superagent-worker -am package -DskipTests
