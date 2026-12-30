@@ -106,6 +106,8 @@ public class InboxService implements SmartLifecycle {
     private com.superagent.event.cluster.ProjectNudgeService projectNudge;
     /** The daily overview, when it is also pushed to the owner's channels; null in tests. */
     private com.superagent.event.InboxDigestService digest;
+    /** What corrections suggest changing, included in Monday's digest; null in tests. */
+    private com.superagent.event.InboxRuleSuggestions ruleSuggestions;
     /** Wall clock; a test sets it so ingested and ticked times line up. */
     private java.util.function.Supplier<Instant> clock = Instant::now;
 
@@ -160,6 +162,11 @@ public class InboxService implements SmartLifecycle {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDigest(com.superagent.event.InboxDigestService digest) {
         this.digest = digest;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRuleSuggestions(com.superagent.event.InboxRuleSuggestions ruleSuggestions) {
+        this.ruleSuggestions = ruleSuggestions;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -376,7 +383,7 @@ public class InboxService implements SmartLifecycle {
                             && !local.toLocalDate().equals(s.lastDigestDate())) {
                         runWindow(s.owner(), type, EventPriority.P2, now);
                         update(s.owner(), type, cur -> cur.withRuns(local.toLocalDate(), cur.lastHourlyAt()));
-                        pushDigest(s.owner());
+                        pushDigest(s.owner(), local.toLocalDate());
                     }
                 } catch (RuntimeException ex) {
                     log.warn("inbox tick failed for {}: {}", s.owner(), ex.getMessage());
@@ -508,15 +515,34 @@ public class InboxService implements SmartLifecycle {
      * once: routine messages by conversation, unhandled urgent ones, open to-dos. Off by default so channels aren't
      * awash with summaries nobody asked for.
      */
-    private void pushDigest(String owner) {
+    private void pushDigest(String owner, LocalDate date) {
         if (digest == null || settings == null || !com.superagent.core.inbox.InboxSettings.digestPush(settings.all())) {
             return;
         }
         var overview = digest.compose(owner);
-        if (overview.groups().isEmpty() && overview.missed().isEmpty() && overview.openTodos().isEmpty()) {
+        boolean hasOverview = !overview.groups().isEmpty() || !overview.missed().isEmpty()
+                || !overview.openTodos().isEmpty();
+        String weekly = null;
+        if (ruleSuggestions != null && date.getDayOfWeek() == java.time.DayOfWeek.MONDAY) {
+            var summary = ruleSuggestions.weekly(owner);
+            if (summary.corrections() > 0 || !summary.suggestions().isEmpty()) {
+                weekly = summary.text();
+            }
+        }
+        if (!hasOverview && weekly == null) {
             return;
         }
-        onNotify(new InboxNotifyRequested(owner, "【今日简报】\n" + overview.text()));
+        StringBuilder text = new StringBuilder();
+        if (hasOverview) {
+            text.append("【今日简报】\n").append(overview.text());
+        }
+        if (weekly != null) {
+            if (text.length() > 0) {
+                text.append("\n\n");
+            }
+            text.append(weekly);
+        }
+        onNotify(new InboxNotifyRequested(owner, text.toString()));
     }
 
     /** The company's digest time when an administrator set one; otherwise the source's own. */

@@ -83,7 +83,11 @@ class AutoTaskRulesTest {
     }
 
     private InboxEvent message(EventPriority priority, String text) {
-        return new InboxEvent("e1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老板",
+        return message("e1", priority, text);
+    }
+
+    private InboxEvent message(String id, EventPriority priority, String text) {
+        return new InboxEvent(id, "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老板",
                 text, true, null, priority, "理由", false, null, NOW, NOW, NOW, "text", null, "user", null, null, null,
                 null, null);
     }
@@ -172,9 +176,9 @@ class AutoTaskRulesTest {
         clusterStore.save(second);
         clusterStore.save(other);
 
-        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快出报价单"), first)).isNotNull();
-        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快确认方案"), second)).isNull();
-        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快确认方案"), other)).isNotNull();
+        assertThat(rules.maybePropose(message("e2", EventPriority.P0, "请尽快出报价单"), first)).isNotNull();
+        assertThat(rules.maybePropose(message("e3", EventPriority.P0, "请尽快确认方案"), second)).isNull();
+        assertThat(rules.maybePropose(message("e4", EventPriority.P0, "请尽快确认方案"), other)).isNotNull();
     }
 
     @Test
@@ -227,7 +231,9 @@ class AutoTaskRulesTest {
 
         assertThat(todo).isNotNull();
         assertThat(todo.status()).isEqualTo(InboxTodo.TodoStatus.OPEN);
-        org.mockito.Mockito.verifyNoInteractions(tasks);
+        org.mockito.Mockito.verify(tasks, org.mockito.Mockito.never()).create(
+                org.mockito.ArgumentMatchers.any(com.superagent.api.task.CreateTaskRequest.class),
+                org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test
@@ -251,7 +257,9 @@ class AutoTaskRulesTest {
 
         assertThat(todo).isNotNull();
         assertThat(todo.status()).isEqualTo(InboxTodo.TodoStatus.OPEN);
-        org.mockito.Mockito.verifyNoInteractions(tasks);
+        org.mockito.Mockito.verify(tasks, org.mockito.Mockito.never()).create(
+                org.mockito.ArgumentMatchers.any(com.superagent.api.task.CreateTaskRequest.class),
+                org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test
@@ -262,5 +270,101 @@ class AutoTaskRulesTest {
                 InboxTodo.TodoStatus.OPEN, null, NOW, NOW));
 
         assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快出一份新的报价单"), cluster())).isNull();
+    }
+
+    @Test
+    void theSameSourceMessageIsNeverProposedTwice() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+        todos.add(new InboxTodo("t0", "ada", "可能的任务：别的标题", "别的内容", null, null, "e1", "群",
+                InboxTodo.TodoStatus.OPEN, null, NOW, NOW));
+
+        assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), cluster())).isNull();
+        assertThat(todos).hasSize(1);
+        assertThat(decisions).isEmpty();
+    }
+
+    @Test
+    void anUnfinishedTaskWithTheSameWorkStopsANewProposal() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+        com.superagent.task.TaskService tasks = org.mockito.Mockito.mock(com.superagent.task.TaskService.class);
+        com.superagent.api.task.TaskDto existing =
+                org.mockito.Mockito.mock(com.superagent.api.task.TaskDto.class);
+        org.mockito.Mockito.when(existing.title()).thenReturn("请尽快出报价单");
+        org.mockito.Mockito.when(existing.status()).thenReturn("running");
+        org.mockito.Mockito.when(tasks.list("ada")).thenReturn(List.of(existing));
+        rules.setTasks(tasks);
+
+        assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), cluster())).isNull();
+
+        assertThat(todos).isEmpty();
+        assertThat(decisions).extracting(EventDecision::reason)
+                .anyMatch(reason -> reason.contains("已有未完成任务"));
+    }
+
+    @Test
+    void anUnfinishedTaskAlsoStopsDirectCreation() {
+        values.put(InboxSettings.AUTO_TASK, "create");
+        SenderVerifier verifier = org.mockito.Mockito.mock(SenderVerifier.class);
+        org.mockito.Mockito.when(verifier.trusted("feishu", "u1")).thenReturn(true);
+        com.superagent.task.TaskService tasks = org.mockito.Mockito.mock(com.superagent.task.TaskService.class);
+        com.superagent.api.task.TaskDto existing =
+                org.mockito.Mockito.mock(com.superagent.api.task.TaskDto.class);
+        org.mockito.Mockito.when(existing.title()).thenReturn("请尽快出报价单");
+        org.mockito.Mockito.when(existing.status()).thenReturn("pending");
+        org.mockito.Mockito.when(tasks.list("ada")).thenReturn(List.of(existing));
+        rules.setVerifier(verifier);
+        rules.setTasks(tasks);
+
+        assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), cluster())).isNull();
+
+        org.mockito.Mockito.verify(tasks, org.mockito.Mockito.never()).create(
+                org.mockito.ArgumentMatchers.any(com.superagent.api.task.CreateTaskRequest.class),
+                org.mockito.ArgumentMatchers.anyString());
+        assertThat(todos).isEmpty();
+    }
+
+    @Test
+    void aFinishedTaskDoesNotBlockNewWork() {
+        values.put(InboxSettings.AUTO_TASK, "create");
+        SenderVerifier verifier = org.mockito.Mockito.mock(SenderVerifier.class);
+        org.mockito.Mockito.when(verifier.trusted("feishu", "u1")).thenReturn(true);
+        com.superagent.task.TaskService tasks = org.mockito.Mockito.mock(com.superagent.task.TaskService.class);
+        com.superagent.api.task.TaskDto done = org.mockito.Mockito.mock(com.superagent.api.task.TaskDto.class);
+        org.mockito.Mockito.when(done.title()).thenReturn("请尽快出报价单");
+        org.mockito.Mockito.when(done.status()).thenReturn("done");
+        org.mockito.Mockito.when(tasks.list("ada")).thenReturn(List.of(done));
+        com.superagent.api.task.TaskDto created = org.mockito.Mockito.mock(com.superagent.api.task.TaskDto.class);
+        org.mockito.Mockito.when(created.id()).thenReturn("task-2");
+        org.mockito.Mockito.when(tasks.create(
+                org.mockito.ArgumentMatchers.any(com.superagent.api.task.CreateTaskRequest.class),
+                org.mockito.ArgumentMatchers.eq("ada"))).thenReturn(created);
+        rules.setVerifier(verifier);
+        rules.setTasks(tasks);
+
+        InboxTodo todo = rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), cluster());
+
+        assertThat(todo).isNotNull();
+        assertThat(todo.status()).isEqualTo(InboxTodo.TodoStatus.TASKED);
+        assertThat(todo.taskId()).isEqualTo("task-2");
+    }
+
+    @Test
+    void codingWorkIsOnlyProposedEvenInCreateMode() {
+        values.put(InboxSettings.AUTO_TASK, "create");
+        values.put(InboxSettings.AUTO_TASK_RISK, "发给客户");
+        SenderVerifier verifier = org.mockito.Mockito.mock(SenderVerifier.class);
+        org.mockito.Mockito.when(verifier.trusted("feishu", "u1")).thenReturn(true);
+        com.superagent.task.TaskService tasks = org.mockito.Mockito.mock(com.superagent.task.TaskService.class);
+        rules.setVerifier(verifier);
+        rules.setTasks(tasks);
+
+        InboxTodo todo = rules.maybePropose(message(EventPriority.P1, "请尽快改一下登录代码"), cluster());
+
+        assertThat(todo).isNotNull();
+        assertThat(todo.status()).isEqualTo(InboxTodo.TodoStatus.OPEN);
+        assertThat(todo.taskId()).isNull();
+        org.mockito.Mockito.verify(tasks, org.mockito.Mockito.never()).create(
+                org.mockito.ArgumentMatchers.any(com.superagent.api.task.CreateTaskRequest.class),
+                org.mockito.ArgumentMatchers.anyString());
     }
 }

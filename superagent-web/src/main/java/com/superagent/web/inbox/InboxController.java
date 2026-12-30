@@ -66,6 +66,12 @@ public class InboxController {
         return ApiResponse.ok(suggestions.list(auth.getName()));
     }
 
+    /** This week's corrections and the rules worth considering, the same text a weekly push would send. */
+    @GetMapping(ApiPaths.INBOX + "/rule-suggestions/weekly")
+    public ApiResponse<com.superagent.api.inbox.RuleSuggestionWeeklyDto> weeklySuggestions(Authentication auth) {
+        return ApiResponse.ok(suggestions.weekly(auth.getName()));
+    }
+
     /** A digest item the person wants to act on: becomes a to-do of theirs, with the message attached. */
     @PostMapping(ApiPaths.INBOX + "/digest/items/{id}/todo")
     public ApiResponse<InboxTodoDto> digestItemToTodo(@PathVariable String id,

@@ -14,6 +14,7 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
   getInboxSuggestions: () => fetch("/api/v1/inbox/rule-suggestions").then(r => r.json()),
+  getInboxWeeklySuggestions: () => fetch("/api/v1/inbox/rule-suggestions/weekly").then(r => r.json()),
   getPersonalWorkers: () => fetch("/api/v1/settings/personal-workers").then(r => r.json()),
   putPersonalWorkers: body => fetch("/api/v1/settings/personal-workers", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -58,14 +59,25 @@ const listOf = value => (value || "").split(",").map(s => s.trim()).filter(Boole
 async function renderInboxSuggestions() {
   if (!sel.inboxSuggestions) return;
   let list = [];
+  let weekly = null;
   try {
-    const res = await api.getInboxSuggestions();
+    const [res, weeklyRes] = await Promise.all([
+      api.getInboxSuggestions(),
+      api.getInboxWeeklySuggestions().catch(() => null),
+    ]);
     list = (res && res.data) || [];
+    weekly = (weeklyRes && weeklyRes.data) || null;
   } catch (e) {
     list = [];
   }
   sel.inboxSuggestionList.innerHTML = "";
-  sel.inboxSuggestions.hidden = list.length === 0;
+  const weeklyCount = (weekly && weekly.corrections) || 0;
+  sel.inboxSuggestions.hidden = list.length === 0 && weeklyCount === 0;
+  if (sel.inboxSuggestionWeekly) {
+    sel.inboxSuggestionWeekly.hidden = weeklyCount === 0;
+    sel.inboxSuggestionWeekly.textContent = weeklyCount > 0
+      ? L("settings.inboxSuggestionsWeekly", { n: weeklyCount }) : "";
+  }
   list.forEach(s => {
     const li = document.createElement("li");
     const text = document.createElement("span");
@@ -73,7 +85,11 @@ async function renderInboxSuggestions() {
     const apply = document.createElement("button");
     apply.type = "button";
     apply.className = "link-btn";
-    apply.textContent = L("settings.inboxSuggestionApply");
+    const labelKey = s.kind === "threshold" ? "settings.inboxSuggestionApplyThreshold"
+      : s.kind === "keyword" ? "settings.inboxSuggestionApplyKeyword"
+      : s.kind === "dnd" ? "settings.inboxSuggestionApplyDnd"
+      : "settings.inboxSuggestionApply";
+    apply.textContent = L(labelKey);
     apply.addEventListener("click", () => {
       if (s.kind === "keyword") {
         const words = listOf(sel.inboxBlockedKeywords.value);
@@ -83,6 +99,8 @@ async function renderInboxSuggestions() {
         const [start, end] = String(s.value).split("-");
         sel.inboxDndStart.value = start || "";
         sel.inboxDndEnd.value = end || "";
+      } else if (s.kind === "threshold") {
+        sel.inboxActionThreshold.value = s.value;
       } else {
         const values = listOf(sel.inboxBlockedSources.value);
         if (!values.includes(s.value)) values.push(s.value);
@@ -233,6 +251,7 @@ const sel = {
   inboxMergeWindowDays: document.getElementById("sfInboxMergeWindowDays"),
   inboxRetentionDays: document.getElementById("sfInboxRetentionDays"),
   inboxSuggestions: document.getElementById("sfInboxSuggestions"),
+  inboxSuggestionWeekly: document.getElementById("sfInboxSuggestionWeekly"),
   inboxSuggestionList: document.getElementById("sfInboxSuggestionList"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleText: document.getElementById("sfDocStyleText"),

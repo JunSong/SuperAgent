@@ -72,6 +72,12 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
     }
 
     @Override
+    public List<ChannelOutboxMessage> recentAll(int limit) {
+        return jdbc.query("SELECT * FROM channel_outbox WHERE company_id = ? ORDER BY created_at DESC LIMIT ?",
+                mapper, TenantSchema.company(), limit);
+    }
+
+    @Override
     public java.util.Optional<ChannelOutboxMessage> find(String id) {
         return jdbc.query("SELECT * FROM channel_outbox WHERE company_id = ? AND id = ?", mapper,
                 TenantSchema.company(), id).stream().findFirst();
@@ -92,6 +98,22 @@ public class PgChannelOutboxStore implements ChannelOutboxStore {
         return jdbc.update("DELETE FROM channel_outbox WHERE company_id = ? AND updated_at < ? "
                         + "AND status IN ('sent', 'failed')",
                 TenantSchema.company(), PgTime.ts(cutoff));
+    }
+
+    @Override
+    public Backlog backlog() {
+        return jdbc.queryForObject("SELECT COUNT(*) AS pending, MIN(created_at) AS oldest FROM channel_outbox "
+                        + "WHERE company_id = ? AND status = 'pending'",
+                (rs, i) -> new Backlog(rs.getInt("pending"), PgTime.instant(rs, "oldest")),
+                TenantSchema.company());
+    }
+
+    @Override
+    public Backlog backlog(String channel) {
+        return jdbc.queryForObject("SELECT COUNT(*) AS pending, MIN(created_at) AS oldest FROM channel_outbox "
+                        + "WHERE company_id = ? AND channel = ? AND status = 'pending'",
+                (rs, i) -> new Backlog(rs.getInt("pending"), PgTime.instant(rs, "oldest")),
+                TenantSchema.company(), channel);
     }
 
 }

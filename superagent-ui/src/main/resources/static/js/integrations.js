@@ -13,6 +13,11 @@ Object.assign(api, {
   }).then(kbJson),
   testIntegration: (key, body) => kbPost("/api/v1/admin/integrations/" + key + "/test", body),
   channelHealth: () => fetch("/api/v1/admin/channels/health").then(kbJson),
+  channelOutbox: (limit = 50) => fetch("/api/v1/admin/channels/outbox?limit=" + encodeURIComponent(limit)).then(kbJson),
+  channelSettings: () => fetch("/api/v1/admin/channels/settings").then(kbJson),
+  saveChannelSettings: body => fetch("/api/v1/admin/channels/settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
 });
 
 const intel = {
@@ -438,4 +443,3 @@ function guideCallback(url) {
 intel.guideLink.addEventListener("click", () => { if (intEditing) openIntegrationGuide(intEditing); });
 intel.guide.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { intel.guide.hidden = true; }));
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !intel.guide.hidden) intel.guide.hidden = true; });
-

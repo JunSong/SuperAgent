@@ -13,5 +13,7 @@ public record ChannelHealth(
         long outbound,
         long failures,
         long verifyFailures,
+        /** How long the most recent successful send took, in milliseconds; 0 before any send. */
+        long lastSendMs,
         Instant updatedAt) {
 }
