@@ -3232,6 +3232,26 @@
               <p class="kb-empty" id="mpCapEmpty" data-i18n="mp.capEmpty" hidden>No capability profiles yet.</p>
             </section>
             <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="mp.capResultsTitle">Last 30 days</h3>
+              <p class="field-hint" data-i18n="mp.capResultsHint">Task outcomes per model and work type: success rate and what one successful task cost on average.</p>
+              <p class="field-hint" id="mpCapExperiment" hidden></p>
+              <div class="table-wrap" id="mpCapResultWrap" hidden>
+                <table class="ctable">
+                  <thead><tr>
+                    <th data-i18n="mp.capModel">Model</th>
+                    <th data-i18n="mp.capFlow">Work type</th>
+                    <th data-i18n="mp.capResultRuns">Done / runs</th>
+                    <th data-i18n="mp.capSuccess">Success rate</th>
+                    <th data-i18n="mp.capPerSuccess">Cost per success</th>
+                    <th data-i18n="mp.capExperimentCol">Experiment</th>
+                    <th data-i18n="mp.capPendingCol">Pending proposal</th>
+                  </tr></thead>
+                  <tbody id="mpCapResultRows"></tbody>
+                </table>
+              </div>
+              <p class="kb-empty" id="mpCapResultEmpty" data-i18n="mp.capResultEmpty" hidden>No task results in the last 30 days.</p>
+            </section>
+            <section class="settings-card">
               <div class="settings-card__head">
                 <h3 class="settings-card__title" id="mpCapProposalsTitle"></h3>
                 <button type="button" class="btn btn--sm" id="mpCapGenerate" data-i18n="mp.capGenerate">Propose from the last 30 days</button>

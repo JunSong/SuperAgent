@@ -145,6 +145,23 @@ public class PgObsStatsStore implements ObsStatsStore {
         return out;
     }
 
+    @Override
+    public List<FlowModelRow> flowModels(Instant from, Instant to) {
+        String company = TenantSchema.company();
+        return jdbc.query("SELECT COALESCE(t.flow, '') flow, COALESCE(t.model, '') model, COUNT(*), "
+                        + OK.formatted("t.status") + ", " + ERR.formatted("t.status") + ", COALESCE(SUM(c.cost), 0) "
+                        + "FROM obs_trace t LEFT JOIN "
+                        + "(SELECT trace_id, SUM(cost_usd) cost FROM obs_model_call WHERE company_id = ? AND created_at >= ? "
+                        + "AND created_at <= ? GROUP BY trace_id) c ON c.trace_id = t.id "
+                        + "WHERE t.company_id = ? AND t.started_at >= ? AND t.started_at <= ? AND t.kind = 'TASK' "
+                        + "AND COALESCE(t.flow, '') <> '' AND COALESCE(t.model, '') <> '' "
+                        + "GROUP BY COALESCE(t.flow, ''), COALESCE(t.model, '') "
+                        + "ORDER BY COALESCE(SUM(c.cost), 0) DESC, COUNT(*) DESC LIMIT 200",
+                (rs, i) -> new FlowModelRow(blank(rs.getString(1)), blank(rs.getString(2)), rs.getInt(3), rs.getInt(4),
+                        rs.getInt(5), rs.getDouble(6)),
+                company, PgTime.ts(from), PgTime.ts(to), company, PgTime.ts(from), PgTime.ts(to));
+    }
+
     /** The 95th percentile of a task's own cost (the ledger summed per trace), not of its calls. */
     private double percentileTaskCost(String flow, Instant from, Instant to, double p) {
         String company = TenantSchema.company();

@@ -7,7 +7,7 @@
 @media(max-width:700px){.page{padding:30px 18px 54px}h1{font-size:26px}h2{font-size:21px}.toc nav{grid-template-columns:1fr}.lead{font-size:16px}.toplink{display:none}}
 @media print{body{background:white;color:#111}.page{padding:0;max-width:none}.toc{display:none}a{color:inherit}a.toplink{display:none}}
 </style></head>
-<body><main class="page" id="top"><header><div class="eyebrow">ORYXWORK / MODEL EVALUATION</div><h1>模型评测：评什么，做到哪一步</h1><p class="lead">OryxWork 不训练模型，也不是模型评测平台。它交付的是“模型 + CLI + Harness + 工具”跑完一件工作的结果。评测要服务这个结果：一是我们自己的改动不能让平台变差，二是给客户选的模型要在他们自己的工作上站得住。</p><p class="meta">核对日期：2026-12-30 · 代码基线：<code>a807c7e9</code> + 当前工作树 · 文档状态：结论 + 方案（部分实施：6.2、第 7 节已完成；5、6.1、6.3 待做）</p></header>
+<body><main class="page" id="top"><header><div class="eyebrow">ORYXWORK / MODEL EVALUATION</div><h1>模型评测：评什么，做到哪一步</h1><p class="lead">OryxWork 不训练模型，也不是模型评测平台。它交付的是“模型 + CLI + Harness + 工具”跑完一件工作的结果。评测要服务这个结果：一是我们自己的改动不能让平台变差，二是给客户选的模型要在他们自己的工作上站得住。</p><p class="meta">核对日期：2027-01-01 · 代码基线：<code>efd893c3</code> + 当前工作树 · 文档状态：结论 + 方案（部分实施：6.2、6.3、第 7 节已完成；5、6.1 待做）</p></header>
 
 <div class="verdict">
 <p><strong>结论：</strong>不做通用的模型评测平台，也不让客户写评测题。做两件事：</p>
@@ -119,8 +119,8 @@
 <li>提案页显示样本构成：工作类型（标签）、成功 / 返工 / 人工介入各多少，便于管理员判断样本是否有代表性。</li>
 <li>质量信号里的用户采纳、用户修改进入提案页的样本构成作为辅助指标，只展示，不直接改分。</li>
 </ul>
-<h3 id="s6-3">6.3 管理员能看到什么</h3>
-<p>“模型列表 → 能力档案”里每个模型显示：近 30 天各工作类型的成功率与每次成功成本、正在进行的实验、待审批的提案。管理员不需要懂评测，只看“这个模型在我们公司的活上表现怎样”。</p>
+<h3 id="s6-3">6.3 管理员能看到什么<span class="badge done">已实现</span></h3>
+<p>“模型列表 → 能力档案”的「近 30 天结果」里，每个模型按工作类型显示：成功率与每个成功任务的平均成本（真实任务结果，见 <code>GET /api/v1/admin/model-prices/capability/results</code>）；同时标出正在进行的对照实验（A / B 模型与 B 的占比）和对应的待审批提案。管理员不需要懂评测，只看“这个模型在我们公司的活上表现怎样”。</p>
 
 <h2 id="s7">7. 固定评测集怎么处理<span class="badge done">已实现</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
 <ul>
@@ -133,7 +133,7 @@
 <div class="table-wrap"><table><thead><tr><th>阶段</th><th>内容</th><th>验收</th></tr></thead><tbody>
 <tr><td>E1 回归评测最小版</td><td><code>superagent-eval</code> 驱动器；首批 12 个用例（编码 4、写作 3、对话工具 3、安全 2）；便宜参考模型；手动触发；文本报告</td><td>对当前 main 跑出基线；人为引入一个已知回归（如回退 413 修复）能被标出</td></tr>
 <tr><td>E2 回归评测完整版</td><td>扩到 24 个用例；两个参考模型；每晚定时 + 发版前；成本与轮数对比；失败链接到 X-ray</td><td>连续一周每晚出报告；发版清单里有评测结果一项</td></tr>
-<tr><td>E3 客户侧串联（进行中）</td><td>已完成：提案去掉评测集门槛、提案页显示样本构成；待做：新模型提议 A/B、实验结论生成提案、能力档案页展示近 30 天结果与实验</td><td>提案页能看样本构成、通过不依赖评测集（已满足）；新加模型后能一键开实验；实验结论出来后出现提案；管理员在档案页能看到各工作类型的成功率与成本</td></tr>
+<tr><td>E3 客户侧串联（进行中）</td><td>已完成：提案去掉评测集门槛、提案页显示样本构成、能力档案页展示近 30 天结果与实验；待做：新模型提议 A/B、实验结论生成提案</td><td>提案页能看样本构成、通过不依赖评测集（已满足）；管理员在档案页能看到各工作类型的成功率与成本（已满足）；新加模型后能一键开实验；实验结论出来后出现提案</td></tr>
 </tbody></table></div>
 <p>E1 不依赖 E3，可以先做；E3 改动小，可与 E1 并行。</p>
 

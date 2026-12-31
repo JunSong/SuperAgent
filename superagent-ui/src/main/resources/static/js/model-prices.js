@@ -10,6 +10,8 @@ Object.assign(api, {
   mpOverview: () => fetch("/api/v1/admin/model-prices").then(kbJson),
   mpPriceChanges: () => fetch("/api/v1/admin/model-prices/changes").then(kbJson).catch(() => []),
   mpCapabilities: () => fetch("/api/v1/admin/model-prices/capability").then(kbJson),
+  mpCapabilityResults: () => fetch("/api/v1/admin/model-prices/capability/results").then(kbJson),
+  mpExperiment: () => fetch("/api/v1/observability/experiment").then(kbJson).catch(() => null),
   mpCapabilityTags: () => fetch("/api/v1/admin/model-prices/capabilities").then(kbJson),
   mpSetCapability: (model, body) => fetch("/api/v1/admin/model-prices/capability?model=" + encodeURIComponent(model), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -192,6 +194,52 @@ async function mpRenderCapabilities() {
   }));
   document.getElementById("mpCapProposalWrap").hidden = pending.length === 0;
   document.getElementById("mpCapProposalEmpty").hidden = pending.length > 0;
+  await mpRenderCapabilityResults(pending);
+}
+
+/** Last 30 days of task outcomes per model and work type, the running experiment, and pending proposals. */
+async function mpRenderCapabilityResults(pending) {
+  const rowsEl = document.getElementById("mpCapResultRows");
+  if (!rowsEl) return;
+  let results = [];
+  let experiment = null;
+  try {
+    results = (await api.mpCapabilityResults()) || [];
+    experiment = await api.mpExperiment();
+  } catch (e) {
+    results = results || [];
+  }
+  const running = experiment && experiment.enabled && experiment.modelA && experiment.modelB;
+  const exp = document.getElementById("mpCapExperiment");
+  exp.hidden = !running;
+  if (running) {
+    exp.textContent = L("mp.capExperimentRunning", {
+      key: experiment.key,
+      a: experiment.modelA,
+      b: experiment.modelB,
+      share: Math.round((experiment.shareB == null ? 0.5 : experiment.shareB) * 100),
+    });
+  }
+  const proposalBy = new Map((pending || []).map(p => [p.model + "\u0000" + p.tag, p]));
+  rowsEl.replaceChildren(...results.map(r => {
+    const tr = document.createElement("tr");
+    const p = proposalBy.get(r.model + "\u0000" + r.flow);
+    const role = !running ? "" : r.model === experiment.modelA ? "A" : r.model === experiment.modelB ? "B" : "";
+    [r.model,
+      r.flow,
+      String(r.done) + " / " + String(r.tasks),
+      Math.round((r.successRate || 0) * 100) + "%",
+      r.done > 0 ? mpPrice(r.perSuccessUsd) : "—",
+      role || "—",
+      p ? L("mp.capPendingValue", { score: p.score }) : "—"].forEach(v => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.append(td);
+    });
+    return tr;
+  }));
+  document.getElementById("mpCapResultWrap").hidden = results.length === 0;
+  document.getElementById("mpCapResultEmpty").hidden = results.length > 0;
 }
 
 (function wireCapabilityForm() {

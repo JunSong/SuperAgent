@@ -26,6 +26,8 @@ public class ModelPriceController {
     private com.superagent.cost.ModelCapabilities capabilities;
     /** Optional: proposals to change those profiles from what tasks actually showed. */
     private com.superagent.cost.ModelCapabilityProposals proposals;
+    /** Optional: what the last 30 days of tasks showed per model and kind of work. */
+    private com.superagent.observability.ObsInsightsService insights;
     /** Optional: the smoke-check prompts a model can be run against by hand; proposals do not wait for them. */
     private com.superagent.cost.ModelEvaluations evaluations;
     /** Optional: the router, for the company's ability-vs-price weighting. */
@@ -44,6 +46,11 @@ public class ModelPriceController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setCapabilityProposals(com.superagent.cost.ModelCapabilityProposals proposals) {
         this.proposals = proposals;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setInsights(com.superagent.observability.ObsInsightsService insights) {
+        this.insights = insights;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -79,6 +86,16 @@ public class ModelPriceController {
             return ApiResponse.ok(java.util.List.of());
         }
         return ApiResponse.ok(capabilities.all().values().stream().map(ModelPriceController::capabilityDto).toList());
+    }
+
+    /** Last 30 days of task outcomes per model and kind of work, shown beside the capability profiles. */
+    @GetMapping(ApiPaths.ADMIN_MODEL_PRICES + "/capability/results")
+    public ApiResponse<java.util.List<com.superagent.api.observability.ObsModelResultDto>> capabilityResults() {
+        if (insights == null) {
+            return ApiResponse.ok(java.util.List.of());
+        }
+        java.time.Instant now = java.time.Instant.now();
+        return ApiResponse.ok(insights.modelResults(now.minus(java.time.Duration.ofDays(30)), now));
     }
 
     @PutMapping(ApiPaths.ADMIN_MODEL_PRICES + "/capability")

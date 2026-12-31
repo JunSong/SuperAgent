@@ -77,6 +77,13 @@ public interface ObsStatsStore {
 
     List<FlowBaselineRow> flowBaseline(Instant from, Instant to);
 
+    /** One model's task runs in one kind of work: the task count, how they ended, and what their calls cost. */
+    record FlowModelRow(String flow, String model, int traces, int done, int failed, double costUsd) {
+    }
+
+    /** Each model's task outcomes per kind of work, dearest first. */
+    List<FlowModelRow> flowModels(Instant from, Instant to);
+
     WorkerTime workerTime(Instant from, Instant to);
 
     ExternalCalls externalCalls(Instant from, Instant to);

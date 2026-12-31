@@ -196,6 +196,27 @@ class PgObsStatsStoreTest {
     }
 
     @Test
+    void taskResultsAreCountedPerModelAndKindOfWork() {
+        assertThat(stats.flowModels(from, to)).satisfiesExactlyInAnyOrder(
+                general -> {
+                    assertThat(general.flow()).isEqualTo("general");
+                    assertThat(general.model()).isEqualTo("haiku");
+                    assertThat(general.traces()).isEqualTo(5);
+                    assertThat(general.done()).isEqualTo(5);
+                    assertThat(general.failed()).isZero();
+                    assertThat(general.costUsd()).isEqualTo(1 + 2 + 3 + 4 + 5);
+                },
+                coding -> {
+                    assertThat(coding.flow()).isEqualTo("coding");
+                    assertThat(coding.model()).isEqualTo("opus");
+                    assertThat(coding.traces()).isEqualTo(5);
+                    assertThat(coding.done()).isEqualTo(3); // t9 failed, t10 stopped
+                    assertThat(coding.failed()).isEqualTo(1);
+                    assertThat(coding.costUsd()).isEqualTo(6 + 7 + 8 + 30 + 9);
+                });
+    }
+
+    @Test
     void workerTimeCountsRunsAndSpansWithTheSamplingRateApplied() {
         ObsStatsStore.WorkerTime t = stats.workerTime(from, to);
         assertThat(t.runs()).isEqualTo(2);

@@ -33,11 +33,14 @@ class StalledTurnTest {
     @Test
     void outputFromTheCliStartsTheSilenceOver() throws Exception {
         List<AgentEvent> events = new CopyOnWriteArrayList<>();
-        StalledTurn stall = new StalledTurn(events::add, "task-1", "msg-1", 120, 120);
+        // The first silence check runs 3 s after construction. Emit at 0.8 s, then wait past that check:
+        // the output restarted the silence, so the check sees ~2.2 s of quiet, not the full 3 s.
+        StalledTurn stall = new StalledTurn(events::add, "task-1", "msg-1", 3_000, 3_000);
         try {
+            Thread.sleep(800);
             stall.emit(new AgentEvent("s", null, 1, AgentEventType.TEXT, "hi", Instant.now()));
-            Thread.sleep(60);
-            assertThat(events).extracting(AgentEvent::type).containsExactly(AgentEventType.TEXT); // not quiet long enough yet
+            Thread.sleep(2_500);
+            assertThat(events).extracting(AgentEvent::type).containsExactly(AgentEventType.TEXT);
         } finally {
             stall.close();
         }

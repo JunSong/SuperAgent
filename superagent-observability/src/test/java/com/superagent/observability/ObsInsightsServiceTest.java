@@ -195,6 +195,37 @@ class ObsInsightsServiceTest {
         });
     }
 
+    @Test
+    void modelResultsShowOutcomesAndCostPerModelAndKindOfWork() {
+        TenantContext.run(ObsH2.COMPANY, () -> {
+            run("a", "ada", ObsStatus.OK, 1, Map.of("flow", "general", "model", "haiku"));
+            run("b", "ada", ObsStatus.ERROR, 2, Map.of("flow", "general", "model", "haiku"));
+            run("c", "ada", ObsStatus.OK, 3, Map.of("flow", "coding", "model", "opus"));
+
+            var rows = service.modelResults(null, now.plusSeconds(60));
+
+            assertThat(rows).satisfiesExactlyInAnyOrder(
+                    general -> {
+                        assertThat(general.model()).isEqualTo("haiku");
+                        assertThat(general.flow()).isEqualTo("general");
+                        assertThat(general.tasks()).isEqualTo(2);
+                        assertThat(general.done()).isEqualTo(1);
+                        assertThat(general.failed()).isEqualTo(1);
+                        assertThat(general.successRate()).isEqualTo(0.5);
+                        assertThat(general.costUsd()).isEqualTo(3.0);
+                        assertThat(general.perSuccessUsd()).isEqualTo(3.0);
+                    },
+                    coding -> {
+                        assertThat(coding.model()).isEqualTo("opus");
+                        assertThat(coding.flow()).isEqualTo("coding");
+                        assertThat(coding.tasks()).isEqualTo(1);
+                        assertThat(coding.done()).isEqualTo(1);
+                        assertThat(coding.successRate()).isEqualTo(1.0);
+                        assertThat(coding.perSuccessUsd()).isEqualTo(3.0);
+                    });
+        });
+    }
+
     private void run(String id, String user, ObsStatus status, double cost, Map<String, Object> summary) {
         db.detail.saveTrace(ObsH2.task(id, user, status, now.minusSeconds(60), 1_000, summary));
         db.detail.saveModelCall(ObsH2.call("task:" + id, "claude", cost, ObsStatus.OK, now));

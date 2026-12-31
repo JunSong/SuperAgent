@@ -4,6 +4,7 @@ import com.superagent.api.observability.ObsBaselineDto;
 import com.superagent.api.observability.ObsBreakdownRowDto;
 import com.superagent.api.observability.ObsCostInsightsDto;
 import com.superagent.api.observability.ObsFlowRoutingDto;
+import com.superagent.api.observability.ObsModelResultDto;
 import com.superagent.api.observability.ObsQualityBreakdownDto;
 import com.superagent.api.observability.ObsRoutingDto;
 import com.superagent.api.observability.ObsRoutingRowDto;
@@ -99,6 +100,17 @@ public class ObsInsightsService {
         return stats.quality(w[0], w[1], true).stream().map(r -> new ObsQualityBreakdownDto(
                 r.flow() == null ? NONE : r.flow(), r.model() == null ? NONE : r.model(),
                 r.type().toLowerCase(Locale.ROOT), r.count(), r.count() == 0 ? 0 : r.sum() / r.count())).toList();
+    }
+
+    /**
+     * Each model's task results per kind of work: the success rate and what one successful task cost on average.
+     * The capability page shows these beside the profile so an admin can see what the company's own work says.
+     */
+    public List<ObsModelResultDto> modelResults(Instant from, Instant to) {
+        Instant[] w = window(from, to);
+        return stats.flowModels(w[0], w[1]).stream().map(r -> new ObsModelResultDto(r.model(), r.flow(),
+                r.traces(), r.done(), r.failed(), r.traces() == 0 ? 0 : (double) r.done() / r.traces(), r.costUsd(),
+                r.done() == 0 ? 0 : r.costUsd() / r.done())).toList();
     }
 
     public ObsCostInsightsDto costs(Instant from, Instant to) {
