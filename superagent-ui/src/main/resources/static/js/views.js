@@ -47,12 +47,12 @@ const placeholderLabels = {
 // View state lives in the URL hash (#tasks, #connectors, …) so a refresh or
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
-const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
+const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "assets", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
   "users", "org", "org-settings", "settings", "login-config", "sms-provider", "permission", "company-mcp", "mcp-list", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "sandboxes", "cluster", "analytics", "usage",
   "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "api-tokens", "proxy-confirm", "account", "dashboard", "usage-analytics", "security-analytics",
   "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "requirement-settings", "alerts"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
-const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors", "mcp-list"]);
+const WORKSPACE_VIEWS = new Set(["knowledge", "assets", "files", "skills", "connectors", "mcp-list"]);
 // Two top-level entries split the admin area: 管理 (company: users, analytics) and 运维 (models, cluster, settings).
 const MANAGE_VIEWS = new Set(["users", "org", "dashboard", "usage-analytics", "security-analytics", "observability", "audit"]);
 const OPS_VIEWS = new Set(["api-keys", "api-tokens", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "sandboxes",
@@ -226,10 +226,13 @@ function setView(view) {
   const isTodo = view === "todo";
   const isFiles = view === "files";
   const isKnowledge = view === "knowledge";
+  const isAssets = view === "assets";
   const isKnowledgeBases = view === "knowledge-bases";
   todoPane.hidden = !isTodo;
   filesPane.hidden = !isFiles;
   knPane.hidden = !isKnowledge;
+  const assetsPane = document.querySelector('[data-pane="assets"]');
+  if (assetsPane) assetsPane.hidden = !isAssets;
   kbaPane.hidden = !isKnowledgeBases;
   if (!flel.drawer.hidden) closeFile(); // a preview belongs to the page it was opened from
   chatPanes.forEach(p => { p.hidden = !isChat; });
@@ -289,7 +292,7 @@ function setView(view) {
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModelPrices
     || isSettings || isRequirementSettings || isLoginConfig || isSmsProvider || isPermission || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isDashboard || isUsageAnalytics || isSecurityAnalytics || isAuditModule || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isWorkers || isWorkerTokens || isSandboxes || isCluster || isComputers || isApiKeys || isApiTokens || isCompanyMcp || isMcpList
+    || isSkills || isProjects || isDashboard || isUsageAnalytics || isSecurityAnalytics || isAuditModule || isObservability || isTodo || isFiles || isKnowledge || isAssets || isKnowledgeBases || isUsage || isWorkers || isWorkerTokens || isSandboxes || isCluster || isComputers || isApiKeys || isApiTokens || isCompanyMcp || isMcpList
     || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isAlerts || isAccount || isOrgSettings;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
@@ -357,6 +360,7 @@ function setView(view) {
   }
   if (isApiTokens) loadApiTokens();
   if (isKnowledge) loadKnowledge().then(() => { if (pendingDetail) openFile(pendingDetail); });
+  if (isAssets && typeof loadAssets === "function") loadAssets(pendingDetail);
   if (isKnowledgeBases) loadKnowledgeBases();
   if (isWorkers) {
     loadWorkers();

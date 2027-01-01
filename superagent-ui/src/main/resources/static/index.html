@@ -29,6 +29,7 @@
         <div class="topmenu__panel" role="menu">
           <nav class="nav" aria-label="Workspace">
             <a class="nav__item" href="#knowledge" data-view="knowledge"><span class="nav__dot"></span><span data-i18n="nav.knowledge">Knowledge</span></a>
+            <a class="nav__item" href="#assets" data-view="assets"><span class="nav__dot"></span><span data-i18n="nav.assets">Assets</span></a>
             <a class="nav__item" href="#skills" data-view="skills"><span class="nav__dot"></span><span data-i18n="nav.skills">Skills</span></a>
             <a class="nav__item" href="#connectors" data-view="connectors"><span class="nav__dot"></span><span data-i18n="nav.connectors">Connectors</span></a>
             <a class="nav__item" href="#mcp-list" data-view="mcp-list"><span class="nav__dot"></span><span data-i18n="nav.mcpList">MCP list</span></a>
@@ -315,6 +316,73 @@
         </div>
       </div>
     </aside>
+
+    <section class="admin" data-pane="assets" aria-label="Assets" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="as.title">Assets</h2>
+          <p class="admin__sub" data-i18n="as.sub">What the company has kept and can use again. Opening a row goes back to the original file, agent, skill or project.</p>
+        </div>
+        <button type="button" class="btn" id="asReconcile" hidden data-i18n="as.reconcile">Reconcile</button>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="asTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-as-tab="PERSONAL" data-i18n="as.tabMine">Mine</button>
+        <button type="button" class="model-tab" data-as-tab="PROJECT" data-i18n="as.tabProject">Projects</button>
+        <button type="button" class="model-tab" data-as-tab="COMPANY" data-i18n="as.tabCompany">Company</button>
+        <button type="button" class="model-tab" data-as-tab="" id="asTabAll" hidden data-i18n="as.tabAll">All</button>
+      </div>
+      <div class="admin__body">
+        <p class="admin__sub" id="asSummary"></p>
+        <p class="model-error" id="asError" hidden></p>
+        <div class="as-filters">
+          <label class="field"><span data-i18n="as.kind">Kind</span>
+            <select id="asKind"><option value="" data-i18n="as.any">All</option></select>
+          </label>
+          <label class="field"><span data-i18n="as.status">Status</span>
+            <select id="asStatus">
+              <option value="" data-i18n="as.statusLive">In use</option>
+              <option value="ACTIVE" data-i18n="as.st.ACTIVE">Active</option>
+              <option value="ARCHIVED" data-i18n="as.st.ARCHIVED">Archived</option>
+              <option value="DELETED" data-i18n="as.st.DELETED">In trash</option>
+              <option value="ORPHAN" data-i18n="as.st.ORPHAN">No owner</option>
+              <option value="RETIRED" data-i18n="as.st.RETIRED">Retired</option>
+            </select>
+          </label>
+          <label class="field"><span data-i18n="as.project">Project</span>
+            <select id="asProject"><option value="" data-i18n="as.any">All</option></select>
+          </label>
+          <label class="field" id="asOwnerField" hidden><span data-i18n="as.owner">Owner</span>
+            <input id="asOwner" data-i18n-ph="as.ownerPh" />
+          </label>
+          <label class="field"><span data-i18n="as.search">Search</span>
+            <input type="search" id="asQuery" data-i18n-ph="as.searchPh" />
+          </label>
+          <button type="button" class="btn btn--ghost" id="asApply" data-i18n="as.apply">Apply</button>
+        </div>
+        <table class="ctable users-table" id="asTable">
+          <thead>
+            <tr>
+              <th data-i18n="as.colName">Name</th>
+              <th data-i18n="as.kind">Kind</th>
+              <th data-i18n="as.layer">Layer</th>
+              <th data-i18n="as.project">Project</th>
+              <th data-i18n="as.owner">Owner</th>
+              <th data-i18n="as.status">Status</th>
+              <th data-i18n="as.updated">Updated</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="asRows"></tbody>
+        </table>
+        <p class="kb-empty" id="asEmpty" hidden data-i18n="as.empty">After a task finishes or a file is saved, it shows up here.</p>
+        <div class="as-pager">
+          <button type="button" class="btn btn--ghost" id="asPrev" data-i18n="as.prev">Previous</button>
+          <span id="asPage"></span>
+          <button type="button" class="btn btn--ghost" id="asNext" data-i18n="as.next">Next</button>
+        </div>
+        <aside class="as-detail" id="asDetail" hidden></aside>
+      </div>
+    </section>
 
     <section class="admin" data-pane="skills" aria-label="Work types" hidden>
       <!-- Work types (the way a kind of work is done) first; the standards their steps follow under 规范. -->
@@ -4798,6 +4866,7 @@
   <script src="/js/company-mcp.js"></script>
   <script src="/js/company-mcp-confirm.js"></script>
   <script src="/js/knowledge.js"></script>
+  <script src="/js/assets.js"></script>
   <script src="/js/sandboxes.js"></script>
   <script src="/js/workers.js"></script>
   <script src="/js/cluster.js"></script>

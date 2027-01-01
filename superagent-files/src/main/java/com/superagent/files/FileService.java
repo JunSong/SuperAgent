@@ -1052,6 +1052,11 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
         return store.find(id).filter(x -> !x.deleted()).map(f -> readable(f, user)).orElse(false);
     }
 
+    /** Whether {@code user} may see a file that is in the trash: the same relation the trash list uses. */
+    public boolean canSeeDeleted(String id, String user) {
+        return store.find(id).filter(WorkFile::deleted).map(f -> access.relation(user, f) != null).orElse(false);
+    }
+
     @Override
     public boolean canManage(String id, String user) {
         return store.find(id).filter(x -> !x.deleted()).map(f -> canManage(f, user)).orElse(false);

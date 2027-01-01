@@ -1,0 +1,194 @@
+// SuperAgent UI — company asset ledger. Classic script; loaded after knowledge.js.
+"use strict";
+
+const AS_KINDS = ["FILE", "AGENT", "MEMORY", "SKILL", "WORK_TYPE", "PROJECT", "GLOSSARY", "KNOWLEDGE_BASE"];
+const AS_LAYERS = ["PERSONAL", "PROJECT", "COMPANY"];
+let asTab = "PERSONAL";
+let asTabChosen = false;
+let asPage = 1;
+let asAdmin = false;
+
+function asEl(id) { return document.getElementById(id); }
+
+function asFillKinds() {
+  const sel = asEl("asKind");
+  if (!sel || sel.options.length > 1) return;
+  AS_KINDS.forEach(k => {
+    const o = document.createElement("option");
+    o.value = k;
+    o.textContent = L("as.kind." + k);
+    sel.appendChild(o);
+  });
+}
+
+async function asFillProjects() {
+  const sel = asEl("asProject");
+  if (!sel) return;
+  const keep = sel.value;
+  const projects = await fetch("/api/v1/projects").then(kbJson).catch(() => []);
+  sel.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = L("as.any");
+  sel.appendChild(all);
+  (projects || []).forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.id;
+    o.textContent = p.name || p.id;
+    sel.appendChild(o);
+  });
+  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
+
+function asSummaryLine(summary) {
+  let line = L("as.summary", { total: summary.total, orphan: summary.orphan });
+  const kinds = summary.byKind || {};
+  const layers = summary.byLayer || {};
+  const kindBits = AS_KINDS.filter(k => kinds[k]).map(k => L("as.kind." + k) + " " + kinds[k]);
+  const layerBits = AS_LAYERS.filter(l => layers[l]).map(l => L("as.layer." + l) + " " + layers[l]);
+  if (kindBits.length) line += " · " + kindBits.join(" · ");
+  if (layerBits.length) line += " · " + layerBits.join(" · ");
+  if (summary.lastError) line += " · " + L("as.reconcileFailed", { error: summary.lastError });
+  return line;
+}
+
+function asQuery() {
+  const p = new URLSearchParams();
+  if (asTab) p.set("layer", asTab);
+  const kind = asEl("asKind").value;
+  const status = asEl("asStatus").value;
+  const projectId = asEl("asProject").value;
+  const q = asEl("asQuery").value.trim();
+  const owner = asEl("asOwner").value.trim();
+  if (kind) p.set("kind", kind);
+  if (status) p.set("status", status);
+  if (projectId) p.set("projectId", projectId);
+  if (q) p.set("q", q);
+  if (asAdmin && owner) p.set("owner", owner);
+  p.set("page", String(asPage));
+  p.set("size", "50");
+  return p.toString();
+}
+
+async function loadAssets(detailId) {
+  asFillKinds();
+  asEl("asError").hidden = true;
+  try {
+    const summary = await fetch("/api/v1/assets/summary").then(kbJson);
+    asAdmin = !!(summary && summary.admin);
+    asEl("asReconcile").hidden = !asAdmin;
+    asEl("asTabAll").hidden = !asAdmin;
+    asEl("asOwnerField").hidden = !asAdmin;
+    if (asAdmin && !asTabChosen) asTab = "";
+    if (!asAdmin && asTab === "") asTab = "PERSONAL";
+    document.querySelectorAll("#asTabs [data-as-tab]").forEach(b => b.classList.toggle("is-active", b.dataset.asTab === asTab));
+    asEl("asSummary").textContent = asSummaryLine(summary);
+    await asFillProjects();
+    const page = await fetch("/api/v1/assets?" + asQuery()).then(kbJson);
+    renderAssets(page);
+    if (detailId) openAssetDetail(detailId);
+  } catch (e) {
+    asEl("asError").hidden = false;
+    asEl("asError").textContent = e.message;
+  }
+}
+
+function renderAssets(page) {
+  const rows = asEl("asRows");
+  rows.innerHTML = "";
+  const items = (page && page.items) || [];
+  asEl("asEmpty").hidden = items.length > 0;
+  asEl("asTable").hidden = items.length === 0;
+  items.forEach(item => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>";
+    const cells = tr.children;
+    cells[0].textContent = item.title || "";
+    cells[1].textContent = L("as.kind." + item.kind);
+    cells[2].textContent = L("as.layer." + item.layer);
+    cells[3].textContent = item.projectName || "";
+    cells[4].textContent = item.ownerUserId ? personName(item.ownerUserId) : L("as.companyOwner");
+    cells[5].textContent = L("as.st." + item.status);
+    cells[6].textContent = item.sourceUpdatedAt ? new Date(item.sourceUpdatedAt).toLocaleString() : "";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "link-btn";
+    open.textContent = L("as.open");
+    open.addEventListener("click", () => openAsset(item));
+    cells[7].appendChild(open);
+    tr.addEventListener("click", ev => { if (ev.target !== open) openAssetDetail(item.id); });
+    rows.appendChild(tr);
+  });
+  const total = page ? page.total : 0;
+  const size = page ? page.size : 50;
+  const pages = Math.max(1, Math.ceil(total / size));
+  asEl("asPage").textContent = asPage + " / " + pages;
+  asEl("asPrev").disabled = asPage <= 1;
+  asEl("asNext").disabled = asPage >= pages;
+}
+
+async function openAssetDetail(id) {
+  const item = await fetch("/api/v1/assets/" + encodeURIComponent(id)).then(kbJson);
+  const box = asEl("asDetail");
+  box.hidden = false;
+  box.innerHTML = "";
+  const title = document.createElement("h3");
+  title.textContent = item.title;
+  box.appendChild(title);
+  const meta = document.createElement("p");
+  meta.textContent = [L("as.kind." + item.kind), L("as.layer." + item.layer), L("as.st." + item.status),
+    item.ownerUserId ? personName(item.ownerUserId) : L("as.companyOwner")].join(" · ");
+  box.appendChild(meta);
+  const extra = document.createElement("pre");
+  extra.textContent = JSON.stringify(item.extra || {}, null, 2);
+  box.appendChild(extra);
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "btn";
+  open.textContent = L("as.open");
+  open.addEventListener("click", () => openAsset(item));
+  box.appendChild(open);
+  setDetailHash("assets", id);
+}
+
+async function openAsset(item) {
+  if (!item.contentAllowed) {
+    window.alert(L("as.noContent"));
+    return;
+  }
+  const view = item.openView;
+  const id = item.openId;
+  if (view === "chat" && id) {
+    setView("chat");
+    const agents = await api.listAgents().then(r => r.data || []);
+    const agent = agents.find(a => a.id === id);
+    if (agent) selectAgent(agent);
+    return;
+  }
+  if (view && id) {
+    location.hash = "#" + view + "/" + encodeURIComponent(id);
+    return;
+  }
+  if (view) location.hash = "#" + view;
+}
+
+document.getElementById("asTabs").addEventListener("click", ev => {
+  const btn = ev.target.closest("[data-as-tab]");
+  if (!btn) return;
+  asTab = btn.dataset.asTab;
+  asTabChosen = true;
+  asPage = 1;
+  loadAssets();
+});
+document.getElementById("asApply").addEventListener("click", () => { asPage = 1; loadAssets(); });
+document.getElementById("asPrev").addEventListener("click", () => { if (asPage > 1) { asPage--; loadAssets(); } });
+document.getElementById("asNext").addEventListener("click", () => { asPage++; loadAssets(); });
+document.getElementById("asReconcile").addEventListener("click", async () => {
+  try {
+    await fetch("/api/v1/assets/reconcile", { method: "POST" }).then(kbJson);
+    await loadAssets();
+  } catch (e) {
+    asEl("asError").hidden = false;
+    asEl("asError").textContent = e.message;
+  }
+});

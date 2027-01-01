@@ -60,6 +60,7 @@
     <module>superagent-orchestrator</module>
     <module>superagent-event</module>
     <module>superagent-handover</module>
+    <module>superagent-assets</module>
     <module>superagent-insight</module>
     <module>superagent-web</module>
     <module>superagent-ui</module>
@@ -279,7 +280,12 @@
         <artifactId>superagent-handover</artifactId>
         <version>${project.version}</version>
       </dependency>
-    <dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-assets</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-insight</artifactId>
         <version>${project.version}</version>

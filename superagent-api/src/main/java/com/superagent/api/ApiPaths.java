@@ -204,6 +204,9 @@ public final class ApiPaths {
     /** Admin employee handover: preview and execute ownership transfer. */
     public static final String HANDOVER = V1 + "/admin/handover";
 
+    /** The company asset ledger: catalog, counts, and reconcile. */
+    public static final String ASSETS = V1 + "/assets";
+
     private ApiPaths() {
     }
 }

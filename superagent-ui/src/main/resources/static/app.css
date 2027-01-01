@@ -280,6 +280,11 @@ img { max-width: 100%; }
 }
 .users-table td small { display: block; font-size: 11.5px; color: var(--muted); font-weight: 400; }
 .users-table .cell-actions { justify-content: flex-end; gap: 12px; }
+.as-filters { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.as-filters .field { margin: 0; }
+.as-pager { display: flex; align-items: flex-end; gap: 12px; margin-top: 12px; }
+.as-detail { margin-top: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.as-detail pre { white-space: pre-wrap; font-size: 12px; color: var(--muted); }
 .user-modal { width: min(420px, 92vw); }
 .seg { display: flex; gap: 2px; padding: 2px; background: var(--rail); border: 1px solid var(--line); border-radius: var(--control-radius); margin-bottom: 2px; }
 .seg__btn {
