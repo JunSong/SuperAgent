@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -171,6 +172,60 @@ class ApiKeyServiceTest {
         assertThat(next.credential().apiKey()).isEqualTo("sk-b");
 
         assertThat(keys.poolCredential("gemini")).isEmpty(); // a protocol the shared pool doesn't speak
+        // MiniMax Code is Anthropic-compatible: a generic key with an Anthropic address serves it.
+        var minimax = keys.poolCredential("minimax").orElseThrow();
+        assertThat(minimax.credential().apiKey()).isEqualTo("sk-a");
+        assertThat(minimax.credential().baseUrl()).isEqualTo("https://relay.example/anthropic");
+        assertThat(minimax.protocol()).isEqualTo("minimax");
+    }
+
+    @Test
+    void aMiniMaxOpenAiUrlServesMiniMaxCodeOnTheMatchingAnthropicRoot() {
+        assertThat(ApiKeyService.minimaxAnthropicFromOpenAi("https://api.minimax.cn/v1"))
+                .isEqualTo("https://api.minimax.cn/anthropic");
+        assertThat(ApiKeyService.minimaxAnthropicFromOpenAi("https://api.minimax.io/v1"))
+                .isEqualTo("https://api.minimax.io/anthropic");
+        assertThat(ApiKeyService.minimaxAnthropicFromOpenAi("https://relay.example/v1")).isNull();
+
+        Store store = new Store();
+        SecretCipher cipher = new SecretCipher(null, tmp.resolve("mm.key").toString());
+        ApiKeyService keys = new ApiKeyService(store, cipher);
+        Instant now = Instant.now();
+        store.save(new ApiKey("mm", "MiniMax", "https://api.minimax.cn/v1", null, cipher.encrypt("sk-mm"),
+                false, true, 1, ApiKey.OK, null, now, now, now));
+        store.save(new ApiKey("oa", "OpenAI only", "https://relay.example/v1", null, cipher.encrypt("sk-oa"),
+                false, true, 2, ApiKey.OK, null, now, now, now));
+
+        var served = keys.poolCredential("minimax").orElseThrow();
+        assertThat(served.keyId()).isEqualTo("mm");
+        assertThat(served.credential().apiKey()).isEqualTo("sk-mm");
+        assertThat(served.credential().baseUrl()).isEqualTo("https://api.minimax.cn/anthropic");
+        assertThat(keys.poolCredential("claude")).isEmpty(); // no Anthropic address was filled in
+    }
+
+    @Test
+    void miniMaxModelsListedOnTheOpenAiEndpointAreServedToMiniMaxCode() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[{\"id\":\"MiniMax-M2.1\"}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        try {
+            ApiKeyService keys = new ApiKeyService(new Store(),
+                    new SecretCipher(null, tmp.resolve("mm-models.key").toString()));
+            keys.useGuard(new EgressGuard(List.of("127.0.0.1")));
+            String root = "http://127.0.0.1:" + server.getAddress().getPort();
+            var saved = keys.create(new ApiKeyDto.Save("local", root + "/v1", root + "/anthropic",
+                    "sk-local", false, true));
+            awaitModels(keys, saved.id());
+            assertThat(keys.poolCredential("minimax", "MiniMax-M2.1")).isPresent();
+            assertThat(keys.poolCredential("minimax", "minimax-m2.1")).isPresent();
+            assertThat(keys.poolCredential("minimax", "MiniMax-M4")).isEmpty();
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
