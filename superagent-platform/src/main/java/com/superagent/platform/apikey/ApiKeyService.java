@@ -16,7 +16,9 @@ import java.util.UUID;
 /**
  * The company's shared API key pool: a key may serve an OpenAI-compatible endpoint, an Anthropic-compatible one, or
  * both. Every CLI a run uses is pointed at the matching endpoint and gets the same secret; the pool is tried in
- * priority order, so one working key keeps the company running.
+ * priority order, so one working key keeps the company running. MiniMax Code speaks the Anthropic-compatible
+ * protocol, so it takes the key's Anthropic address, or the matching {@code /anthropic} address of a MiniMax
+ * OpenAI URL when that is the only one filled in.
  */
 @Service
 public class ApiKeyService {
@@ -369,9 +371,10 @@ public class ApiKeyService {
 
     private java.util.Optional<PoolCredential> pool(String providerKey, String afterId, String model) {
         boolean codebuddy = ApiKey.CLI_CODEBUDDY.equals(providerKey);
+        boolean minimax = com.superagent.core.provider.ProviderCatalog.MINIMAX.equals(providerKey);
         String protocol = com.superagent.core.provider.ProviderCatalog.find(providerKey)
                 .map(e -> e.access().protocol()).orElse(null);
-        if (!codebuddy && !"openai".equals(protocol) && !"anthropic".equals(protocol)) {
+        if (!codebuddy && !minimax && !"openai".equals(protocol) && !"anthropic".equals(protocol)) {
             return java.util.Optional.empty(); // this CLI speaks a protocol the shared pool doesn't
         }
         java.util.List<ApiKey> keys = store.list().stream()
@@ -389,26 +392,72 @@ public class ApiKeyService {
             }
             // CodeBuddy's model list is its own built-in catalogue, not fetched from /models. The model name is
             // compared ignoring case, since a page or CLI may write "qwen3.5-plus" for the "Qwen3.5-Plus" a key listed.
+            // MiniMax models are recorded from the OpenAI or Anthropic /models list, never under source "minimax".
             if (!codebuddy && model != null && !model.isBlank() && (!ApiKey.OK.equals(k.status()) ||
                     models.list().stream().noneMatch(m -> m.keyId().equals(k.id()) && m.modelId() != null
-                            && m.modelId().equalsIgnoreCase(model.strip()) && protocol.equals(m.source())))) {
+                            && m.modelId().equalsIgnoreCase(model.strip())
+                            && listsFor(protocol, minimax, m.source())))) {
                 continue;
             }
             String base = codebuddy ? k.codebuddyBaseUrl()
+                    : minimax ? minimaxBase(k)
                     : ("openai".equals(protocol) ? openaiRoot(k.openaiBaseUrl()) : k.anthropicBaseUrl());
             if (!codebuddy && (base == null || base.isBlank())) {
                 continue;
             }
-            boolean bearer = !codebuddy && ("openai".equals(protocol) || k.anthropicBearer());
+            boolean bearer = !codebuddy && (minimax ? k.anthropicBearer()
+                    : ("openai".equals(protocol) || k.anthropicBearer()));
             try {
                 String secret = cipher.decrypt(k.keyCipher());
-                return java.util.Optional.of(new PoolCredential(k.id(), codebuddy ? com.superagent.core.provider.ProviderCatalog.OTHER : protocol,
+                String served = codebuddy ? com.superagent.core.provider.ProviderCatalog.OTHER
+                        : minimax ? com.superagent.core.provider.ProviderCatalog.MINIMAX : protocol;
+                return java.util.Optional.of(new PoolCredential(k.id(), served,
                         new com.superagent.core.chat.RunCredential("pool:" + k.id(), base, secret, bearer)));
             } catch (RuntimeException e) {
                 // unreadable key (the master key changed): try the next one
             }
         }
         return java.util.Optional.empty();
+    }
+
+    private static boolean listsFor(String protocol, boolean minimax, String source) {
+        if (protocol != null && protocol.equals(source)) {
+            return true;
+        }
+        return minimax && ("openai".equals(source) || "anthropic".equals(source));
+    }
+
+    /** MiniMax Code calls {@code /v1/messages} on the Anthropic-compatible root. */
+    static String minimaxBase(ApiKey key) {
+        if (key.anthropicBaseUrl() != null && !key.anthropicBaseUrl().isBlank()) {
+            return key.anthropicBaseUrl().strip().replaceAll("/+$", "");
+        }
+        return minimaxAnthropicFromOpenAi(key.openaiBaseUrl());
+    }
+
+    /**
+     * A MiniMax OpenAI URL ({@code https://api.minimax.cn/v1}) maps to the same host's Anthropic root
+     * ({@code https://api.minimax.cn/anthropic}). Other OpenAI URLs are left alone.
+     */
+    static String minimaxAnthropicFromOpenAi(String openai) {
+        if (openai == null || openai.isBlank()) {
+            return null;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(openai.strip());
+            String host = uri.getHost();
+            if (host == null) {
+                return null;
+            }
+            String h = host.toLowerCase(java.util.Locale.ROOT);
+            if (!(h.contains("minimax") || h.equals("minimaxi.com") || h.endsWith(".minimaxi.com"))) {
+                return null;
+            }
+            String scheme = uri.getScheme() == null || uri.getScheme().isBlank() ? "https" : uri.getScheme();
+            return scheme + "://" + uri.getRawAuthority() + "/anthropic";
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     public boolean hasPoolCredential(String providerKey) {
@@ -803,10 +852,13 @@ public class ApiKeyService {
     private com.superagent.core.chat.RunCredential credentialFor(ApiKey key, String cli) {
         String protocol = com.superagent.core.provider.ProviderCatalog.find(cli)
                 .map(e -> e.access().protocol()).orElse("openai");
-        String base = "anthropic".equals(protocol) ? key.anthropicBaseUrl() : openaiRoot(key.openaiBaseUrl());
+        boolean minimax = com.superagent.core.provider.ProviderCatalog.MINIMAX.equals(protocol);
+        String base = minimax ? minimaxBase(key)
+                : "anthropic".equals(protocol) ? key.anthropicBaseUrl() : openaiRoot(key.openaiBaseUrl());
         if (base == null || base.isBlank()) throw new IllegalArgumentException("这条 Key 没有 " + protocol + " 端点");
         return new com.superagent.core.chat.RunCredential("pool:" + key.id(), base,
-                cipher.decrypt(key.keyCipher()), "openai".equals(protocol) || key.anthropicBearer());
+                cipher.decrypt(key.keyCipher()),
+                minimax ? key.anthropicBearer() : ("openai".equals(protocol) || key.anthropicBearer()));
     }
 
     private ApiKey require(String id) {
