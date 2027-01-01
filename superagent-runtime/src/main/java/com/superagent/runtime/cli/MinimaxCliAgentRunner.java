@@ -49,7 +49,7 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
         List<String> cmd = new ArrayList<>(List.of(command(), "exec",
                 "--output-format", "stream-json",
                 "--permission", permission(request),
-                "--cwd", request.workspaceDir()));
+                "--cwd", cwd(request)));
         String model = modelArg(request.model());
         if (model != null) {
             cmd.addAll(List.of("--model", model));
@@ -85,6 +85,13 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
             return "full";
         }
         return canWrite(request) ? "smart" : "off";
+    }
+
+    /** The path on the machine that runs the CLI; a {@code worker:<id>:} reference is not a directory {@code mcode} can enter. */
+    static String cwd(AgentRunRequest request) {
+        com.superagent.core.workspace.WorkspaceRef ws =
+                com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir());
+        return ws == null ? request.workspaceDir() : ws.root();
     }
 
     /** {@code MiniMax-M2.1} → {@code minimax/MiniMax-M2.1}; already-qualified ids pass through. */

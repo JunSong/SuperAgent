@@ -214,8 +214,16 @@ class VendorCliRunnersTest {
         List<String> cmd = new MinimaxCliAgentRunner("mcode", 60).buildCommand(req, null, staged);
         assertThat(cmd).containsSequence("exec", "--output-format", "stream-json")
                 .containsSequence("--permission", "off")
+                .containsSequence("--cwd", "/tmp")
                 .containsSequence("--model", "minimax/MiniMax-M2.1")
                 .contains("hi");
+        AgentRunRequest onWorker = new AgentRunRequest("s1", null, "worker:embedded:/tmp/ws", "hi", "MiniMax-M2.1",
+                List.of(), false, MCP, null, List.of(), null,
+                new RunCredential("c1", "http://127.0.0.1:1", "sk-test", false));
+        assertThat(MinimaxCliAgentRunner.cwd(onWorker)).isEqualTo("/tmp/ws");
+        assertThat(new MinimaxCliAgentRunner("mcode", 60).buildCommand(onWorker, null, new ArrayList<>()))
+                .containsSequence("--cwd", "/tmp/ws")
+                .doesNotContain("worker:embedded:/tmp/ws");
         assertThat(staged).filteredOn(f -> f.path().equals("${cli-session:mcode-home/s1}/mcp.json")).singleElement()
                 .satisfies(f -> assertThat(new String(f.content(), java.nio.charset.StandardCharsets.UTF_8))
                         .contains("http://127.0.0.1:18080/mcp"));
