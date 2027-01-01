@@ -85,6 +85,10 @@ superagent:
       # Allow companies without a Claude key to use the server user's `claude login` subscription (shared across those
       # companies). Off by default: a personal Claude subscription is meant for one person, not a shared server.
       use-cli-login: ${SUPERAGENT_CLAUDE_USE_CLI_LOGIN:false}
+    doubao:
+      # Doubao has no API key at all — the Doubao Work account signed in on the machine is the only credential,
+      # so the login is allowed unless explicitly turned off.
+      use-cli-login: ${SUPERAGENT_DOUBAO_USE_CLI_LOGIN:true}
     # The CLI logins above, the machine's ~/.claude / ~/.codex and the keys in its environment are the operator's:
     # only the built-in company uses them. Turn this on only for a server one person uses alone (the single-machine
     # install), so the organization they register uses them too, and the machine's ~/.m2 (Maven repository, mirrors)
@@ -191,6 +195,9 @@ superagent:
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
     deepseek:
       command: dsh
+      timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+    doubao:
+      command: doubao
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
     gemini:
       command: gemini

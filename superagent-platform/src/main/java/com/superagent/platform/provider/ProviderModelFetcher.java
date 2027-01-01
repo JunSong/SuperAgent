@@ -81,6 +81,7 @@ public class ProviderModelFetcher {
             case "gemini" -> fetchGemini(credential);
             case "minimax" -> fetchMinimax(credential);
             case "qoder" -> fetchQoder(credential);
+            case "doubao" -> fetchDoubao();
             default -> throw new IOException("Model listing is not available for " + providerKey + " yet");
         };
     }
@@ -217,6 +218,52 @@ public class ProviderModelFetcher {
             throw qoderFailure(e);
         }
         return new Result(qoderModels(out), "qoderclicn --list-models");
+    }
+
+    /**
+     * Doubao's own catalogue: {@code doubao model list --json} under the account logged in on this machine —
+     * no credential is involved (the Doubao Work login is the credential), so an unauthenticated CLI is the
+     * only failure mode worth naming.
+     */
+    private Result fetchDoubao() throws IOException, InterruptedException {
+        ProviderProbe.Cli bin = probe.require("doubao");
+        String out;
+        try {
+            out = run(bin, List.of("model", "list", "--json"), 60, java.util.Map.of(), false);
+        } catch (IOException e) {
+            throw new IOException("豆包模型列表获取失败：先在装了豆包 CLI 的机器上运行 doubao login（扫码）再刷新。", e);
+        }
+        return new Result(doubaoModels(out), "doubao model list --json");
+    }
+
+    /** Models from {@code model list --json}: {@code result.models[]} with each model's own effort levels. */
+    static List<ProviderModelDto> doubaoModels(String out) throws IOException {
+        String text = out == null ? "" : out.strip();
+        if (!text.isEmpty() && text.codePointAt(0) == 0xFEFF) { // a redirected capture can carry a BOM
+            text = text.substring(1);
+        }
+        List<ProviderModelDto> models = new ArrayList<>();
+        try {
+            JsonNode root = mapper.readTree(text);
+            for (JsonNode m : root.path("result").path("models")) {
+                String id = m.path("id").asText(null);
+                if (id == null || id.isBlank()) {
+                    continue;
+                }
+                List<String> efforts = new ArrayList<>();
+                for (JsonNode e : m.path("efforts")) {
+                    String level = e.asText(null);
+                    if (level != null && !level.isBlank()) {
+                        efforts.add(level);
+                    }
+                }
+                models.add(new ProviderModelDto(id, m.path("name").asText(null), List.copyOf(efforts),
+                        m.path("default_effort").asText(null), "model", null, true));
+            }
+        } catch (java.io.IOException e) {
+            throw new IOException("豆包 model list 的输出不是预期的 JSON", e);
+        }
+        return models;
     }
 
     /**

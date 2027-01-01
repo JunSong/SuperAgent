@@ -68,6 +68,8 @@ public class CredentialService {
     private boolean codexCliLogin;
     @org.springframework.beans.factory.annotation.Value("${superagent.provider.claude.use-cli-login:false}")
     private boolean claudeCliLogin;
+    @org.springframework.beans.factory.annotation.Value("${superagent.provider.doubao.use-cli-login:true}")
+    private boolean doubaoCliLogin;
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final ExecutorService checker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "credential-check");
@@ -302,6 +304,8 @@ public class CredentialService {
         return switch (providerKey) {
             case "codex" -> codexCliLogin;
             case "claude" -> claudeCliLogin;
+            // Doubao has no key to prefer over the login: the account is the only credential, so it defaults on.
+            case "doubao" -> doubaoCliLogin;
             default -> false;
         };
     }

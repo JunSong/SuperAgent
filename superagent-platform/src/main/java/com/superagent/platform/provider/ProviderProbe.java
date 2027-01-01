@@ -244,6 +244,11 @@ public class ProviderProbe {
         return loginStatus("claude", List.of("auth", "status"), List.of("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"));
     }
 
+    /** Doubao's account login ({@code doubao login} scans a QR): {@code doubao auth status} exits 0 when signed in. */
+    public boolean doubaoLoggedIn() throws ProbeUnreachableException {
+        return loginStatus("doubao", List.of("auth", "status"), List.of());
+    }
+
     /**
      * Runs the CLI's login check without its key variables, so only the CLI's own login counts. No machine to run it
      * on (the Workers still connecting after a start) is not "not signed in": {@link ProbeUnreachableException}.
@@ -253,16 +258,19 @@ public class ProviderProbe {
         if (found.isEmpty()) {
             return false;
         }
-        return found.get().local() ? signedIn(found.get(), args, keyVars)
-                : remembered(found.get(), "login " + String.join(" ", args), () -> signedIn(found.get(), args, keyVars));
+        // Doubao's native runtime updates itself on a cold start, so even `auth status` can outlast the 8s
+        // the quick CLIs need.
+        long wait = "doubao".equals(cli) ? 45 : 8;
+        return found.get().local() ? signedIn(found.get(), args, keyVars, wait)
+                : remembered(found.get(), "login " + String.join(" ", args), () -> signedIn(found.get(), args, keyVars, wait));
     }
 
-    private boolean signedIn(Cli cli, List<String> args, List<String> keyVars) {
+    private boolean signedIn(Cli cli, List<String> args, List<String> keyVars, long waitSeconds) {
         try {
             com.superagent.core.process.LaunchedProcess process = com.superagent.runtime.process.Processes.launcher().launch(spec(cli, args)
                     .stdout(com.superagent.core.process.LaunchSpec.Output.DISCARD).stderr(com.superagent.core.process.LaunchSpec.Output.DISCARD)
                     .unsetEnv(List.copyOf(keyVars)));
-            if (!process.waitFor(java.time.Duration.ofSeconds(8))) {
+            if (!process.waitFor(java.time.Duration.ofSeconds(waitSeconds))) {
                 process.kill();
                 return false;
             }

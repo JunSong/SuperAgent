@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"38462510199441666"}
+{"type":"stream_event","session_id":"38462510199441666","message_id":"65220507822395650","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"好"}}}
+{"type":"assistant","session_id":"38462510199441666","message":{"id":"65220507822395650","role":"assistant","content":[{"type":"text","text":"好"}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"38462510199441666","result":{"type":"text","content":"好"},"log_id":"20261229164036F3891FDE610EE169EFD8","message_id":"65220507822395650","tool_calls_truncated":false}

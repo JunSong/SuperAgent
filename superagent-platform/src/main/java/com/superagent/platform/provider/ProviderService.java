@@ -121,8 +121,17 @@ public class ProviderService {
 
     /** Read-only local logins the built-in company has explicitly enabled. */
     public java.util.List<LocalLogin> localLogins() {
-        return ProviderCatalog.find("codex").filter(e -> credentials != null && credentials.allowsCliLogin(e.key()))
-                .map(e -> java.util.List.of(new LocalLogin(e.key(), machineLogin(e, false)))).orElse(java.util.List.of());
+        java.util.List<LocalLogin> out = new java.util.ArrayList<>();
+        ProviderCatalog.find("codex").filter(e -> credentials != null && credentials.allowsCliLogin(e.key()))
+                .map(e -> new LocalLogin(e.key(), machineLogin(e, false))).ifPresent(out::add);
+        // Doubao's login is its only credential: the entry appears once the provider is on, and the account's
+        // runs then ride it.
+        if (credentials != null && credentials.allowsCliLogin("doubao")
+                && store.findByKey("doubao").map(ModelProvider::enabled).orElse(false)) {
+            ProviderCatalog.find("doubao")
+                    .ifPresent(e -> out.add(new LocalLogin(e.key(), machineLogin(e, false))));
+        }
+        return out;
     }
 
     public record LocalLogin(String cli, boolean loggedIn) {
@@ -130,7 +139,12 @@ public class ProviderService {
 
     /** The last catalogue and inference results obtained through the read-only local Codex subscription login. */
     public java.util.List<LocalLoginModel> localLoginModels() {
-        return store.findByKey("codex").map(p -> parseModels(p.modelsJson()).stream()
+        return localLoginModels("codex");
+    }
+
+    /** As {@link #localLoginModels()} for another login-driven CLI (Doubao's account catalogue, e.g.). */
+    public java.util.List<LocalLoginModel> localLoginModels(String cli) {
+        return store.findByKey(cli).map(p -> parseModels(p.modelsJson()).stream()
                 .map(m -> new LocalLoginModel(m.id(), m.inferStatus(), m.inferError())).toList())
                 .orElse(java.util.List.of());
     }
@@ -245,7 +259,9 @@ public class ProviderService {
         }
         boolean in;
         try {
-            in = "claude".equals(key) ? probe.claudeLoggedIn() : probe.codexLoggedIn();
+            in = "claude".equals(key) ? probe.claudeLoggedIn()
+                    : "doubao".equals(key) ? probe.doubaoLoggedIn()
+                    : probe.codexLoggedIn();
         } catch (ProbeUnreachableException e) {
             // Nothing to ask now: the last answer stands, else what the last check saved; asked again next time.
             return known != null ? known.loggedIn()

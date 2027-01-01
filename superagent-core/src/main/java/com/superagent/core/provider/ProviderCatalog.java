@@ -117,7 +117,14 @@ public final class ProviderCatalog {
             // OpenCode: an open-source, provider-neutral agent CLI; headless with `opencode run`. It brings its own
             // provider config, so a company can point it at a relay or a local model.
             npmEntry("opencode", "OpenCode", "opencode", true, "opencode-ai", "22.0.0", true, List.of(),
-                    new Access(OPENAI, "https://api.openai.com/v1", "OPENAI_API_KEY", "OPENAI_BASE_URL")));
+                    new Access(OPENAI, "https://api.openai.com/v1", "OPENAI_API_KEY", "OPENAI_BASE_URL")),
+            // Doubao (ByteDance): a subscription CLI under a Doubao Work account — `doubao login` scans a QR code
+            // (optionally `--qr=png` to relay the code), and there is no API key at all: a company that subscribed
+            // to Doubao Work manages seats and quota in Doubao's admin console, and each member's login is the
+            // credential. Login state lives under a per-user directory, so the signal is the CLI itself
+            // (`doubao auth status`, see ProviderProbe.doubaoLoggedIn), not a fixed credentials file.
+            npmEntry("doubao", "豆包（字节跳动）", "doubao", true, "@bytedance/doubao-cli", "18.0.0", false,
+                    List.of(), new Access(OTHER, null, null, null)));
 
     public static List<Entry> all() {
         return ENTRIES;

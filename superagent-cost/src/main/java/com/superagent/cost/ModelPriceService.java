@@ -265,6 +265,14 @@ public class ModelPriceService implements ModelRouter {
                         available.putIfAbsent(m.id(), true);
                     });
         }
+        // Doubao's login is the account: what its own model list returns is the entitlement, so those models are
+        // available as they stand (a per-model probe would only spend a turn of the subscription).
+        if (providers.localLogins().stream().anyMatch(l -> "doubao".equals(l.cli()) && l.loggedIn())) {
+            providers.localLoginModels("doubao").forEach(m -> {
+                clis.putIfAbsent(m.id(), "doubao");
+                available.putIfAbsent(m.id(), true);
+            });
+        }
         // A model on the company's enabled list that no key lists any more stays on it, shown as unavailable.
         saved.keySet().stream().filter(k -> k.startsWith(OPEN) && !k.equals(OPEN_SET_UP) && onList(saved.get(k)))
                 .map(k -> k.substring(OPEN.length()))
