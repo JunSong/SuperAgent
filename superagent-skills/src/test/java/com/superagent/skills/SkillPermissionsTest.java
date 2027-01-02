@@ -77,13 +77,14 @@ class SkillPermissionsTest {
     private final Map<String, PermissionRule> rules = new LinkedHashMap<>();
     private PermissionService permissions;
     private SkillService skills;
+    private SkillPermissions access;
     private String mine;
     private String company;
 
     @BeforeEach
     void setUp() {
         TenantContext.set("acme");
-        SkillPermissions access = new SkillPermissions(store, new Users());
+        access = new SkillPermissions(store, new Users());
         ResourceTypeRegistry types = new ResourceTypeRegistry();
         types.register(access.skillResourceType());
         permissions = new PermissionService(types, new PermissionRuleStore() {
@@ -154,5 +155,25 @@ class SkillPermissionsTest {
         assertThatThrownBy(() -> skills.get(mine, "dan")).isInstanceOf(SkillNotFoundException.class);
         assertThatThrownBy(() -> skills.update(company, new SkillRequest("改名", null, null, null, null, null), "bob"))
                 .isInstanceOf(SkillForbiddenException.class);
+    }
+
+    @Test
+    void aWholeListIsPermittedAsOneByOne() {
+        assertThat(access.permitted("bob", store.list(), SkillPermissions.VIEW)).containsExactlyInAnyOrder(mine, company);
+        assertSameOneByOne();
+        rule("r1", SkillPermissions.VIEW, company, PermissionRule.SUBJECT_DEPARTMENT, "d1", PermissionRule.DENY);
+        rule("r2", "*", "*", PermissionRule.SUBJECT_ROLE, "ADMIN", PermissionRule.ALLOW);
+        assertThat(access.permitted("dan", store.list(), SkillPermissions.VIEW)).isEmpty();
+        assertSameOneByOne();
+    }
+
+    private void assertSameOneByOne() {
+        for (String user : List.of("bob", "dan", "root")) {
+            for (String action : List.of(SkillPermissions.VIEW, SkillPermissions.MANAGE)) {
+                assertThat(access.permitted(user, store.list(), action)).as(user + " " + action)
+                        .isEqualTo(store.list().stream().filter(s -> access.permits(user, s, action)).map(Skill::id)
+                                .collect(java.util.stream.Collectors.toSet()));
+            }
+        }
     }
 }

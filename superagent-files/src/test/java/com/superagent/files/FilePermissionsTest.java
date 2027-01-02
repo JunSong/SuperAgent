@@ -60,14 +60,26 @@ class FilePermissionsTest {
         WorkFileStore store = mock(WorkFileStore.class);
         when(store.find(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(i -> Optional.ofNullable(rows.get(i.getArgument(0))));
+        when(store.listAll()).thenAnswer(i -> rows.values().stream().filter(f -> !f.deleted()).toList());
+        when(store.listDeleted()).thenAnswer(i -> rows.values().stream().filter(WorkFile::deleted).toList());
+        when(store.findAll(org.mockito.ArgumentMatchers.any())).thenCallRealMethod();
+        when(store.reachable(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenCallRealMethod();
         AgentStore agents = mock(AgentStore.class);
-        when(agents.find("dev")).thenReturn(Optional.of(new Agent("dev", "dev", null, null, null, null,
-                AgentStatus.ACTIVE, "ada", AgentKind.STANDARD, NOW, NOW)));
+        Agent dev = new Agent("dev", "dev", null, null, null, null, AgentStatus.ACTIVE, "ada", AgentKind.STANDARD,
+                NOW, NOW);
+        Agent gone = new Agent("gone", "gone", null, null, null, null, AgentStatus.DELETED, "carl", AgentKind.STANDARD,
+                NOW, NOW);
+        when(agents.find("dev")).thenReturn(Optional.of(dev));
+        when(agents.find("gone")).thenReturn(Optional.of(gone));
+        when(agents.list()).thenReturn(List.of(dev, gone));
         AgentMemberStore members = mock(AgentMemberStore.class);
         when(members.members(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of());
         when(members.members("dev")).thenReturn(List.of(new AgentMember("dev", "bob", "ada", true, NOW, NOW)));
+        when(members.agentsOf("bob")).thenReturn(List.of("dev"));
         ProjectAccess projects = mock(ProjectAccess.class);
         when(projects.visibleThroughProject(ProjectItemKind.FILE, "f3", "cat")).thenReturn(true);
+        when(projects.filesThroughProjects("cat")).thenReturn(Set.of("f3"));
 
         access = new FilePermissions(store, agents, members);
         access.useProjects(projects);
@@ -133,5 +145,33 @@ class FilePermissionsTest {
         rule("r2", "*", "*", PermissionRule.SUBJECT_ALL, null, PermissionRule.ALLOW);
         assertThat(access.permits("bob", rows.get("f4"), FilePermissions.READ)).isFalse();
         assertThat(access.permits("bob", rows.get("f1"), FilePermissions.MANAGE)).isFalse();
+    }
+
+    @Test
+    void allOfAPersonsFilesAreTheOnesAllowedOneByOne() {
+        rows.put("f5", file("f5", "bob", "gone"));
+        rows.put("t1", file("t1", "ada", "dev").markDeleted(NOW));
+        rows.put("t2", file("t2", "carl", null).markDeleted(NOW));
+        assertSameOneByOne();
+        assertThat(access.visible("bob").readable()).containsExactlyInAnyOrder("f1", "f2", "f5");
+        assertThat(access.visible("bob").trashed()).containsExactly("t1");
+
+        rule("r1", FilePermissions.READ, "f1", PermissionRule.SUBJECT_DEPARTMENT, "d1", PermissionRule.DENY);
+        rule("r2", "*", "*", PermissionRule.SUBJECT_ALL, null, PermissionRule.ALLOW);
+        assertSameOneByOne();
+        assertThat(access.visible("bob").readable()).containsExactlyInAnyOrder("f2", "f5");
+    }
+
+    private void assertSameOneByOne() {
+        for (String user : List.of("ada", "bob", "cat", "carl", "dan")) {
+            FilePermissions.Visible all = access.visible(user);
+            assertThat(all).as(user).isEqualTo(access.visible(user, rows.values()));
+            assertThat(all.readable()).as(user).isEqualTo(rows.values().stream().filter(f -> !f.deleted())
+                    .filter(f -> access.permits(user, f, FilePermissions.READ)).map(WorkFile::id)
+                    .collect(java.util.stream.Collectors.toSet()));
+            assertThat(all.trashed()).as(user).isEqualTo(rows.values().stream().filter(WorkFile::deleted)
+                    .filter(f -> access.relation(user, f) != null).map(WorkFile::id)
+                    .collect(java.util.stream.Collectors.toSet()));
+        }
     }
 }

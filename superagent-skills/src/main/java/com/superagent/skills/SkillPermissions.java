@@ -9,6 +9,7 @@ import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.permission.DefaultPolicy;
 import com.superagent.permission.PermissionService;
+import com.superagent.permission.RelationResolver;
 import com.superagent.permission.ResourceType;
 import com.superagent.permission.SubjectResolver;
 import org.springframework.beans.factory.ObjectProvider;
@@ -16,9 +17,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Skills (and the work types kept as skills) as permission resources (docs/superagent-permission.html §5.5): type
@@ -67,11 +71,31 @@ public class SkillPermissions {
     @Bean
     ResourceType skillResourceType() {
         return new ResourceType(TYPE, Set.of(VIEW, MANAGE), Set.of(OWNER, ADMIN, MEMBER),
-                (subject, resource) -> subject == null || resource.id() == null ? null
-                        : LAYER.equals(resource.id()) ? layerRelation(subject)
-                                : store.find(resource.id()).filter(s -> !s.deleted())
-                                        .map(s -> relation(subject, s)).orElse(null),
-                SkillPermissions::defaultPolicy, null);
+                new SkillRelations(), SkillPermissions::defaultPolicy, null);
+    }
+
+    private final class SkillRelations implements RelationResolver {
+
+        @Override
+        public String resolve(Subject subject, ResourceRef resource) {
+            return subject == null || resource.id() == null ? null
+                    : LAYER.equals(resource.id()) ? layerRelation(subject)
+                            : store.find(resource.id()).filter(s -> !s.deleted())
+                                    .map(s -> relation(subject, s)).orElse(null);
+        }
+
+        @Override
+        public Map<String, String> resolveAll(Subject subject, Collection<ResourceRef> resources) {
+            Map<String, String> out = new HashMap<>();
+            out.put(LAYER, layerRelation(subject));
+            for (Skill s : store.list()) {
+                String relation = relation(subject, s);
+                if (relation != null) {
+                    out.put(s.id(), relation);
+                }
+            }
+            return out;
+        }
     }
 
     private static String layerRelation(Subject subject) {
@@ -125,6 +149,28 @@ public class SkillPermissions {
             return false; // without the person's roles and groups, a rule denying them couldn't apply
         }
         return decide(engine, subject, action, s.id());
+    }
+
+    /** Ids of those of {@code skills} that {@link #permits} says yes to, for a whole list in a few queries. */
+    public Set<String> permitted(String user, Collection<Skill> skills, String action) {
+        PermissionService engine = permissions.get();
+        SubjectResolver resolver = subjects.get();
+        if (user == null || skills.isEmpty()) {
+            return Set.of();
+        }
+        if (engine == null || resolver == null) {
+            return skills.stream().filter(s -> permits(user, s, action)).map(Skill::id).collect(Collectors.toSet());
+        }
+        Subject subject;
+        try {
+            subject = resolver.resolve(user);
+        } catch (RuntimeException e) {
+            return Set.of(); // as in permits
+        }
+        return engine.allowed(subject, action, TYPE, skills.stream().filter(s -> {
+            String relation = relation(subject, s);
+            return relation != null && defaultPolicy(subject, action, null, relation, Map.of()) == DefaultPolicy.Outcome.ALLOW;
+        }).map(Skill::id).toList());
     }
 
     /** Whether {@code user} may {@code action} the company-wide layer: create a company skill or move one into it. */

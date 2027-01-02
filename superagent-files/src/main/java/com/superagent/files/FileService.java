@@ -40,6 +40,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1065,6 +1066,16 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
     /** Same check as {@link #canSeeDeleted(String, String)} when the row is already loaded. */
     public boolean canSeeDeleted(WorkFile file, String user) {
         return file != null && file.deleted() && access.relation(user, file) != null;
+    }
+
+    /** Every file {@code user} can read or still sees in the trash: the same answers, for the whole company at once. */
+    public FilePermissions.Visible visible(String user) {
+        return access.visible(user);
+    }
+
+    /** As {@link #visible(String)}, among rows already loaded. */
+    public FilePermissions.Visible visible(String user, Collection<WorkFile> among) {
+        return access.visible(user, among);
     }
 
     /** Whether {@code user} may restore or purge a file that is already in the trash. */

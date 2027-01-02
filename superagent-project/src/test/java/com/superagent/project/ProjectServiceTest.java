@@ -100,6 +100,7 @@ class ProjectServiceTest {
         service.recordTask("t1", "a1");
         service.recordFile("f1", null, "t1"); // a file follows its task's project
         assertThat(service.visibleThroughProject(ProjectItemKind.FILE, "f1", "bob")).isTrue();
+        assertThat(service.filesThroughProjects("bob")).containsExactly("f1");
         assertThat(service.get(pid, "bob")).satisfies(p -> {
             assertThat(p.taskCount()).isEqualTo(1);
             assertThat(p.fileCount()).isEqualTo(1);
@@ -109,6 +110,7 @@ class ProjectServiceTest {
         service.removeMember(pid, "ada", "bob");
         assertThat(service.sharesProject("a1", "bob")).isFalse();
         assertThat(service.visibleThroughProject(ProjectItemKind.FILE, "f1", "bob")).isFalse();
+        assertThat(service.filesThroughProjects("bob")).isEmpty();
         assertThatThrownBy(() -> service.removeMember(pid, "ada", "ada")).isInstanceOf(IllegalArgumentException.class);
     }
 

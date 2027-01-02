@@ -22,6 +22,21 @@ public interface WorkFileStore {
      */
     List<WorkFile> listFor(String owner, Collection<String> agentIds);
 
+    /** The files with these ids, live or in the trash, in no particular order; unknown ids are left out. */
+    default List<WorkFile> findAll(Collection<String> ids) {
+        return ids.stream().distinct().map(this::find).flatMap(Optional::stream).toList();
+    }
+
+    /**
+     * Files the owner gave the instruction for, made by one of {@code agentIds}, or named in {@code fileIds}: live or
+     * in the trash, each once, in no particular order.
+     */
+    default List<WorkFile> reachable(String owner, Collection<String> agentIds, Collection<String> fileIds) {
+        return java.util.stream.Stream.concat(listAll().stream(), listDeleted().stream())
+                .filter(f -> f.owner().equals(owner) || (f.agentId() != null && agentIds.contains(f.agentId()))
+                        || fileIds.contains(f.id())).toList();
+    }
+
     /** Live files nobody has tagged yet (oldest first), for the tagger. */
     List<WorkFile> untagged(int limit);
 

@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Fills and checks the ledger against the source modules. Idempotent. */
 @Service
@@ -55,7 +56,7 @@ public class AssetSyncService {
      * the page keeps the last good ledger and retries after {@link #RETRY}.
      */
     public void ensureFresh() {
-        AssetSyncState state = sync.get().orElse(null);
+        AssetSyncState state = state();
         if (fresh(state) || coolingDown(state)) {
             return;
         }
@@ -74,10 +75,17 @@ public class AssetSyncService {
         String company = TenantContext.require();
         Object lock = locks.computeIfAbsent(company, id -> new Object());
         synchronized (lock) {
+            AtomicReference<Instant> basis = new AtomicReference<>();
             try {
-                return tx.write(() -> applyIfNeeded(force));
+                basis.set(state().lastReconcileAt());
+                return tx.write(() -> {
+                    // Read again under the lock: another router may have succeeded while this one waited for it.
+                    AssetSyncState current = state();
+                    basis.set(current.lastReconcileAt());
+                    return applyIfNeeded(current, force);
+                });
             } catch (RuntimeException e) {
-                recordFailure(company, e);
+                recordFailure(company, basis.get(), e);
                 throw sanitized(e);
             }
         }
@@ -87,14 +95,13 @@ public class AssetSyncService {
         return sync.get().orElse(new AssetSyncState(null, null, null));
     }
 
-    private AssetSyncState applyIfNeeded(boolean force) {
-        AssetSyncState current = sync.get().orElse(null);
+    private AssetSyncState applyIfNeeded(AssetSyncState current, boolean force) {
         if (!force && (fresh(current) || coolingDown(current))) {
-            return current == null ? new AssetSyncState(null, null, null) : current;
+            return current;
         }
         Instant now = Instant.now();
         Counts counts = apply(now);
-        Instant full = current == null || current.lastFullAt() == null ? now : current.lastFullAt();
+        Instant full = current.lastFullAt() == null ? now : current.lastFullAt();
         AssetSyncState next = new AssetSyncState(full, now, null);
         sync.save(next);
         log.info("asset reconcile for {}: {} upserted, {} retired", TenantContext.require(), counts.upserted,
@@ -102,13 +109,13 @@ public class AssetSyncService {
         return next;
     }
 
-    private void recordFailure(String company, RuntimeException e) {
+    private void recordFailure(String company, Instant basis, RuntimeException e) {
         String trace = UUID.randomUUID().toString();
         log.warn("asset reconcile failed for {} trace={}", company, trace, e);
         try {
-            AssetSyncState previous = sync.get().orElse(new AssetSyncState(null, null, null));
-            sync.save(new AssetSyncState(previous.lastFullAt(), previous.lastReconcileAt(),
-                    FAILED + ":" + trace + ":" + Instant.now().toEpochMilli()));
+            if (!sync.saveFailure(basis, FAILED + ":" + trace + ":" + Instant.now().toEpochMilli())) {
+                log.info("asset reconcile for {} has succeeded since; failure trace={} not shown", company, trace);
+            }
         } catch (RuntimeException write) {
             log.warn("asset reconcile failure state not saved for {} trace={}", company, trace, write);
         }
@@ -173,8 +180,9 @@ public class AssetSyncService {
         return user == null || !user.enabled() || user.leftAt() != null;
     }
 
+    /** When the recorded failure happened; null when there is none or nothing tells, and then a retry is allowed. */
     private static Instant failedAt(AssetSyncState state) {
-        if (state == null || state.lastError() == null) {
+        if (state.lastError() == null) {
             return null;
         }
         String[] parts = state.lastError().split(":");
@@ -182,14 +190,14 @@ public class AssetSyncService {
             try {
                 return Instant.ofEpochMilli(Long.parseLong(parts[2]));
             } catch (NumberFormatException ignored) {
-                return state.lastReconcileAt();
+                // an older format: fall through
             }
         }
-        return state.lastReconcileAt() == null ? Instant.now() : state.lastReconcileAt();
+        return state.lastReconcileAt();
     }
 
     static boolean fresh(AssetSyncState state) {
-        return state != null && state.lastReconcileAt() != null
+        return state.lastReconcileAt() != null
                 && state.lastReconcileAt().isAfter(Instant.now().minus(FRESH))
                 && state.lastError() == null;
     }

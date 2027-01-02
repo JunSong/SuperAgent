@@ -7,11 +7,15 @@ import com.superagent.core.project.ProjectDepartmentStore;
 import com.superagent.core.project.ProjectMember;
 import com.superagent.core.project.ProjectStore;
 import com.superagent.permission.DefaultPolicy;
+import com.superagent.permission.RelationResolver;
 import com.superagent.permission.ResourceType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -50,7 +54,31 @@ public class ProjectPermissions {
     @Bean
     ResourceType projectResourceType() {
         return new ResourceType(TYPE, Set.of(VIEW, USE, MANAGE), Set.of(OWNER, REVIEWER, MEMBER, DEPARTMENT),
-                (subject, resource) -> relation(subject, resource.id()), ProjectPermissions::defaultPolicy, null);
+                new ProjectRelations(), ProjectPermissions::defaultPolicy, null);
+    }
+
+    private final class ProjectRelations implements RelationResolver {
+
+        @Override
+        public String resolve(Subject subject, ResourceRef resource) {
+            return relation(subject, resource.id());
+        }
+
+        /** Rules out the projects the subject has nothing to do with first; those left are resolved as ever. */
+        @Override
+        public Map<String, String> resolveAll(Subject subject, Collection<ResourceRef> resources) {
+            Set<String> related = new HashSet<>(store.projectsOf(subject.userId()));
+            store.list().stream().filter(p -> Objects.equals(p.owner(), subject.userId())).forEach(p -> related.add(p.id()));
+            if (visibility != null && !subject.departments().isEmpty()) {
+                visibility.all().forEach((id, departments) -> {
+                    if (departments.stream().anyMatch(subject.departments()::contains)) {
+                        related.add(id);
+                    }
+                });
+            }
+            return RelationResolver.super.resolveAll(subject,
+                    resources.stream().filter(r -> related.contains(r.id())).toList());
+        }
     }
 
     /** The subject's closest relation to the project, or null. */
@@ -79,7 +107,7 @@ public class ProjectPermissions {
 
     /** What projects always allowed: the owner everything, members view and use, its departments view only. */
     static DefaultPolicy.Outcome defaultPolicy(Subject subject, String action, ResourceRef resource, String relation,
-                                               java.util.Map<String, Object> context) {
+                                               Map<String, Object> context) {
         if (relation == null) {
             return DefaultPolicy.Outcome.DENY;
         }

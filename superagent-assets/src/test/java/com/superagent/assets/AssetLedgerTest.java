@@ -291,24 +291,6 @@ class AssetLedgerTest {
     }
 
     private AssetCatalogService catalog(AssetSyncService syncService, UserStore userStore, FileService fileAccess) {
-        AgentPermissions agentAccess = mock(AgentPermissions.class);
-        when(agentAccess.permits(anyString(), any(Agent.class), anyString())).thenAnswer(inv -> {
-            Agent a = inv.getArgument(1);
-            String user = inv.getArgument(0);
-            if (a == null) {
-                return false;
-            }
-            return user.equals(a.owner()) || members.members(a.id()).stream().anyMatch(m -> user.equals(m.username()));
-        });
-        SkillPermissions skillAccess = mock(SkillPermissions.class);
-        when(skillAccess.permits(anyString(), any(Skill.class), anyString())).thenAnswer(inv -> {
-            Skill s = inv.getArgument(1);
-            if (s == null) {
-                return false;
-            }
-            String space = s.space();
-            return space == null || !space.startsWith("personal:") || space.equals("personal:" + inv.getArgument(0));
-        });
         KnowledgeBasePermissions knowledgeAccess = mock(KnowledgeBasePermissions.class);
         when(knowledgeAccess.permits(anyString(), anyString(), anyString())).thenReturn(true);
         CompanyMemoryService companyMemory = mock(CompanyMemoryService.class);
@@ -316,6 +298,7 @@ class AssetLedgerTest {
         ProjectAccess projectAccess = mock(ProjectAccess.class);
         when(projectAccess.projectsOf(anyString())).thenReturn(List.of());
         when(projectAccess.visible(anyString(), anyString())).thenReturn(true);
+        when(projectAccess.visibleAmong(any(), anyString())).thenCallRealMethod();
         when(projectAccess.member(anyString(), anyString())).thenReturn(true);
         when(projectAccess.canReadMemories(anyString(), anyString())).thenReturn(true);
         when(projectAccess.canUse(anyString(), anyString())).thenReturn(true);
@@ -323,7 +306,8 @@ class AssetLedgerTest {
         when(glossaryAccess.canRead(org.mockito.ArgumentMatchers.nullable(String.class), anyString()))
                 .thenAnswer(inv -> inv.getArgument(0) == null || projectAccess.member(inv.getArgument(0), inv.getArgument(1)));
 
-        AssetAccess access = new AssetAccess(userStore, fileAccess, files, agents, agentAccess, skills, skillAccess,
+        AssetAccess access = new AssetAccess(userStore, fileAccess, files, agents, new AgentPermissions(agents, members), skills,
+                new SkillPermissions(skills, users),
                 knowledge, knowledgeAccess, companyMemory, projectAccess, glossaryAccess);
         return new AssetCatalogService(assets, syncService, access, projects);
     }

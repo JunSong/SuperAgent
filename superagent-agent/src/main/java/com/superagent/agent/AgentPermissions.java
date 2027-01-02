@@ -17,10 +17,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Agents as permission resources (docs/superagent-permission.html §5.5): type {@code agent}, actions {@code use}
@@ -131,6 +134,21 @@ public class AgentPermissions {
 
     public boolean permits(String user, String agentId, String action) {
         return agentId != null && permits(user, live(agentId), action);
+    }
+
+    /** Ids of those of {@code agents} that {@link #permits} says yes to, for a whole list in a few queries. */
+    public Set<String> permitted(String user, Collection<Agent> agents, String action) {
+        if (user == null || agents.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> shared = new HashSet<>(members.agentsOf(user));
+        ProjectAccess p = projects.get();
+        if (p != null) {
+            shared.addAll(p.agentsThroughProjects(user));
+        }
+        // Only the few agents that could be theirs are judged one by one; everybody else's are out already.
+        return agents.stream().filter(a -> user.equals(a.owner()) || shared.contains(a.id()))
+                .filter(a -> permits(user, a, action)).map(Agent::id).collect(Collectors.toSet());
     }
 
     /** What agents always allowed: the owner everything; collaborators and project members use it. */

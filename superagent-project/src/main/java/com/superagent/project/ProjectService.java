@@ -233,15 +233,7 @@ public class ProjectService implements ProjectAccess {
                             .thenComparing(Project::updatedAt, Comparator.reverseOrder()))
                     .map(p -> toDto(p, user)).toList();
         }
-        Set<String> mine = new LinkedHashSet<>(store.projectsOf(user));
-        Set<String> departments = visibleDepartments(user);
-        if (!departments.isEmpty()) {
-            visibility.all().forEach((projectId, ids) -> {
-                if (ids.stream().anyMatch(departments::contains)) {
-                    mine.add(projectId);
-                }
-            });
-        }
+        Set<String> mine = ownAndDepartmentProjects(user);
         return store.list().stream().filter(p -> mine.contains(p.id()))
                 .sorted(Comparator.comparing(Project::archived).thenComparing(Project::updatedAt, Comparator.reverseOrder()))
                 .map(p -> toDto(p, user)).toList();
@@ -697,6 +689,15 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public Set<String> filesThroughProjects(String user) {
+        Set<String> out = new LinkedHashSet<>();
+        if (user != null) {
+            ownAndDepartmentProjects(user).forEach(pid -> out.addAll(filesIn(pid)));
+        }
+        return out;
+    }
+
+    @Override
     public void recordTask(String taskId, String agentId) {
         if (taskId != null) {
             projectOfAgent(agentId).ifPresent(pid -> items.assign(ProjectItemKind.TASK, taskId, pid));
@@ -779,6 +780,20 @@ public class ProjectService implements ProjectAccess {
             return false;
         }
         return viewable(projectId, user);
+    }
+
+    @Override
+    public Set<String> visibleAmong(java.util.Collection<String> projectIds, String user) {
+        if (user == null || permissions == null || subjects == null) {
+            return ProjectAccess.super.visibleAmong(projectIds, user);
+        }
+        com.superagent.core.permission.Subject subject;
+        try {
+            subject = subjects.resolve(user);
+        } catch (RuntimeException e) {
+            return Set.of(); // as in permitted
+        }
+        return permissions.allowed(subject, ProjectPermissions.VIEW, ProjectPermissions.TYPE, projectIds);
     }
 
     @Override
@@ -1039,6 +1054,20 @@ public class ProjectService implements ProjectAccess {
         Set<String> ids = new LinkedHashSet<>();
         org.memberships().stream().filter(m -> m.userId().equals(user)).forEach(m -> ids.add(m.departmentId()));
         return ids;
+    }
+
+    /** Projects the user is a member of, and those their departments may read. */
+    private Set<String> ownAndDepartmentProjects(String user) {
+        Set<String> out = new LinkedHashSet<>(store.projectsOf(user));
+        Set<String> departments = visibleDepartments(user);
+        if (!departments.isEmpty()) {
+            visibility.all().forEach((projectId, ids) -> {
+                if (ids.stream().anyMatch(departments::contains)) {
+                    out.add(projectId);
+                }
+            });
+        }
+        return out;
     }
 
     private boolean inItsDepartments(String projectId, Set<String> departments) {

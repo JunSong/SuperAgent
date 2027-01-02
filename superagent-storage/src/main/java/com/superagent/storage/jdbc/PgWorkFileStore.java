@@ -157,6 +157,18 @@ public class PgWorkFileStore implements WorkFileStore {
     }
 
     @Override
+    public List<WorkFile> findAll(Collection<String> ids) {
+        return ids.isEmpty() ? List.of() : jdbc.query("SELECT * FROM work_file WHERE company_id = ? AND id = ANY(?)",
+                mapper, TenantSchema.company(), ids.toArray(String[]::new));
+    }
+
+    @Override
+    public List<WorkFile> reachable(String owner, Collection<String> agentIds, Collection<String> fileIds) {
+        return jdbc.query("SELECT * FROM work_file WHERE company_id = ? AND (owner = ? OR agent_id = ANY(?) OR id = ANY(?))",
+                mapper, TenantSchema.company(), owner, agentIds.toArray(String[]::new), fileIds.toArray(String[]::new));
+    }
+
+    @Override
     public List<WorkFile> listAll() {
         return jdbc.query("SELECT * FROM work_file WHERE company_id = ? AND NOT deleted ORDER BY updated_at DESC",
                 mapper, TenantSchema.company());

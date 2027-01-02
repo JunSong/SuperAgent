@@ -6,14 +6,20 @@ import com.superagent.core.permission.PermissionProviderStore;
 import com.superagent.core.permission.PermissionRequest;
 import com.superagent.core.permission.PermissionRule;
 import com.superagent.core.permission.PermissionRuleStore;
+import com.superagent.core.permission.ResourceRef;
+import com.superagent.core.permission.Subject;
 import com.superagent.core.tenant.TenantContext;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 /**
  * The platform's single authorization entry point (docs/superagent-permission.html). Callers assemble a
@@ -26,6 +32,9 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Service
 public class PermissionService {
+
+    /** How many questions go to the company's own PDP in one request when a long list is filtered. */
+    private static final int BATCH = 500;
 
     private final ResourceTypeRegistry types;
     private final PermissionRuleStore rules;
@@ -71,12 +80,12 @@ public class PermissionService {
 
     /** The decision for one request. */
     public Decision check(PermissionRequest request) {
-        return decide(request, false);
+        return decide(request, this::relation);
     }
 
     /** As {@link #check}, always reading the current configuration and rules; the simulator never records. */
     public Decision explain(PermissionRequest request) {
-        return evaluate(TenantContext.require(), request, true);
+        return evaluate(TenantContext.require(), request, true, this::relation);
     }
 
     /**
@@ -85,6 +94,34 @@ public class PermissionService {
      * instead); local deny rules still apply when the company turned that on.
      */
     public List<Decision> checkBatch(List<PermissionRequest> requests) {
+        return checkBatch(requests, this::relation);
+    }
+
+    /**
+     * Which of these resources (all of one type) the subject may {@code action}; for filtering a long list. The same
+     * decisions as {@link #check} one by one, with the relations resolved together by the owning module.
+     */
+    public Set<String> allowed(Subject subject, String action, String type, Collection<String> ids) {
+        List<ResourceRef> resources = ids.stream().distinct().map(id -> new ResourceRef(type, id)).toList();
+        ResourceType known = types.find(type).orElse(null);
+        Map<String, String> relations = known == null || subject == null ? Map.of()
+                : known.relationResolver().resolveAll(subject, resources);
+        Set<String> out = new HashSet<>();
+        for (int from = 0; from < resources.size(); from += BATCH) {
+            List<ResourceRef> part = resources.subList(from, Math.min(from + BATCH, resources.size()));
+            List<Decision> decisions = checkBatch(
+                    part.stream().map(r -> new PermissionRequest(subject, action, r)).toList(),
+                    request -> relations.get(request.resource().id()));
+            for (int i = 0; i < part.size(); i++) {
+                if (decisions.get(i).allowed()) {
+                    out.add(part.get(i).id());
+                }
+            }
+        }
+        return out;
+    }
+
+    private List<Decision> checkBatch(List<PermissionRequest> requests, Function<PermissionRequest, String> relations) {
         if (requests == null || requests.isEmpty()) {
             return new ArrayList<>();
         }
@@ -93,7 +130,7 @@ public class PermissionService {
         Snapshot snapshot = snapshot(company, false);
         if (!snapshot.config().external() || external == null) {
             for (int i = 0; i < requests.size(); i++) {
-                decisions.set(i, decide(requests.get(i), false));
+                decisions.set(i, decide(requests.get(i), relations));
             }
             return decisions;
         }
@@ -108,9 +145,7 @@ public class PermissionService {
                 record(company, request, bad, started);
                 continue;
             }
-            ResourceType type = types.find(request.resource().type()).orElseThrow();
-            String relation = type.relationResolver().resolve(request.subject(), request.resource());
-            asks.add(new ExternalPdpClient.Ask(request, relation));
+            asks.add(new ExternalPdpClient.Ask(request, relations.apply(request)));
             indexes.add(i);
         }
         if (asks.isEmpty()) {
@@ -177,23 +212,29 @@ public class PermissionService {
         return null;
     }
 
-    private Decision decide(PermissionRequest request, boolean fresh) {
+    /** The subject's relation, always from the owning module's facts, never taken from the caller. */
+    private String relation(PermissionRequest request) {
+        return types.find(request.resource().type()).orElseThrow().relationResolver()
+                .resolve(request.subject(), request.resource());
+    }
+
+    private Decision decide(PermissionRequest request, Function<PermissionRequest, String> relations) {
         long started = System.nanoTime();
         String company = TenantContext.require();
-        Decision decision = evaluate(company, request, fresh);
+        Decision decision = evaluate(company, request, false, relations);
         record(company, request, decision, started);
         return decision;
     }
 
     /** One decision: the hard rules, then the company's permission source. */
-    private Decision evaluate(String company, PermissionRequest request, boolean fresh) {
+    private Decision evaluate(String company, PermissionRequest request, boolean fresh,
+                              Function<PermissionRequest, String> relations) {
         Decision bad = hardChecks(request);
         if (bad != null) {
             return bad;
         }
         ResourceType type = types.find(request.resource().type()).orElseThrow();
-        // Always resolved here from the owning module's facts, never taken from the caller.
-        String relation = type.relationResolver().resolve(request.subject(), request.resource());
+        String relation = relations.apply(request);
         Snapshot snapshot = snapshot(company, fresh);
         if (snapshot.config().external()) {
             if (external == null) {

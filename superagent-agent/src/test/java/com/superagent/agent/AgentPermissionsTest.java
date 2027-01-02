@@ -43,6 +43,7 @@ class AgentPermissionsTest {
     private final Map<String, PermissionRule> rules = new LinkedHashMap<>();
     private PermissionService permissions;
     private AgentService agents;
+    private AgentPermissions access;
 
     @BeforeEach
     void setUp() {
@@ -63,7 +64,7 @@ class AgentPermissionsTest {
         when(projects.sharesProject("a1", "cat")).thenReturn(true);
         when(projects.agentsThroughProjects("cat")).thenReturn(List.of("a1"));
 
-        AgentPermissions access = new AgentPermissions(store, members);
+        access = new AgentPermissions(store, members);
         ResourceTypeRegistry types = new ResourceTypeRegistry();
         types.register(access.agentResourceType());
         permissions = new PermissionService(types, new PermissionRuleStore() {
@@ -123,5 +124,24 @@ class AgentPermissionsTest {
         rule("r3", AgentPermissions.MANAGE, "*", PermissionRule.SUBJECT_ALL, null, PermissionRule.DENY);
         assertThatThrownBy(() -> agents.require("a1", "ada")).isInstanceOf(ForbiddenException.class);
         assertThat(agents.require("s1", "ada").id()).isEqualTo("s1");
+    }
+
+    @Test
+    void aWholeListIsPermittedAsOneByOne() {
+        rows.put("a2", new Agent("a2", "旧", null, null, null, null, AgentStatus.DELETED, "ada", AgentKind.STANDARD, NOW, NOW));
+        assertThat(access.permitted("ada", rows.values(), AgentPermissions.USE)).containsExactlyInAnyOrder("a1", "s1");
+        assertSameOneByOne();
+        rule("r1", AgentPermissions.USE, "*", PermissionRule.SUBJECT_DEPARTMENT, "d1", PermissionRule.DENY);
+        rule("r2", "*", "*", PermissionRule.SUBJECT_ROLE, "ADMIN", PermissionRule.ALLOW);
+        assertThat(access.permitted("bob", rows.values(), AgentPermissions.USE)).isEmpty();
+        assertSameOneByOne();
+    }
+
+    private void assertSameOneByOne() {
+        for (String user : List.of("ada", "bob", "cat", "dan")) {
+            assertThat(access.permitted(user, rows.values(), AgentPermissions.USE)).as(user)
+                    .isEqualTo(rows.values().stream().filter(a -> access.permits(user, a, AgentPermissions.USE))
+                            .map(Agent::id).collect(java.util.stream.Collectors.toSet()));
+        }
     }
 }

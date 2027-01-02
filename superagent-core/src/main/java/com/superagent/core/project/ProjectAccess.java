@@ -1,8 +1,11 @@
 package com.superagent.core.project;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * What other modules need from projects, without depending on the project module: who can use an agent through a
@@ -29,6 +32,9 @@ public interface ProjectAccess {
     /** Whether the user can see this task or file because it was made in one of their projects. */
     boolean visibleThroughProject(ProjectItemKind kind, String itemId, String user);
 
+    /** Every file {@link #visibleThroughProject} says yes to for this user. */
+    Set<String> filesThroughProjects(String user);
+
     /** Ids of the project's tasks or files, for a user who is a member of it (empty for anyone else). */
     List<String> itemsInProject(String projectId, ProjectItemKind kind, String user);
 
@@ -47,6 +53,11 @@ public interface ProjectAccess {
     /** Whether the user may read the project: a member, or in one of the departments it is visible to. */
     default boolean visible(String projectId, String user) {
         return member(projectId, user);
+    }
+
+    /** Those of {@code projectIds} that are {@link #visible} to the user. */
+    default Set<String> visibleAmong(Collection<String> projectIds, String user) {
+        return projectIds.stream().filter(id -> visible(id, user)).collect(Collectors.toSet());
     }
 
     /**

@@ -113,6 +113,7 @@ class ProjectPermissionsTest {
         assertThat(service.get(pid, "cat").name()).isEqualTo("看板"); // through department d2
         assertThatThrownBy(() -> service.brief(pid, "cat")).isInstanceOf(NotFoundException.class);
         assertThat(service.list("cat")).extracting(p -> p.id()).containsExactly(pid);
+        assertSameOneByOne(pid, service.create("bob", "别的", null).id());
 
         assertThatThrownBy(() -> service.get(pid, "dan")).as("an admin isn't a member")
                 .isInstanceOf(NotFoundException.class);
@@ -147,5 +148,14 @@ class ProjectPermissionsTest {
         rule("r5", ProjectPermissions.VIEW, pid, PermissionRule.SUBJECT_USER, "bob", PermissionRule.DENY);
         assertThatThrownBy(() -> service.get(pid, "bob")).isInstanceOf(NotFoundException.class);
         assertThat(service.list("bob")).isEmpty();
+        assertSameOneByOne(pid, service.create("ada", "别的", null).id());
+    }
+
+    private void assertSameOneByOne(String... projectIds) {
+        List<String> ids = List.of(projectIds);
+        for (String user : List.of("ada", "bob", "cat", "dan")) {
+            assertThat(service.visibleAmong(ids, user)).as(user).isEqualTo(ids.stream()
+                    .filter(id -> service.visible(id, user)).collect(java.util.stream.Collectors.toSet()));
+        }
     }
 }

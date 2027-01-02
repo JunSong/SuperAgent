@@ -58,6 +58,19 @@ public final class PgTestDb {
             }
         }
         MADE.add(name);
+        return connect(name);
+    }
+
+    /** The same database through a pool of its own, as a second server instance has it. */
+    public static JdbcTemplate another(JdbcTemplate db) {
+        HikariDataSource pool = (HikariDataSource) ((TenantDataSource) db.getDataSource()).delegate();
+        String url = pool.getJdbcUrl();
+        int q = url.indexOf('?');
+        String path = q < 0 ? url : url.substring(0, q);
+        return connect(path.substring(path.lastIndexOf('/') + 1));
+    }
+
+    private static JdbcTemplate connect(String name) {
         HikariConfig cfg = new HikariConfig();
         cfg.setJdbcUrl(urlOf(name));
         cfg.setUsername(USER);
