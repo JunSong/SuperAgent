@@ -2,6 +2,7 @@ package com.superagent.assets;
 
 import com.superagent.core.asset.AssetItem;
 import com.superagent.core.asset.AssetKind;
+import com.superagent.core.asset.AssetReconcileTx;
 import com.superagent.core.asset.AssetStatus;
 import com.superagent.core.asset.AssetStore;
 import com.superagent.core.asset.AssetSyncState;
@@ -12,7 +13,6 @@ import com.superagent.core.user.UserStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -32,18 +32,22 @@ public class AssetSyncService {
     private static final Logger log = LoggerFactory.getLogger(AssetSyncService.class);
     static final Duration FRESH = Duration.ofMinutes(1);
     static final Duration RETRY = Duration.ofMinutes(1);
+    static final String FAILED = "RECONCILE_FAILED";
 
     private final AssetStore assets;
     private final AssetSyncStore sync;
     private final AssetSources sources;
     private final UserStore users;
+    private final AssetReconcileTx tx;
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
 
-    public AssetSyncService(AssetStore assets, AssetSyncStore sync, AssetSources sources, UserStore users) {
+    public AssetSyncService(AssetStore assets, AssetSyncStore sync, AssetSources sources, UserStore users,
+                            AssetReconcileTx tx) {
         this.assets = assets;
         this.sync = sync;
         this.sources = sources;
         this.users = users;
+        this.tx = tx;
     }
 
     /**
@@ -56,37 +60,65 @@ public class AssetSyncService {
             return;
         }
         try {
-            reconcile();
+            reconcile(false);
         } catch (RuntimeException e) {
-            log.warn("asset reconcile failed for {}: {}", TenantContext.require(), e.toString());
+            log.debug("asset reconcile left the last ledger in place for {}", TenantContext.require());
         }
     }
 
-    @Transactional
     public AssetSyncState reconcile() {
+        return reconcile(true);
+    }
+
+    AssetSyncState reconcile(boolean force) {
         String company = TenantContext.require();
         Object lock = locks.computeIfAbsent(company, id -> new Object());
         synchronized (lock) {
-            Instant now = Instant.now();
             try {
-                Counts counts = apply(now);
-                AssetSyncState previous = sync.get().orElse(null);
-                Instant full = previous == null || previous.lastFullAt() == null ? now : previous.lastFullAt();
-                AssetSyncState next = new AssetSyncState(full, now, null);
-                sync.save(next);
-                log.info("asset reconcile for {}: {} upserted, {} retired", company, counts.upserted, counts.retired);
-                return next;
+                return tx.write(() -> applyIfNeeded(force));
             } catch (RuntimeException e) {
-                log.warn("asset reconcile failed for {}: {}", company, e.toString());
-                AssetSyncState previous = sync.get().orElse(new AssetSyncState(null, null, null));
-                sync.save(new AssetSyncState(previous.lastFullAt(), now, e.getMessage()));
-                throw e;
+                recordFailure(company, e);
+                throw sanitized(e);
             }
         }
     }
 
     public AssetSyncState state() {
         return sync.get().orElse(new AssetSyncState(null, null, null));
+    }
+
+    private AssetSyncState applyIfNeeded(boolean force) {
+        AssetSyncState current = sync.get().orElse(null);
+        if (!force && (fresh(current) || coolingDown(current))) {
+            return current == null ? new AssetSyncState(null, null, null) : current;
+        }
+        Instant now = Instant.now();
+        Counts counts = apply(now);
+        Instant full = current == null || current.lastFullAt() == null ? now : current.lastFullAt();
+        AssetSyncState next = new AssetSyncState(full, now, null);
+        sync.save(next);
+        log.info("asset reconcile for {}: {} upserted, {} retired", TenantContext.require(), counts.upserted,
+                counts.retired);
+        return next;
+    }
+
+    private void recordFailure(String company, RuntimeException e) {
+        String trace = UUID.randomUUID().toString();
+        log.warn("asset reconcile failed for {} trace={}", company, trace, e);
+        try {
+            AssetSyncState previous = sync.get().orElse(new AssetSyncState(null, null, null));
+            sync.save(new AssetSyncState(previous.lastFullAt(), previous.lastReconcileAt(),
+                    FAILED + ":" + trace + ":" + Instant.now().toEpochMilli()));
+        } catch (RuntimeException write) {
+            log.warn("asset reconcile failure state not saved for {} trace={}", company, trace, write);
+        }
+    }
+
+    private static RuntimeException sanitized(RuntimeException e) {
+        if (e instanceof AssetReconcileFailed) {
+            return e;
+        }
+        return new AssetReconcileFailed();
     }
 
     private Counts apply(Instant now) {
@@ -141,15 +173,41 @@ public class AssetSyncService {
         return user == null || !user.enabled() || user.leftAt() != null;
     }
 
-    private static boolean fresh(AssetSyncState state) {
+    private static Instant failedAt(AssetSyncState state) {
+        if (state == null || state.lastError() == null) {
+            return null;
+        }
+        String[] parts = state.lastError().split(":");
+        if (parts.length >= 3 && FAILED.equals(parts[0])) {
+            try {
+                return Instant.ofEpochMilli(Long.parseLong(parts[2]));
+            } catch (NumberFormatException ignored) {
+                return state.lastReconcileAt();
+            }
+        }
+        return state.lastReconcileAt() == null ? Instant.now() : state.lastReconcileAt();
+    }
+
+    static boolean fresh(AssetSyncState state) {
         return state != null && state.lastReconcileAt() != null
                 && state.lastReconcileAt().isAfter(Instant.now().minus(FRESH))
                 && state.lastError() == null;
     }
 
-    private static boolean coolingDown(AssetSyncState state) {
-        return state != null && state.lastError() != null && state.lastReconcileAt() != null
-                && state.lastReconcileAt().isAfter(Instant.now().minus(RETRY));
+    static boolean coolingDown(AssetSyncState state) {
+        Instant failedAt = failedAt(state);
+        return failedAt != null && failedAt.isAfter(Instant.now().minus(RETRY));
+    }
+
+    static String publicError(String lastError, boolean admin) {
+        if (lastError == null || lastError.isBlank()) {
+            return null;
+        }
+        String[] parts = lastError.split(":");
+        if (admin && parts.length >= 2 && FAILED.equals(parts[0])) {
+            return FAILED + ":" + parts[1];
+        }
+        return FAILED;
     }
 
     private static AssetItem retire(AssetItem item, Instant now) {
@@ -163,5 +221,11 @@ public class AssetSyncService {
     }
 
     private record Counts(int upserted, int retired) {
+    }
+
+    static final class AssetReconcileFailed extends RuntimeException {
+        AssetReconcileFailed() {
+            super(FAILED);
+        }
     }
 }

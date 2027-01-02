@@ -1,5 +1,6 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.asset.AssetReconcileTx;
 import com.superagent.core.asset.AssetStore;
 import com.superagent.core.asset.AssetSyncStore;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,5 +20,10 @@ public class AssetStorageConfiguration {
     @Bean
     AssetSyncStore pgAssetSyncStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new PgAssetSyncStore(jdbc);
+    }
+
+    @Bean
+    AssetReconcileTx pgAssetReconcileTx(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgAssetReconcileTx(jdbc);
     }
 }

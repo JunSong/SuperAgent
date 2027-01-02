@@ -10,22 +10,21 @@ import com.superagent.core.file.WorkFile;
 import com.superagent.core.file.WorkFileStore;
 import com.superagent.core.knowledge.KnowledgeBase;
 import com.superagent.core.knowledge.KnowledgeBaseStore;
-import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectAccess;
 import com.superagent.core.skill.Skill;
 import com.superagent.core.skill.SkillStore;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.files.FileService;
+import com.superagent.glossary.GlossaryService;
 import com.superagent.knowledge.KnowledgeBasePermissions;
 import com.superagent.platform.memory.CompanyMemoryService;
 import com.superagent.skills.SkillPermissions;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 
 /** Who may see a ledger row. Source permissions decide; an administrator may see metadata of every row. */
 @Component
@@ -42,11 +41,12 @@ public class AssetAccess {
     private final KnowledgeBasePermissions knowledgeAccess;
     private final CompanyMemoryService companyMemory;
     private final ProjectAccess projects;
+    private final GlossaryService glossary;
 
     public AssetAccess(UserStore users, FileService files, WorkFileStore fileStore, AgentStore agents,
                        AgentPermissions agentAccess, SkillStore skills, SkillPermissions skillAccess,
                        KnowledgeBaseStore knowledge, KnowledgeBasePermissions knowledgeAccess,
-                       CompanyMemoryService companyMemory, ProjectAccess projects) {
+                       CompanyMemoryService companyMemory, ProjectAccess projects, GlossaryService glossary) {
         this.users = users;
         this.files = files;
         this.fileStore = fileStore;
@@ -58,6 +58,7 @@ public class AssetAccess {
         this.knowledgeAccess = knowledgeAccess;
         this.companyMemory = companyMemory;
         this.projects = projects;
+        this.glossary = glossary;
     }
 
     public boolean admin(String user) {
@@ -66,42 +67,47 @@ public class AssetAccess {
 
     /** Loads the source rows this request will check, so list and summary do not query per ledger row. */
     public Viewer viewer(String user) {
+        return viewer(user, null);
+    }
+
+    /** Loads only the source rows named by {@code items}; {@code null} loads the company's current sources. */
+    public Viewer viewer(String user, Collection<AssetItem> items) {
         boolean admin = admin(user);
         Map<String, WorkFile> live = new HashMap<>();
         Map<String, WorkFile> trash = new HashMap<>();
-        for (WorkFile f : fileStore.listAll()) {
-            live.put(f.id(), f);
-        }
-        for (WorkFile f : fileStore.listDeleted()) {
-            trash.put(f.id(), f);
-        }
         Map<String, Agent> agentById = new HashMap<>();
-        for (Agent a : agents.list()) {
-            agentById.put(a.id(), a);
-        }
         Map<String, Skill> skillById = new HashMap<>();
-        for (Skill s : skills.list()) {
-            skillById.put(s.id(), s);
-        }
         Map<String, KnowledgeBase> bases = new HashMap<>();
-        for (KnowledgeBase b : knowledge.list()) {
-            bases.put(b.id(), b);
-        }
-        Set<String> visibleProjects = new HashSet<>();
-        if (projects != null) {
-            for (Project p : projects.projectsOf(user)) {
-                visibleProjects.add(p.id());
+        if (items == null) {
+            for (WorkFile f : fileStore.listAll()) {
+                live.put(f.id(), f);
+            }
+            for (WorkFile f : fileStore.listDeleted()) {
+                trash.put(f.id(), f);
+            }
+            for (Agent a : agents.list()) {
+                agentById.put(a.id(), a);
+            }
+            for (Skill s : skills.list()) {
+                skillById.put(s.id(), s);
+            }
+            for (KnowledgeBase b : knowledge.list()) {
+                bases.put(b.id(), b);
+            }
+        } else {
+            for (AssetItem item : items) {
+                load(item, live, trash, agentById, skillById, bases);
             }
         }
         boolean knownUser = users.findById(user).isPresent();
         boolean companyMemoryReadable = companyMemory.canRead(user);
-        return new Viewer(user, admin, live, trash, agentById, skillById, bases, visibleProjects, knownUser,
-                companyMemoryReadable, new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>());
+        return new Viewer(user, admin, live, trash, agentById, skillById, bases, knownUser, companyMemoryReadable,
+                new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>(), new HashMap<>());
     }
 
-    /** Whether the source object itself is visible. Administrators do not gain content access here. */
+    /** Whether the source object itself can be opened. Administrators do not gain content access here. */
     public boolean canSeeContent(String user, AssetItem item) {
-        return canSeeContent(viewer(user), item);
+        return canSeeContent(viewer(user, item == null ? null : java.util.List.of(item)), item);
     }
 
     boolean canSeeContent(Viewer viewer, AssetItem item) {
@@ -109,7 +115,7 @@ public class AssetAccess {
             return false;
         }
         return switch (item.kind()) {
-            case FILE -> fileVisible(viewer, item.sourceId());
+            case FILE -> fileReadable(viewer, item.sourceId());
             case AGENT -> agentVisible(viewer, item.sourceId());
             case MEMORY -> memoryVisible(viewer, item);
             case SKILL, WORK_TYPE -> skillVisible(viewer, item.sourceId());
@@ -121,7 +127,7 @@ public class AssetAccess {
 
     /** List visibility: employees see what they can use; their own SuperAgent stays off the default list. */
     public boolean canSeeRow(String user, AssetItem item) {
-        return canSeeRow(viewer(user), item);
+        return canSeeRow(viewer(user, item == null ? null : java.util.List.of(item)), item);
     }
 
     boolean canSeeRow(Viewer viewer, AssetItem item) {
@@ -137,13 +143,55 @@ public class AssetAccess {
                 return false;
             }
         }
+        if (item.kind() == AssetKind.FILE) {
+            return fileRowVisible(viewer, item.sourceId());
+        }
         return canSeeContent(viewer, item);
     }
 
-    private boolean fileVisible(Viewer viewer, String id) {
+    boolean canRestore(Viewer viewer, AssetItem item) {
+        if (item == null || item.kind() != AssetKind.FILE) {
+            return false;
+        }
+        WorkFile deleted = viewer.trash().get(item.sourceId());
+        return deleted != null && files.canRestore(deleted, viewer.user());
+    }
+
+    private void load(AssetItem item, Map<String, WorkFile> live, Map<String, WorkFile> trash,
+                      Map<String, Agent> agentById, Map<String, Skill> skillById, Map<String, KnowledgeBase> bases) {
+        if (item == null) {
+            return;
+        }
+        switch (item.kind()) {
+            case FILE -> fileStore.find(item.sourceId()).ifPresent(f -> {
+                if (f.deleted()) {
+                    trash.put(f.id(), f);
+                } else {
+                    live.put(f.id(), f);
+                }
+            });
+            case AGENT -> agents.find(item.sourceId()).ifPresent(a -> agentById.put(a.id(), a));
+            case SKILL, WORK_TYPE -> skills.find(item.sourceId()).ifPresent(s -> skillById.put(s.id(), s));
+            case KNOWLEDGE_BASE -> knowledge.find(item.sourceId()).ifPresent(b -> bases.put(b.id(), b));
+            case MEMORY -> {
+                if ("AGENT".equals(extra(item).get("scope"))) {
+                    String id = String.valueOf(extra(item).get("scopeId"));
+                    agents.find(id).ifPresent(a -> agentById.put(a.id(), a));
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    private boolean fileReadable(Viewer viewer, String id) {
         WorkFile live = viewer.liveFiles().get(id);
-        if (live != null) {
-            return viewer.fileRead().computeIfAbsent(id, key -> files.canRead(live, viewer.user()));
+        return live != null && viewer.fileRead().computeIfAbsent(id, key -> files.canRead(live, viewer.user()));
+    }
+
+    private boolean fileRowVisible(Viewer viewer, String id) {
+        if (fileReadable(viewer, id)) {
+            return true;
         }
         WorkFile deleted = viewer.trash().get(id);
         return deleted != null && viewer.fileTrash().computeIfAbsent(id, key -> files.canSeeDeleted(deleted, viewer.user()));
@@ -161,7 +209,7 @@ public class AssetAccess {
         String scopeId = String.valueOf(extra.get("scopeId"));
         return switch (scope) {
             case "AGENT" -> agentVisible(viewer, scopeId);
-            case "PROJECT" -> projectVisible(viewer, scopeId);
+            case "PROJECT" -> projects != null && projects.canReadMemories(scopeId, viewer.user());
             case "COMPANY" -> viewer.companyMemoryReadable();
             default -> false;
         };
@@ -177,24 +225,21 @@ public class AssetAccess {
     }
 
     private boolean projectVisible(Viewer viewer, String id) {
-        if (viewer.visibleProjects().contains(id)) {
-            return true;
-        }
         return projects != null && projects.visible(id, viewer.user());
     }
 
     private boolean glossaryVisible(Viewer viewer, AssetItem item) {
-        if (item.projectId() == null) {
-            return viewer.knownUser();
+        if (glossary == null) {
+            return item.projectId() == null && viewer.knownUser();
         }
-        return projectVisible(viewer, item.projectId())
-                || (projects != null && projects.member(item.projectId(), viewer.user()));
+        return glossary.canRead(item.projectId(), viewer.user());
     }
 
     private boolean knowledgeVisible(Viewer viewer, String id) {
         KnowledgeBase base = viewer.bases().get(id);
         return base != null && base.enabled()
-                && knowledgeAccess.permits(viewer.user(), id, KnowledgeBasePermissions.VIEW);
+                && viewer.knowledgeView().computeIfAbsent(id,
+                key -> knowledgeAccess.permits(viewer.user(), id, KnowledgeBasePermissions.VIEW));
     }
 
     static Map<String, Object> extra(AssetItem item) {
@@ -209,12 +254,12 @@ public class AssetAccess {
             Map<String, Agent> agents,
             Map<String, Skill> skills,
             Map<String, KnowledgeBase> bases,
-            Set<String> visibleProjects,
             boolean knownUser,
             boolean companyMemoryReadable,
             Map<String, Boolean> fileRead,
             Map<String, Boolean> fileTrash,
             Map<String, Boolean> agentUse,
-            Map<String, Boolean> skillView) {
+            Map<String, Boolean> skillView,
+            Map<String, Boolean> knowledgeView) {
     }
 }

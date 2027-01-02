@@ -98,7 +98,7 @@ class AssetSources {
             extra.put("agentId", f.agentId());
             extra.put("taskId", f.taskId());
             extra.put("deleted", f.deleted());
-            extra.put("openView", "knowledge");
+            extra.put("openView", f.deleted() ? "trash" : "knowledge");
             extra.put("openId", f.id());
             AssetStatus status = f.deleted() ? AssetStatus.DELETED : AssetStatus.ACTIVE;
             out.add(new AssetDraft(AssetKind.FILE, f.id(), f.name(),
@@ -179,7 +179,7 @@ class AssetSources {
     private void addGlossary(List<AssetDraft> out, String projectId, String sourceId, AssetLayer layer,
                              String container, String owner) {
         List<GlossaryTerm> terms = glossary.list(projectId);
-        if (terms.isEmpty()) {
+        if (projectId != null && terms.isEmpty()) {
             return;
         }
         Instant updated = terms.stream().map(GlossaryTerm::updatedAt).max(Instant::compareTo).orElse(null);

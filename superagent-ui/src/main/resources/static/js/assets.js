@@ -48,7 +48,11 @@ function asSummaryLine(summary) {
   const layerBits = AS_LAYERS.filter(l => layers[l]).map(l => L("as.layer." + l) + " " + layers[l]);
   if (kindBits.length) line += " · " + kindBits.join(" · ");
   if (layerBits.length) line += " · " + layerBits.join(" · ");
-  if (summary.lastError) line += " · " + L("as.reconcileFailed", { error: summary.lastError });
+  if (summary.lastError) {
+    const trace = String(summary.lastError).startsWith("RECONCILE_FAILED:")
+      ? String(summary.lastError).slice("RECONCILE_FAILED:".length) : "";
+    line += " · " + (asAdmin && trace ? L("as.reconcileFailedAdmin", { trace }) : L("as.reconcileFailed"));
+  }
   return line;
 }
 
@@ -108,7 +112,7 @@ function renderAssets(page) {
     cells[2].textContent = L("as.layer." + item.layer);
     cells[3].textContent = item.projectName || "";
     cells[4].textContent = item.ownerUserId ? personName(item.ownerUserId) : L("as.companyOwner");
-    cells[5].textContent = L("as.st." + item.status);
+    cells[5].textContent = asStatusLabel(item);
     cells[6].textContent = item.sourceUpdatedAt ? new Date(item.sourceUpdatedAt).toLocaleString() : "";
     const open = document.createElement("button");
     open.type = "button";
@@ -140,7 +144,19 @@ function asDetailRows(item) {
   add("as.detail.members", extra.members);
   add("as.detail.terms", extra.terms);
   add("as.detail.health", extra.health);
+  if (extra.suspended) add("as.detail.suspended", L("as.suspended"));
+  if (extra.deleted) add("as.detail.deleted", L("as.st.DELETED"));
   return rows;
+}
+
+function asStatusLabel(item) {
+  let label = L("as.st." + item.status);
+  if (item.extra && item.extra.suspended) label += " · " + L("as.suspended");
+  return label;
+}
+
+function asInTrash(item) {
+  return item && item.kind === "FILE" && (item.status === "DELETED" || (item.extra && item.extra.deleted));
 }
 
 async function openAssetDetail(id) {
@@ -153,7 +169,7 @@ async function openAssetDetail(id) {
     title.textContent = item.title;
     box.appendChild(title);
     const meta = document.createElement("p");
-    meta.textContent = [L("as.kind." + item.kind), L("as.layer." + item.layer), L("as.st." + item.status),
+    meta.textContent = [L("as.kind." + item.kind), L("as.layer." + item.layer), asStatusLabel(item),
       item.ownerUserId ? personName(item.ownerUserId) : L("as.companyOwner")].join(" · ");
     box.appendChild(meta);
     const facts = asDetailRows(item);
@@ -191,6 +207,10 @@ async function openAssetDetail(id) {
 }
 
 function openAssetInKnowledge(item) {
+  if (asInTrash(item)) {
+    window.alert(item.extra && item.extra.restoreAllowed ? L("as.inTrashRestore") : L("as.inTrash"));
+    return;
+  }
   if (!item.contentAllowed) {
     window.alert(L("as.noContent"));
     return;
@@ -203,6 +223,10 @@ function openAssetInKnowledge(item) {
 }
 
 async function openAsset(item) {
+  if (asInTrash(item)) {
+    window.alert(item.extra && item.extra.restoreAllowed ? L("as.inTrashRestore") : L("as.inTrash"));
+    return;
+  }
   if (!item.contentAllowed) {
     window.alert(L("as.noContent"));
     return;

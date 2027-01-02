@@ -782,6 +782,16 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public boolean canUse(String projectId, String user) {
+        return member(projectId, user) && permitted(projectId, user, ProjectPermissions.USE);
+    }
+
+    @Override
+    public boolean canReadMemories(String projectId, String user) {
+        return canUse(projectId, user);
+    }
+
+    @Override
     public boolean owns(String projectId, String user) {
         return projectId != null && user != null && store.find(projectId).map(p -> user.equals(p.owner())).orElse(false);
     }

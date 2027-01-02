@@ -49,6 +49,19 @@ public interface ProjectAccess {
         return member(projectId, user);
     }
 
+    /**
+     * Whether the user may work in the project: a member, and the company's USE permission. Project memory is read
+     * with this, not with {@link #visible}.
+     */
+    default boolean canUse(String projectId, String user) {
+        return member(projectId, user);
+    }
+
+    /** Same check as reading the project's memory list. */
+    default boolean canReadMemories(String projectId, String user) {
+        return canUse(projectId, user);
+    }
+
     /** Whether the user owns (is in charge of) the project. */
     boolean owns(String projectId, String user);
 

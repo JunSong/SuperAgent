@@ -3,6 +3,7 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.asset.AssetItem;
 import com.superagent.core.asset.AssetKind;
 import com.superagent.core.asset.AssetLayer;
+import com.superagent.core.asset.AssetQuery;
 import com.superagent.core.asset.AssetStatus;
 import com.superagent.core.asset.AssetStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,6 +11,7 @@ import org.springframework.jdbc.core.RowMapper;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -106,6 +108,72 @@ public class PgAssetStore implements AssetStore {
     public List<AssetItem> list(AssetKind kind) {
         return jdbc.query("SELECT * FROM asset_item WHERE company_id = ? AND kind = ? ORDER BY updated_at DESC, id",
                 mapper, TenantSchema.company(), kind.name());
+    }
+
+    @Override
+    public List<AssetItem> list(AssetQuery query) {
+        Sql sql = sql(query, false);
+        return jdbc.query(sql.text + " ORDER BY updated_at DESC, id", mapper, sql.args.toArray());
+    }
+
+    @Override
+    public long count(AssetQuery query) {
+        Sql sql = sql(query, true);
+        Long n = jdbc.queryForObject(sql.text, Long.class, sql.args.toArray());
+        return n == null ? 0 : n;
+    }
+
+    @Override
+    public List<AssetItem> page(AssetQuery query, int offset, int limit) {
+        Sql sql = sql(query, false);
+        sql.args.add(Math.max(limit, 0));
+        sql.args.add(Math.max(offset, 0));
+        return jdbc.query(sql.text + " ORDER BY updated_at DESC, id LIMIT ? OFFSET ?", mapper, sql.args.toArray());
+    }
+
+    private Sql sql(AssetQuery query, boolean count) {
+        StringBuilder text = new StringBuilder(count
+                ? "SELECT count(*) FROM asset_item WHERE company_id = ?"
+                : "SELECT * FROM asset_item WHERE company_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(TenantSchema.company());
+        if (query != null) {
+            if (query.hideRetired()) {
+                text.append(" AND status <> 'RETIRED'");
+            }
+            if (query.kind() != null) {
+                text.append(" AND kind = ?");
+                args.add(query.kind().name());
+            }
+            if (query.layer() != null) {
+                text.append(" AND layer = ?");
+                args.add(query.layer().name());
+            }
+            if (query.projectId() != null) {
+                text.append(" AND project_id = ?");
+                args.add(query.projectId());
+            }
+            if (query.ownerUserId() != null) {
+                text.append(" AND owner_user_id = ?");
+                args.add(query.ownerUserId());
+            }
+            if (query.status() == AssetStatus.ORPHAN) {
+                text.append(" AND (status = 'ORPHAN' OR extra_json LIKE '%\"orphan\":true%')");
+            } else if (query.status() == AssetStatus.ACTIVE) {
+                text.append(" AND status = 'ACTIVE' AND (extra_json IS NULL OR extra_json NOT LIKE '%\"orphan\":true%')");
+            } else if (query.status() != null) {
+                text.append(" AND status = ?");
+                args.add(query.status().name());
+            }
+            if (query.titleContains() != null) {
+                text.append(" AND title ILIKE ?");
+                args.add("%" + query.titleContains() + "%");
+            }
+        }
+        return new Sql(text.toString(), args);
+    }
+
+    private record Sql(String text, List<Object> args) {
     }
 
     private static String emptyToNull(String value) {

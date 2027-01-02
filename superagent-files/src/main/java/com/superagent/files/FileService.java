@@ -1067,6 +1067,11 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
         return file != null && file.deleted() && access.relation(user, file) != null;
     }
 
+    /** Whether {@code user} may restore or purge a file that is already in the trash. */
+    public boolean canRestore(WorkFile file, String user) {
+        return file != null && file.deleted() && trashManageable(file, user);
+    }
+
     @Override
     public boolean canManage(String id, String user) {
         return store.find(id).filter(x -> !x.deleted()).map(f -> canManage(f, user)).orElse(false);

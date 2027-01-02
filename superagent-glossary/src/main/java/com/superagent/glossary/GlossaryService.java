@@ -48,10 +48,18 @@ public class GlossaryService {
     // --- what people do on the page ---
 
     public List<GlossaryTermDto> list(String projectId, String user) {
-        if (projectId != null) {
-            requireMember(projectId, user);
+        if (!canRead(projectId, user)) {
+            throw new ForbiddenException("不是这个项目的成员");
         }
         return store.list(projectId).stream().map(GlossaryService::dto).toList();
+    }
+
+    /** Same check as {@link #list}: the company list is open to a signed-in person; a project list needs membership. */
+    public boolean canRead(String projectId, String user) {
+        if (projectId == null) {
+            return user != null;
+        }
+        return user != null && projects != null && projects.member(projectId, user);
     }
 
     public GlossaryTermDto create(String projectId, GlossaryTermRequest r, String user, boolean admin) {

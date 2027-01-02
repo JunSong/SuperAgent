@@ -38,6 +38,7 @@ import com.superagent.skills.SkillPermissions;
 import com.superagent.storage.jdbc.InCompany;
 import com.superagent.storage.jdbc.PgAgentMemberStore;
 import com.superagent.storage.jdbc.PgAgentStore;
+import com.superagent.storage.jdbc.PgAssetReconcileTx;
 import com.superagent.storage.jdbc.PgAssetStore;
 import com.superagent.storage.jdbc.PgAssetSyncStore;
 import com.superagent.storage.jdbc.PgFileFolderStore;
@@ -118,7 +119,7 @@ class AssetLedgerTest {
         users.save(user("carl", Set.of("USER"), t));
 
         sources = sources();
-        sync = new AssetSyncService(assets, syncStore, sources, users);
+        sync = new AssetSyncService(assets, syncStore, sources, users, new PgAssetReconcileTx(jdbc));
         catalog = catalog(sync, users, fileAccess());
     }
 
@@ -197,8 +198,10 @@ class AssetLedgerTest {
 
         assertThat(catalog.list("carl", "FILE", null, null, null, null, null, 1, 50).items())
                 .extracting(i -> i.sourceId()).contains("shared").doesNotContain("trash");
-        assertThat(catalog.list("bob", "FILE", null, null, null, "DELETED", null, 1, 50).items())
-                .extracting(i -> i.sourceId()).contains("trash");
+        var trash = catalog.list("bob", "FILE", null, null, null, "DELETED", null, 1, 50).items().stream()
+                .filter(i -> "trash".equals(i.sourceId())).findFirst().orElseThrow();
+        assertThat(trash.contentAllowed()).isFalse();
+        assertThat(trash.extra().get("restoreAllowed")).isEqualTo(true);
         assertThat(catalog.list("carl", "FILE", null, null, null, "DELETED", null, 1, 50).items())
                 .extracting(i -> i.sourceId()).doesNotContain("trash");
     }
@@ -263,13 +266,16 @@ class AssetLedgerTest {
         UserStore failing = mock(UserStore.class);
         when(failing.findById(anyString())).thenAnswer(inv -> users.findById(inv.getArgument(0)));
         when(failing.listUsers()).thenThrow(new IllegalStateException("users down"));
-        AssetSyncService broken = new AssetSyncService(assets, syncStore, sources(), failing);
+        AssetSyncService broken = new AssetSyncService(assets, syncStore, sources(), failing,
+                new PgAssetReconcileTx(jdbc));
         AssetCatalogService readable = catalog(broken, users, fileAccess());
         syncStore.save(new AssetSyncState(t, t.minusSeconds(120), null));
 
         assertThat(readable.list("ada", "FILE", null, null, null, null, null, 1, 50).items())
                 .extracting(i -> i.sourceId()).contains("fc");
-        assertThat(readable.summary("ada").lastError()).contains("users down");
+        assertThat(readable.summary("ada").lastError()).startsWith("RECONCILE_FAILED:");
+        assertThat(readable.summary("bob").lastError()).isEqualTo("RECONCILE_FAILED");
+        assertThat(readable.summary("ada").lastError()).doesNotContain("users down");
         assertThat(readable.list("ada", "FILE", null, null, null, null, null, 1, 50).total()).isPositive();
     }
 
@@ -311,9 +317,14 @@ class AssetLedgerTest {
         when(projectAccess.projectsOf(anyString())).thenReturn(List.of());
         when(projectAccess.visible(anyString(), anyString())).thenReturn(true);
         when(projectAccess.member(anyString(), anyString())).thenReturn(true);
+        when(projectAccess.canReadMemories(anyString(), anyString())).thenReturn(true);
+        when(projectAccess.canUse(anyString(), anyString())).thenReturn(true);
+        com.superagent.glossary.GlossaryService glossaryAccess = mock(com.superagent.glossary.GlossaryService.class);
+        when(glossaryAccess.canRead(org.mockito.ArgumentMatchers.nullable(String.class), anyString()))
+                .thenAnswer(inv -> inv.getArgument(0) == null || projectAccess.member(inv.getArgument(0), inv.getArgument(1)));
 
         AssetAccess access = new AssetAccess(userStore, fileAccess, files, agents, agentAccess, skills, skillAccess,
-                knowledge, knowledgeAccess, companyMemory, projectAccess);
+                knowledge, knowledgeAccess, companyMemory, projectAccess, glossaryAccess);
         return new AssetCatalogService(assets, syncService, access, projects);
     }
 

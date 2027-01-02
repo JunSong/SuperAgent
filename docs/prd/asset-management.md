@@ -438,7 +438,7 @@ README 把产品的第一件事写成：工作变成公司资产——Agent 产�
 - 文件：未删除的走 `FileService.canRead`；回收站中的走与 `FileService.trash` 相同的 `relation()`。可见范围含发起人、Agent 成员、项目成员。
 - 技能 / 工作类型：现有 `SkillPermissions`。个人技能默认仅主人可见。
 - Agent：主人与成员，规则与 Agent 列表一致。员工默认列表不含自己的 SuperAgent。
-- 项目及其项目层资产：项目成员。
+- 项目行：与项目页相同的有效 VIEW。项目记忆：成员且公司允许 USE。项目术语表：项目成员。部门只读、但不是成员的人可以看见项目行，看不见该项目的记忆包和术语表。
 - 公司记忆、公司术语、外部知识库登记：与现有读权限一致。
 - 管理员：可看本公司全部台账元数据；打开正文仍走上面各条源权限。
 - 所有查询带 `company_id`。
@@ -645,7 +645,7 @@ README 把产品的第一件事写成：工作变成公司资产——Agent 产�
 | `last_used_at` | 可空 |
 | `created_at` / `updated_at` | 台账行时间 |
 
-唯一约束：`(company_id, kind, source_id)`。  
+唯一约束：`(company_id, kind, source_id)`。
 索引：`(company_id, kind, status)`、`(company_id, owner_user_id)`、`(company_id, project_id)`、`(company_id, layer)`。
 
 表 `asset_sync_state`：每公司一行，记最近全量回填、最近对账时间、失败原因。
