@@ -361,7 +361,11 @@ function setView(view) {
   if (isApiTokens) loadApiTokens();
   if (isKnowledge) loadKnowledge().then(() => { if (pendingDetail) openFile(pendingDetail); });
   if (isAssets && typeof loadAssets === "function") loadAssets(pendingDetail);
-  if (isKnowledgeBases) loadKnowledgeBases();
+  if (isKnowledgeBases) loadKnowledgeBases().then(() => {
+    if (!pendingDetail || typeof openKba !== "function") return;
+    const base = (kbaList || []).find(x => x.id === pendingDetail);
+    if (base) openKba(base);
+  });
   if (isWorkers) {
     loadWorkers();
     loadWorkerSettings();

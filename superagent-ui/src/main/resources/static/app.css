@@ -284,7 +284,10 @@ img { max-width: 100%; }
 .as-filters .field { margin: 0; }
 .as-pager { display: flex; align-items: flex-end; gap: 12px; margin-top: 12px; }
 .as-detail { margin-top: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
-.as-detail pre { white-space: pre-wrap; font-size: 12px; color: var(--muted); }
+.as-detail-fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 12px; font-size: 12.5px; }
+.as-detail-fields dt { color: var(--muted); }
+.as-detail-fields dd { margin: 0; }
+.as-detail .btn { margin-right: 8px; }
 .user-modal { width: min(420px, 92vw); }
 .seg { display: flex; gap: 2px; padding: 2px; background: var(--rail); border: 1px solid var(--line); border-radius: var(--control-radius); margin-bottom: 2px; }
 .seg__btn {

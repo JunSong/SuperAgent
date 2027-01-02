@@ -8,6 +8,16 @@ public interface AssetStore {
 
     void save(AssetItem item);
 
+    /** Upserts every row. Default loops {@link #save}; JDBC batches. */
+    default void saveAll(List<AssetItem> items) {
+        if (items == null) {
+            return;
+        }
+        for (AssetItem item : items) {
+            save(item);
+        }
+    }
+
     Optional<AssetItem> find(String id);
 
     Optional<AssetItem> findBySource(AssetKind kind, String sourceId);

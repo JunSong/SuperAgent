@@ -747,7 +747,7 @@ openHint(item) -> 前端跳转用的 view + sourceId
 | GLOSSARY | 公司表 + 有词条的项目表 | 公司 / 项目 | 术语入口 |
 | KNOWLEDGE_BASE | 已启用的外部知识库，不含 builtin | COMPANY | 知识库设置（管理员）或知识页 |
 
-技能与工作类型的区分：`category` 等于 `WorkType.CATEGORY`（`工作类型`）且能被工作类型解析的，记为 `WORK_TYPE`，其余记为 `SKILL`。解析失败的工作类型文本仍按技能入账，避免丢账。
+技能与工作类型的区分：能被工作类型解析的（`WorkTypes.isWorkType`），记为 `WORK_TYPE`，其余记为 `SKILL`。这与工作类型页 `WorkTypeService.list` 同一口径。解析失败的工作类型文本仍按技能入账，避免丢账。
 
 ### 10.9 与知识检索、交接的衔接
 

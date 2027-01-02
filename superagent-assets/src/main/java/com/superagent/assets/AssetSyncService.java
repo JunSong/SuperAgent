@@ -12,10 +12,15 @@ import com.superagent.core.user.UserStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,6 +31,7 @@ public class AssetSyncService {
 
     private static final Logger log = LoggerFactory.getLogger(AssetSyncService.class);
     static final Duration FRESH = Duration.ofMinutes(1);
+    static final Duration RETRY = Duration.ofMinutes(1);
 
     private final AssetStore assets;
     private final AssetSyncStore sync;
@@ -40,34 +46,40 @@ public class AssetSyncService {
         this.users = users;
     }
 
-    /** Reconciles when the last check is older than a minute, or has never run. */
+    /**
+     * Reconciles when the last check is older than a minute. A failed check does not fail the read:
+     * the page keeps the last good ledger and retries after {@link #RETRY}.
+     */
     public void ensureFresh() {
         AssetSyncState state = sync.get().orElse(null);
-        if (state != null && state.lastReconcileAt() != null
-                && state.lastReconcileAt().isAfter(Instant.now().minus(FRESH))
-                && state.lastError() == null) {
+        if (fresh(state) || coolingDown(state)) {
             return;
         }
-        reconcile();
+        try {
+            reconcile();
+        } catch (RuntimeException e) {
+            log.warn("asset reconcile failed for {}: {}", TenantContext.require(), e.toString());
+        }
     }
 
+    @Transactional
     public AssetSyncState reconcile() {
         String company = TenantContext.require();
         Object lock = locks.computeIfAbsent(company, id -> new Object());
         synchronized (lock) {
             Instant now = Instant.now();
             try {
-                apply(now);
+                Counts counts = apply(now);
                 AssetSyncState previous = sync.get().orElse(null);
                 Instant full = previous == null || previous.lastFullAt() == null ? now : previous.lastFullAt();
                 AssetSyncState next = new AssetSyncState(full, now, null);
                 sync.save(next);
+                log.info("asset reconcile for {}: {} upserted, {} retired", company, counts.upserted, counts.retired);
                 return next;
             } catch (RuntimeException e) {
                 log.warn("asset reconcile failed for {}: {}", company, e.toString());
                 AssetSyncState previous = sync.get().orElse(new AssetSyncState(null, null, null));
-                AssetSyncState failed = new AssetSyncState(previous.lastFullAt(), previous.lastReconcileAt(), e.getMessage());
-                sync.save(failed);
+                sync.save(new AssetSyncState(previous.lastFullAt(), now, e.getMessage()));
                 throw e;
             }
         }
@@ -77,37 +89,67 @@ public class AssetSyncService {
         return sync.get().orElse(new AssetSyncState(null, null, null));
     }
 
-    private void apply(Instant now) {
-        Set<String> seen = new HashSet<>();
-        for (AssetDraft draft : sources.all()) {
-            seen.add(key(draft.kind(), draft.sourceId()));
-            upsert(draft, now);
-        }
+    private Counts apply(Instant now) {
+        Map<String, AssetItem> existing = new HashMap<>();
         for (AssetItem item : assets.list()) {
+            existing.put(key(item.kind(), item.sourceId()), item);
+        }
+        Map<String, User> people = new HashMap<>();
+        for (User user : users.listUsers()) {
+            people.put(user.id(), user);
+        }
+        Set<String> seen = new HashSet<>();
+        List<AssetItem> writes = new ArrayList<>();
+        for (AssetDraft draft : sources.all()) {
+            String k = key(draft.kind(), draft.sourceId());
+            seen.add(k);
+            writes.add(upsert(draft, existing.get(k), people, now));
+        }
+        int retired = 0;
+        for (AssetItem item : existing.values()) {
             if (item.status() != AssetStatus.RETIRED && !seen.contains(key(item.kind(), item.sourceId()))) {
-                assets.save(retire(item, now));
+                writes.add(retire(item, now));
+                retired++;
             }
         }
+        assets.saveAll(writes);
+        return new Counts(seen.size(), retired);
     }
 
-    private void upsert(AssetDraft draft, Instant now) {
-        AssetItem existing = assets.findBySource(draft.kind(), draft.sourceId()).orElse(null);
-        AssetStatus status = orphan(draft.ownerUserId()) && draft.status() != AssetStatus.RETIRED
-                ? AssetStatus.ORPHAN : draft.status();
+    private AssetItem upsert(AssetDraft draft, AssetItem existing, Map<String, User> people, Instant now) {
+        boolean orphan = orphan(draft.ownerUserId(), people);
+        AssetStatus status = draft.status();
+        if (orphan && status == AssetStatus.ACTIVE) {
+            status = AssetStatus.ORPHAN;
+        }
+        Map<String, Object> extra = new HashMap<>(AssetJson.read(draft.extraJson()));
+        extra.put("orphan", orphan);
         String id = existing == null ? UUID.randomUUID().toString() : existing.id();
         Instant created = existing == null ? now : existing.createdAt();
         int uses = existing == null ? 0 : existing.useCount();
         Instant lastUsed = existing == null ? null : existing.lastUsedAt();
-        assets.save(new AssetItem(id, draft.kind(), draft.sourceId(), draft.title(), draft.layer(), draft.projectId(),
-                draft.ownerUserId(), draft.ownerUserId(), status, draft.sourceUpdatedAt(), draft.extraJson(),
-                uses, lastUsed, created, now));
+        return new AssetItem(id, draft.kind(), draft.sourceId(), draft.title(), draft.layer(), draft.projectId(),
+                draft.ownerUserId(), draft.ownerUserId(), status, draft.sourceUpdatedAt(), AssetJson.write(extra),
+                uses, lastUsed, created, now);
     }
 
-    private boolean orphan(String ownerUserId) {
+    private static boolean orphan(String ownerUserId, Map<String, User> people) {
         if (ownerUserId == null || ownerUserId.isBlank()) {
             return false;
         }
-        return users.findById(ownerUserId).map(u -> !u.enabled() || u.leftAt() != null).orElse(true);
+        User user = people.get(ownerUserId);
+        return user == null || !user.enabled() || user.leftAt() != null;
+    }
+
+    private static boolean fresh(AssetSyncState state) {
+        return state != null && state.lastReconcileAt() != null
+                && state.lastReconcileAt().isAfter(Instant.now().minus(FRESH))
+                && state.lastError() == null;
+    }
+
+    private static boolean coolingDown(AssetSyncState state) {
+        return state != null && state.lastError() != null && state.lastReconcileAt() != null
+                && state.lastReconcileAt().isAfter(Instant.now().minus(RETRY));
     }
 
     private static AssetItem retire(AssetItem item, Instant now) {
@@ -118,5 +160,8 @@ public class AssetSyncService {
 
     private static String key(AssetKind kind, String sourceId) {
         return kind.name() + ":" + sourceId;
+    }
+
+    private record Counts(int upserted, int retired) {
     }
 }

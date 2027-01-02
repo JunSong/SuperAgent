@@ -17,6 +17,7 @@ import com.superagent.core.knowledge.KnowledgeBaseKind;
 import com.superagent.core.knowledge.KnowledgeBaseStore;
 import com.superagent.core.memory.MemoryFactStore;
 import com.superagent.core.memory.MemoryScope;
+import com.superagent.core.memory.MemorySummary;
 import com.superagent.core.memory.MemorySummaryStore;
 import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectItemKind;
@@ -25,16 +26,15 @@ import com.superagent.core.project.ProjectStore;
 import com.superagent.core.skill.Skill;
 import com.superagent.core.skill.SkillStore;
 import com.superagent.core.tenant.TenantContext;
-import com.superagent.worktypes.WorkType;
 import com.superagent.worktypes.WorkTypes;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /** Reads every phase-1 source and projects it onto ledger drafts. */
 @Component
@@ -46,30 +46,27 @@ class AssetSources {
     private final SkillStore skills;
     private final ProjectStore projects;
     private final ProjectItemStore projectItems;
+    private final ProjectFolderStore projectFolders;
     private final GlossaryStore glossary;
     private final KnowledgeBaseStore knowledge;
     private final MemoryFactStore facts;
     private final MemorySummaryStore summaries;
-    private ProjectFolderStore projectFolders;
 
     AssetSources(WorkFileStore files, AgentStore agents, AgentMemberStore members, SkillStore skills,
-                 ProjectStore projects, ProjectItemStore projectItems, GlossaryStore glossary,
-                 KnowledgeBaseStore knowledge, MemoryFactStore facts, MemorySummaryStore summaries) {
+                 ProjectStore projects, ProjectItemStore projectItems, ProjectFolderStore projectFolders,
+                 GlossaryStore glossary, KnowledgeBaseStore knowledge, MemoryFactStore facts,
+                 MemorySummaryStore summaries) {
         this.files = files;
         this.agents = agents;
         this.members = members;
         this.skills = skills;
         this.projects = projects;
         this.projectItems = projectItems;
+        this.projectFolders = projectFolders;
         this.glossary = glossary;
         this.knowledge = knowledge;
         this.facts = facts;
         this.summaries = summaries;
-    }
-
-    @Autowired(required = false)
-    void setProjectFolders(ProjectFolderStore projectFolders) {
-        this.projectFolders = projectFolders;
     }
 
     List<AssetDraft> all() {
@@ -86,15 +83,13 @@ class AssetSources {
 
     private void files(List<AssetDraft> out) {
         Map<String, String> inProject = projectItems.projectsOfKind(ProjectItemKind.FILE);
+        Map<String, String> mounted = mountedProjects();
         List<WorkFile> all = new ArrayList<>(files.listAll());
         all.addAll(files.listDeleted());
         for (WorkFile f : all) {
             String projectId = inProject.get(f.id());
-            if (projectId == null && projectFolders != null) {
-                List<String> mounted = projectFolders.projectsOfFile(f.id());
-                if (!mounted.isEmpty()) {
-                    projectId = mounted.get(0);
-                }
+            if (projectId == null) {
+                projectId = mounted.get(f.id());
             }
             Map<String, Object> extra = AssetJson.fields();
             extra.put("kind", f.kind() == null ? null : f.kind().name());
@@ -110,6 +105,17 @@ class AssetSources {
                     projectId == null ? AssetLayer.PERSONAL : AssetLayer.PROJECT, projectId, f.owner(), status,
                     f.updatedAt(), AssetJson.write(extra)));
         }
+    }
+
+    /** Smallest project id when a file sits in more than one project's folders. */
+    private Map<String, String> mountedProjects() {
+        Map<String, String> out = new HashMap<>();
+        for (Project p : projects.list()) {
+            for (String fileId : projectFolders.placements(p.id()).keySet()) {
+                out.merge(fileId, p.id(), (a, b) -> a.compareTo(b) <= 0 ? a : b);
+            }
+        }
+        return out;
     }
 
     private void agents(List<AssetDraft> out) {
@@ -134,7 +140,7 @@ class AssetSources {
             if (s.deleted()) {
                 continue;
             }
-            boolean workType = WorkType.CATEGORY.equals(s.category()) && WorkTypes.isWorkType(s.content());
+            boolean workType = WorkTypes.isWorkType(s.content());
             String owner = personalOwner(s);
             Map<String, Object> extra = AssetJson.fields();
             extra.put("space", s.space());
@@ -194,7 +200,7 @@ class AssetSources {
             Map<String, Object> extra = AssetJson.fields();
             extra.put("kind", b.kind().name());
             extra.put("health", b.health());
-            extra.put("openView", "knowledge-bases");
+            extra.put("openView", "knowledge");
             extra.put("openId", b.id());
             out.add(new AssetDraft(AssetKind.KNOWLEDGE_BASE, b.id(), b.name(), AssetLayer.COMPANY, null, null,
                     AssetStatus.ACTIVE, b.updatedAt(), AssetJson.write(extra)));
@@ -217,18 +223,18 @@ class AssetSources {
     private void addMemory(List<AssetDraft> out, MemoryScope scope, String scopeId, String title, AssetLayer layer,
                            String projectId, String owner) {
         int count = facts.countActive(scope, scopeId);
-        boolean summary = summaries.find(scope, scopeId).isPresent();
-        if (count == 0 && !summary) {
+        Optional<MemorySummary> summary = summaries.find(scope, scopeId);
+        if (count == 0 && summary.isEmpty()) {
             return;
         }
-        Instant updated = summaries.find(scope, scopeId).map(s -> s.updatedAt()).orElse(null);
+        Instant updated = summary.map(MemorySummary::updatedAt).orElse(null);
         Map<String, Object> extra = AssetJson.fields();
         extra.put("scope", scope.name());
         extra.put("scopeId", scopeId);
         extra.put("facts", count);
-        extra.put("openView", scope == MemoryScope.AGENT ? "chat" : scope == MemoryScope.PROJECT ? "projects" : "knowledge");
-        extra.put("openId", scopeId);
         extra.put("memory", true);
+        extra.put("openView", scope == MemoryScope.AGENT ? "chat" : scope == MemoryScope.PROJECT ? "projects" : "settings");
+        extra.put("openId", scope == MemoryScope.COMPANY ? "memory" : scopeId);
         out.add(new AssetDraft(AssetKind.MEMORY, scope.name() + ":" + scopeId, title, layer, projectId, owner,
                 AssetStatus.ACTIVE, updated, AssetJson.write(extra)));
     }

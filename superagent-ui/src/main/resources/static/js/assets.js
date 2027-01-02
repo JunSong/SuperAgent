@@ -86,7 +86,7 @@ async function loadAssets(detailId) {
     await asFillProjects();
     const page = await fetch("/api/v1/assets?" + asQuery()).then(kbJson);
     renderAssets(page);
-    if (detailId) openAssetDetail(detailId);
+    if (detailId) await openAssetDetail(detailId);
   } catch (e) {
     asEl("asError").hidden = false;
     asEl("asError").textContent = e.message;
@@ -127,33 +127,94 @@ function renderAssets(page) {
   asEl("asNext").disabled = asPage >= pages;
 }
 
+function asDetailRows(item) {
+  const extra = item.extra || {};
+  const rows = [];
+  const add = (key, value) => { if (value !== undefined && value !== null && value !== "") rows.push([L(key), String(value)]); };
+  add("as.detail.origin", extra.origin);
+  add("as.detail.agent", extra.agentId);
+  add("as.detail.task", extra.taskId);
+  add("as.detail.space", extra.space);
+  add("as.detail.scope", extra.scope);
+  add("as.detail.facts", extra.facts);
+  add("as.detail.members", extra.members);
+  add("as.detail.terms", extra.terms);
+  add("as.detail.health", extra.health);
+  return rows;
+}
+
 async function openAssetDetail(id) {
-  const item = await fetch("/api/v1/assets/" + encodeURIComponent(id)).then(kbJson);
-  const box = asEl("asDetail");
-  box.hidden = false;
-  box.innerHTML = "";
-  const title = document.createElement("h3");
-  title.textContent = item.title;
-  box.appendChild(title);
-  const meta = document.createElement("p");
-  meta.textContent = [L("as.kind." + item.kind), L("as.layer." + item.layer), L("as.st." + item.status),
-    item.ownerUserId ? personName(item.ownerUserId) : L("as.companyOwner")].join(" · ");
-  box.appendChild(meta);
-  const extra = document.createElement("pre");
-  extra.textContent = JSON.stringify(item.extra || {}, null, 2);
-  box.appendChild(extra);
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "btn";
-  open.textContent = L("as.open");
-  open.addEventListener("click", () => openAsset(item));
-  box.appendChild(open);
-  setDetailHash("assets", id);
+  try {
+    const item = await fetch("/api/v1/assets/" + encodeURIComponent(id)).then(kbJson);
+    const box = asEl("asDetail");
+    box.hidden = false;
+    box.innerHTML = "";
+    const title = document.createElement("h3");
+    title.textContent = item.title;
+    box.appendChild(title);
+    const meta = document.createElement("p");
+    meta.textContent = [L("as.kind." + item.kind), L("as.layer." + item.layer), L("as.st." + item.status),
+      item.ownerUserId ? personName(item.ownerUserId) : L("as.companyOwner")].join(" · ");
+    box.appendChild(meta);
+    const facts = asDetailRows(item);
+    if (facts.length) {
+      const list = document.createElement("dl");
+      list.className = "as-detail-fields";
+      facts.forEach(([label, value]) => {
+        const dt = document.createElement("dt");
+        dt.textContent = label;
+        const dd = document.createElement("dd");
+        dd.textContent = value;
+        list.append(dt, dd);
+      });
+      box.appendChild(list);
+    }
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "btn";
+    open.textContent = L("as.open");
+    open.addEventListener("click", () => openAsset(item));
+    box.appendChild(open);
+    if (item.kind === "FILE" || item.kind === "MEMORY") {
+      const knowledge = document.createElement("button");
+      knowledge.type = "button";
+      knowledge.className = "btn btn--ghost";
+      knowledge.textContent = L("as.openInKnowledge");
+      knowledge.addEventListener("click", () => openAssetInKnowledge(item));
+      box.appendChild(knowledge);
+    }
+    setDetailHash("assets", id);
+  } catch (e) {
+    asEl("asError").hidden = false;
+    asEl("asError").textContent = e.message;
+  }
+}
+
+function openAssetInKnowledge(item) {
+  if (!item.contentAllowed) {
+    window.alert(L("as.noContent"));
+    return;
+  }
+  if (item.kind === "FILE" && item.sourceId) {
+    location.hash = "#knowledge/" + encodeURIComponent(item.sourceId);
+    return;
+  }
+  location.hash = "#knowledge";
 }
 
 async function openAsset(item) {
   if (!item.contentAllowed) {
     window.alert(L("as.noContent"));
+    return;
+  }
+  if (item.kind === "KNOWLEDGE_BASE") {
+    location.hash = asAdmin && item.sourceId
+      ? "#knowledge-bases/" + encodeURIComponent(item.sourceId)
+      : "#knowledge";
+    return;
+  }
+  if (item.kind === "MEMORY" && item.extra && item.extra.scope === "COMPANY") {
+    location.hash = asAdmin ? "#settings/memory" : "#knowledge";
     return;
   }
   const view = item.openView;

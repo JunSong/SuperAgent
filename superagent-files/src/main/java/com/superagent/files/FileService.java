@@ -1049,12 +1049,22 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
     /** Whether {@code user} may see the file: what {@link #visible} throws for, as a question. */
     @Override
     public boolean canRead(String id, String user) {
-        return store.find(id).filter(x -> !x.deleted()).map(f -> readable(f, user)).orElse(false);
+        return store.find(id).filter(x -> !x.deleted()).map(f -> canRead(f, user)).orElse(false);
+    }
+
+    /** Same check as {@link #canRead(String, String)} when the row is already loaded. */
+    public boolean canRead(WorkFile file, String user) {
+        return file != null && !file.deleted() && readable(file, user);
     }
 
     /** Whether {@code user} may see a file that is in the trash: the same relation the trash list uses. */
     public boolean canSeeDeleted(String id, String user) {
-        return store.find(id).filter(WorkFile::deleted).map(f -> access.relation(user, f) != null).orElse(false);
+        return store.find(id).filter(WorkFile::deleted).map(f -> canSeeDeleted(f, user)).orElse(false);
+    }
+
+    /** Same check as {@link #canSeeDeleted(String, String)} when the row is already loaded. */
+    public boolean canSeeDeleted(WorkFile file, String user) {
+        return file != null && file.deleted() && access.relation(user, file) != null;
     }
 
     @Override

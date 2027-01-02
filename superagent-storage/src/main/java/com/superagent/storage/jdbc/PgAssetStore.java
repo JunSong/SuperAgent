@@ -8,6 +8,8 @@ import com.superagent.core.asset.AssetStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +21,22 @@ public class PgAssetStore implements AssetStore {
     public PgAssetStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
+
+    private static final String UPSERT = """
+            INSERT INTO asset_item (company_id, id, kind, source_id, title, layer, project_id, owner_user_id,
+              steward_user_id, status, source_updated_at, extra_json, use_count, last_used_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (company_id, kind, source_id) DO UPDATE SET
+              title = EXCLUDED.title,
+              layer = EXCLUDED.layer,
+              project_id = EXCLUDED.project_id,
+              owner_user_id = EXCLUDED.owner_user_id,
+              steward_user_id = EXCLUDED.steward_user_id,
+              status = EXCLUDED.status,
+              source_updated_at = EXCLUDED.source_updated_at,
+              extra_json = EXCLUDED.extra_json,
+              updated_at = EXCLUDED.updated_at
+            """;
 
     private final RowMapper<AssetItem> mapper = (rs, n) -> new AssetItem(
             rs.getString("id"),
@@ -39,25 +57,31 @@ public class PgAssetStore implements AssetStore {
 
     @Override
     public void save(AssetItem item) {
-        jdbc.update("""
-                INSERT INTO asset_item (company_id, id, kind, source_id, title, layer, project_id, owner_user_id,
-                  steward_user_id, status, source_updated_at, extra_json, use_count, last_used_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (company_id, kind, source_id) DO UPDATE SET
-                  title = EXCLUDED.title,
-                  layer = EXCLUDED.layer,
-                  project_id = EXCLUDED.project_id,
-                  owner_user_id = EXCLUDED.owner_user_id,
-                  steward_user_id = EXCLUDED.steward_user_id,
-                  status = EXCLUDED.status,
-                  source_updated_at = EXCLUDED.source_updated_at,
-                  extra_json = EXCLUDED.extra_json,
-                  updated_at = EXCLUDED.updated_at
-                """,
+        jdbc.update(UPSERT, args(item));
+    }
+
+    @Override
+    public void saveAll(List<AssetItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        jdbc.batchUpdate(UPSERT, items, 200, (ps, item) -> bind(ps, item));
+    }
+
+    private Object[] args(AssetItem item) {
+        return new Object[] {
                 TenantSchema.company(), item.id(), item.kind().name(), item.sourceId(), item.title(),
                 item.layer().name(), item.projectId(), item.ownerUserId(), item.stewardUserId(), item.status().name(),
                 PgTime.ts(item.sourceUpdatedAt()), item.extraJson(), item.useCount(), PgTime.ts(item.lastUsedAt()),
-                PgTime.ts(item.createdAt()), PgTime.ts(item.updatedAt()));
+                PgTime.ts(item.createdAt()), PgTime.ts(item.updatedAt())
+        };
+    }
+
+    private void bind(PreparedStatement ps, AssetItem item) throws SQLException {
+        Object[] values = args(item);
+        for (int i = 0; i < values.length; i++) {
+            ps.setObject(i + 1, values[i]);
+        }
     }
 
     @Override
